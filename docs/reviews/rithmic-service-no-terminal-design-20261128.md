@@ -201,18 +201,99 @@ Rozdělení: **krok 1** (postaven 28. 11.) = záznam běhu, zámek, ukončení a
 - `watchPendingResize` maže položku dřív, než se uloží dokončení dělení; po selhání uložení značku chrání jen disk.
 - Živé `null` pozice zůstává v `livePositions` i po ověřeném nulovém snímku (konzervativní).
 
-#### Krok 2 — přesun stavu (zbývá)
-- Migrace jako jednorázový instalační krok z výslovného zdroje (`SERVICE_REPO`):
-  - pod globálním zámkem, s manifestem `state-v1.json`;
-  - obchod ani zavírání bez manifestu nenaběhne;
-  - stará cesta s manifestem jen do karantény (`.stale-<čas>`).
-- Souhlas se **nemigruje** (stará kopie → `.ignored`, nový `grantLiveTrading`). `--revoke` maže pevnou cestu, vlastní checkout i checkout běžící služby a hlásí, co smazal.
-- Konflikty:
-  - closes a token: vyhrává nová cesta, ohlásí se;
-  - ochrana a značka výměny: obchod se nespustí, zavírání naběhne s BLOKUJÍCÍM incidentem;
-  - selhání migrace zavírání nesmí zablokovat.
-- Token pro každou instanci (`dev-token-<instanceKey>`). Migrovat jen soubory vlastní instance; ochranu a značku klíčovat `instanceKey`.
-- Chybějící záznam ochrany po migraci = incident.
-- `interrupted` maže až potvrzení, ne načtení.
-- Chybí test: obchodní start po čtení (bracket v záznamu, pozice 0, nohy pryč).
-- `lucid.env` mimo checkout (připnuté vydání).
+#### Krok 2 — přesun stavu na pevnou cestu (návrh 28. 11., před oponenturou)
+
+**Cíl:** služba spuštěná z kteréhokoli checkoutu (a ve fázi 2b z připnutého vydání pod launchd) vidí TENTÝŽ
+trvalý bezpečnostní stav. Dnes leží v `scripts/rithmic/results/` checkoutu, ze kterého běží: služba z jiného
+checkoutu by neviděla záznam ochrany (bracket) ani rozdělaná zavírání předchozího běhu.
+
+**Pevná složka:** `~/Library/Application Support/AlphaTrade/rithmic/state/` (0700). Klíč instance = `instanceKey`
+(systém + uživatel, stejný jako u zámku a záznamu běhu).
+
+| Soubor dnes (`results/`) | Nově (`state/`) | Migrace |
+|---|---|---|
+| `dev-protection[-<systém>].json` | `protection-<instanceKey>.json` | přesun (jen soubor systému migrované instance) |
+| `protect-replace-<systém>.json` | `protect-replace-<instanceKey>.json` | přesun |
+| `closes-<base64(systém, účet)>.json` | `closes-<base64(systém, účet)>.json` | přesun jen souborů migrovaného systému |
+| `dev-token` | `token-<instanceKey>` | KOPIE hodnoty (spárované stránky a skripty dál fungují) |
+| `live-trading-consent.json` | `consent-<instanceKey>.json` | **NE** — stará kopie se přejmenuje na `.ignored-<čas>`, Filip vydá nový souhlas |
+| `lucid.env` | `~/Library/Application Support/AlphaTrade/rithmic/lucid.env` | kopie (konfigurace, ne bezpečnostní stav) |
+
+**Migrace = jednorázový výslovný krok** `scripts/rithmic/migrateServiceState.ts --system <S> --user <U> --from <checkout>`
+(volá ho instalátor služby; zdroj vždy výslovně, nikdy „první checkout, který se spustí“ — oponentura P1-2):
+1. Vezme kernelový zámek služby dané instance (žádná služba ani stahovač neběží). Bez zámku nic.
+2. Když `state/manifest-<instanceKey>.json` už existuje → nic (idempotentní).
+3. Když v `state/` už je kterýkoli cílový soubor instance → STOP bez změny (nečekaný stav, rozhodne člověk).
+4. Zkopíruje soubory (fsync), zapíše manifest `{version:1, instanceKey, source, migratedAt, files:{jméno: sha256|null}}`
+   (null = zdroj neexistoval) — manifest jako POSLEDNÍ (trvanlivý zápis). Pak staré soubory v ZDROJOVÉM checkoutu
+   přejmenuje na `.migrated-<čas>` (souhlas na `.ignored-<čas>`). Soubory jiných instancí ani jiných checkoutů nesahá (P2-6).
+5. Pád uprostřed: bez manifestu se nic nezměnilo pro službu (čte dál starou cestu); opakování kroku 3 zastaví
+   (cíl existuje) → ruční úklid `state/` dané instance a nový pokus. Žádné automatické slučování.
+
+**Služba po kroku 2:**
+- **Manifest instance existuje** → čte a píše JEN `state/`. Starou cestu ignoruje (ani nečte).
+- **Manifest neexistuje** → chová se jako dnes (vlastní `results/`), jen to hlásí v logu. Zavírání tím nikdy nezablokuje
+  (P1-3); obchodní start bez manifestu je dál dovolený (stejné riziko jako dnes) — povinným se manifest stane až ve fázi 2b
+  (launchd obchod jen s manifestem).
+- **Chybějící soubor, který manifest uvádí** (sha ≠ null, soubor v `state/` není) → BLOKUJÍCÍ incident `state-missing`
+  (obchod nové vstupy nepustí; zavírání a SL/TP jdou), nikdy „prázdná ochrana“ (P1-2 druhá část).
+- **Souhlas:** jen `state/consent-<instanceKey>.json`; `grantLiveTrading.ts` píše tam (s `--system/--user`), `--revoke`
+  maže pevnou cestu i starou `results/live-trading-consent.json` ve VŠECH známých checkoutech (`~/Documents/trading-journal-aka`,
+  `~/alphatrade-worktrees/*`) a vypíše, co smazal (P1-1).
+- **Token:** `token-<instanceKey>`; Rithmic Test a Lucid mají různé klíče (P2-4). Skripty (`nightSuite`, `pairDevice`, `measure*`)
+  čtou klíč přes společnou funkci podle `--system`.
+- `lucid.sh` a instalátory čtou `lucid.env` z pevné cesty, se záložním čtením staré cesty a varováním (konfigurace).
+
+**Mimo krok 2 (vědomě):** „`interrupted` maže až potvrzení, ne načtení“ (dnešní chování ochranného záznamu) a test obchodního
+startu po období čtení — samostatný úkol; krok 2 jen mění, KDE záznam leží, ne jak se čte.
+
+**Dotčená pravidla:** INV-DEFAULT-03 (trvalý stav přežije), INV-RECON-02 (nic na pozadí nemaže stav ochrany), INV-UI-01
+(neznámé = riziko: chybějící soubor dle manifestu = incident), INV-TRAD-09 (zámek před vším), INV-WORKER-01 obdobou (jediný zapisovatel).
+
+#### Oponentura kroku 2 (28. 11.) — OPRAVIT PŘED STAVBOU → úpravy návrhu (v2)
+Nálezy: P1-A `state-missing` není trvalý a první `save` ho „vyléčí“; značka výměny se legitimně maže (falešný poplach);
+P1-B ztráta manifestu / opakovaná migrace / kód z kroku 1 = znovu prázdná ochrana; P2-1 manifest se musí číst až pod zámkem;
+P2-2 kopie tokenu ruší oddělení instancí; P2-3 špatné `--from` přehlédne čerstvý stav jiného checkoutu; P2-4 soubory po
+systémech vs. instance; P2-5 `--revoke` neúplný; P2-6 pád uprostřed migrace; P2-7 nečitelná značka = „žádná“; P2-8 zápisy
+ochrany bez fsync a 0644; P2-9 dvojí čtení `lucid.env` rozdělí identitu; P2-10 chybí postup nasazení.
+
+**Úpravy (v2):**
+1. **Obchod (i `obnovit`) už v kroku 2 jen s manifestem.** Bez manifestu: Rithmic Test a zavírání ano, ale skutečný účet
+   s TRVALÝM incidentem `state-not-migrated` (zavírání nezablokuje, nové vstupy nejdou). Žádná tichá záložní cesta.
+2. **Trvalý `state-missing`:** zapíše se do `run-<instanceKey>.json` jako `openIncident` (druh `state-missing`) DŘÍV, než se
+   služba přihlásí a cokoli zapíše; smaže ho jen ack se `shownBlockedId` na Macu (stejně jako `previous-run-unsafe`).
+   Platí: s manifestem je ENOENT nebo nečitelnost ochrany či značky výměny vždy incident; token ENOENT = nový token bez
+   incidentu; `closes-*` ENOENT = žádná data (jen zobrazení).
+3. **Migrace vždy založí `protection-<key>.json` i `protect-replace-<key>.json`** (prázdný platný tvar, když zdroj chybí);
+   značka výměny se pak NEMAŽE, jen přepíše na `{cleared: <čas>}` → soubor existuje po celou dobu (žádný falešný poplach).
+4. **Náhrobky místo přejmenování:** staré soubory ve zdrojovém checkoutu se přepíšou na `{"movedTo": "<state>", "at": …}`
+   (neplatný tvar) → kód z kroku 1 i starší na nich selže bezpečně (`fileProtectionStore` vyhodí „neplatný tvar“, broker se
+   bez načtené ochrany nepřipojí). Migrace odmítne pokračovat, když manifest chybí a ve zdroji jsou náhrobky (opakovaná
+   migrace by „legalizovala“ prázdný stav).
+5. **Důkaz migrace mimo `state/`:** záznam běhu nese `stateLayout: 2` a sha manifestu; chybí-li pak manifest → incident.
+   Záznam běhu nese i `checkout` a `commit`.
+6. **Vše pod zámkem:** cesty, manifest i souhlas se určí a přečtou až po kernelovém zámku; souhlas jen ze `state/`
+   (čtení souhlasu před zámkem kvůli otázce v terminálu se po zámku zopakuje a musí sedět).
+7. **Token:** Lucid dostane při migraci NOVÝ token (jednorázově nový odkaz `#rithmic-token` pro :3000, produkci a QA);
+   starou hodnotu smí převzít nejvýš Rithmic Test. Telefon se nemění (klíče zařízení v `devices.json`).
+8. **Výběr zdroje:** migrace projde `git worktree list --porcelain` + `~/Documents/trading-journal-aka` a odmítne, když jiný
+   checkout než `--from` má pro instanci záznam ochrany se záznamy mladšími než 36 h nebo neprázdnou značku výměny.
+9. **Instance vs. systém:** migrace odmítne, když stav ukazuje jiného uživatele stejného systému (dnes nenastává).
+10. **Pád uprostřed:** kopie do `state/.staging-<pid>` → fsync → přesun do `state/` → manifest (poslední, trvanlivě) → náhrobky.
+    Opakování s manifestem, jehož `source == --from` a sha sedí, jen dokončí náhrobky. Souhlas a token v `state/` vzniklé
+    před migrací nejsou „cílový soubor“.
+11. **`--revoke`** bez argumentů smaže NEJDŘÍV všechny `state/consent-*.json` (fsync složky), pak staré cesty ve všech
+    checkoutech z `git worktree list` (vč. `.claude/worktrees`, `.codex-worktrees`); nenulový kód a výpis při jakémkoli selhání.
+12. **Trvanlivé zápisy** (`writeFileDurable`, 0600) pro ochranu, značku i `closes-*` v `state/`; nečitelná značka (EACCES,
+    poškozený JSON) = incident `protect-replace-interrupted`, ne „žádná“.
+13. **`lucid.env` z kroku 2 VEN** (určuje identitu instance; dvojí čtení by rozdělilo zámek a rozpočet). Zůstává v checkoutu
+    služby; přesune se až s připnutým vydáním ve fázi 2b.
+14. **Nasazení:** instalátory a `lucid.sh` vyžadují značku kroku 2 v checkoutu služby (ne jen O_EXLOCK); postup: vše zastavit
+    (`pgrep`), migrovat jen z checkoutu služby, nový odkaz s tokenem, nový souhlas.
+15. **Staré pomocné funkce** `migrateStateFile` / `stateFilesToMigrate` smazat (jiná sémantika).
+16. **Testy navíc** (povinné): pád po každém kroku migrace + opakování; start souběžně s migrací; trvalý `state-missing` přežije
+    zápis i restart, smaže ho jen ack; zrušená značka bez falešného poplachu; smazaný `state/` při `stateLayout 2`; náhrobek
+    shodí kód z kroku 1 bezpečně; `--revoke` (jiný zápis uživatele, worktree v `.claude/worktrees`, EPERM); tokeny instancí
+    se liší; dva uživatelé na systému; nečitelná značka; čerstvý stav v jiném worktree.
+**NEOVĚŘENO:** víc uživatelů na jednom systému; citlivost jmen Rithmicu na velikost písmen; zavírání s prázdným záznamem
+ochrany proti bracketům u brokera.
