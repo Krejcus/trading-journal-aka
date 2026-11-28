@@ -294,6 +294,22 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - **Bubliny v LIVE jen od 16:00 včerejška:** hranice mezi archivem a živými daty byla „začátek okna snímku“ (teď mínus N dní), ne skutečný začátek dat služby — dopoledne pátku tak nebralo ani archiv. Nově `OrderFlowStore.firstCovered()` (první pokrytý úsek / živý tok) a archiv do něj (`lib/orderFlowArchive.ts`, `useOrderFlowLayer`).
 - Testy: `tests/rithmicHistoryCache.test.ts`, nový případ v `tests/orderFlowArchiveClient.test.ts`; typecheck 0, celá sada prošla. V prohlížeči ani proti Rithmicu před nasazením neověřeno.
 
+### 2026-11-28 — Claude: služba Rithmicu „jen čtení“ bez terminálu (launchd, fáze 1) + přepínač order flow v backtestu
+
+- Filip nechce službu pořád zapínat v terminálu. Fáze 1 návrhu `docs/reviews/rithmic-service-no-terminal-design-20261128.md`:
+  launchd `com.alphatrade.rithmic-read` (`scripts/rithmic/install-rithmic-read.sh`, KeepAlive jen po chybě) spouští
+  `devTradeServer.ts --read-only --order-flow` z checkoutu `~/alphatrade-worktrees/rithmic` (1fdcc1ac). NAINSTALOVÁNO
+  28. 11. ~10:40, běží, telefon se připojil.
+- Proč tak: čtení nesmí sníst rozpočet obchodu (300/400 dotazů týdně, 12/20 přihlášení za hodinu, limity účtu nečte);
+  odmítnuté přihlášení = trvalá blokace `read-manual-start-required` (zruší ji jen nová instalace); spadlé spojení =
+  konec a restart od launchd. `lucid.sh` čtení před startem odpojí (značka s PID) a po skončení vrátí; orderflow-sync
+  čtení pozastaví jen v přestávce CME podle America/Chicago (`services/rithmic/cmeBreak.ts`).
+- Fáze 2 (obchod z lišty Macu přes Touch ID) BLOKOVÁNA oponenturou: SIGTERM od launchd se dnes bere jako čisté
+  ukončení i s pozicí a trvalý stav služby leží vedle skriptu. Nejdřív přesun stavu na pevnou cestu a ukončení
+  v obchodě bez flat = incident, pak critic + Codex.
+- Backtest: Bubliny / Volume profil jdou zapnout v menu indikátorů (mění jen `enabled` ve stylu session). Na web
+  v 1fdcc1ac, iPhone zatím ne (Filip není u telefonu).
+
 ### 2026-11-28 — Claude: automatické doplňování archivu order flow (launchd) + čísla v malých bublinách
 
 - `com.alphatrade.orderflow-sync` (launchd, každou hodinu, RunAtLoad) NAINSTALOVÁNO přes
