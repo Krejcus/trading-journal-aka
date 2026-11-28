@@ -1598,8 +1598,15 @@ export class LocalExec {
                 return { ok: true, result: { stopOrderId: stop.brokerOrderId, targetOrderId: target.brokerOrderId, quantity: pairQuantity, paired: true } };
               }
               if (this.now() >= deadline || (stop && TERMINAL.has(stop.status)) || (target && TERMINAL.has(target.status))) {
+                // Nejistota nad ochranou musí mít kartu s Potvrdit incident (web jinak tlačítko nenakreslí a správa SL/TP
+                // kontraktu by stála do restartu — oponentura 28. 11., S-1).
+                const message = 'pár SL+TP není potvrzený stavem (nebo ho burza nepřijala) — ověř u brokera, jakou ochranu pozice má';
+                this.incidents.push({ kind: 'protect-pair-uncertain', message, at: this.now() });
+                if (this.incidents.length > 30) this.incidents.shift();
+                this.blocked = `protect-pair-uncertain: ${message}`.slice(0, 240);
                 this.legsUncertain.add(symbol);
-                return { ok: false, sent: 'unknown', error: 'pár SL+TP není potvrzený stavem (nebo ho burza nepřijala) — ověř u brokera, jakou ochranu pozice má' };
+                this.changed();
+                return { ok: false, sent: 'unknown', error: message };
               }
               await new Promise((resolve) => setTimeout(resolve, 20));
             }
@@ -2344,10 +2351,15 @@ export class LocalExec {
                   this.changed();
                   return { ok: false, sent: 'unknown', error: message };
                 }
-                this.changed();
-                return { ok: false, sent: 'unknown', error: working && net === net0
+                // I tady karta s Potvrdit incident (S-1): bez ní by posuny SL/TP a další částečné zavření stály do restartu.
+                const message = working && net === net0
                   ? 'výstup je u trhu, ale ještě se nevyplnil — sleduj pozici (TP té části je teď blíž trhu)'
-                  : 'pozice se změnila jinak, než odpovídá částečnému zavření — ověř stav' };
+                  : 'pozice se změnila jinak, než odpovídá částečnému zavření — ověř stav';
+                this.incidents.push({ kind: 'reduce-uncertain', at: this.now(), message });
+                if (this.incidents.length > 30) this.incidents.shift();
+                this.blocked = `reduce-uncertain: ${message}`.slice(0, 240);
+                this.changed();
+                return { ok: false, sent: 'unknown', error: message };
               }
               await new Promise((resolve) => setTimeout(resolve, 25));
             }

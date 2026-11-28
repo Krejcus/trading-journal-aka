@@ -184,6 +184,15 @@ describe('místní služba: opakované přikoupení (víc než dvě části) a p
     t.broker.stop();
   });
 
+  it('částečné zavření, jehož výstup se do lhůty nevyplní: karta s Potvrdit incident (správa SL/TP nestojí bez tlačítka)', async () => {
+    const t = await parts(2, { maxProtectedParts: 6, reduceConfirmMs: 150 });
+    const reduced = await t.run({ op: 'reduce', clientId: 'nofill', symbol: 'ESZ6' });
+    expect(reduced).toMatchObject({ ok: false, sent: 'unknown' });
+    expect(t.exec.state().blocked).toMatch(/^reduce-uncertain: /);
+    expect(t.exec.state().incidents.at(-1)?.kind).toBe('reduce-uncertain');
+    t.broker.stop();
+  });
+
   it('když posun SL selže uprostřed, služba se zastaví s incidentem a zbylé nohy nechá být (nic neopakuje)', async () => {
     const t = await parts(3, { maxProtectedParts: 6, moveConfirmMs: 150 });
     const stops = working(t, 'stop');
@@ -301,6 +310,20 @@ describe('místní služba: opakované přikoupení (víc než dvě části) a p
     expect([...t.server.orders.values()].filter((o) => o.status === 'open')).toHaveLength(0);
     expect(state.positions.filter((p) => p.netQuantity !== 0)).toHaveLength(0);
     expect(state.blocked).toBeNull();
+    t.broker.stop();
+  });
+
+  it('pár SL+TP, který se do lhůty nepotvrdí stavem: karta s Potvrdit incident, po potvrzení jde ochranu zadat znovu', async () => {
+    const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, bareAdd: true, moveConfirmMs: 120 } });
+    await fillOf(t, await t.run(entry({ stopPrice: undefined, targetPrice: undefined })), 6990);
+    const original = t.broker.placeExitPair.bind(t.broker);
+    t.broker.placeExitPair = (async () => ({ stopOrderId: 'ghost-sl', targetOrderId: 'ghost-tp' })) as typeof original;
+    const pair = await t.run({ op: 'protect-pair', clientId: 'ghost', symbol: 'ESZ6', stopPrice: 6980, targetPrice: 7010 });
+    expect(pair).toMatchObject({ ok: false, sent: 'unknown' });
+    expect(t.exec.state().blocked).toMatch(/^protect-pair-uncertain: pár SL\+TP není potvrzený/);
+    t.broker.placeExitPair = original;
+    expect(await t.run({ op: 'ack' })).toMatchObject({ ok: true });
+    expect(await t.run({ op: 'protect-pair', clientId: 'again', symbol: 'ESZ6', stopPrice: 6980, targetPrice: 7010 })).toMatchObject({ ok: true, result: { paired: true } });
     t.broker.stop();
   });
 
