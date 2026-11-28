@@ -15,6 +15,11 @@
 set -e
 set -o pipefail
 cd "${0:A:h}/../.."
+# Skutečný účet jen z jednoho checkoutu (tam leží stav ochrany a souhlas); služba to ověřuje i sama.
+# Domov ze systémového účtu, ne z $HOME (přepis proměnné by z jiného checkoutu udělal „kanonický“); služba to ověří znovu.
+ACCOUNT_HOME="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | awk '{print $2}')"
+CANONICAL="${ACCOUNT_HOME:-/nonexistent}/alphatrade-worktrees/rithmic"
+[ ! -L "$CANONICAL" ] && [ "$(pwd -P)" = "$(cd "$CANONICAL" 2>/dev/null && pwd -P)" ] || { echo "lucid.sh jde spustit jen z $CANONICAL (tam je stav ochrany a souhlas), ne z $(pwd -P). Pozici jde zavřít v platformě brokera (R|Trader / Lucid)." >&2; exit 2; }
 
 ENV_FILE="scripts/rithmic/results/lucid.env"
 [ -f "$ENV_FILE" ] || { echo "Chybí $ENV_FILE (LUCID_USER, LUCID_ACCOUNT, TAILSCALE_LOGIN)." >&2; exit 2; }

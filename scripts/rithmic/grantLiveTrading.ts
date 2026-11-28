@@ -10,17 +10,35 @@
  */
 import { createInterface } from 'node:readline';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { userInfo } from 'node:os';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { canonicalServiceDir, liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
 import { LIVE_CONSENT_MAX_HOURS, liveConsentPhrase, liveTradingConsentProblem, type LiveTradingConsent } from '../../services/rithmic/liveTradingConsent';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : undefined; };
-const FILE = join(dirname(fileURLToPath(import.meta.url)), 'results', 'live-trading-consent.json');
+// Souhlas leží VŽDY v kanonickém checkoutu služby (jen odtud smí běžet skutečný účet — services/rithmic/serviceCheckout.ts).
+// Odvolat jde odkudkoli (jen snižuje riziko); VYDAT jen z kanonického checkoutu (kód jiné verze nesmí připravit souhlas
+// pro kanonickou službu, a holá složka by obešla kontrolu „checkout neexistuje“ — oponentura 28. 11., P3-5).
+const home = userInfo().homedir;
+const FILE = join(canonicalServiceDir(home), 'results', 'live-trading-consent.json');
+const HERE = dirname(fileURLToPath(import.meta.url));
+const LOCAL = resolve(HERE, 'results', 'live-trading-consent.json');
 
 if (process.argv.includes('--revoke')) {
+  // Kanonický nejdřív; starou kopii v tomto checkoutu (z doby před 28. 11.) taky. Ověřit a říct, co se stalo (P3-4).
+  if (!existsSync(canonicalServiceDir(home))) { console.error(`Kanonický checkout služby (${canonicalServiceDir(home)}) neexistuje — nic jsem neověřil. Zkontroluj, odkud služba běží.`); process.exit(1); }
+  const had = existsSync(FILE);
   rmSync(FILE, { force: true });
-  console.log('Souhlas zrušen. Běžící služba už nový vstup nepustí (zavření a správa ochrany fungují dál).');
+  if (LOCAL !== FILE) rmSync(LOCAL, { force: true });
+  if (existsSync(FILE)) { console.error(`Souhlas se NEPODAŘILO smazat (${FILE}).`); process.exit(1); }
+  console.log(`${had ? 'Souhlas zrušen' : 'Žádný platný souhlas nebyl'} (${FILE}). Běžící služba nový vstup nepustí do 10 s (zavření a správa ochrany fungují dál).`);
   process.exit(0);
+}
+{
+  const problem = liveCheckoutProblem({ system: 'LucidTrading', readOnly: false, scriptDir: HERE, home, realpath: (path) => realpathSync.native(path), isSymlink: (path) => lstatSync(path).isSymbolicLink() });
+  if (problem) { console.error(`Souhlas jde vydat jen z kanonického checkoutu služby: ${problem}`); process.exit(2); }
 }
 if (!process.stdin.isTTY || !process.stdout.isTTY) {
   console.error('Souhlas smí vydat jen člověk v terminálu (tenhle běh nemá interaktivní terminál). Nic se nezapsalo.');

@@ -12,9 +12,9 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { commandStatus } from '../../services/rithmic/rithmicCommandStatus';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { homedir, tmpdir } from 'node:os';
+import { homedir, tmpdir, userInfo } from 'node:os';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { readOnlyViolation } from '../../services/rithmic/readOnlyGuard';
@@ -31,6 +31,7 @@ import { RithmicCandleBuilder } from '../../services/rithmic/rithmicCandleBuilde
 import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/orderFlowFeed';
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
+import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
@@ -142,6 +143,13 @@ async function main(): Promise<void> {
   if (LIVE_TRADING && SYSTEM === 'Rithmic Test') throw new Error('--live-trading je jen pro skutečný systém; Rithmic Test ho nepotřebuje');
   if (SYSTEM !== 'Rithmic Test' && !READ_ONLY && !LIVE_TRADING) throw new Error('Jiný systém než Rithmic Test jde spustit jen s --read-only (nebo s --live-trading a platným souhlasem)');
   if (SYSTEM !== 'Rithmic Test' && !/^rprotocol(-[a-z0-9]+)?\.rithmic\.com$/.test(GATEWAY)) throw new Error(`Neznámá brána ${GATEWAY}`);
+  // Skutečný účet (obchod i zavírání) jen z jednoho checkoutu: stav ochrany a souhlasu leží vedle skriptu a jiný
+  // checkout by měl jiný (prázdný) stav. Dřív než cokoli dalšího — zámek, přihlášení, souhlas (krok 2, 28. 11.).
+  { const problem = liveCheckoutProblem({
+      system: SYSTEM, readOnly: READ_ONLY, scriptDir: dirname(fileURLToPath(import.meta.url)), home: userInfo().homedir,
+      realpath: (path) => realpathSync.native(path), isSymlink: (path) => lstatSync(path).isSymbolicLink(),
+    });
+    if (problem) throw new Error(problem); }
   // Název aplikace včetně předpony, kterou Rithmic přidělil pro conformance (mail 17. 11. 2026: „fikr:").
   const creds = { ...credentials(), systemName: SYSTEM, appName: APP_NAME, appVersion: '0.1.0' };
   // Jediná instance na systém a uživatele — a to DŘÍV než první přihlášení k Rithmicu. Druhá instance (omylem, nebo
