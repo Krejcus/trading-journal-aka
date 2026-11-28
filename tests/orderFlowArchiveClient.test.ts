@@ -197,6 +197,15 @@ describe('archiv order flow — sedí na svíčky grafu (jiný kontrakt před ro
     expect(archiveDayMatchesCandles(day, candlesAt(-290))).toBe(false);
   });
 
+  it('graf drží jen výřez dne (pár desítek minut z mnoha hodin): rozhodne se z minut pod výřezem', () => {
+    const longMinutes = Array.from({ length: 1_380 }, (_, i) => T0 + i * 60);
+    const longCells = new Map(longMinutes.map((m, i) => [m, Int32Array.from([(29_500 + (i % 40)) * 4, 1, 0, 0])]));
+    const longDay = { minutes: longMinutes, cells: longCells, tickSize: 0.25 };
+    const window = Array.from({ length: 30 }, (_, k) => { const i = 600 + k; return { time: T0 + i * 60, low: 29_499 + (i % 40) - 290, high: 29_501 + (i % 40) - 290 }; });
+    expect(archiveDayMatchesCandles(longDay, window)).toBe(false);
+    expect(archiveDayMatchesCandles(longDay, window.map((c) => ({ ...c, low: c.low + 290, high: c.high + 290 })))).toBe(true);
+  });
+
   it('bez svíček pod dnem nejde posoudit', () => {
     expect(archiveDayMatchesCandles(day, [])).toBeNull();
     expect(archiveDayMatchesCandles(day, candlesAt(0).map((c) => ({ ...c, time: c.time + 86_400 * 3 })))).toBeNull();

@@ -163,10 +163,14 @@ export function archiveDayMatchesCandles(day: Pick<LoadedArchiveDay, 'minutes' |
   for (let i = 1; i < times.length && i < 50; i += 1) if (times[i] > times[i - 1]) span = Math.min(span, times[i] - times[i - 1]);
   if (!Number.isFinite(span)) return null;
   const tolerance = 4 * day.tickSize;
-  const step = Math.max(1, Math.floor(day.minutes.length / 60));
+  // Jen minuty, pod kterými svíčky jsou: graf drží jen výřez (pár hodin) — vzorek z celého dne by do něj skoro
+  // netrafil a den by zůstal nerozhodnutý (a nakreslený posunutý; 28. 11., druhý snímek z backtestu).
+  const first = lowerBound(day.minutes, times[0]);
+  const last = lowerBound(day.minutes, times[times.length - 1] + span);
+  const step = Math.max(1, Math.floor((last - first) / 60));
   let checked = 0;
   let inside = 0;
-  for (let i = 0; i < day.minutes.length; i += step) {
+  for (let i = first; i < last; i += step) {
     const minute = day.minutes[i];
     const at = lowerBound(times, minute + 1) - 1;
     if (at < 0 || minute >= times[at] + span) continue;
@@ -178,7 +182,7 @@ export function archiveDayMatchesCandles(day: Pick<LoadedArchiveDay, 'minutes' |
     checked += 1;
     if (low * day.tickSize >= candle.low - tolerance && high * day.tickSize <= candle.high + tolerance) inside += 1;
   }
-  if (checked < 10) return null;
+  if (checked < 5) return null;
   return inside / checked >= 0.6;
 }
 
