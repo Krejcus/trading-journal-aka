@@ -33,6 +33,11 @@ case "${1:-}" in
   *) die "Neznámá volba $1 (--run-now, --uninstall)" ;;
 esac
 
+# Stahovač se balí z TOHOTO checkoutu a služba běží ze SERVICE_REPO: oba musí mít kernelový zámek služby (O_EXLOCK),
+# jinak se stará a nová verze o zámek nedomluví (Codex 28. 11., 4. kolo, P2-1).
+for r in "$REPO" "$SERVICE_REPO"; do
+  grep -q 'O_EXLOCK' "$r/services/rithmic/serviceLock.ts" 2>/dev/null || die "Checkout $r nemá kernelový zámek služby (O_EXLOCK) — nejdřív ho posuň."
+done
 [ -f "$LUCID_ENV" ] || die "Chybí $LUCID_ENV (LUCID_USER)."
 # shellcheck disable=SC1090
 LUCID_USER="$(. "$LUCID_ENV"; printf '%s' "${LUCID_USER:-}")"

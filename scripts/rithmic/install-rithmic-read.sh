@@ -41,9 +41,17 @@ for v in "$LUCID_USER" "$TAILSCALE_LOGIN" "$SERVICE_REPO" "$NODE"; do
   [[ "$v" =~ '^[A-Za-z0-9@._/ +-]+$' ]] || die "Neočekávaný znak v hodnotě pro plist: $v"
 done
 STATE="$HOME/Library/Application Support/AlphaTrade/rithmic"
+# Checkout služby musí mít kernelový zámek (O_EXLOCK) — stará verze bez něj by se s novou o zámek nedomluvila.
+grep -q 'O_EXLOCK' "$SERVICE_REPO/services/rithmic/serviceLock.ts" 2>/dev/null \
+  || die "Checkout služby $SERVICE_REPO nemá kernelový zámek služby — nejdřív ho posuň na verzi se zámkem O_EXLOCK."
 # Zámek služby pro tenhle systém a uživatele (stejný výpočet jako devTradeServer.ts).
 LOCK="$STATE/service-$("$NODE" -e 'process.stdout.write(Buffer.from(JSON.stringify(["LucidTrading", process.argv[1]])).toString("base64url"))' "$LUCID_USER").lock"
 LOCK_PID="$(head -1 "$LOCK" 2>/dev/null || true)"  # 1. řádek PID, 2. boot Macu
+LOCK_BOOT="$(sed -n 2p "$LOCK" 2>/dev/null || true)"
+# Zámek z jiného spuštění Macu je mrtvý, i když jeho PID mezitím dostal cizí proces (stejně jako ve službě).
+# Jen když jsou známé OBA boot údaje (selhání sysctl není důkaz jiného bootu).
+NOW_BOOT="$(/usr/sbin/sysctl -n kern.bootsessionuuid 2>/dev/null || true)"
+if [ -n "$LOCK_BOOT" ] && [ -n "$NOW_BOOT" ] && [ "$LOCK_BOOT" != "$NOW_BOOT" ]; then LOCK_PID=""; fi
 if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null && [ "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" != "$LOCK_PID" ]; then
   die "Teď běží jiná služba (proces $LOCK_PID, nejspíš z lucid.sh) — ukonči ji a instalaci spusť znovu."
 fi

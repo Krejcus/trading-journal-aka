@@ -183,23 +183,61 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
     expect(server).toContain("rl.on('SIGINT', () => onSignal('SIGINT'));");
     expect(server).not.toMatch(/process\.on\('SIGINT', \(\) => stop\(\)\)/);
   });
-  it('trvalý incident smaže jen potvrzení, jehož karta ukazovala právě jeho, se spojením a s úspěšným zápisem', () => {
-    const before = at(server, 'const blockedBefore = exec!.state().blocked;');
-    const execute = at(server, 'result = await exec!.execute(message.command);');
-    expect(before).toBeLessThan(execute);
-    const ack = at(server, "rawCommand.op === 'ack' && runIncidentTag()");
-    const block = server.slice(ack, ack + 2200);
-    expect(block).toContain('const shown = blockedBefore?.includes(runIncidentTag()!) === true;');
-    expect(block).toContain('shown && broker.isConnected() ? acknowledgeRunIncident(runRecord!, incident.id) : null');
-    expect(block).toMatch(/catch \(error\) \{\s*raiseRunIncident\(\);\s*uncertainWrite = true;/);
-    expect(block).toMatch(/\} else \{\s*raiseRunIncident\(\);\s*result = \{ ok: false, sent: false/);
+  it('potvrzení jen výskytu, který karta ukazovala (shownSeq); trvalý incident: spojení, pak disk, pak paměť', () => {
+    const check = at(server, "const liveAck = runMode === 'trade' || runMode === 'close';");
+    const block = server.slice(check, check + 3400);
+    // Bez čísla na skutečném účtu nic; nesoulad se odmítne DŘÍV než jakékoli execute (rezervace ani nejistota noh se neuvolní).
+    expect(block).toContain("(shownId === undefined || shownId === null ? liveAck : shownId !== exec!.state().blockedId)");
+    const mismatch = block.indexOf('if (seqMismatch) {');
+    const durable = block.indexOf("} else if (tag && exec!.state().blocked?.startsWith('previous-run-unsafe:')) {");
+    expect(mismatch).toBeGreaterThan(0);
+    expect(block.slice(0, durable)).not.toContain('exec!.execute(');
+    // Pořadí v trvalé větvi: zápis na disk → uvolnění lepivé blokace → obecné potvrzení v paměti.
+    const save = block.indexOf('try { saveRun(cleared); }');
+    const release = block.indexOf('exec!.holdBlock(null);');
+    const execute = block.indexOf('result = await exec!.execute(message.command);');
+    expect(durable).toBeLessThan(save);
+    expect(save).toBeLessThan(release);
+    expect(release).toBeLessThan(execute);
+    expect(block).toContain('broker.isConnected() ? acknowledgeRunIncident(runRecord!, incident.id) : null');
+    // Značka běhu na začátku textu (zkrácení na 240 znaků ji neusekne); incident drží LocalExec jako lepivou blokaci.
+    expect(server).toContain("exec.holdBlock({ kind: 'previous-run-unsafe', message: `${tag} ${runRecord!.openIncident!.message}`");
+    expect(hook).toContain("send({ op: 'ack', shownBlockedId })");
   });
-  it('ukončení posuzuje riziko účtu bez vlastní blokace z minula; čerstvý zápis jen u odeslaného příkazu', () => {
+  it('předání (lucid.sh obnovit) posuzuje stejně jako ukončení: neznámá pozice ani čerstvý zápis', () => {
+    const hand = at(server, 'const mayHandOff = (beforeRead = false) =>');
+    const body = server.slice(hand, hand + 700);
+    expect(body).toContain('(broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0');
+    expect(body).toContain('(lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)');
+    expect(server).toContain('grantedAt === startConsent?.grantedAt && mayHandOff(true)) {');
+  });
+  it('ukončení posuzuje riziko celého účtu bez vlastní blokace z minula; čerstvý zápis měřený na drátě', () => {
     expect(server).toContain("exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })");
-    expect(server).toContain("if (!READ_ONLY_OPS.has(String(rawCommand.op)) && (result.ok || result.sent !== false)) lastWriteAt = Date.now();");
+    expect(server).toContain('unknownPositions: broker.accountIds().flatMap((account) => broker.unsettledPositions?.(account) ?? [])');
+    expect(server).toContain('socket.send = (data: Uint8Array) => { if (readOnlyViolation(data) !== null) lastWriteAt = performance.now(); sendRaw(data); };');
+    expect(server).not.toMatch(/lastWriteAt = Date\.now\(\);\s*\n.*uncertainWrite = true/);
   });
-  it('čtení záznam ochrany jen čte (nespotřebuje rozdělaná zavírání)', () => {
+  it('čtení záznam ochrany ani značku výměny ochrany nemění; zavírání se zapisuje rovnou jako running', () => {
     expect(server).toContain('(READ_ONLY ? { load: store.load, save: async () => undefined } : store)');
-    expect(server).toContain('if (exec.state().blocked === null) raiseRunIncident();');
+    const marker = at(server, 'replaceMarker: {');
+    expect(server.slice(marker, marker + 700)).toMatch(/write: \(value\) => \{[\s\S]*?if \(READ_ONLY\) return;\s*\n\s*if \(value === null\) \{ rmSync/);
+    expect(server).toContain("Date.now(), runMode === 'close' ? 'running' : 'starting');");
+    // Konec před povolením zápisů = nepovedený start (ani u zavírání, které je od začátku `running`).
+    expect(server).toContain('{ exposed: false, startFailed: true, detail: `ukončeno při startu (${signal})` }');
+    const accepting = at(server, '  acceptingWrites = true;');
+    expect(accepting).toBeLessThan(at(server, 'if (!READ_ONLY) exec.enableAutomation();'));
+    expect(accepting).toBeGreaterThan(at(server, 'const next = markRunning(runRecord, runId)'));
+  });
+  it('zámek je kernelový a drží se do konce procesu; záznam běhu se před povolením zápisů uloží znovu po chybě', () => {
+    expect(server).toContain('const lock = acquireServiceLock(nodeLockFs, lockFile, { pid: process.pid, boot: bootId }, alive);');
+    expect(server).toContain('releaseServiceLock(nodeLockFs, lockFile, lockFd, process.pid)');
+    expect(server).not.toContain('checkServiceLock');
+    expect(server).toContain('if (runRecord && (markRunning(runRecord, runId) !== runRecord || !runSaved)) {');
+    // lastWriteAt deklarovaný před obsluhou signálů (jinak TDZ při Ctrl+C na začátku).
+    expect(at(server, 'let lastWriteAt: number | null = null;')).toBeLessThan(at(server, 'let onSignal: (signal: NodeJS.Signals) => void'));
+    // Konec přepíše jen vlastní záznam (nebo ten, který start přečetl); nečitelný jen rizikovým koncem.
+    expect(server).toContain(": ownerRunId === runId || (!runEverSaved && ownerRunId === previousRunId);");
+    expect(server).toContain(": onDisk === 'invalid' ? end.lastRun?.state === 'ended-exposed'");
+
   });
 });

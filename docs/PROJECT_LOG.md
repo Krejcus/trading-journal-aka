@@ -288,6 +288,16 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-11-28 — Claude: krok 1 fáze 2-0 po pěti kolech Codexu (gpt-6.2-astra) a oponentuře — opravy
+- Codex 1. kolo BLOKUJE (13 bodů), 2.–5. kolo BLOKUJE s užšími nálezy; copier-design-critic po každém kole, poslední verdikt **OK** (5. kolo jen delta).
+- **Zámek** je teď kernelový: `O_EXLOCK|O_NONBLOCK` (0x20) na stabilním `service-*.flock`, který se nikdy nemaže; `service-*.lock` (PID+boot) jen informační, zapsaný atomicky po získání zámku, smazaný při konci (jen svůj). Přechod: jednořádkový obsah starší verze s živým PID = nespouštět. Převzetí přejmenováním a kontrola každých 5 s odstraněny.
+- **Potvrzení na skutečném účtu** nese `shownBlockedId` (randomUUID procesu + pořadí výskytu blokace z vykreslení, na kterém se kliklo); bez něj / s jiným = odmítnuto před jakýmkoli uvolněním. Incident z minula drží LocalExec jako lepivou blokaci (`holdBlock`); trvalé potvrzení: spojení → disk → `holdBlock(null)` → obecné ack. Ack nesmaže značku výměny, když v tomto běhu běží výměna/dělení.
+- **Posouzení konce i předání** (`lucid.sh obnovit`): broker `unsettledPositions` na VŠECH kontraktech účtu (neznámé množství, nenulová živá, nenulový řádek snímku, dopočet ≠ 0/neznámý, vyplněno bez exekuce, dohledávaný příkaz) + 5 s od posledního zápisového rámce na drátě (`performance.now()`).
+- **Záznam běhu**: fsync souboru i složky, úplné zápisy; zavírání rovnou `running`; před povolením zápisů nový zápis po chybě; konec přepíše jen vlastní záznam; rozbité časy / `ended-exposed` bez incidentu = `invalid`; výslovná expozice má přednost. Čtení nemění ani značku výměny ochrany.
+- Instalátory (`install-rithmic-read.sh`, `install-orderflow-sync.sh`) odmítnou checkout bez O_EXLOCK; boot v instalátoru jen při dvou známých hodnotách.
+- **Nasazení**: web dřív než služba (bez `shownBlockedId` nová služba na skutečném účtu nic nepotvrdí); vše staré zastavit (`pgrep -fl 'devTradeServer|orderFlowBackfill|backfill.mjs|orderflow-sync.mjs'` = nic), pak čtení, ověřit zámek, pak sync. Postup, zbytková rizika (F_FULLFSYNC, porucha disku při zavírání) a nálezy mimo rozsah (legsUncertain bez karty, replace-entry, pendingResize, verze předání) v docs/reviews/rithmic-service-no-terminal-design-20261128.md.
+- Typecheck 0 chyb, celá sada 4357 prošla. Proti Rithmic Test ani Lucidu NEOVĚŘENO. Jen lokální commit ve worktree orderflow-design, nic pushnuto ani nasazeno; Codexův verdikt k posledním opravám (5. kolo) zatím BLOKUJE na stav před nimi.
+
 ### 2026-11-28 — Claude: příprava fáze 2 služby bez terminálu — záznam běhu, zámek, ukončení (krok 1 z 2-0)
 
 - Proč: launchd má jednou spouštět i obchodní službu; dnes start nepoznal pád v obchodě a SIGTERM/zavřený terminál

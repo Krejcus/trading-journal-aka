@@ -14,7 +14,6 @@
  * Stahuje se po hodinách (paměť), každý den se kontroluje minutu po minutě proti minutovým svíčkám Rithmicu.
  * Výstup: ~/Library/Application Support/AlphaTrade/rithmic/orderflow-raw/<kontrakt>/<den>.ofr.gz + manifest.json
  */
-import { randomBytes as lockSuffixBytes } from 'node:crypto';
 import { acquireServiceLock, currentBootId, nodeLockFs, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
@@ -50,10 +49,11 @@ const STATE_DIR = join(homedir(), 'Library', 'Application Support', 'AlphaTrade'
 mkdirSync(STATE_DIR, { recursive: true });
 const lockFile = join(STATE_DIR, `service-${Buffer.from(JSON.stringify([SYSTEM, USER])).toString('base64url')}.lock`);
 {
-  // Stejný zámek jako služba (výlučné převzetí, zámek z jiného bootu Macu je mrtvý — services/rithmic/serviceLock.ts).
-  const lock = acquireServiceLock(nodeLockFs, lockFile, { pid: process.pid, boot: currentBootId() }, processAlive, () => lockSuffixBytes(6).toString('hex'));
+  // Stejný kernelový zámek jako služba (drží ho otevřený deskriptor až do konce procesu — services/rithmic/serviceLock.ts).
+  const lock = acquireServiceLock(nodeLockFs, lockFile, { pid: process.pid, boot: currentBootId() }, processAlive);
   if (!lock.ok) { console.error(`Služba (nebo jiné stahování) pro ${SYSTEM} běží (${lock.heldBy === 'unknown' ? 'neznámý proces' : `proces ${lock.heldBy.pid}`}) — nestahuji. Nejdřív ji zastav.`); process.exit(2); }
-  process.on('exit', () => { try { releaseServiceLock(nodeLockFs, lockFile, process.pid); } catch { /* zámek už není */ } });
+  const lockFd = lock.fd;
+  process.on('exit', () => { try { releaseServiceLock(nodeLockFs, lockFile, lockFd, process.pid); } catch { /* zavře se s procesem */ } });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { console.log(`\nPřerušeno (${signal}) — hotové dny zůstávají, příště se pokračuje.`); process.exit(130); });
 }
 

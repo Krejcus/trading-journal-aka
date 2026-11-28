@@ -919,7 +919,10 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     return finish(await send({ op: 'cancel', orderId: leg.orderId }));
   }, [send]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const ack = useCallback(() => send({ op: 'ack' }), [send]);
+  // Služba potřebuje vědět, co karta ukazovala: na skutečném účtu potvrdí jen výskyt blokace z vykreslení, na kterém
+  // se kliklo (dvojklik nebo stará karta by jinak smazaly blokaci, kterou nikdo neviděl). Jen číslo, nic se tím nepovoluje.
+  const shownBlockedId = state?.blockedId ?? null;
+  const ack = useCallback(() => send({ op: 'ack', shownBlockedId }), [send, shownBlockedId]);
 
   /**
    * Brzda: zavře pozici HNED, mimo zámek jednoho příkazu obrazovky — nečeká na visící vstup ani posun.

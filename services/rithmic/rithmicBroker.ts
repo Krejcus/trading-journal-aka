@@ -194,6 +194,12 @@ export interface RithmicBrokerPort extends BrokerPort {
   /** Pozice ze snímku a potvrzených exekucí. Při chybějícím údaji vrací null. */
   executionNet(accountId: number, symbol: string): number | null;
   hasPendingWrites(accountId: number, symbol: string): boolean;
+  /**
+   * Kontrakty účtu, na kterých pozice NENÍ prokazatelně nulová — na kterémkoli kontraktu, ne jen obchodovaném:
+   * množství bez údaje (živá zpráva i snímek), nenulová živá pozice, nebo dopočet z exekucí nenulový / neznámý
+   * (vyplnění z jiné platformy dřív, než přijde zpráva o pozici). Pro posouzení konce služby a předání.
+   */
+  unsettledPositions?(accountId: number, options?: { ignoreSnapshot?: boolean }): string[];
   /** Průměrná vstupní cena z posledního snímku pozic — JEN zobrazení (čára pozice po obnově spojení). */
   snapshotAveragePrice(accountId: number, symbol: string): number | null;
   /**
@@ -304,6 +310,17 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
    */
   const positionSeq = new Map<number, number>();
   const livePositions = new Map<string, number | null>();
+  /**
+   * Kontrakty s pozicí bez množství (živá zpráva i snímek) — neznámá, ne nulová. Smaže ji až průkazné množství
+   * z novější zprávy nebo snímku. Jen pro posouzení konce/předání (Codex 28. 11., 2. kolo, P2-1).
+   */
+  const unknownQuantity = new Set<string>();
+  /**
+   * Nenulové množství z posledního OVĚŘENÉHO snímku (kontrakt → množství) — drží se, dokud ho nepřepíše novější
+   * živá zpráva nebo snímek; jinak by stop po odmítnutém předání (snímek +1, živý stav 0) zapsal čistý konec
+   * (Codex 28. 11., 4. kolo, P1-3). Jen pro posouzení konce/předání.
+   */
+  const snapshotNonZero = new Map<string, number>();
   /** Běžící dohledání stavu (účet:příkaz) — nejvýš jedno, ať se čtení nevrší před Flatten. */
   const resolving = new Set<string>();
   /** Po zastavení nebo `stop()` začíná další `start()` s čistou knihou. */
@@ -562,6 +579,13 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     if (client !== source) return;
     const account = numberByText.get(position.accountId);
     if (account === undefined || !position.symbol) return;
+    // Neznámé množství se zapíše hned; průkazné ho smaže jen živá zpráva — snímek až po úplném ověření (readPositions).
+    if (position.netQuantity === null) unknownQuantity.add(`${account}:${position.symbol}`);
+    else if (!position.isSnapshot) unknownQuantity.delete(`${account}:${position.symbol}`);
+    if (!position.isSnapshot) snapshotNonZero.delete(`${account}:${position.symbol}`); // živá zpráva je novější
+    // Nenulový řádek snímku platí jako „není prokazatelně nulová" HNED, i kdyby se snímek pak zahodil jako neúplný
+    // (nulový řádek naopak nic nemaže, dokud se snímek neověří) — Codex 28. 11., 5. kolo, P1-1.
+    else if (position.netQuantity !== null && position.netQuantity !== 0) snapshotNonZero.set(`${account}:${position.symbol}`, position.netQuantity);
     if (position.isSnapshot) {
       if (positionCollector && positionCollector.account === account) positionCollector.rows.set(position.symbol, position.netQuantity);
       // Průměrná cena ze snímku — jen pro zobrazení (čára pozice po obnově spojení i na klidném trhu).
@@ -821,6 +845,13 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         for (const [symbol, netQuantity] of collector.rows) {
           if (netQuantity === null) throw new Error(`Rithmic: pozice ${symbol} bez množství — neznámá, ne nulová`);
           out.push({ accountId: account, symbol, netQuantity });
+        }
+        // Celý snímek ověřený (úplný, bez souběžné živé změny): teprve teď smí smazat neznámé množství a přepsat
+        // nenulová množství ze snímku (kontrakt, který snímek neuvádí, je plochý).
+        for (const key of [...snapshotNonZero.keys()]) if (key.startsWith(`${account}:`)) snapshotNonZero.delete(key);
+        for (const position of out) {
+          unknownQuantity.delete(`${account}:${position.symbol}`);
+          if (position.netQuantity !== 0) snapshotNonZero.set(`${account}:${position.symbol}`, position.netQuantity);
         }
         return out;
       }
@@ -1762,6 +1793,24 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       return writeOnTheWay(key) || flattening.has(key) || closing.has(key) || protection.hasUnresolvedExit(account, symbol);
     },
     executionNet: (account, symbol) => livePositions.get(`${account}:${symbol}`) === null ? null : validExpectedNet(account, symbol),
+    unsettledPositions: (account, options) => {
+      const prefix = `${account}:`;
+      const symbols = new Set<string>();
+      for (const key of unknownQuantity) if (key.startsWith(prefix)) symbols.add(key.slice(prefix.length));
+      // Jen čísla: živé `null` pokrývá `unknownQuantity`, které ověřený snímek smí smazat (oponentura, 5. kolo, P3-2).
+      for (const [key, net] of livePositions) if (key.startsWith(prefix) && typeof net === 'number' && net !== 0) symbols.add(key.slice(prefix.length));
+      if (!options?.ignoreSnapshot) for (const key of snapshotNonZero.keys()) if (key.startsWith(prefix)) symbols.add(key.slice(prefix.length));
+      // Příkaz hlášený jako vyplněný, jehož exekuce ještě nedorazila (i na kontraktu mimo výchozí stav).
+      for (const order of book.list(account)) if (book.fillGap(account, order.brokerOrderId) > 0) symbols.add(order.symbol);
+      // Dohledávání příkazu, o kterém zatím nevíme ani kontrakt (např. cizí COMPLETE bez strany) — Codex 28. 11., 5. kolo, P1-2.
+      for (const key of resolving) if (key.startsWith(prefix)) symbols.add(`? (dohledává se příkaz ${key.slice(prefix.length)})`);
+      for (const key of expectedNet.keys()) {
+        if (!key.startsWith(prefix)) continue;
+        const symbol = key.slice(prefix.length);
+        if (validExpectedNet(account, symbol) !== 0) symbols.add(symbol);
+      }
+      return [...symbols].sort();
+    },
     routeEpoch: () => epoch,
 
     async placeOrder(request: BrokerOrderRequest): Promise<BrokerOrderAck> {

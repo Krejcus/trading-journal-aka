@@ -157,32 +157,49 @@ Návrh výše: **OPRAVIT PŘED STAVBOU**. Hlavní nálezy:
 
 Rozdělení: **krok 1** (postaven 28. 11.) = záznam běhu, zámek, ukončení a potvrzení, **bez** přesunu souborů; **krok 2** = přesun stavu.
 
-#### Krok 1 — jak je postavený
-- `services/rithmic/serviceLock.ts`:
-  - zámek „PID\nboot“ (`kern.bootsessionuuid`), zámek z jiného bootu je mrtvý;
-  - převzetí mrtvého zámku: přejmenování → ověření obsahu → případný návrat přes `link` → `wx`;
-  - nečitelný zámek se nepřebírá;
-  - používá ho služba i stahování historie; sync a instalátor čtou PID z 1. řádku.
-- `services/rithmic/serviceState.ts`, záznam běhu `run-<instanceKey>.json`:
-  - stavy `starting → running → ended-clean | ended-exposed | ended-start-failed`;
-  - `running` se zapíše těsně před automatikou a příjmem příkazů. Pád v `running` = incident, konec ve `starting` = bez incidentu;
-  - incident má id a počet, `unsafeEndStreak` pro fázi 2b;
-  - režim `test` (Rithmic Test) a čtení trvalý incident nezakládají.
-- Signály SIGINT, SIGTERM, SIGHUP i Ctrl+C na výzvě věty se obsluhují od začátku běhu. Chyba na stdout nebo stderr (zavřený terminál) neshodí ukončení.
-- `stop()` jako první a synchronně posoudí riziko (ještě se spojením) a zapíše konec. Za riziko se bere:
+#### Krok 1 — jak je postavený (po třech kolech Codexu a oponentuře, 28. 11.)
+- **Zámek** (`services/rithmic/serviceLock.ts`): kernelový `O_EXLOCK | O_NONBLOCK` na vedlejším souboru `*.flock`, otevřeném po celý proces a NIKDY nemazaném (smazání zamčeného souboru by dovolilo dva držitele).
+  - Smrt držitele (pád, SIGKILL, vypnutí Macu) ho uvolní sama; nedědí se do podřízených procesů (O_CLOEXEC, ověřeno).
+  - Původní `*.lock` s „PID\nboot“ je jen informace pro čtenáře (instalátor, sync, předání v lucid.sh) a pro starší verzi; řádný konec ho smaže (jen svůj).
+  - Přechod: jednořádkový obsah (verze bez kernelového zámku) se živým PID = nespouštět. Dvouřádkový obsah při volném zámku = mrtvý držitel.
+  - Používá ho služba i stahování historie. Instalátory odmítnou checkout bez kernelového zámku (služba i zabalený stahovač).
+- **Záznam běhu** (`services/rithmic/serviceState.ts`, `run-<instanceKey>.json`, zápis s fsync souboru i složky):
+  - stavy `starting → running → ended-clean | ended-exposed | ended-start-failed`; zavírání se zapisuje rovnou jako `running` (jeden zápis);
+  - `running` těsně před automatikou a příjmem příkazů; před povolením zápisů se záznam uloží znovu, když předchozí zápis selhal;
+  - nepovedený start (`startFailed`) jen když služba nepřijímala příkazy A na drátě neodešel žádný zápisový rámec; výslovná expozice má přednost;
+  - nečitelný záznam, rozbité časy nebo `ended-exposed` bez incidentu = `invalid` → incident;
+  - konec přepíše jen vlastní záznam (nebo ten, který start přečetl); nečitelný jen rizikovým koncem;
+  - režim `test` a čtení trvalý incident nezakládají.
+- **Ukončení:** signály od začátku běhu; `stop()` jako první a synchronně posoudí riziko (ještě se spojením). Riziko =
   - `canRestart` bez blokace vlastním incidentem z minula;
-  - příkaz, který právě odchází;
-  - nejistý zápis;
-  - chybějící spojení;
-  - odeslaný příkaz < 5 s.
-- Incident `previous-run-unsafe` je BLOKUJÍCÍ. Trvale ho smaže jen ack na Macu, a jen když:
-  - karta před potvrzením ukazovala právě tento incident (`blockedBefore`);
-  - je spojení;
-  - zápis na disk projde.
+  - příkaz právě odchází, nejistý zápis, chybí spojení;
+  - zápisový rámec odešel na drát < 5 s (měřeno obalem `socket.send` podle šablony);
+  - kontrakt účtu, kde pozice není prokazatelně nulová (`unsettledPositions`: bez množství, nenulová živá, nenulová v posledním ověřeném snímku, nenulový/neznámý dopočet z exekucí, vyplněný příkaz bez doručené exekuce — i mimo obchodovaný kontrakt).
+- **Předání** (`lucid.sh obnovit`) navíc vyžaduje totéž: žádný nevyrovnaný kontrakt a ≥ 5 s od zápisu.
+- **Incident `previous-run-unsafe`:** BLOKUJÍCÍ, drží ho LocalExec jako lepivou blokaci (obecné potvrzení ji ve stejném kroku vrátí). Značka `[běh id]` na začátku textu.
+- **Potvrzení na skutečném účtu** (obchod i zavírání): každé `ack` nese `shownBlockedId` (identita výskytu blokace z vykreslení, na kterém se kliklo: náhodná identita procesu + pořadí). Bez ní nebo s jinou = odmítnuto dřív, než se cokoli uvolní. Trvalý incident navíc: spojení → zápis na disk → `holdBlock(null)` → obecné potvrzení. Potvrzení nesmaže značku výměny ochrany, když v tomto běhu běží výměna nebo dělení.
+- **Čtení** nemění záznam ochrany ani značku výměny ochrany.
 
-  Jinak se incident znovu ukáže a odpověď je chyba.
-- Čtení záznam ochrany jen čte (`save` je no-op).
-- Nasazení: nový `devTradeServer` vždy spolu s `install-orderflow-sync.sh` (starý zabalený stahovač nový zámek nepřečte, ale selže bezpečně).
+#### Krok 1 — zbytková rizika (vědomě)
+- fsync na macOS není F_FULLFSYNC (Node ho nenabízí): při výpadku proudu můžou data zůstat v cache disku.
+- Zavírání při trvalé poruše disku: když oba pokusy o zápis záznamu selžou, služba jen varuje (zavírání má přednost) — pád pak příští start nepozná.
+- Ve čtení se trvalý incident schovaný za jinou blokací neukáže (ve čtení nejde nic potvrdit; ukáže se při obchodním startu).
+- Neznámé množství kontraktu, který Rithmic už nepošle (nebo živé `null` bez další živé zprávy), drží běh „nevyrovnaný“ do restartu: každý konec pak založí incident a předání nejde (správná strana, jen obtíž). Skutečná pozice na jiném kontraktu (ruční NQ jinde) má stejný následek — věcně správně.
+- Smíšené verze spuštěné NAJEDNOU se o zámek nedomluví (stará maže/zakládá `*.lock`, nová drží `*.flock`) — proto postup nasazení níže.
+
+#### Krok 1 — postup nasazení (smíšené verze se o zámek nedomluví)
+1. **Nejdřív web** (Vercel + lokální :3000): nová služba na skutečném účtu bez `shownBlockedId` nepotvrdí žádný incident. Stará služba pole ignoruje → pořadí web → služba je bezpečné.
+2. Zastavit VŠE staré: `install-rithmic-read.sh --uninstall`, `install-orderflow-sync.sh --uninstall`, žádný běžící `lucid.sh`; ověřit, že `pgrep -fl 'devTradeServer|orderFlowBackfill|backfill.mjs|orderflow-sync.mjs'` nic nevypíše.
+3. Posunout checkout služby (`~/alphatrade-worktrees/rithmic`) na novou verzi a z NĚJ spustit NEJDŘÍV `install-rithmic-read.sh`, ověřit, že zámek drží proces čtení, a teprve pak `install-orderflow-sync.sh` (ten má RunAtLoad a mohl by zámek sebrat dřív; oba odmítnou checkout bez kernelového zámku).
+4. Návrat na starší verzi: stejně — vše zastavit a ověřit `pgrep` výše; informační `*.lock` po řádném konci nové verze neexistuje, po pádu (dvouřádkový obsah) ho stará verze nepřečte → smazat ho, až když `pgrep` nic neukazuje. `*.flock` stará verze ignoruje.
+
+#### Krok 1 — mimo rozsah (nálezy Codexu ke staršímu kódu, k rozhodnutí později)
+- Předání (`lucid.sh obnovit`) nevyjednává verzi protokolu se starou službou (řeší postup nasazení výše).
+- `replace-entry` nekontroluje blokaci — pod `previous-run-unsafe` jde posunout čekající vstup z minulého běhu (cenou, ne množstvím).
+- Úklid dočasných souborů `run-*.json.tmp-<pid>` po selhání zápisu jen v rámci jednoho volání.
+- Nejistota nad SL/TP bez blokace (`protect-pair` bez potvrzených noh, nevyplněné částečné zavření): `legsUncertain` bez karty, web tlačítko Potvrdit nekreslí — správa ochrany kontraktu stojí do restartu (Zavřít jde). Oprava = založit v těch větvích blokaci.
+- `watchPendingResize` maže položku dřív, než se uloží dokončení dělení; po selhání uložení značku chrání jen disk.
+- Živé `null` pozice zůstává v `livePositions` i po ověřeném nulovém snímku (konzervativní).
 
 #### Krok 2 — přesun stavu (zbývá)
 - Migrace jako jednorázový instalační krok z výslovného zdroje (`SERVICE_REPO`):

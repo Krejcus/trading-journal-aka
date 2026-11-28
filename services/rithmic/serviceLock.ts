@@ -1,26 +1,20 @@
 /**
  * Zámek místní služby Rithmicu (jedna instance na systém a uživatele; bere si ho i stahování historie).
  *
- * Obsah: 1. řádek PID (starší čtenáři berou jen ten), 2. řádek identita bootu Macu (`kern.bootsessionuuid`).
- * - Zámek z jiného bootu je mrtvý, i když jeho PID mezitím dostal cizí proces (po pádu/vypnutí Macu by jinak
- *   start, i zavírání, hlásil „už běží“ a launchd čtení by viselo).
- * - Převzetí mrtvého zámku je výlučné: zámek se nejdřív PŘEJMENUJE na jedinečné jméno a ověří se, že nesl právě
- *   přečtený obsah; teprve pak nový zápis `wx`. Dva starty nad mrtvým zámkem tak neprojdou oba (dřív: oba
- *   smazaly a oba zapsaly).
- * Oponentura 28. 11. (fáze 2-0, P2-3). Rozhraní na soubory kvůli testům souběhu.
+ * Výlučnost drží KERNEL: vedlejší soubor `*.flock` je otevřený s `O_EXLOCK | O_NONBLOCK` (flock na macOS) po celou
+ * dobu procesu a NIKDY se nemaže (smazání zamčeného souboru by dovolilo dva držitele na dvou souborech pod stejnou
+ * cestou — XNU otevře soubor dřív, než ho zamkne; Codex 28. 11., 4. kolo, P1-1). Smrt držitele zámek uvolní sama;
+ * deskriptor se nedědí do podřízených procesů (libuv otevírá s O_CLOEXEC, ověřeno 28. 11. 2026).
+ *
+ * Původní soubor `*.lock` je jen INFORMACE pro čtenáře bez zámku (instalátor launchd, stahovač archivu, předání
+ * v lucid.sh) a pro starší verzi: 1. řádek PID, 2. řádek boot Macu. Držitel ho zapíše po získání kernelového zámku
+ * a při řádném konci smaže (starší verze pak nic nevidí a zámek si vezme postaru).
+ * Přechod ze starší verze (zámek jen obsahem, JEDEN řádek bez bootu): volný kernelový zámek + takový obsah se živým
+ * PID = nespouštět. Dvouřádkový obsah při volném kernelovém zámku = mrtvý držitel nové verze.
+ * Smíšené verze běžící NAJEDNOU se o zámek nedomluví — řeší postup nasazení (vše staré zastavit).
  */
-import { linkSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-export interface LockFs {
-  /** Atomické vytvoření; false = soubor už existuje. */
-  createExclusive(path: string, content: string): boolean;
-  read(path: string): string | null;
-  /** false = zdroj neexistuje. */
-  rename(from: string, to: string): boolean;
-  /** Vrátí soubor zpět jen když cíl neexistuje (hard link); false = cíl už je. */
-  restore(from: string, to: string): boolean;
-  remove(path: string): void;
-}
 
 export interface LockHolder { pid: number; boot: string | null }
 
@@ -37,66 +31,78 @@ export function lockContent(pid: number, boot: string | null): string {
   return boot ? `${pid}\n${boot}\n` : `${pid}\n`;
 }
 
-/** Žije držitel? Jiný boot = ne (PID patří cizímu procesu). Bez údaje o bootu (starší zápis) rozhoduje PID. */
+/** Žije držitel podle obsahu? Jiný boot = ne (PID patří cizímu procesu). Bez údaje o bootu rozhoduje PID. */
 export function holderAlive(holder: LockHolder, currentBoot: string | null, alive: (pid: number) => boolean): boolean {
   if (holder.boot && currentBoot && holder.boot !== currentBoot) return false;
   return alive(holder.pid);
 }
 
-export type LockResult = { ok: true; tookOver: LockHolder | null } | { ok: false; heldBy: LockHolder | 'unknown' };
-
-export function acquireServiceLock(fs: LockFs, path: string, me: { pid: number; boot: string | null }, alive: (pid: number) => boolean, unique: () => string): LockResult {
-  const mine = lockContent(me.pid, me.boot);
-  let tookOver: LockHolder | null = null;
-  for (let attempt = 0; attempt < 3; attempt++) {
-    if (fs.createExclusive(path, mine)) return { ok: true, tookOver };
-    const content = fs.read(path);
-    if (content === null) continue; // mezitím zmizel — zkusit znovu
-    const holder = parseLock(content);
-    if (holder && holder.pid === me.pid && (holder.boot === me.boot || !holder.boot || !me.boot)) return { ok: true, tookOver }; // už náš
-    // Nečitelný obsah: nejde doložit, že držitel neběží → nepřebírat (smazat ho smí jen člověk).
-    if (!holder) return { ok: false, heldBy: 'unknown' };
-    if (holderAlive(holder, me.boot, alive)) return { ok: false, heldBy: holder };
-    const grave = `${path}.stale-${me.pid}-${unique()}`;
-    if (!fs.rename(path, grave)) continue; // mezitím ho převzal / uvolnil někdo jiný
-    const moved = fs.read(grave);
-    if (moved !== content) {
-      // Mezi čtením a přejmenováním zámek vyměnil jiný start: vrátit mu ho (jen když místo pořád nikdo nezabral).
-      // Místo mezitím zabral třetí start: cizí zámek nemazat (zůstane jako .stale-… k ručnímu posouzení).
-      if (!fs.restore(grave, path)) return { ok: false, heldBy: 'unknown' };
-      fs.remove(grave);
-      return { ok: false, heldBy: parseLock(moved) ?? 'unknown' };
-    }
-    fs.remove(grave);
-    tookOver = holder;
-  }
-  return { ok: false, heldBy: 'unknown' };
+export interface LockFs {
+  /** Výlučný kernelový zámek bez čekání: deskriptor, nebo null = drží ho jiný proces. Jiná chyba = výjimka. */
+  tryLock(path: string): number | null;
+  close(fd: number): void;
+  /** Obsah informačního souboru; null = není. */
+  read(path: string): string | null;
+  /** Atomický úplný zápis informačního souboru (dočasný soubor + fsync + přejmenování). */
+  writeAtomic(path: string, content: string): void;
+  remove(path: string): void;
 }
 
-/** Uvolní zámek jen když je pořád náš (nikdy nesmazat zámek nástupce). */
-export function releaseServiceLock(fs: LockFs, path: string, pid: number): void {
-  const holder = parseLock(fs.read(path));
-  if (holder?.pid === pid) fs.remove(path);
+/** Kernelový zámek leží vedle informačního souboru a nikdy se nemaže. */
+export const kernelLockPath = (infoPath: string): string => infoPath.replace(/\.lock$/, '') + '.flock';
+
+/** `kernel` = zámek drží živý proces (soubory NEmazat); `legacy` = obsah starší verze ukazuje na živý PID (ověřit `ps`). */
+export type LockResult = { ok: true; fd: number; tookOver: LockHolder | null } | { ok: false; heldBy: LockHolder | 'unknown'; reason: 'kernel' | 'legacy' };
+
+export function acquireServiceLock(fs: LockFs, infoPath: string, me: { pid: number; boot: string | null }, alive: (pid: number) => boolean): LockResult {
+  const fd = fs.tryLock(kernelLockPath(infoPath));
+  if (fd === null) return { ok: false, heldBy: parseLock(fs.read(infoPath)) ?? 'unknown', reason: 'kernel' };
+  try {
+    const previous = parseLock(fs.read(infoPath));
+    // Přechod: starší verze držela zámek jen obsahem (jeden řádek bez bootu). Živý proces v něm (ne já) = nespouštět.
+    if (previous && previous.boot === null && previous.pid !== me.pid && alive(previous.pid)) { fs.close(fd); return { ok: false, heldBy: previous, reason: 'legacy' }; }
+    fs.writeAtomic(infoPath, lockContent(me.pid, me.boot));
+    return { ok: true, fd, tookOver: previous && previous.pid !== me.pid ? previous : null };
+  } catch (error) { try { fs.close(fd); } catch { /* už zavřený */ } throw error; }
 }
 
-// ── Skutečné soubory (Node) ─────────────────────────────────────────────────────────────────────────────────────
+/** Řádný konec: informační soubor smazat (jen když je pořád můj), pak kernelový zámek pustit. Soubor `.flock` zůstává. */
+export function releaseServiceLock(fs: LockFs, infoPath: string, fd: number, pid: number): void {
+  try { if (parseLock(fs.read(infoPath))?.pid === pid) fs.remove(infoPath); } finally { fs.close(fd); }
+}
+
+// ── Skutečné soubory (Node, macOS) ─────────────────────────────────────────────────────────────────────────────
+
+/** macOS `O_EXLOCK` (sys/fcntl.h); Node ho v `fs.constants` nemá. */
+const O_EXLOCK = 0x20;
 
 export const nodeLockFs: LockFs = {
-  createExclusive(path, content) {
-    try { writeFileSync(path, content, { mode: 0o600, flag: 'wx' }); return true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; }
+  tryLock(path) {
+    if (process.platform !== 'darwin') throw new Error('zámek služby (O_EXLOCK) je jen pro macOS');
+    try { return openSync(path, constants.O_RDWR | constants.O_CREAT | constants.O_NONBLOCK | O_EXLOCK, 0o600); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === 'EAGAIN' || code === 'EWOULDBLOCK') return null;
+      throw error;
+    }
   },
+  close(fd) { closeSync(fd); },
   read(path) {
     try { return readFileSync(path, 'utf8'); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; }
   },
-  rename(from, to) {
-    try { renameSync(from, to); return true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error; }
-  },
-  restore(from, to) {
-    try { linkSync(from, to); return true; }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false; throw error; }
+  writeAtomic(path, content) {
+    const temp = `${path}.tmp-${process.pid}`;
+    try {
+      const fd = openSync(temp, 'w', 0o600);
+      try {
+        const data = Buffer.from(content, 'utf8');
+        // Celý obsah: `writeSync` smí zapsat jen část (Codex 28. 11., 2. kolo, P2-3).
+        for (let offset = 0; offset < data.length;) offset += writeSync(fd, data, offset, data.length - offset, offset);
+        fsyncSync(fd);
+      } finally { closeSync(fd); }
+      renameSync(temp, path);
+    } catch (error) { rmSync(temp, { force: true }); throw error; }
   },
   remove(path) { rmSync(path, { force: true }); },
 };

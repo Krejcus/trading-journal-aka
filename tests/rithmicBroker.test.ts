@@ -353,13 +353,58 @@ describe('RithmicBroker — čtení', () => {
     expect(await broker.listPositions(account)).toEqual([{ accountId: account, symbol: 'ESZ6', netQuantity: 1 }]);
     server.controls.positionWithoutQuantity = true;
     expect((await thrown(broker.listPositions(account))).message).toMatch(/bez množství/);
+    // Neznámé množství ze snímku si adaptér pamatuje pro posouzení konce služby (ne jen chyba jednoho čtení).
+    expect(broker.unsettledPositions?.(account)).toEqual(['ESZ6']);
     server.controls.positionWithoutQuantity = false;
+    expect(await broker.listPositions(account)).toEqual([{ accountId: account, symbol: 'ESZ6', netQuantity: 1 }]);
+    // Průkazné množství z novějšího OVĚŘENÉHO snímku neznámost smaže; pozice 1 ks ale zůstává „nevyrovnaná".
+    expect(broker.unsettledPositions?.(account)).toEqual(['ESZ6']);
     // snímek bez řádku účtu není důkaz: prázdný výsledek by jinak znamenal „flat"
     server.controls.pnlWithoutAccountRow = true;
     expect((await thrown(broker.listPositions(account))).message).toMatch(/neúplný/);
     server.controls.pnlWithoutAccountRow = false;
     server.controls.pnlSnapshotFails = true;
     expect(await thrown(broker.listPositions(account))).toBeInstanceOf(Error);
+    broker.stop();
+  });
+
+  it('nevyrovnaná pozice (konec služby / předání): plnění bez živé pozice, ověřený nenulový snímek, příkaz vyplněný bez exekuce', async () => {
+    const { server, broker, account } = await setup();
+    expect(broker.unsettledPositions?.(account)).toEqual([]);
+    // Hlášení „vyplněno" bez burzovní exekuce (fillGap > 0) — kontrakt je nevyrovnaný hned, ne až s exekucí.
+    const pending = await broker.placeOrder(limit(account, 'tag-gap'));
+    await flush();
+    const order = server.orders.get(pending.brokerOrderId)!;
+    order.filled = order.quantity;
+    order.status = 'complete' as never;
+    server.notifyLive(pending.brokerOrderId, 1);
+    await flush();
+    expect(broker.unsettledPositions?.(account)).toEqual(['ESZ6']);
+    broker.stop();
+  });
+
+  it('nenulový řádek NEúplného snímku drží kontrakt nevyrovnaný (snímek se zahodí, riziko ne); ověřený nulový ho smaže', async () => {
+    const { server, broker, account } = await setup();
+    server.positions.set('ACC1|ESZ6', 1); // jen ve snímku — žádný fill, dopočet z exekucí zůstává 0
+    server.controls.pnlWithoutAccountRow = true;
+    expect((await thrown(broker.listPositions(account))).message).toMatch(/neúplný/);
+    expect(broker.unsettledPositions?.(account)).toEqual(['ESZ6']);
+    expect(broker.unsettledPositions?.(account, { ignoreSnapshot: true })).toEqual([]); // první kontrola předání čte znovu
+    server.controls.pnlWithoutAccountRow = false;
+    server.positions.set('ACC1|ESZ6', 0);
+    await broker.listPositions(account);
+    expect(broker.unsettledPositions?.(account)).toEqual([]);
+    broker.stop();
+  });
+
+  it('ověřený snímek s nenulovou pozicí drží kontrakt nevyrovnaný, i když živá pozice nepřišla', async () => {
+    const { server, broker, account } = await setup();
+    server.controls.muteLivePositions = true;
+    const ack = await broker.placeOrder({ ...limit(account, 'tag-snap'), orderType: 'Market', limitPrice: undefined });
+    server.fill(ack.brokerOrderId, 7001);
+    await flush();
+    expect(await broker.listPositions(account)).toEqual([{ accountId: account, symbol: 'ESZ6', netQuantity: 1 }]);
+    expect(broker.unsettledPositions?.(account)).toEqual(['ESZ6']);
     broker.stop();
   });
 

@@ -70,6 +70,39 @@ it('ukončení: nepotvrzený incident z minulého běhu sám o sobě není rizik
   } finally { t.broker.stop(); }
 });
 
+it('lepivá blokace (incident z minula): obecné potvrzení ji ve stejném kroku vrátí; uvolní ji jen holdBlock(null)', async () => {
+  const t = await setup();
+  try {
+    t.exec!.onIncident({ kind: 'flatten-interrupted', message: 'zavírání přerušeno', at: Date.now() });
+    t.exec!.holdBlock({ kind: 'previous-run-unsafe', message: '[běh a:crash] předchozí běh spadl', at: Date.now() });
+    expect(t.exec!.state().blocked).toMatch(/^flatten-interrupted:/); // nepřepíše blokaci startu
+    expect((await t.exec!.execute({ op: 'ack' })).ok).toBe(true);
+    expect(t.exec!.state().blocked).toBe('previous-run-unsafe: [běh a:crash] předchozí běh spadl');
+    const entry = await t.exec!.execute({ op: 'entry', symbol: 'ESZ6', side: 'Buy', orderType: 'Market', quantity: 1 } as never);
+    expect(entry.ok).toBe(false);
+    await t.exec!.execute({ op: 'ack' });
+    expect(t.exec!.state().blocked).toMatch(/^previous-run-unsafe:/); // samo potvrzení ji nesmaže
+    t.exec!.holdBlock(null);
+    await t.exec!.execute({ op: 'ack' });
+    expect(t.exec!.state().blocked).toBeNull();
+  } finally { t.broker.stop(); }
+});
+
+it('identita výskytu blokace se mění s každým výskytem (i stejného textu) a nese identitu procesu', async () => {
+  const t = await setup();
+  try {
+    const id0 = t.exec!.state().blockedId!;
+    t.exec!.onIncident({ kind: 'bracket-legs-missing', message: 'chybí SL', at: Date.now() });
+    const id1 = t.exec!.state().blockedId!;
+    expect(id1).not.toBe(id0);
+    expect(id1.split(':')[0]).toBe(id0.split(':')[0]); // stejný proces
+    await t.exec!.execute({ op: 'ack' });
+    t.exec!.onIncident({ kind: 'bracket-legs-missing', message: 'chybí SL', at: Date.now() });
+    expect(t.exec!.state().blocked).toBe('bracket-legs-missing: chybí SL');
+    expect(t.exec!.state().blockedId).not.toBe(id1);
+  } finally { t.broker.stop(); }
+});
+
 it('údržba: vyžaduje flat potvrzené exekucemi i pozicí a odmítá pracující vstup', async () => {
   const t = await setup();
   try {

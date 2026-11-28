@@ -151,6 +151,8 @@ export interface LocalExecState {
   rejections: Array<{ orderId: string; tag?: string; reason: string; at: number }>;
   /** Kritický incident zastavil nové vstupy; uvolní ho jen výslovné potvrzení obsluhou (`ack`). */
   blocked: string | null;
+  /** Identita výskytu `blocked` (proces + pořadí; potvrzení nese identitu z karty, na které se kliklo). */
+  blockedId?: string;
   /** Strop částí pozice s vlastní ochranou — jen aby appka uměla říct předem, proč už přikoupit nejde. */
   maxParts: number;
   /** Smí se přikoupit Marketem bez SL/TP do pozice bez ochrany? Jen pro nabídku v appce. */
@@ -203,7 +205,8 @@ export type LocalExecCommand =
   | { op: 'flatten'; clientId: string; symbol: string }
   /** Částečné zavření: jedna z více ochran pozice se zavře přes vlastní TP posunutý za trh (jeden zápis). */
   | { op: 'reduce'; clientId: string; symbol: string; expectedEntryId?: string; expectedQuantity?: number; expectedPosition?: string }
-  | { op: 'ack' };
+  /** `shownBlockedId` = `blockedId` vykreslení, na kterém se kliklo (potvrdí jen výskyt, který karta ukazovala). */
+  | { op: 'ack'; shownBlockedId?: string | null };
 
 export type LocalExecResult = { ok: true; result: unknown } | { ok: false; sent: boolean | 'unknown'; error: string };
 
@@ -248,7 +251,18 @@ export class LocalExec {
   private readonly seenClientIds = new Set<string>();
   private readonly rejections: Array<{ orderId: string; tag?: string; reason: string; at: number }> = [];
   private connected = false;
-  private blocked: string | null = null;
+  private blockedText: string | null = null;
+  /**
+   * Pořadové číslo výskytu blokace — roste s KAŽDÝM nastavením (i stejného textu). Potvrzení na skutečném účtu nese
+   * číslo z vykreslení, na kterém se kliklo; jiné číslo = karta ukazovala jiný výskyt (Codex 28. 11., 2. kolo, P1-1).
+   */
+  private blockedSeq = 0;
+  /** Náhodná identita tohoto procesu: číslo výskytu se porovnává i s ní (posun hodin ani restart nesmí trefit cizí výskyt). */
+  private readonly blockedNonce = globalThis.crypto.randomUUID();
+  private get blocked(): string | null { return this.blockedText; }
+  private set blocked(value: string | null) { this.blockedText = value; this.blockedSeq += 1; }
+  /** Trvalá blokace zvenku (incident z předchozího běhu): potvrzení v paměti ji nesmaže, jen ji znovu ukáže. */
+  private sticky: string | null = null;
   /** Množství vstupů, které odešly (nebo právě odcházejí) a kniha je ještě nezná: značka → kontrakt a kusy. */
   private readonly reserved = new Map<string, { symbol: string; quantity: number; bareMarket?: boolean; side?: OrderSide; cut?: boolean; at?: number; uncertain?: boolean }>();
   /** Značky holých Marketů zadaných v tomto běhu služby a čas posledního jejich vyplnění (tolerance zpoždění knihy pozic). */
@@ -288,6 +302,20 @@ export class LocalExec {
     if (BLOCKING.has(incident.kind)) this.blocked = `${incident.kind}: ${incident.message}`.slice(0, 240);
     this.changed();
   };
+
+  /**
+   * Trvalá blokace (incident z předchozího běhu služby, uložený na disku). Obecné potvrzení ji neuvolní — po něm se
+   * hned ukáže znovu, ve stejném synchronním kroku (mezi potvrzením a znovuzobrazením nemůže projít vstup).
+   * Uvolní ji jen volající `holdBlock(null)`, a to AŽ po trvalém zápisu potvrzení (Codex 28. 11., body 1–2).
+   */
+  holdBlock(incident: RithmicIncident | null): void {
+    if (incident === null) { this.sticky = null; return; }
+    this.sticky = `${incident.kind}: ${incident.message}`.slice(0, 240);
+    this.incidents.push({ kind: incident.kind, message: incident.message, at: incident.at });
+    if (this.incidents.length > 30) this.incidents.shift();
+    if (this.blocked === null) this.blocked = this.sticky;
+    this.changed();
+  }
 
   subscribe(listener: (state: LocalExecState) => void): () => void {
     this.listeners.add(listener);
@@ -843,6 +871,7 @@ export class LocalExec {
       ],
       rejections: [...this.rejections],
       blocked: this.blocked,
+      blockedId: `${this.blockedNonce}:${this.blockedSeq}`,
       maxParts: this.maxParts(),
       bareAdd: this.config.bareAdd === true,
       multiEntry: this.config.multiEntry === true,
@@ -1164,7 +1193,7 @@ export class LocalExec {
       if (accountId === undefined) return refuse('adaptér nemá účet (není připojený)');
       switch (command.op) {
         case 'ack':
-          this.blocked = null;
+          this.blocked = this.sticky;
           // Nejistý zápis (ochrany i vstupu), který se v knize neobjevil, nesmí blokovat další ochranu navždy:
           // obsluha potvrzením říká, že stav u brokera zkontrolovala. Rezervace vstupu by jinak do restartu služby
           // bránila zadat ochranu holé pozici („na cestě je jiný příkaz").
@@ -1176,7 +1205,10 @@ export class LocalExec {
           }
           this.legsUncertain.clear();
           this.legWriteUnknown = false;
-          this.setReplaceMarker(null);
+          // Značku smí potvrzení smazat jen tehdy, když žádná výměna ani dělení ochrany v TOMTO běhu právě neběží — jinak
+          // patří jí a pád by o ni připravil (Codex 28. 11., 3. kolo, P1-4). `pendingResize` ze startovní značky ne:
+          // výstup, který nikdy nevznikl, by značku držel napořád (oponentura, 4. kolo, P2-2).
+          if (this.legOpsInFlight === 0 && this.splitRunning.size === 0) this.setReplaceMarker(null);
           // Trvající nesoulad ochrany se po potvrzení ohlásí znovu (po lhůtě) — potvrzení ho neschová.
           this.protectiveReported.clear();
           this.watchProtective();

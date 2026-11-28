@@ -1,6 +1,9 @@
+import { mkdtempSync, readdirSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
-  acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, migrateStateFile, parseRunRecord, stateFilesToMigrate,
+  acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, migrateStateFile, parseRunRecord, stateFilesToMigrate, writeFileDurable,
   type MigrateFs, type ServiceRunRecord,
 } from '../services/rithmic/serviceState';
 
@@ -14,6 +17,7 @@ function memoryFs(files: Record<string, string>): MigrateFs & { files: Record<st
   };
 }
 const NOW = Date.UTC(2026, 10, 28, 12, 0);
+const EMPTY: ServiceRunRecord = { version: 1, lastRun: null, openIncident: null, unsafeEndStreak: 0 };
 
 describe('migrace trvalého stavu služby na pevnou cestu', () => {
   it('chybí na nové cestě → přesun, stará kopie přejmenovaná (už se nečte)', () => {
@@ -47,12 +51,12 @@ describe('migrace trvalého stavu služby na pevnou cestu', () => {
     expect(() => migrateStateFile(fs, '/old', '/new', 'dev-token', NOW)).toThrow('EACCES');
   });
 
-  it('seznam souborů: souhlas, klíč, ochrana a značka systému + výsledky po účtech', () => {
-    const fs = memoryFs({ '/old/closes-abc.json': '{}', '/old/closes-def.json': '{}', '/old/orders-x.jsonl': '' });
+  it('seznam přesouvaných souborů: klíč, ochrana a značka systému + výsledky po účtech — souhlas NE (vzkřísil by odvolaný)', () => {
+    const fs = memoryFs({ '/old/closes-abc.json': '{}', '/old/closes-def.json': '{}', '/old/orders-x.jsonl': '', '/old/live-trading-consent.json': '{}' });
     expect(stateFilesToMigrate(fs, '/old', 'LucidTrading')).toEqual([
-      'live-trading-consent.json', 'dev-token', 'dev-protection-lucidtrading.json', 'protect-replace-lucidtrading.json', 'closes-abc.json', 'closes-def.json',
+      'dev-token', 'dev-protection-lucidtrading.json', 'protect-replace-lucidtrading.json', 'closes-abc.json', 'closes-def.json',
     ]);
-    expect(stateFilesToMigrate(fs, '/old', 'Rithmic Test')[2]).toBe('dev-protection.json');
+    expect(stateFilesToMigrate(fs, '/old', 'Rithmic Test')[1]).toBe('dev-protection.json');
   });
 });
 
@@ -71,7 +75,7 @@ describe('záznam běhu a incident po nebezpečném konci', () => {
   });
 
   it('konec ve starting (překlep věty, Ctrl+C na výzvě, chyba kontraktu) → bez incidentu', () => {
-    const failed = endRun(beginRun(null, run('a', 'trade'), NOW), 'a', { exposed: true, detail: 'chyba' }, NOW + 1);
+    const failed = endRun(beginRun(null, run('a', 'trade'), NOW), 'a', { exposed: false, startFailed: true, detail: 'chyba' }, NOW + 1);
     expect(failed.lastRun?.state).toBe('ended-start-failed');
     expect(failed.openIncident).toBeNull();
     const crashedWhileStarting = beginRun(null, run('a', 'trade'), NOW); // pád ve starting
@@ -134,5 +138,59 @@ describe('záznam běhu a incident po nebezpečném konci', () => {
     expect(exposureDetail({ connected: false, canRestart: false, activeCommands: 0, uncertainWrite: false })).toMatch(/neznámý/);
     expect(exposureDetail({ connected: true, canRestart: true, activeCommands: 1, uncertainWrite: true })).toMatch(/odchází.*nejistým/);
     expect(exposureDetail({ connected: true, canRestart: true, activeCommands: 0, uncertainWrite: false, recentWriteMs: 1_000 })).toMatch(/před chvílí/);
+  });
+
+  it('zavírání začíná rovnou jako running: pád kdykoli = incident; konec před povolením zápisů = nepovedený start bez změny řady', () => {
+    const begun = beginRun({ ...EMPTY, unsafeEndStreak: 2 }, run('c', 'close'), NOW, 'running');
+    expect(begun.lastRun?.state).toBe('running');
+    expect(beginRun(begun, run('d', 'trade'), NOW + 1).openIncident).toMatchObject({ id: 'c:crash' });
+    const typo = endRun(begun, 'c', { exposed: false, startFailed: true, detail: 'věta nesouhlasí' }, NOW + 1);
+    expect(typo.lastRun?.state).toBe('ended-start-failed');
+    expect(typo.unsafeEndStreak).toBe(2);
+    expect(typo.openIncident).toBeNull();
+  });
+
+  it('rozbité časy (nad rozsah Date, záporné, necelé) = nečitelný záznam, ne výjimka při startu', () => {
+    const ok = started(null, 'a', 'trade');
+    const bad = (patch: Record<string, unknown>) => parseRunRecord(JSON.parse(JSON.stringify({ ...ok, lastRun: { ...ok.lastRun, ...patch } })));
+    expect(bad({ startedAt: 1e20 })).toBe('invalid');
+    expect(bad({ startedAt: -1 })).toBe('invalid');
+    expect(bad({ startedAt: 1.5 })).toBe('invalid');
+    expect(bad({ endedAt: 1e20 })).toBe('invalid');
+    expect(bad({ pid: 'x' })).toBe('invalid');
+    expect(parseRunRecord({ ...ok, openIncident: { id: 'x', at: 1e20, message: 'm', count: 1 } })).toBe('invalid');
+    expect(parseRunRecord({ ...ok, openIncident: { id: 'x', at: NOW, message: 'm', count: 0 } })).toBe('invalid');
+    expect(() => beginRun('invalid', run('b', 'close'), NOW)).not.toThrow();
+  });
+
+  it('rizikový konec obchodu bez otevřeného incidentu = poškozený záznam (potvrzení je vždy až v dalším běhu)', () => {
+    const exposed = endRun(started(null, 'a', 'trade'), 'a', { exposed: true, detail: 'pozice' }, NOW + 1);
+    expect(parseRunRecord(JSON.parse(JSON.stringify(exposed)))).toEqual(exposed);
+    expect(parseRunRecord(JSON.parse(JSON.stringify({ ...exposed, openIncident: null })))).toBe('invalid');
+    expect(beginRun('invalid', run('b', 'trade'), NOW + 2).openIncident?.id).toBe('b:invalid');
+    // Potvrzení v dalším běhu: lastRun je ten nový, incident null — platné.
+    const next = acknowledgeRunIncident(started(exposed, 'b', 'trade', NOW + 2), 'a:exposed')!;
+    expect(parseRunRecord(JSON.parse(JSON.stringify(next)))).toEqual(next);
+  });
+
+  it('starting + výslovná expozice (zápis odešel na drát) = incident, ne nepovedený start', () => {
+    const record = endRun(beginRun(null, run('a', 'trade'), NOW), 'a', { exposed: true, detail: 'rámec odešel' }, NOW + 1);
+    expect(record.lastRun?.state).toBe('ended-exposed');
+    expect(record.openIncident?.id).toBe('a:exposed');
+    // Čtení ani test ani tak incident nezaloží.
+    expect(endRun(beginRun(null, run('r', 'read'), NOW), 'r', { exposed: true }, NOW + 1).openIncident).toBeNull();
+  });
+
+  it('neznámá pozice na jiném kontraktu účtu = riziko', () => {
+    expect(exposureDetail({ connected: true, canRestart: true, activeCommands: 0, uncertainWrite: false, unknownPositions: ['NQZ6'] })).toMatch(/NQZ6/);
+    expect(exposureDetail({ connected: true, canRestart: true, activeCommands: 0, uncertainWrite: false, unknownPositions: [] })).toBeNull();
+  });
+
+  it('trvanlivý zápis: obsah na místě, bez dočasného souboru', () => {
+    const d = mkdtempSync(join(tmpdir(), 'svc-run-'));
+    writeFileDurable(join(d, 'run-x.json'), '{"a":1}');
+    writeFileDurable(join(d, 'run-x.json'), '{"a":2}');
+    expect(readFileSync(join(d, 'run-x.json'), 'utf8')).toBe('{"a":2}');
+    expect(readdirSync(d)).toEqual(['run-x.json']);
   });
 });
