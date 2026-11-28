@@ -297,3 +297,20 @@ ochrany bez fsync a 0644; P2-9 dvojí čtení `lucid.env` rozdělí identitu; P2
     se liší; dva uživatelé na systému; nečitelná značka; čerstvý stav v jiném worktree.
 **NEOVĚŘENO:** víc uživatelů na jednom systému; citlivost jmen Rithmicu na velikost písmen; zavírání s prázdným záznamem
 ochrany proti bracketům u brokera.
+
+#### Krok 2 — stav po oponentuře v2 (28. 11. večer)
+- **Critic (v2):** OPRAVIT PŘED STAVBOU, jen text: náhrobek nesmí zablokovat zavírání bez manifestu (nový kód ho musí
+  poznat), `{cleared}` čtečka → null + hlídat tvar, nečitelná značka musí projít i přes `localExec.ts:461`, souběh kontrola
+  ↔ `protection.load()`, jeden `openIncident` pro více důvodů, náhrobky i v ostatních worktree; P3: verze záznamu běhu 2,
+  token bez náhrobku, staging se stejným sha = hotovo.
+- **Codex (v2): BLOKUJE.** Ověřil na maketě: se zachovaným záznamem ochrany opakovaný Flatten nic neodešle (`indeterminate`),
+  s prázdným odešle nové zavření → ztráta stavu mění chování nouzového zavření. Žádá: nouzový režim pro každý poškozený soubor
+  zvlášť (zachovat čitelné, poškozený originál uchovat, nové zavření jen na čerstvý pokyn), oddělit závadu úložiště od incidentu
+  běhu (`state-missing` uzavřít až po obnově dat nebo výslovném novém výchozím stavu po kontrole účtu), migrace s neměnným
+  záznamem a atomickým zveřejněním generace, svázat zdroj s identitou účtu (ochrana nese jen interní číslo účtu), jeden provozní
+  příkaz pro odvolání souhlasu svázaný s generací; P2: validace jednotlivých záznamů ochrany (`{"tag":"synthetic"}` dnes projde
+  a zahodí se), výjimka „čtení před zámkem“ pro `obnovit`.
+- **Závěr:** plný přesun stavu je velký zásah do jádra (úložiště ochrany, ack, migrace). **Jednodušší alternativa k rozhodnutí:**
+  stav NEpřesouvat; místo toho jediný kanonický checkout služby (`~/alphatrade-worktrees/rithmic`) — služba na skutečném účtu
+  odmítne start z jiné cesty (realpath skriptu ≠ kanonická cesta), `lucid.sh` a instalátory totéž. `results/` toho checkoutu
+  zůstává jediným stavem, žádná migrace, žádné náhrobky. Fáze 2b (launchd obchod) pak běží z téhož checkoutu.
