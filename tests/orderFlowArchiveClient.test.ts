@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 vi.mock('../services/supabase', () => ({ supabase: {} }));
 
-import { loadedArchiveDay, OrderFlowArchiveView, OrderFlowCombined, type LoadedArchiveDay } from '../lib/orderFlowArchive';
+import { archiveDayMatchesCandles, loadedArchiveDay, OrderFlowArchiveView, OrderFlowCombined, type LoadedArchiveDay } from '../lib/orderFlowArchive';
 import { OrderFlowStore } from '../lib/orderFlowStore';
 import { tradingDaysIn } from '../components/day/useOrderFlowLayer';
 
@@ -170,5 +170,35 @@ describe('obchodní dny ve viditelné části grafu', () => {
     expect(tradingDaysIn(wed, wed + 9 * 3_600)).toEqual(['2026-11-25', '2026-11-26']);
     expect(tradingDaysIn(wed - 40 * 86_400, wed, 3)).toHaveLength(3);
     expect(tradingDaysIn(wed, wed - 1)).toEqual([]);
+  });
+});
+
+describe('archiv order flow — sedí na svíčky grafu (jiný kontrakt před rolováním)', () => {
+  const T0 = 1_789_000_000 - (1_789_000_000 % 60);
+  // 40 minut NQZ6 kolem 29 500 (krok 0,25 → klíč = cena × 4).
+  const minutes = Array.from({ length: 40 }, (_, i) => T0 + i * 60);
+  const cells = new Map(minutes.map((m, i) => [m, Int32Array.from([(29_500 + i) * 4, 1, 0, 0, (29_502 + i) * 4, 0, 1, 0])]));
+  const day = { minutes, cells, tickSize: 0.25 };
+  const candlesAt = (offset: number, tf = 60) => {
+    const out: Array<{ time: number; high: number; low: number }> = [];
+    for (let t = T0; t < T0 + 40 * 60; t += tf) {
+      const i = (t - T0) / 60; const span = tf / 60;
+      out.push({ time: t, low: 29_499 + i + offset, high: 29_503 + i + span + offset });
+    }
+    return out;
+  };
+
+  it('stejný kontrakt sedí (i na 5min svíčkách, i s rozdílem krok NQ/MNQ)', () => {
+    expect(archiveDayMatchesCandles(day, candlesAt(0))).toBe(true);
+    expect(archiveDayMatchesCandles(day, candlesAt(0.5, 300))).toBe(true);
+  });
+
+  it('svíčky o ~290 bodů níž (zářijový kontrakt) nesedí → den se nekreslí', () => {
+    expect(archiveDayMatchesCandles(day, candlesAt(-290))).toBe(false);
+  });
+
+  it('bez svíček pod dnem nejde posoudit', () => {
+    expect(archiveDayMatchesCandles(day, [])).toBeNull();
+    expect(archiveDayMatchesCandles(day, candlesAt(0).map((c) => ({ ...c, time: c.time + 86_400 * 3 })))).toBeNull();
   });
 });

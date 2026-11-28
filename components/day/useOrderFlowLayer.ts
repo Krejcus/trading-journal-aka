@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'rea
 import type { ISeriesApi } from 'lightweight-charts';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { orderFlowLink } from '../../lib/orderFlowLink';
-import { OrderFlowArchiveView, OrderFlowCombined } from '../../lib/orderFlowArchive';
+import { archiveDayMatchesCandles, OrderFlowArchiveView, OrderFlowCombined } from '../../lib/orderFlowArchive';
 import type { OrderFlowReadable } from '../../lib/orderFlowStore';
 import { indicatorVisibleOnTimeframe, type AlphaTradeIndicatorSettings } from '../../services/chartIndicatorSettings';
 import { tradingDayKey } from '../../services/liquidityLevels';
@@ -158,6 +158,10 @@ export function useOrderFlowLayer({ apiRef, apiEpoch, mode, cutoffMs = null, set
     let timeScale: ReturnType<ReturnType<typeof api.controller.getChart>['timeScale']>;
     try { timeScale = api.controller.getChart().timeScale(); } catch { return undefined; }
     let timer: ReturnType<typeof setTimeout> | null = null;
+    /** Den archivu → sedí na svíčky? (jen rozhodnuté; platí do přestavby efektu — jiný graf, režim, symbol). */
+    const contractCheck = new Map<string, boolean>();
+    /** Kolikrát se nerozhodnutý den zkoušel znovu (nejvýš 10× — den bez svíček pod sebou se nerozhodne nikdy). */
+    const contractTries = new Map<string, number>();
     const visible = (): [number, number] | null => {
       const range = timeScale.getVisibleRange();
       if (!range) return null;
@@ -174,25 +178,42 @@ export function useOrderFlowLayer({ apiRef, apiEpoch, mode, cutoffMs = null, set
         if (liveStart !== null) { const firstLive = tradingDayKey(liveStart); days = days.filter((d) => d <= firstLive); }
       }
       if (phone) days = days.slice(-3);
-      archive.setDates(days);
+      // Den z archivu, jehož ceny nesedí na svíčky grafu (jiný kontrakt — před rolováním), se nekreslí: bubliny by
+      // ležely stovky bodů mimo svíčky. Rozhodne se jednou, až je den načtený a pod ním svíčky.
+      for (const day of days) {
+        if (contractCheck.has(day)) continue;
+        const data = archive.dayData(day);
+        const verdict = data ? archiveDayMatchesCandles(data, candlesRef.current) : null;
+        if (verdict !== null) contractCheck.set(day, verdict);
+      }
+      const mismatched = days.filter((day) => contractCheck.get(day) === false);
+      // Načtený den, který ještě nejde posoudit (svíčky dorazí později): zkusit znovu za chvíli (jen dokud něco čeká).
+      const undecided = days.filter((day) => !contractCheck.has(day) && archive.dayData(day) && (contractTries.get(day) ?? 0) < 10);
+      for (const day of undecided) contractTries.set(day, (contractTries.get(day) ?? 0) + 1);
+      if (undecided.length) schedule(1_000);
+      // Den k posouzení se musí načíst — vyřadí se až po kontrole (krátce může být vidět, než se rozhodne).
+      archive.setDates(days.filter((day) => contractCheck.get(day) !== false));
       // Poznámka do legendy podle toho, co je vidět.
       const [from, to] = span;
       const missing = archive.missingDates().filter((d) => days.includes(d));
       const loaded = archive.loadedDates();
       let note: string | null = null;
-      if (mode === 'history' && loaded.length === 0 && missing.length > 0) note = 'bez dat pro tento den';
+      const otherContract = mismatched.length > 0 ? `archiv má jen ${archive.dayData(mismatched[0])?.contract ?? 'jiný kontrakt'} — svíčky jsou z jiného, bubliny skryté` : null;
+      if (otherContract && loaded.length === 0) note = otherContract;
+      else if (mode === 'history' && loaded.length === 0 && missing.length > 0) note = 'bez dat pro tento den';
       else if (loaded.length > 0 && archive.approximateIn(from * 1_000, to * 1_000)) note = 'historie · bubliny přibližné';
       else if (loaded.length > 0) note = 'historie';
       noteRef.current?.(note);
     };
-    const schedule = () => { if (timer === null) timer = setTimeout(update, 250); };
+    const schedule = (delay = 250) => { if (timer === null) timer = setTimeout(update, delay); };
     update();
-    timeScale.subscribeVisibleTimeRangeChange(schedule);
-    const unsubscribeArchive = archive.subscribe(schedule);
+    const onChange = () => schedule();
+    timeScale.subscribeVisibleTimeRangeChange(onChange);
+    const unsubscribeArchive = archive.subscribe(onChange);
     const unsubscribeLive = mode === 'live' ? orderFlowLink.store.subscribe(() => { if (orderFlowLink.store.complete) schedule(); }) : undefined;
     return () => {
       if (timer !== null) clearTimeout(timer);
-      try { timeScale.unsubscribeVisibleTimeRangeChange(schedule); } catch { /* graf už je pryč */ }
+      try { timeScale.unsubscribeVisibleTimeRangeChange(onChange); } catch { /* graf už je pryč */ }
       unsubscribeArchive(); unsubscribeLive?.();
     };
   }, [apiRef, apiEpoch, wanted, mode, archive, phone]);

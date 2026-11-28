@@ -148,6 +148,40 @@ export const orderFlowArchive = new OrderFlowArchiveCache();
 
 const lowerBound = (arr: ArrayLike<number>, x: number): number => { let lo = 0; let hi = arr.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (arr[mid] < x) lo = mid + 1; else hi = mid; } return lo; };
 
+/**
+ * Sedí den z archivu na svíčky grafu? Archiv má jen jeden kontrakt (dnes NQZ6); svíčky před rolováním jsou z jiného
+ * (zářijový se obchodoval o ~290 bodů níž) a bubliny by ležely mimo svíčky (28. 11., backtest 11. 9.). Porovná se
+ * vzorek minut: rozsah cen minuty z archivu musí ležet v rozsahu svíčky, do které minuta patří (s tolerancí pár kroků
+ * — NQ a MNQ se liší nejvýš o krok). `true` = sedí, `false` = jiný kontrakt / jiné ceny, `null` = nejde posoudit
+ * (málo společných minut, svíčky ještě nejsou).
+ */
+export function archiveDayMatchesCandles(day: Pick<LoadedArchiveDay, 'minutes' | 'cells' | 'tickSize'>, candles: ReadonlyArray<{ time: number; high: number; low: number }>): boolean | null {
+  if (candles.length < 2 || day.minutes.length === 0) return null;
+  const times = candles.map((candle) => candle.time);
+  // Délka svíčky: nejmenší rozestup mezi sousedními (mezera přes noc ji nezvětší).
+  let span = Infinity;
+  for (let i = 1; i < times.length && i < 50; i += 1) if (times[i] > times[i - 1]) span = Math.min(span, times[i] - times[i - 1]);
+  if (!Number.isFinite(span)) return null;
+  const tolerance = 4 * day.tickSize;
+  const step = Math.max(1, Math.floor(day.minutes.length / 60));
+  let checked = 0;
+  let inside = 0;
+  for (let i = 0; i < day.minutes.length; i += step) {
+    const minute = day.minutes[i];
+    const at = lowerBound(times, minute + 1) - 1;
+    if (at < 0 || minute >= times[at] + span) continue;
+    const cells = day.cells.get(minute);
+    if (!cells || cells.length < 4) continue;
+    let low = Infinity; let high = -Infinity;
+    for (let k = 0; k < cells.length; k += 4) { low = Math.min(low, cells[k]); high = Math.max(high, cells[k]); }
+    const candle = candles[at];
+    checked += 1;
+    if (low * day.tickSize >= candle.low - tolerance && high * day.tickSize <= candle.high + tolerance) inside += 1;
+  }
+  if (checked < 10) return null;
+  return inside / checked >= 0.6;
+}
+
 /** Co z archivu vidí jeden graf. */
 export class OrderFlowArchiveView implements OrderFlowReadable {
   symbol: string | null = null;
@@ -213,6 +247,8 @@ export class OrderFlowArchiveView implements OrderFlowReadable {
   missingDates(): string[] { return this.dates.filter((d) => this.cache.isMissing(d)); }
   /** Načtené dny ve výběru. */
   loadedDates(): string[] { return this.included.map((d) => d.date); }
+  /** Data dne z mezipaměti (i mimo výběr), nebo undefined. */
+  dayData(date: string): LoadedArchiveDay | undefined { return this.cache.day(date); }
 
   minutes(fromMinute = -Infinity, toMinute = Infinity): number[] {
     let to = toMinute;
