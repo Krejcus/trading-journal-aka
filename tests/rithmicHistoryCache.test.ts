@@ -43,4 +43,17 @@ describe('historie svíček služby — zapojení', () => {
     expect(load).toBeLessThan(server.indexOf("await ticker.connect(['history']);"));
     expect(load).toBeGreaterThan(server.indexOf('CONTRACT = front;'));
   });
+  it('přihlášení cen a historie má trvalé hodinové okno: start, obnova i historie při startu (žádná smyčka po restartu)', () => {
+    expect(server).toContain('const PLANT_LOGINS_PER_HOUR = 24;');
+    const startLogin = server.indexOf("if (!plantLoginAllowed('ticker')) throw new Error(");
+    expect(startLogin).toBeGreaterThan(0);
+    expect(startLogin).toBeLessThan(server.indexOf("await ticker.connect(['ticker']);"));
+    const restore = server.indexOf("if (!plantLoginAllowed(plant)) throw new Error('hodinový strop přihlášení');");
+    expect(restore).toBeGreaterThan(0);
+    expect(server.indexOf('await ticker.connect([plant]);', restore)).toBeGreaterThan(restore);
+    expect(server).toContain("if (!plantLoginAllowed('history')) throw new Error('hodinový strop přihlášení');");
+    // Okno je trvalé (soubor) a nečitelný záznam = plné okno.
+    expect(server).toContain('login-window-plants-${instanceKey}.json');
+    expect(server).toContain('plantLogins = Array.from({ length: PLANT_LOGINS_PER_HOUR }, () => Date.now()); }');
+  });
 });

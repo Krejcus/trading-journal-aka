@@ -322,6 +322,27 @@ async function main(): Promise<void> {
     if (!hourly.allowed) { console.error(`[limity] Víc než ${loginCap} přihlášení k Rithmicu za hodinu — adaptér se zastaví.`); return false; }
     return spendBudget();
   };
+  /**
+   * Přihlášení spojení pro ceny a historii má VLASTNÍ trvalé hodinové okno (24/h; dotaz na účty neposílá, týdenní
+   * rozpočet ani okno přihlášení k účtu nečerpá — obnovy po uspání Macu by ho jinak vyjedly). Dřív se nepočítalo
+   * vůbec: 28. 11. večer Rithmic nepotvrzoval kontrakt, služba čtení skončila chybou a launchd ji každých 30 s
+   * spouštěl znovu — každý start dvě nová přihlášení, až Rithmic přihlášení odmítl. Restart ve smyčce okno nenuluje.
+   */
+  const PLANT_LOGINS_PER_HOUR = 24;
+  const plantWindowFile = join(dirname(budgetFile), `login-window-plants-${instanceKey}.json`);
+  let plantLogins: number[] = [];
+  try {
+    const stored: unknown = JSON.parse(readFileSync(plantWindowFile, 'utf8'));
+    plantLogins = Array.isArray(stored) && stored.every((at) => Number.isFinite(at)) ? (stored as number[]).filter((at) => at <= Date.now()) : Array.from({ length: PLANT_LOGINS_PER_HOUR }, () => Date.now());
+  } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') plantLogins = Array.from({ length: PLANT_LOGINS_PER_HOUR }, () => Date.now()); }
+  const plantLoginAllowed = (plant: 'ticker' | 'history'): boolean => {
+    const hourly = rmsLoginAllowed(plantLogins, Date.now(), PLANT_LOGINS_PER_HOUR);
+    plantLogins = hourly.recent;
+    try { mkdirSync(dirname(plantWindowFile), { recursive: true }); writeFileSync(`${plantWindowFile}.tmp`, JSON.stringify(plantLogins), { mode: 0o600 }); renameSync(`${plantWindowFile}.tmp`, plantWindowFile); }
+    catch (error) { console.error(`[limity] Počet přihlášení nejde uložit (${error instanceof Error ? error.message : String(error)}) — spojení ${plant} nepřihlašuji.`); return false; }
+    if (!hourly.allowed) { console.error(`[limity] Víc než ${PLANT_LOGINS_PER_HOUR} přihlášení cen a historie za hodinu — spojení ${plant} teď nepřihlašuji.`); return false; }
+    return true;
+  };
   // Diagnostika: každá notifikace příkazu do souboru na den (results/orders-<systém>-<den>.jsonl). Nic neřídí.
   const orderJournal = createOrderJournal(results, SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase());
   console.log(`[záznam] Notifikace příkazů se zapisují do ${orderJournal.file()}`);
@@ -622,6 +643,7 @@ async function main(): Promise<void> {
       void (async () => {
         if (forcedOut) { restoring.delete(plant); return; }
         try {
+          if (!plantLoginAllowed(plant)) throw new Error('hodinový strop přihlášení');
           await ticker.connect([plant]);
           if (plant === 'ticker') {
             await ticker.subscribeMarketData(CONTRACT, 'CME');
@@ -709,6 +731,7 @@ async function main(): Promise<void> {
       },
     },
   });
+  if (!plantLoginAllowed('ticker')) throw new Error('hodinový strop přihlášení k Rithmicu je vyčerpán — k Rithmicu se teď nepřipojuji (launchd to zkusí znovu, až se okno uvolní)');
   await ticker.connect(['ticker']);
   // A root explicitly requests the current delivery month. Pin it for the entire session.
   if (['MNQ', 'NQ', 'ES', 'MES'].includes(requestedContract)) {
@@ -726,10 +749,12 @@ async function main(): Promise<void> {
     if (stored.length) { historyCache = { bars: stored, at: 0 }; console.log(`[historie] z disku ${stored.length} svíček (do ${new Date(stored[stored.length - 1].time * 1_000).toLocaleString('cs-CZ')})`); }
   } catch { /* soubor ještě není */ }
   try {
+    if (!plantLoginAllowed('history')) throw new Error('hodinový strop přihlášení');
     await ticker.connect(['history']);
     historyOk = true;
   } catch (error) {
-    console.log(`[historie] nedostupná (${error instanceof Error ? error.message : String(error)}) — graf začne ${historyCache.bars.length ? 'svíčkami z disku' : 'od startu procesu'}`);
+    console.log(`[historie] nedostupná (${error instanceof Error ? error.message : String(error)}) — graf začne ${historyCache.bars.length ? 'svíčkami z disku' : 'od startu procesu'}; spojení zkusím znovu za minutu`);
+    scheduleFeedRestore('history', 60_000);
   }
   const ref = await ticker.referenceData(CONTRACT, 'CME');
   const tickSize = ref?.tickSize ?? 0.25;
