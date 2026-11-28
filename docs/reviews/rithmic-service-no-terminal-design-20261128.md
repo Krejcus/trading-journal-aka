@@ -174,7 +174,8 @@ Rozdělení: **krok 1** (postaven 28. 11.) = záznam běhu, zámek, ukončení a
   - `canRestart` bez blokace vlastním incidentem z minula;
   - příkaz právě odchází, nejistý zápis, chybí spojení;
   - zápisový rámec odešel na drát < 5 s (měřeno obalem `socket.send` podle šablony);
-  - kontrakt účtu, kde pozice není prokazatelně nulová (`unsettledPositions`: bez množství, nenulová živá, nenulová v posledním ověřeném snímku, nenulový/neznámý dopočet z exekucí, vyplněný příkaz bez doručené exekuce — i mimo obchodovaný kontrakt).
+  - kontrakt účtu, kde pozice není prokazatelně nulová (`unsettledPositions`: bez množství, nenulová živá, nenulový řádek snímku (i neúplného), nenulový/neznámý dopočet z exekucí, vyplněný příkaz bez doručené exekuce, dohledávaný příkaz, nenulové množství za celý účet ze zprávy 451 — i mimo obchodovaný kontrakt).
+  - Zámek, záznam běhu a rozpočty se odvozují z domova systémového účtu (`os.userInfo()`), stejně jako kontrola kanonického checkoutu — přepsaný `$HOME` je nerozdělí.
 - **Předání** (`lucid.sh obnovit`) navíc vyžaduje totéž: žádný nevyrovnaný kontrakt a ≥ 5 s od zápisu.
 - **Incident `previous-run-unsafe`:** BLOKUJÍCÍ, drží ho LocalExec jako lepivou blokaci (obecné potvrzení ji ve stejném kroku vrátí). Značka `[běh id]` na začátku textu.
 - **Potvrzení na skutečném účtu** (obchod i zavírání): každé `ack` nese `shownBlockedId` (identita výskytu blokace z vykreslení, na kterém se kliklo: náhodná identita procesu + pořadí). Bez ní nebo s jinou = odmítnuto dřív, než se cokoli uvolní. Trvalý incident navíc: spojení → zápis na disk → `holdBlock(null)` → obecné potvrzení. Potvrzení nesmaže značku výměny ochrany, když v tomto běhu běží výměna nebo dělení.
@@ -197,7 +198,8 @@ Rozdělení: **krok 1** (postaven 28. 11.) = záznam běhu, zámek, ukončení a
 - Předání (`lucid.sh obnovit`) nevyjednává verzi protokolu se starou službou (řeší postup nasazení výše).
 - `replace-entry` nekontroluje blokaci — pod `previous-run-unsafe` jde posunout čekající vstup z minulého běhu (cenou, ne množstvím).
 - Úklid dočasných souborů `run-*.json.tmp-<pid>` po selhání zápisu jen v rámci jednoho volání.
-- Nejistota nad SL/TP bez blokace (`protect-pair` bez potvrzených noh, nevyplněné částečné zavření): `legsUncertain` bez karty, web tlačítko Potvrdit nekreslí — správa ochrany kontraktu stojí do restartu (Zavřít jde). Oprava = založit v těch větvích blokaci.
+- ~~Nejistota nad SL/TP bez blokace~~ — OPRAVENO (aeae5b77 + 6. kolo): nepotvrzený pár SL+TP a nevyplněné částečné zavření zakládají kartu (`protect-pair-uncertain`, `reduce-uncertain`); za jinou nepotvrzenou blokací se zařadí (fronta), nepřepíší ji, a kontrakt zůstává v `legsUncertain`, dokud se nepotvrdí i ona.
+- Pozdní „duch“ páru SL+TP: broker zápis přijal, kniha pár do lhůty neukázala, obsluha potvrdí a zadá druhý pár → po pozdním doručení prvního jsou na pozici dva SL. Zachytí to až `watchProtective`. Možná oprava: držet značky nejistého páru po potvrzení ještě `splitUnknownMs` (nepostaveno).
 - `watchPendingResize` maže položku dřív, než se uloží dokončení dělení; po selhání uložení značku chrání jen disk.
 - Živé `null` pozice zůstává v `livePositions` i po ověřeném nulovém snímku (konzervativní).
 

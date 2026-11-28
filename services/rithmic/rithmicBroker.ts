@@ -238,6 +238,12 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   let sessionIdentity = '';
   const book = new RithmicOrderBook({ accountNumber: (id) => numberByText.get(id) ?? null, now });
   const accountPnl = new Map<number, RithmicAccountPnl>();
+  /**
+   * Poslední VÝSLOVNÉ množství za celý účet ze zprávy P&L (451). Dílčí zpráva bez pole ho nesmaže — jinak by mezi
+   * přípravou předání a jeho potvrzením (nebo při ukončení) zmizel rozpor „účet má pozici, kontrakty nulu“
+   * (Codex 28. 11., 6. kolo, P1-1). Jen pro posouzení konce/předání.
+   */
+  const accountNet = new Map<number, number>();
   const orderWaiters = new Set<(update: RithmicOrderUpdate) => void>();
   const fillTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const aliveAt: Partial<Record<RithmicPlantName, number>> = {};
@@ -621,6 +627,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     const account = numberByText.get(pnl.accountId);
     if (account === undefined) return;
     accountPnl.set(account, pnl);
+    if (pnl.netQuantity !== null) accountNet.set(account, pnl.netQuantity);
     if (pnl.isSnapshot && positionCollector && positionCollector.account === account) positionCollector.accountRow = true;
   }
 
@@ -1796,7 +1803,12 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     unsettledPositions: (account, options) => {
       const prefix = `${account}:`;
       const symbols = new Set<string>();
-      for (const key of unknownQuantity) if (key.startsWith(prefix)) symbols.add(key.slice(prefix.length));
+      // Před čerstvým snímkem (první kontrola předání) se neznámé množství ze snímku nepočítá: jinak by si předání
+      // zablokovalo právě to čtení, které by ho mohlo vyřešit (Codex 28. 11., 6. kolo, P2-1). Po snímku a při konci ano.
+      if (!options?.ignoreSnapshot) for (const key of unknownQuantity) if (key.startsWith(prefix)) symbols.add(key.slice(prefix.length));
+      // Účet jako celek hlásí nenulové množství, i když kontrakty ještě ne.
+      const net = accountNet.get(account);
+      if (net !== undefined && net !== 0) symbols.add(`? (účet hlásí pozici ${net})`);
       // Jen čísla: živé `null` pokrývá `unknownQuantity`, které ověřený snímek smí smazat (oponentura, 5. kolo, P3-2).
       for (const [key, net] of livePositions) if (key.startsWith(prefix) && typeof net === 'number' && net !== 0) symbols.add(key.slice(prefix.length));
       if (!options?.ignoreSnapshot) for (const key of snapshotNonZero.keys()) if (key.startsWith(prefix)) symbols.add(key.slice(prefix.length));

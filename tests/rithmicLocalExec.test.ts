@@ -327,6 +327,24 @@ describe('místní služba: opakované přikoupení (víc než dvě části) a p
     t.broker.stop();
   });
 
+  it('nejistý pár SL+TP za jinou nepotvrzenou blokací: starou nepřepíše, ukáže se po jejím potvrzení a SL/TP drží do svého', async () => {
+    const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, bareAdd: true, moveConfirmMs: 120 } });
+    await fillOf(t, await t.run(entry({ stopPrice: undefined, targetPrice: undefined })), 6990);
+    t.exec.onIncident({ kind: 'flatten-interrupted', message: 'zavírání přerušeno', at: Date.now() });
+    const original = t.broker.placeExitPair.bind(t.broker);
+    t.broker.placeExitPair = (async () => ({ stopOrderId: 'ghost-sl', targetOrderId: 'ghost-tp' })) as typeof original;
+    expect(await t.run({ op: 'protect-pair', clientId: 'ghost2', symbol: 'ESZ6', stopPrice: 6980, targetPrice: 7010 })).toMatchObject({ ok: false, sent: 'unknown' });
+    t.broker.placeExitPair = original;
+    expect(t.exec.state().blocked).toMatch(/^flatten-interrupted:/); // starší karta zůstává
+    expect(await t.run({ op: 'ack' })).toMatchObject({ ok: true });
+    expect(t.exec.state().blocked).toMatch(/^protect-pair-uncertain:/); // pak ta čekající
+    expect(await t.run({ op: 'protect-pair', clientId: 'tooearly', symbol: 'ESZ6', stopPrice: 6980, targetPrice: 7010 })).toMatchObject({ ok: false });
+    expect(await t.run({ op: 'ack' })).toMatchObject({ ok: true });
+    expect(t.exec.state().blocked).toBeNull();
+    expect(await t.run({ op: 'protect-pair', clientId: 'now', symbol: 'ESZ6', stopPrice: 6980, targetPrice: 7010 })).toMatchObject({ ok: true });
+    t.broker.stop();
+  });
+
   it('nejistý výsledek přikoupení bez SL/TP: po potvrzení obsluhou jde pozici ochránit (rezervace se uvolní)', async () => {
     const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, bareAdd: true } });
     await fillOf(t, await t.run(entry({ stopPrice: undefined, targetPrice: undefined })), 6990);

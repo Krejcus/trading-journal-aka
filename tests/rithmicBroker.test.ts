@@ -397,6 +397,21 @@ describe('RithmicBroker — čtení', () => {
     broker.stop();
   });
 
+  it('souhrn účtu (451) s nenulovým množstvím = nevyrovnané, i když kontrakty ještě nic nehlásí; dílčí zpráva bez pole to nesmaže', async () => {
+    const { server, broker, account } = await setup();
+    const push451 = (fields: Record<string, unknown>) => { for (const s of server.sockets.filter((x) => x.readyState === 1 && x.infra === 4)) s.push(451, { account_id: 'ACC1', ...fields }); };
+    push451({ net_quantity: 1 });
+    await flush();
+    expect(broker.unsettledPositions?.(account)).toEqual(['? (účet hlásí pozici 1)']);
+    push451({ day_pnl: '5' });
+    await flush();
+    expect(broker.unsettledPositions?.(account)).toEqual(['? (účet hlásí pozici 1)']);
+    push451({ net_quantity: 0 });
+    await flush();
+    expect(broker.unsettledPositions?.(account)).toEqual([]);
+    broker.stop();
+  });
+
   it('ověřený snímek s nenulovou pozicí drží kontrakt nevyrovnaný, i když živá pozice nepřišla', async () => {
     const { server, broker, account } = await setup();
     server.controls.muteLivePositions = true;

@@ -17,7 +17,7 @@
 import { acquireServiceLock, currentBootId, nodeLockFs, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import WebSocket from 'ws';
@@ -45,7 +45,7 @@ if (!/^\d{4}-\d{2}-\d{2}$/.test(FROM) || !/^\d{4}-\d{2}-\d{2}$/.test(TO) || TO <
 if (!TEST && !/^rprotocol(-[a-z0-9]+)?\.rithmic\.com$/.test(GATEWAY)) { console.error('Neznámá brána.'); process.exit(2); }
 
 // ── Zámek služby (stejný soubor jako devTradeServer.ts) ──
-const STATE_DIR = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
+const STATE_DIR = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
 mkdirSync(STATE_DIR, { recursive: true });
 const lockFile = join(STATE_DIR, `service-${Buffer.from(JSON.stringify([SYSTEM, USER])).toString('base64url')}.lock`);
 {

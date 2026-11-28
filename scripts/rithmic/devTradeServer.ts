@@ -14,7 +14,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { commandStatus } from '../../services/rithmic/rithmicCommandStatus';
 import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { homedir, tmpdir, userInfo } from 'node:os';
+import { tmpdir, userInfo } from 'node:os';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
 import { fileURLToPath } from 'node:url';
 import { readOnlyViolation } from '../../services/rithmic/readOnlyGuard';
@@ -50,7 +50,7 @@ const SYSTEM = cli('system') ?? 'Rithmic Test';
  */
 const READ_ONLY = process.argv.includes('--read-only');
 /** Čtení po odmítnutém přihlášení: dál se samo nespouští (launchd KeepAlive by jinak přihlašoval každých 30 s). */
-const readHoldFile = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'read-manual-start-required');
+const readHoldFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'read-manual-start-required');
 /** Spuštěno launchd úlohou čtení (install-rithmic-read.sh nastaví proměnnou) — ruční `lucid.sh cteni` ne. */
 const READ_JOB = READ_ONLY && process.env.RITHMIC_READ_JOB === '1';
 /** Příkazy, které u brokera nic nezapisují (pro posouzení „příkaz před chvílí odešel“ při ukončení). */
@@ -159,7 +159,7 @@ async function main(): Promise<void> {
   const creds = { ...credentials(), systemName: SYSTEM, appName: APP_NAME, appVersion: '0.1.0' };
   // Jediná instance na systém a uživatele — a to DŘÍV než první přihlášení k Rithmicu. Druhá instance (omylem, nebo
   // správce procesů ve smyčce) by jinak utratila přihlášení a dotaz na účty dřív, než zjistí obsazený port.
-  const stateDir = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
+  const stateDir = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
   const instanceKey = Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url');
   const lockFile = join(stateDir, `service-${instanceKey}.lock`);
   mkdirSync(stateDir, { recursive: true });
@@ -387,7 +387,7 @@ async function main(): Promise<void> {
   let accountSignalAt: number | null = null;
   let accountSignals = 0;
   // Mimo worktree: služba spuštěná z jiného checkoutu musí počítat do TÉHOŽ rozpočtu.
-  const budgetFile = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-' + Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url') + '.json');
+  const budgetFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-' + Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url') + '.json');
   /** Zapíše jeden dotaz do trvalého rozpočtu; false = strop vyčerpán nebo stav nejde uložit (pak se nečte). */
   const spendBudget = (): boolean => {
     let stored: unknown = undefined;
@@ -657,7 +657,7 @@ async function main(): Promise<void> {
   };
   // ── Upozornění na cenu (jen oznámení; nic odsud nesahá na příkazy — INV-UI-01) ──────────────────────────────
   // Zkušební systém má smyšlený trh: tam se nehlídá, aby do telefonu nechodila oznámení z cen, které neexistují.
-  const alertFile = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'price-alerts.json');
+  const alertFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'price-alerts.json');
   const ALERT_APP_URL = (process.env.ALPHATRADE_APP_URL ?? 'https://alphatrade-mentor-15.vercel.app').replace(/\/+$/, '');
   const alertHttpsAgent = new HttpsAgent({ keepAlive: true, keepAliveMsecs: 15_000, maxSockets: 2 });
   const alertWatchPost = (url: string, headers: Record<string, string>, body: string, agent: HttpsAgent): Promise<{ status: number; json: unknown }> => new Promise((resolve, reject) => {
@@ -1311,7 +1311,7 @@ async function main(): Promise<void> {
   // Seznam zařízení je pro každý systém ZVLÁŠŤ: brána drží seznam v paměti a ukládá ho celý, takže sdílený soubor
   // by druhá instance (Test vedle Lucidu) přepsala svou starou verzí — odvolaný telefon by se vrátil i na skutečný účet.
   // Skutečný systém si nechává původní `devices.json` (v něm je už spárovaný telefon).
-  const devicesFile = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic', IS_TEST_SYSTEM ? 'devices-rithmic-test.json' : 'devices.json');
+  const devicesFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', IS_TEST_SYSTEM ? 'devices-rithmic-test.json' : 'devices.json');
   const mobileServer = MOBILE_PORT === null ? null : new WebSocketServer({ host: '127.0.0.1', port: MOBILE_PORT, maxPayload: 16 * 1024, verifyClient: (info: { origin?: string; req: { headers: Record<string, string | string[] | undefined> } }) => gateway!.verify(info.origin, info.req.headers) });
   const gateway = createDeviceGateway({
     store: fileDeviceStore(devicesFile),

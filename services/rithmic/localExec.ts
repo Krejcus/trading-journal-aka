@@ -263,6 +263,20 @@ export class LocalExec {
   private set blocked(value: string | null) { this.blockedText = value; this.blockedSeq += 1; }
   /** Trvalá blokace zvenku (incident z předchozího běhu): potvrzení v paměti ji nesmaže, jen ji znovu ukáže. */
   private sticky: string | null = null;
+  /**
+   * Nejistota nad ochranou, která přišla, když už jiná blokace čekala na potvrzení: nepřepíše ji (starší by zmizela
+   * neviděná), zařadí se a ukáže po jejím potvrzení. Kontrakt zůstává v `legsUncertain`, dokud se nepotvrdí i ona
+   * (Codex 28. 11., 6. kolo, P2-2; oponentura P2-1).
+   */
+  private pendingBlocks: Array<{ text: string; symbol: string }> = [];
+  private raiseUncertainBlock(kind: string, message: string, symbol: string): void {
+    this.incidents.push({ kind, message, at: this.now() });
+    if (this.incidents.length > 30) this.incidents.shift();
+    const text = `${kind}: ${message}`.slice(0, 240);
+    this.legsUncertain.add(symbol);
+    if (this.blocked === null) this.blocked = text;
+    else this.pendingBlocks.push({ text, symbol });
+  }
   /** Množství vstupů, které odešly (nebo právě odcházejí) a kniha je ještě nezná: značka → kontrakt a kusy. */
   private readonly reserved = new Map<string, { symbol: string; quantity: number; bareMarket?: boolean; side?: OrderSide; cut?: boolean; at?: number; uncertain?: boolean }>();
   /** Značky holých Marketů zadaných v tomto běhu služby a čas posledního jejich vyplnění (tolerance zpoždění knihy pozic). */
@@ -1192,8 +1206,10 @@ export class LocalExec {
       const accountId = this.broker.accountIds()[0];
       if (accountId === undefined) return refuse('adaptér nemá účet (není připojený)');
       switch (command.op) {
-        case 'ack':
-          this.blocked = this.sticky;
+        case 'ack': {
+          // Další čekající nejistota se ukáže před trvalou blokací z minula (ta se ukáže, až nic jiného nečeká).
+          const next = this.pendingBlocks.shift();
+          this.blocked = next?.text ?? this.sticky;
           // Nejistý zápis (ochrany i vstupu), který se v knize neobjevil, nesmí blokovat další ochranu navždy:
           // obsluha potvrzením říká, že stav u brokera zkontrolovala. Rezervace vstupu by jinak do restartu služby
           // bránila zadat ochranu holé pozici („na cestě je jiný příkaz").
@@ -1204,6 +1220,9 @@ export class LocalExec {
             if (![...this.orders.values()].some((order) => order.tag === reservedTag)) this.reserved.delete(reservedTag);
           }
           this.legsUncertain.clear();
+          // Nejistota, jejíž karta ještě čeká (i ta právě ukázaná), platí dál až do jejího potvrzení.
+          if (next) this.legsUncertain.add(next.symbol);
+          for (const pending of this.pendingBlocks) this.legsUncertain.add(pending.symbol);
           this.legWriteUnknown = false;
           // Značku smí potvrzení smazat jen tehdy, když žádná výměna ani dělení ochrany v TOMTO běhu právě neběží — jinak
           // patří jí a pád by o ni připravil (Codex 28. 11., 3. kolo, P1-4). `pendingResize` ze startovní značky ne:
@@ -1214,6 +1233,7 @@ export class LocalExec {
           this.watchProtective();
           this.changed();
           return { ok: true, result: { acknowledged: true } };
+        }
         case 'entry': {
           if (this.blocked) refuse(command.reduceOnly === true ? `odebrat teď nejde, dokud nepotvrdíš incident (${this.blocked}) — pozici jde zavřít (Zavřít)`
             : `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})`);
@@ -1601,10 +1621,7 @@ export class LocalExec {
                 // Nejistota nad ochranou musí mít kartu s Potvrdit incident (web jinak tlačítko nenakreslí a správa SL/TP
                 // kontraktu by stála do restartu — oponentura 28. 11., S-1).
                 const message = 'pár SL+TP není potvrzený stavem (nebo ho burza nepřijala) — ověř u brokera, jakou ochranu pozice má';
-                this.incidents.push({ kind: 'protect-pair-uncertain', message, at: this.now() });
-                if (this.incidents.length > 30) this.incidents.shift();
-                this.blocked = `protect-pair-uncertain: ${message}`.slice(0, 240);
-                this.legsUncertain.add(symbol);
+                this.raiseUncertainBlock('protect-pair-uncertain', message, symbol);
                 this.changed();
                 return { ok: false, sent: 'unknown', error: message };
               }
@@ -2355,9 +2372,7 @@ export class LocalExec {
                 const message = working && net === net0
                   ? 'výstup je u trhu, ale ještě se nevyplnil — sleduj pozici (TP té části je teď blíž trhu)'
                   : 'pozice se změnila jinak, než odpovídá částečnému zavření — ověř stav';
-                this.incidents.push({ kind: 'reduce-uncertain', at: this.now(), message });
-                if (this.incidents.length > 30) this.incidents.shift();
-                this.blocked = `reduce-uncertain: ${message}`.slice(0, 240);
+                this.raiseUncertainBlock('reduce-uncertain', message, symbol);
                 this.changed();
                 return { ok: false, sent: 'unknown', error: message };
               }

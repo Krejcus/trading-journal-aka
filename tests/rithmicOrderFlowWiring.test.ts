@@ -240,4 +240,8 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
     expect(server).toContain(": onDisk === 'invalid' ? end.lastRun?.state === 'ended-exposed'");
 
   });
+  it('zámek, záznam běhu a rozpočty z domova systémového účtu (ne z $HOME) — stejně jako kontrola checkoutu', () => {
+    expect(server).toContain("const stateDir = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');");
+    expect(server).not.toMatch(/join\(homedir\(\)/);
+  });
 });

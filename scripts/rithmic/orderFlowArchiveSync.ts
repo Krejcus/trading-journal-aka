@@ -14,7 +14,7 @@
 import { currentBootId, holderAlive, parseLock } from '../../services/rithmic/serviceLock';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { userInfo } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { nqFrontContract, tradeDatesBetween, tradingSession } from '../../services/orderFlowArchive';
@@ -51,7 +51,7 @@ for (const key of ['system', 'user', 'supabaseUrl', 'anonKey', 'liveDir'] as con
 if (config.log && existsSync(config.log) && statSync(config.log).size > 2_000_000) { try { truncateSync(config.log, 0); } catch { /* nevadí */ } }
 
 // Jeden běh najednou.
-const BASE = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
+const BASE = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
 const runLock = join(BASE, 'orderflow-sync.lock');
 const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
 try { const pid = Number(readFileSync(runLock, 'utf8')); if (Number.isInteger(pid) && pid > 0 && alive(pid)) { say(`předchozí běh ještě běží (${pid}) — končím`); process.exit(0); } } catch { /* zámek není */ }
