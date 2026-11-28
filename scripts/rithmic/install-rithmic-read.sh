@@ -43,7 +43,7 @@ done
 STATE="$HOME/Library/Application Support/AlphaTrade/rithmic"
 # Zámek služby pro tenhle systém a uživatele (stejný výpočet jako devTradeServer.ts).
 LOCK="$STATE/service-$("$NODE" -e 'process.stdout.write(Buffer.from(JSON.stringify(["LucidTrading", process.argv[1]])).toString("base64url"))' "$LUCID_USER").lock"
-LOCK_PID="$(cat "$LOCK" 2>/dev/null || true)"
+LOCK_PID="$(head -1 "$LOCK" 2>/dev/null || true)"  # 1. řádek PID, 2. boot Macu
 if [ -n "$LOCK_PID" ] && kill -0 "$LOCK_PID" 2>/dev/null && [ "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" != "$LOCK_PID" ]; then
   die "Teď běží jiná služba (proces $LOCK_PID, nejspíš z lucid.sh) — ukonči ji a instalaci spusť znovu."
 fi

@@ -14,6 +14,8 @@
  * Stahuje se po hodinách (paměť), každý den se kontroluje minutu po minutě proti minutovým svíčkám Rithmicu.
  * Výstup: ~/Library/Application Support/AlphaTrade/rithmic/orderflow-raw/<kontrakt>/<den>.ofr.gz + manifest.json
  */
+import { randomBytes as lockSuffixBytes } from 'node:crypto';
+import { acquireServiceLock, currentBootId, nodeLockFs, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
 import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -47,15 +49,11 @@ if (!TEST && !/^rprotocol(-[a-z0-9]+)?\.rithmic\.com$/.test(GATEWAY)) { console.
 const STATE_DIR = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
 mkdirSync(STATE_DIR, { recursive: true });
 const lockFile = join(STATE_DIR, `service-${Buffer.from(JSON.stringify([SYSTEM, USER])).toString('base64url')}.lock`);
-const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
 {
-  let heldBy: number | null = null;
-  try { const pid = Number(readFileSync(lockFile, 'utf8').trim()); heldBy = Number.isInteger(pid) && pid > 0 ? pid : null; } catch { heldBy = null; }
-  if (heldBy !== null && alive(heldBy)) { console.error(`Služba (nebo jiné stahování) pro ${SYSTEM} běží (proces ${heldBy}) — nestahuji. Nejdřív ji zastav.`); process.exit(2); }
-  if (heldBy !== null) rmSync(lockFile, { force: true });
-  try { writeFileSync(lockFile, String(process.pid), { mode: 0o600, flag: 'wx' }); }
-  catch { console.error('Zámek služby právě bere jiný proces — nestahuji.'); process.exit(2); }
-  process.on('exit', () => { try { if (readFileSync(lockFile, 'utf8').trim() === String(process.pid)) rmSync(lockFile, { force: true }); } catch { /* zámek už není */ } });
+  // Stejný zámek jako služba (výlučné převzetí, zámek z jiného bootu Macu je mrtvý — services/rithmic/serviceLock.ts).
+  const lock = acquireServiceLock(nodeLockFs, lockFile, { pid: process.pid, boot: currentBootId() }, processAlive, () => lockSuffixBytes(6).toString('hex'));
+  if (!lock.ok) { console.error(`Služba (nebo jiné stahování) pro ${SYSTEM} běží (${lock.heldBy === 'unknown' ? 'neznámý proces' : `proces ${lock.heldBy.pid}`}) — nestahuji. Nejdřív ji zastav.`); process.exit(2); }
+  process.on('exit', () => { try { releaseServiceLock(nodeLockFs, lockFile, process.pid); } catch { /* zámek už není */ } });
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { console.log(`\nPřerušeno (${signal}) — hotové dny zůstávají, příště se pokračuje.`); process.exit(130); });
 }
 

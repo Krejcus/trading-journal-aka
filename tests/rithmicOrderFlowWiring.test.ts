@@ -96,7 +96,7 @@ describe('order flow ve službě — pojistky zapojení', () => {
   });
 
   it('služba drží Mac vzhůru jen po dobu svého života a až po získání zámku (druhá instance nic nespouští)', () => {
-    const lock = at(server, "writeFileSync(lockFile, String(process.pid), { mode: 0o600, flag: 'wx' })");
+    const lock = at(server, 'acquireServiceLock(nodeLockFs, lockFile');
     const awake = at(server, "spawn('/usr/bin/caffeinate', ['-i', '-w', String(process.pid)], { stdio: 'ignore' })");
     expect(awake).toBeGreaterThan(lock);
     expect(awake).toBeLessThan(at(server, 'const socketFactory = (url: string): RithmicSocketLike =>'));
@@ -129,7 +129,7 @@ describe('order flow ve službě — pojistky zapojení', () => {
   });
 
   it('čtení pod launchd: odmítnuté přihlášení = trvalá blokace a kód 0, zastavený adaptér = konec kódem 1, místo pro lucid.sh = nespouštět', () => {
-    const lock = at(server, "writeFileSync(lockFile, String(process.pid), { mode: 0o600, flag: 'wx' })");
+    const lock = at(server, 'acquireServiceLock(nodeLockFs, lockFile');
     const hold = at(server, 'const reason = readFileSync(readHoldFile');
     expect(hold).toBeGreaterThan(lock);
     expect(hold).toBeLessThan(at(server, 'const socketFactory = (url: string): RithmicSocketLike =>'));
@@ -154,5 +154,52 @@ describe('order flow ve službě — pojistky zapojení', () => {
     expect(branch).not.toMatch(/set[A-Z]\w*\(/);
     expect(hook).toMatch(/orderFlow\?\.sessionReset\(\);/);
     expect(hook).toMatch(/orderFlow = orderFlowLink\.attach\(\(request\) => connection\.sendOrderFlow\(request\)\);/);
+  });
+});
+
+describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
+  it('záznam běhu až po zámku a po výstupech úlohy čtení; running těsně před automatikou a před příjmem příkazů', () => {
+    const lock = at(server, 'acquireServiceLock(nodeLockFs, lockFile');
+    const readJobExit = at(server, "console.log(`[čtení] místo drží lucid.sh");
+    const begin = at(server, 'const next = beginRun(previous');
+    const running = at(server, 'const next = markRunning(runRecord, runId)');
+    const automation = at(server, 'if (!READ_ONLY) exec.enableAutomation();');
+    const listen = at(server, 'const server = new WebSocketServer(');
+    expect(lock).toBeLessThan(readJobExit);
+    expect(readJobExit).toBeLessThan(begin);
+    expect(begin).toBeLessThan(running);
+    expect(running).toBeLessThan(automation);
+    expect(automation).toBeLessThan(listen);
+  });
+  it('ukončení: riziko a konec běhu se zapíšou dřív, než se služba odpojí; SIGHUP i signály během startu', () => {
+    const stopAt = at(server, 'const stop = (exitCode = 0): void => {');
+    const finish = server.indexOf('finishRun(detail ?', stopAt);
+    const brokerStop = server.indexOf('broker.stop();', stopAt);
+    expect(finish).toBeGreaterThan(stopAt);
+    expect(finish).toBeLessThan(brokerStop);
+    expect(server).toMatch(/for \(const signal of \['SIGINT', 'SIGTERM', 'SIGHUP'\] as const\) process\.on\(signal, \(\) => onSignal\(signal\)\);/);
+    expect(server).toContain("process.stdout.on('error', () => undefined);");
+    expect(server).toContain('onSignal = () => stop();');
+    expect(server).toContain("rl.on('SIGINT', () => onSignal('SIGINT'));");
+    expect(server).not.toMatch(/process\.on\('SIGINT', \(\) => stop\(\)\)/);
+  });
+  it('trvalý incident smaže jen potvrzení, jehož karta ukazovala právě jeho, se spojením a s úspěšným zápisem', () => {
+    const before = at(server, 'const blockedBefore = exec!.state().blocked;');
+    const execute = at(server, 'result = await exec!.execute(message.command);');
+    expect(before).toBeLessThan(execute);
+    const ack = at(server, "rawCommand.op === 'ack' && runIncidentTag()");
+    const block = server.slice(ack, ack + 2200);
+    expect(block).toContain('const shown = blockedBefore?.includes(runIncidentTag()!) === true;');
+    expect(block).toContain('shown && broker.isConnected() ? acknowledgeRunIncident(runRecord!, incident.id) : null');
+    expect(block).toMatch(/catch \(error\) \{\s*raiseRunIncident\(\);\s*uncertainWrite = true;/);
+    expect(block).toMatch(/\} else \{\s*raiseRunIncident\(\);\s*result = \{ ok: false, sent: false/);
+  });
+  it('ukončení posuzuje riziko účtu bez vlastní blokace z minula; čerstvý zápis jen u odeslaného příkazu', () => {
+    expect(server).toContain("exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })");
+    expect(server).toContain("if (!READ_ONLY_OPS.has(String(rawCommand.op)) && (result.ok || result.sent !== false)) lastWriteAt = Date.now();");
+  });
+  it('čtení záznam ochrany jen čte (nespotřebuje rozdělaná zavírání)', () => {
+    expect(server).toContain('(READ_ONLY ? { load: store.load, save: async () => undefined } : store)');
+    expect(server).toContain('if (exec.state().blocked === null) raiseRunIncident();');
   });
 });

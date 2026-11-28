@@ -89,3 +89,113 @@ lucid.sh), bez pauzy uvnitř procesu — uvolnění = odpojení launchd úlohy (
 - orderflow-sync: pozastaví (bootout) jen úlohu čtení, jejíž PID drží zámek služby, jen v přestávce CME podle
   America/Chicago (`services/rithmic/cmeBreak.ts`, rezerva 10 min před otevřením), stahovač má tvrdý `--until`
   (−2 min), čtení vrací ve `finally`; jinak úlohu čtení obnoví jen když neběží nic jiného a neplatí značka lucid.sh.
+
+## Fáze 2-0 — příprava (návrh 28. 11., před oponenturou)
+
+Cíl: odstranit dva blokery z 2. kola oponentury, **bez** změny toho, kdo a jak obchod spouští (dál jen `lucid.sh`
+v terminálu). Nic z toho nepřidává cestu k zápisu u brokera.
+
+Dotčená pravidla: INV-DEFAULT-01 (režim ani souhlas nepřežije restart jako „pokračuj“), INV-DEFAULT-03 (incident
+přežije restart, smaže ho jen ruční potvrzení), INV-RECON-02 (automatické kontroly incident nemažou),
+INV-TRAD-09 (rozpočet beze změny), INV-UI-01 (neznámé ≠ flat), pravidla služby (obchod spouští člověk).
+
+### A. Trvalý bezpečnostní stav na pevné cestě
+
+Dnes leží vedle skriptu (`<checkout>/scripts/rithmic/results/`): souhlas `live-trading-consent.json`, záznam ochrany
+`dev-protection*.json`, značka výměny ochrany `protect-replace-*.json`, uložené výsledky `closes-*.json`, přístupový
+klíč `dev-token`. Každý checkout má vlastní → služba z jiného checkoutu by měla jiný záznam ochrany a jiný souhlas.
+
+Návrh: všechno pět do `~/Library/Application Support/AlphaTrade/rithmic/` (tam už jsou zámek, rozpočet, okno
+přihlášení, zařízení, upozornění). Cesty z jednoho modulu `services/rithmic/serviceStatePaths.ts` (čistá funkce).
+Přesun = **jednorázová migrace pod zámkem služby, před přihlášením**, pro každý soubor zvlášť:
+- nová cesta chybí, stará existuje → kopie (tmp + fsync + rename) na novou, stará se přejmenuje na
+  `<jméno>.moved-<čas>` (záloha, už se nečte);
+- obě existují a mají stejný obsah → starou přejmenovat;
+- obě existují a **liší se** → služba se **nespustí** (výpis obou cest; nikdy nevybírat sama). Výjimka: souhlas —
+  viz níže;
+- nečitelná stará (jiná chyba než ENOENT) → nespustit.
+Souhlas: `grantLiveTrading.ts` píše jen na novou cestu a starou (v checkoutu, odkud běží) přejmenuje — nový souhlas
+starý vždy nahrazuje. `--revoke` maže novou **i** starou cestu (odvolání musí fungovat i proti službě ze starého
+checkoutu). Skripty, které čtou `dev-token` (pairDevice, nightSuite, measure*), jdou přes stejný modul.
+Zůstává v `results`: `lucid.env` (konfigurace), deníky příkazů a order flow (jen diagnostika/zobrazení, čte je archiv).
+
+### B. Trvalý záznam běhu + incident po nebezpečném konci
+
+Soubor `run-<instanceKey>.json` vedle zámku: `{ lastRun: { runId, pid, mode: read|trade|close, startedAt,
+state: running|ended-clean|ended-exposed, endedAt?, detail? }, openIncident: { at, message } | null }`.
+- **Start** (po zámku, před přihlášením): když `lastRun.mode ∈ {trade, close}` a `state = running` (náš zámek
+  máme, takže předchozí proces nezapsal konec = pád / SIGKILL / zavřený terminál) nebo `ended-exposed` →
+  `openIncident` (pokud už není). Pak zapsat nový `lastRun` se `state: running`. Selhání zápisu → obchodní režim se
+  nespustí; zavírání a čtení jen ohlásí (nepřidávají riziko).
+- **Za běhu**: `openIncident` → `exec.onIncident({ kind: 'previous-run-unsafe' })`, druh je BLOKUJÍCÍ (nové vstupy
+  stojí, zavírání a správa SL/TP jdou). Platí ve všech režimech, i ve čtení (tam se jen ukazuje).
+- **Potvrzení**: jen úspěšný `ack` z Macu (už dnes jen `access.local`) v režimu obchod/zavírání smaže `openIncident`
+  na disku (zápis před odpovědí; selhání = `ack` neprojde). Čtení ani automatické kontroly ho nesmažou (INV-RECON-02).
+- **Konec** (`stop()` na SIGINT, SIGTERM a nově **SIGHUP** = zavřený terminál): v režimu obchod/zavírání
+  `exposed = !exec.canRestart(CONTRACT) || activeCommands > 0 || uncertainWrite || !připojeno`. Čistý →
+  `ended-clean`; jinak `ended-exposed` + `openIncident` (detail: pozice / čekající příkazy / nejistý zápis). Předání
+  (`maintenance`) už dnes vyžaduje `canRestart` → `ended-clean`. Neznámý stav (bez spojení) = vystavený (INV-UI-01).
+  Ctrl+C člověkem s otevřenou pozicí je taky `ended-exposed` — příští start chce jedno potvrzení na Macu.
+- Čtení zapisuje `lastRun` taky (mode read), ale nikdy nevytváří ani nemaže `openIncident`.
+
+Co tím fáze 2 získá: launchd může jednou spouštět obchodní službu a start pozná pád v obchodě (záznam `running`
+s cizím runId) bez supervizoru. Samotné rozhodnutí „po pádu → zavírání“ je až fáze 2b.
+
+### Oponentura 2-0 (28. 11.) a rozdělení
+
+Návrh výše: **OPRAVIT PŘED STAVBOU**. Hlavní nálezy:
+- **P1-1:** migrace by vzkřísila odvolaný souhlas z jiného checkoutu.
+- **P1-2:** o kanonickém stavu by rozhodl checkout, který první spustí nový kód. Chybějící záznam ochrany = „první spuštění“.
+- **P1-3:** „liší se → nespustit“ by zablokovalo `zavirani`.
+- **P2-1:** ack bez id a bez vazby na zobrazený incident.
+- **P2-2:** přerušený start = falešný incident.
+- **P2-3:** zámek není výlučný (TOCTOU, PID reuse po restartu Macu).
+- **P2-4:** jeden globální `dev-token`.
+- **P2-5:** čtení spotřebuje `flatten-interrupted`.
+- **P2-6:** migrace sahá na soubory cizích instancí.
+- **P2-7:** riziko se počítá až po odpojení.
+
+Rozdělení: **krok 1** (postaven 28. 11.) = záznam běhu, zámek, ukončení a potvrzení, **bez** přesunu souborů; **krok 2** = přesun stavu.
+
+#### Krok 1 — jak je postavený
+- `services/rithmic/serviceLock.ts`:
+  - zámek „PID\nboot“ (`kern.bootsessionuuid`), zámek z jiného bootu je mrtvý;
+  - převzetí mrtvého zámku: přejmenování → ověření obsahu → případný návrat přes `link` → `wx`;
+  - nečitelný zámek se nepřebírá;
+  - používá ho služba i stahování historie; sync a instalátor čtou PID z 1. řádku.
+- `services/rithmic/serviceState.ts`, záznam běhu `run-<instanceKey>.json`:
+  - stavy `starting → running → ended-clean | ended-exposed | ended-start-failed`;
+  - `running` se zapíše těsně před automatikou a příjmem příkazů. Pád v `running` = incident, konec ve `starting` = bez incidentu;
+  - incident má id a počet, `unsafeEndStreak` pro fázi 2b;
+  - režim `test` (Rithmic Test) a čtení trvalý incident nezakládají.
+- Signály SIGINT, SIGTERM, SIGHUP i Ctrl+C na výzvě věty se obsluhují od začátku běhu. Chyba na stdout nebo stderr (zavřený terminál) neshodí ukončení.
+- `stop()` jako první a synchronně posoudí riziko (ještě se spojením) a zapíše konec. Za riziko se bere:
+  - `canRestart` bez blokace vlastním incidentem z minula;
+  - příkaz, který právě odchází;
+  - nejistý zápis;
+  - chybějící spojení;
+  - odeslaný příkaz < 5 s.
+- Incident `previous-run-unsafe` je BLOKUJÍCÍ. Trvale ho smaže jen ack na Macu, a jen když:
+  - karta před potvrzením ukazovala právě tento incident (`blockedBefore`);
+  - je spojení;
+  - zápis na disk projde.
+
+  Jinak se incident znovu ukáže a odpověď je chyba.
+- Čtení záznam ochrany jen čte (`save` je no-op).
+- Nasazení: nový `devTradeServer` vždy spolu s `install-orderflow-sync.sh` (starý zabalený stahovač nový zámek nepřečte, ale selže bezpečně).
+
+#### Krok 2 — přesun stavu (zbývá)
+- Migrace jako jednorázový instalační krok z výslovného zdroje (`SERVICE_REPO`):
+  - pod globálním zámkem, s manifestem `state-v1.json`;
+  - obchod ani zavírání bez manifestu nenaběhne;
+  - stará cesta s manifestem jen do karantény (`.stale-<čas>`).
+- Souhlas se **nemigruje** (stará kopie → `.ignored`, nový `grantLiveTrading`). `--revoke` maže pevnou cestu, vlastní checkout i checkout běžící služby a hlásí, co smazal.
+- Konflikty:
+  - closes a token: vyhrává nová cesta, ohlásí se;
+  - ochrana a značka výměny: obchod se nespustí, zavírání naběhne s BLOKUJÍCÍM incidentem;
+  - selhání migrace zavírání nesmí zablokovat.
+- Token pro každou instanci (`dev-token-<instanceKey>`). Migrovat jen soubory vlastní instance; ochranu a značku klíčovat `instanceKey`.
+- Chybějící záznam ochrany po migraci = incident.
+- `interrupted` maže až potvrzení, ne načtení.
+- Chybí test: obchodní start po čtení (bracket v záznamu, pozice 0, nohy pryč).
+- `lucid.env` mimo checkout (připnuté vydání).

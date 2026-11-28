@@ -78,7 +78,9 @@ export type RithmicIncidentKind =
   /** Po zavírání na kontraktu dál něco pracuje (nebo to nejde ověřit). */
   | 'flatten-orders-remain'
   /** Minulý běh skončil uprostřed zavírání — nic se neopakuje, je nutná kontrola stavu. */
-  | 'flatten-interrupted';
+  | 'flatten-interrupted'
+  /** Předchozí obchodní běh služby skončil pádem nebo s otevřeným rizikem (trvalý záznam běhu, potvrzuje člověk na Macu). */
+  | 'previous-run-unsafe';
 
 /** Řádek diagnostického záznamu notifikací (viz `onOrderJournal`). */
 export interface RithmicOrderJournalEntry {

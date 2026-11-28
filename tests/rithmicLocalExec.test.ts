@@ -59,6 +59,17 @@ async function setup(options: { server?: Server; registryStore?: RithmicAccountR
 
 const entry = (extra: Record<string, unknown> = {}) => ({ op: 'entry', clientId: `c${Math.random().toString(36).slice(2, 10)}`, symbol: 'ESZ6', side: 'Buy', quantity: 1, orderType: 'Limit', limitPrice: 6990, stopPrice: 6980, targetPrice: 7010, ...extra });
 
+it('ukončení: nepotvrzený incident z minulého běhu sám o sobě není riziko účtu; jiná blokace ano', async () => {
+  const t = await setup();
+  try {
+    t.exec!.onIncident({ kind: 'previous-run-unsafe', message: 'předchozí běh spadl [běh a:crash]', at: Date.now() });
+    expect(t.exec!.canRestart('ESZ6')).toBe(false); // předání (údržba) dál vyžaduje potvrzení
+    expect(t.exec!.canRestart('ESZ6', { ignoreBlockedKind: 'previous-run-unsafe' })).toBe(true);
+    t.exec!.onIncident({ kind: 'bracket-legs-missing', message: 'chybí SL', at: Date.now() });
+    expect(t.exec!.canRestart('ESZ6', { ignoreBlockedKind: 'previous-run-unsafe' })).toBe(false);
+  } finally { t.broker.stop(); }
+});
+
 it('údržba: vyžaduje flat potvrzené exekucemi i pozicí a odmítá pracující vstup', async () => {
   const t = await setup();
   try {

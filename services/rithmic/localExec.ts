@@ -213,7 +213,7 @@ const TERMINAL: ReadonlySet<string> = new Set(['filled', 'canceled', 'rejected']
 /** Incidenty, po kterých služba nepřijme nový vstup, dokud je obsluha nepotvrdí (INV-DEFAULT-02). */
 const BLOCKING: ReadonlySet<string> = new Set([
   'bracket-legs-missing', 'bracket-orphan-legs', 'flatten-cancel-unconfirmed', 'flatten-orders-remain', 'flatten-interrupted',
-  'fill-missing', 'state-undetermined', 'unknown-order-in-snapshot', 'forced-logout',
+  'fill-missing', 'state-undetermined', 'unknown-order-in-snapshot', 'forced-logout', 'previous-run-unsafe',
 ]);
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,30}$/;
 /** Značka samostatné ochrany pozice (jeden SL nebo jeden TP zadaný k už otevřené pozici). */
@@ -627,9 +627,11 @@ export class LocalExec {
   private automation = false;
   /** Povolí samočinné zápisy služby (dnes jen zrušení čekajícího přikoupení). Volá spouštěč po potvrzení účtu. */
   /** Is it safe for the local service to leave this account for a requested maintenance restart? */
-  canRestart(symbol: string): boolean {
+  canRestart(symbol: string, options?: { ignoreBlockedKind?: string }): boolean {
     const state = this.state();
-    return this.connected && state.connected && !state.halted && state.accountId !== null && !state.blocked
+    // `ignoreBlockedKind`: jen pro posouzení ukončení — nepotvrzený incident z minula sám o sobě není riziko účtu.
+    const blocked = state.blocked !== null && !(options?.ignoreBlockedKind && state.blocked.startsWith(`${options.ignoreBlockedKind}:`));
+    return this.connected && state.connected && !state.halted && state.accountId !== null && !blocked
       && !state.positions.length && !state.orders.length && !state.brackets.length
       && !this.reserved.size && !this.legsUncertain.size && !this.legsMoving.size
       && !this.pendingResize.size && !this.splitRunning.size

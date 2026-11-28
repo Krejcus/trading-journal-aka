@@ -11,6 +11,7 @@
  *   node orderflow-sync.mjs [--dry-run]       (zabalené v ~/Library/Application Support/AlphaTrade/orderflow-sync)
  *   npx tsx scripts/rithmic/orderFlowArchiveSync.ts --config <config.json> [--dry-run]
  */
+import { currentBootId, holderAlive, parseLock } from '../../services/rithmic/serviceLock';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -19,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { nqFrontContract, tradeDatesBetween, tradingSession } from '../../services/orderFlowArchive';
 import { historyPauseDeadline } from '../../services/rithmic/cmeBreak';
 
+const bootId = currentBootId();
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const HERE = dirname(fileURLToPath(import.meta.url));
 const CONFIG = arg('config') ?? join(HERE, 'config.json');
@@ -59,7 +61,8 @@ process.on('exit', () => { try { if (readFileSync(runLock, 'utf8') === String(pr
 /** Běží obchodní služba pro stejný systém a uživatele? (stejný zámek jako devTradeServer.ts) */
 const serviceRunning = (): number | null => {
   const lock = join(BASE, `service-${Buffer.from(JSON.stringify([config.system, config.user])).toString('base64url')}.lock`);
-  try { const pid = Number(readFileSync(lock, 'utf8').trim()); return Number.isInteger(pid) && pid > 0 && alive(pid) ? pid : null; } catch { return null; }
+  // Zámek: 1. řádek PID, 2. řádek boot Macu (services/rithmic/serviceLock.ts); zámek z jiného bootu je mrtvý.
+  try { const holder = parseLock(readFileSync(lock, 'utf8')); return holder && holderAlive(holder, bootId, alive) ? holder.pid : null; } catch { return null; }
 };
 
 const scripts = config.scripts ?? {

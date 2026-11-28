@@ -288,6 +288,24 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-11-28 — Claude: příprava fáze 2 služby bez terminálu — záznam běhu, zámek, ukončení (krok 1 z 2-0)
+
+- Proč: launchd má jednou spouštět i obchodní službu; dnes start nepoznal pád v obchodě a SIGTERM/zavřený terminál
+  se bral jako čistý konec. Návrh + 3 kola oponentury (copier-design-critic: návrh OPRAVIT PŘED STAVBOU → diff
+  OPRAVIT PŘED COMMITEM → po opravách OK) v `docs/reviews/rithmic-service-no-terminal-design-20261128.md`.
+- Postaveno (`services/rithmic/serviceLock.ts`, `serviceState.ts`, zapojení v `devTradeServer.ts`):
+  - zámek „PID + boot Macu“ s výlučným převzetím (dřív dva starty nad mrtvým zámkem prošly oba; PID po restartu Macu blokoval start);
+  - trvalý záznam běhu `run-<instanceKey>.json`: pád obchodu/zavírání v běhu nebo konec s rizikem = BLOKUJÍCÍ
+    incident `previous-run-unsafe`, který přežije restart a smaže ho jen potvrzení na Macu, když karta ukazovala
+    právě jeho, se spojením (INV-DEFAULT-03);
+  - neúspěšný start (překlep věty, Ctrl+C na výzvě) incident nezakládá;
+  - SIGHUP se obsluhuje;
+  - riziko se posuzuje před odpojením;
+  - čtení záznam ochrany neukládá.
+- Přesun stavu na pevnou cestu = krok 2 (migrace s manifestem, souhlas se nemigruje, token pro každou instanci) — nezačato.
+- Testy 4344+ zelené, typecheck čistý. Na Rithmic Test ani Lucidu NEOVĚŘENO; commit jen lokálně, nenasazeno.
+  Nasazení: nový `devTradeServer` vždy spolu s `install-orderflow-sync.sh` (starý zabalený stahovač nový zámek nepřečte, selže bezpečně).
+
 ### 2026-11-28 — Claude: LIVE graf i bez trhu (svíčky z disku, opakování historie) + bubliny z archivu před startem služby
 - **Příčina prázdného grafu (sobota):** po restartu čtecí služby Rithmic odmítl historii svíček („unknown request“, pak „permission denied“), služba neměla ani jednu svíčku a trh byl zavřený → „Čekám na první cenu“. Po selhání se navíc historie nezkusila znovu: čas pokusu posunutý do budoucna blokoval načtení po obnově spojení.
 - **Služba (devTradeServer, jen zobrazení):** poslední úspěšně načtené svíčky se ukládají do `~/Library/Application Support/AlphaTrade/rithmic/history-<systém>-<kontrakt>.json` (nejvýš 10 dní, stejný kontrakt) a po startu se pošlou hned. Po selhání další pokus SÁM za 5, 10, 20, pak 30 min (`services/rithmic/historyCache.ts`); výslovné odmítnutí spojení pro historii nezavírá (nové přihlášení by nepomohlo); obnova spojení lhůtu nenuluje (žádná smyčka přihlášení).

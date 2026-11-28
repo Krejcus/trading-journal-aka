@@ -35,9 +35,11 @@ import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
-import { LocalExec, type LocalExecCommand } from '../../services/rithmic/localExec';
+import { LocalExec, type LocalExecCommand, type LocalExecResult } from '../../services/rithmic/localExec';
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
+import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
+import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
 
 const cli = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : undefined; };
 const SYSTEM = cli('system') ?? 'Rithmic Test';
@@ -51,6 +53,10 @@ const READ_ONLY = process.argv.includes('--read-only');
 const readHoldFile = join(homedir(), 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'read-manual-start-required');
 /** Spuštěno launchd úlohou čtení (install-rithmic-read.sh nastaví proměnnou) — ruční `lucid.sh cteni` ne. */
 const READ_JOB = READ_ONLY && process.env.RITHMIC_READ_JOB === '1';
+/** Příkazy, které u brokera nic nezapisují (pro posouzení „příkaz před chvílí odešel“ při ukončení). */
+const READ_ONLY_OPS: ReadonlySet<string> = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set']);
+/** Zápis konce běhu při chybě v `main()` (nastaví se, jakmile existuje záznam běhu). */
+let finishRunOnFailure: ((message: string) => void) | null = null;
 /**
  * Obchodování na SKUTEČNÉM systému. Výchozí stav je vypnuto. Zapne ho jen kombinace: tento přepínač + platný
  * souhlas vydaný člověkem v terminálu (scripts/rithmic/grantLiveTrading.ts) pro přesně tento systém, uživatele
@@ -158,7 +164,10 @@ async function main(): Promise<void> {
   const instanceKey = Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url');
   const lockFile = join(stateDir, `service-${instanceKey}.lock`);
   mkdirSync(stateDir, { recursive: true });
-  const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; } };
+  const bootId = currentBootId();
+  // Žije držitel zámku? Zámek z jiného bootu Macu je mrtvý, i když jeho PID mezitím dostal cizí proces.
+  const alive = (pid: number): boolean => processAlive(pid);
+  const holderOf = () => parseLock(nodeLockFs.read(lockFile));
   const resumeWithTouch = process.argv.includes('--resume-touch-id');
   if (resumeWithTouch && (!LIVE_TRADING || CLOSE_ONLY || SYSTEM !== 'LucidTrading' || process.platform !== 'darwin')) throw new Error('Obnovení vyžaduje obchodní režim Lucidu na Macu.');
   let startConsent: LiveTradingConsent | null = null;
@@ -203,7 +212,7 @@ async function main(): Promise<void> {
     }
   }
   let heldBy: number | null = null;
-  try { const pid = Number(readFileSync(lockFile, 'utf8').trim()); heldBy = Number.isInteger(pid) && pid > 0 ? pid : null; } catch { heldBy = null; }
+  { const holder = holderOf(); heldBy = holder && holderAlive(holder, bootId, alive) ? holder.pid : null; }
   const grantUnchanged = () => {
     try {
       const current = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'live-trading-consent.json'), 'utf8'));
@@ -220,14 +229,15 @@ async function main(): Promise<void> {
     if (alive(heldBy) || !grantUnchanged()) throw new Error('Původní relace ještě běží nebo souhlas vypršel.');
     heldBy = null; // Original instance removes its own lock. Never unlink a successor's lock.
   }
-  if (heldBy !== null && heldBy !== process.pid && alive(heldBy)) {
-    throw new Error(`služba pro ${SYSTEM} už běží (proces ${heldBy}) — druhou nespouštím. Když neběží, smaž ${lockFile}`);
+  // Zámek: vytvoření je atomické a převzetí mrtvého zámku výlučné (přejmenování + ověření obsahu), takže dva
+  // starty nad mrtvým zámkem neprojdou oba. Mrtvý = proces neběží, nebo zámek je z jiného bootu Macu.
+  const lock = acquireServiceLock(nodeLockFs, lockFile, { pid: process.pid, boot: bootId }, alive, () => randomBytes(6).toString('hex'));
+  if (!lock.ok) {
+    const who = lock.heldBy === 'unknown' ? 'neznámý proces (zámek nejde přečíst nebo se právě mění)' : `proces ${lock.heldBy.pid}`;
+    throw new Error(`služba pro ${SYSTEM} už běží nebo se právě spouští (${who}) — druhou nespouštím. Ověř: ps -p <pid> -o command (musí to být devTradeServer.ts); teprve když neběží, smaž ${lockFile}`);
   }
-  // Zápis zámku je ATOMICKÝ (vytvořit jen když neexistuje): dva starty ve stejný okamžik neprojdou oba.
-  if (heldBy !== null) rmSync(lockFile, { force: true }); // starý zámek po procesu, který už neběží
-  try { writeFileSync(lockFile, String(process.pid), { mode: 0o600, flag: 'wx' }); }
-  catch { throw new Error(`službu pro ${SYSTEM} právě spouští jiný proces — druhou nespouštím. Když neběží, smaž ${lockFile}`); }
-  process.on('exit', () => { try { if (readFileSync(lockFile, 'utf8').trim() === String(process.pid)) rmSync(lockFile, { force: true }); } catch { /* zámek už není */ } });
+  if (lock.tookOver) console.log(`[zámek] převzat po procesu ${lock.tookOver.pid}${lock.tookOver.boot && lock.tookOver.boot !== bootId ? ' z předchozího spuštění Macu' : ''}, který už neběží`);
+  process.on('exit', () => { try { releaseServiceLock(nodeLockFs, lockFile, process.pid); } catch { /* zámek už není */ } });
   // Čtení jako launchd úloha (install-rithmic-read.sh, KeepAlive jen po chybě): nespouštět se, když lucid.sh
   // drží místo pro obchodní službu, ani po odmítnutém přihlášení, dokud to člověk ručně neodblokuje.
   if (READ_JOB) {
@@ -242,6 +252,49 @@ async function main(): Promise<void> {
       process.exit(0);
     } catch { /* bez blokace */ }
   }
+  // Trvalý záznam běhu (fáze 2-0): start pozná, že předchozí obchodní běh skončil pádem nebo s otevřeným rizikem,
+  // a takový incident drží do potvrzení na Macu (INV-DEFAULT-03). Až po zámku a po výstupech úlohy čtení.
+  const runMode: ServiceRunMode = READ_ONLY ? 'read' : !LIVE_TRADING ? 'test' : CLOSE_ONLY ? 'close' : 'trade';
+  const runFile = join(stateDir, `run-${instanceKey}.json`);
+  const runId = randomBytes(8).toString('hex');
+  let runRecord: ServiceRunRecord | null = null;
+  const saveRun = (next: ServiceRunRecord): void => {
+    writeFileSync(`${runFile}.tmp`, JSON.stringify(next), { mode: 0o600 });
+    renameSync(`${runFile}.tmp`, runFile);
+    runRecord = next;
+  };
+  {
+    let previous: ServiceRunRecord | 'invalid' | null = null;
+    try { previous = parseRunRecord(JSON.parse(readFileSync(runFile, 'utf8'))); }
+    catch (error) { previous = (error as NodeJS.ErrnoException).code === 'ENOENT' ? null : 'invalid'; }
+    const next = beginRun(previous, { runId, pid: process.pid, mode: runMode, startedAt: Date.now() }, Date.now());
+    try { saveRun(next); }
+    catch (error) {
+      // Obchod bez záznamu nespouštět (jeho pád by nikdo nepoznal). Zavírání a čtení riziko nepřidávají → jen varovat.
+      if (runMode === 'trade') throw new Error(`záznam běhu nejde uložit (${(error as Error).message}; ${runFile}) — obchod nespouštím`);
+      console.error(`[běh] POZOR: záznam běhu nejde uložit (${(error as Error).message}) — pád tohoto běhu příští start nepozná`);
+      runRecord = next; // incident z minula se aspoň ukáže v tomto běhu
+    }
+    if (runRecord?.openIncident) console.log(`[běh] NEPOTVRZENÝ INCIDENT: ${runRecord.openIncident.message}${runRecord.openIncident.count > 1 ? ` (${runRecord.openIncident.count}× v řadě)` : ''}`);
+  }
+  /** Zápis konce běhu (synchronně, jako první krok ukončení). Selhání = záznam zůstane `running` → příště incident. */
+  const finishRun = (outcome: { exposed: boolean; detail?: string }): void => {
+    if (!runRecord) return;
+    try { saveRun(endRun(runRecord, runId, outcome, Date.now())); } catch { /* bezpečná strana: zůstane running */ }
+  };
+  finishRunOnFailure = (message) => finishRun({ exposed: true, detail: `služba skončila chybou: ${message.slice(0, 200)}` });
+  // Ukončení během startu (Ctrl+C, zavřený terminál, launchd): ještě žádný příkaz ani automatika → konec startu.
+  // Po spuštění obsluhu převezme řádné ukončení `stop()` (níže).
+  let onSignal: (signal: NodeJS.Signals) => void = (signal) => {
+    // Pojistka: kdyby mezi `running` a převzetím obsluhy přibyl `await`, konec v běhu se nesmí zapsat jako čistý.
+    const running = (runRecord as ServiceRunRecord | null)?.lastRun?.state === 'running';
+    finishRun(running ? { exposed: true, detail: `ukončeno (${signal}) dřív, než šlo posoudit stav` } : { exposed: false, detail: `ukončeno při startu (${signal})` });
+    process.exit(130);
+  };
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => onSignal(signal));
+  // Zavřený terminál: zápis do něj nesmí shodit ukončení (EIO/EPIPE).
+  process.stdout.on('error', () => undefined);
+  process.stderr.on('error', () => undefined);
   // Mac nesmí usnout z nečinnosti, dokud služba běží: 27. 11. MacBook na baterii pětkrát usnul a ceny, upozornění
   // i stav pozice stály. `caffeinate -i -w <pid>` drží zákaz jen po dobu života tohoto procesu (skončí s ním sám).
   // Zavřené víko Mac uspí i tak. Selhání nic neblokuje — služba jen ohlásí, že uspání nehlídá.
@@ -361,7 +414,9 @@ async function main(): Promise<void> {
     onAccountUpdate: () => { accountSignalAt = Date.now(); accountSignals += 1; console.log(`[účet] Rithmic oznámil změnu účtu (${accountSignals}×) — limity přečtu znovu`); },
     url: gatewayUrl, credentials: creds, socketFactory, registry,
     // Každý systém má vlastní záznam ochrany (záznamy z testu nesmí platit pro skutečný účet a naopak).
-    protectionStore: fileProtectionStore(join(results, SYSTEM === 'Rithmic Test' ? 'dev-protection.json' : `dev-protection-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`)),
+    // Čtení záznam ochrany jen čte: jeho načtení by jinak označilo rozdělaná zavírání jako přerušená a další obchodní
+    // start by incident `flatten-interrupted` už nedostal (oponentura 28. 11., P2-5; INV-RECON-02).
+    protectionStore: ((store: ProtectionStore): ProtectionStore => (READ_ONLY ? { load: store.load, save: async () => undefined } : store))(fileProtectionStore(join(results, SYSTEM === 'Rithmic Test' ? 'dev-protection.json' : `dev-protection-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`))),
     onIncident: (incident) => {
       console.log(`[incident] ${incident.kind}: ${incident.message}`);
       orderJournal.write('incident', incident);
@@ -455,6 +510,8 @@ async function main(): Promise<void> {
     return candles.marketPrice(CONTRACT, now, 30_000);
   };
   const clients = new Set<WebSocket>();
+  /** Čas posledního zapisujícího příkazu (výsledek může být ještě na cestě) — pro posouzení ukončení. */
+  let lastWriteAt: number | null = null;
   let draining = false;
   let activeCommands = 0;
   let commandEpoch = 0;
@@ -923,6 +980,7 @@ async function main(): Promise<void> {
     } else {
       const typed = await new Promise<string>((resolve) => {
         const rl = createInterface({ input: process.stdin, output: process.stdout });
+        rl.on('SIGINT', () => onSignal('SIGINT'));
         rl.question(`Pro spuštění opiš přesně:  ${phrase}\n> `, (answer) => { rl.close(); resolve(answer.trim()); });
       });
       if (typed !== phrase) { broker.stop(); throw new Error('Věta nesouhlasí — služba se nespustila.'); }
@@ -932,6 +990,26 @@ async function main(): Promise<void> {
       ? `\n*** SKUTEČNÝ ÚČET ${SYSTEM} / ${account}: JEN ZAVÍRÁNÍ (vstupy vypnuté) ***\n`
       : `\n*** SKUTEČNÝ ÚČET: příkazy z appky půjdou na ${SYSTEM} / ${account} · strop ${startConsent!.maxQuantity === 'rms' ? 'podle RMS' : startConsent!.maxQuantity + ' ks'} · SL ${startConsent!.requireStop ? 'povinný' : 'nepovinný'} · souhlas do ${new Date(startConsent!.expiresAt).toLocaleString('cs-CZ')} ***\n`);
   }
+  // Od teď může služba zapisovat (příkazy z appky, automatika): pád je nebezpečný konec.
+  if (runRecord) {
+    const next = markRunning(runRecord, runId);
+    try { saveRun(next); }
+    catch (error) {
+      if (runMode === 'trade') { broker.stop(); throw new Error(`záznam běhu nejde uložit (${(error as Error).message}) — obchod nespouštím`); }
+      console.error(`[běh] POZOR: záznam běhu nejde uložit (${(error as Error).message}) — pád tohoto běhu příští start nepozná`);
+      runRecord = next;
+    }
+  }
+  // Trvalý incident z předchozího běhu: blokuje nové vstupy, dokud ho člověk na Macu nepotvrdí (i ve čtení se ukáže).
+  const runIncidentTag = (): string | null => (runRecord?.openIncident && runMode !== 'test' ? `[běh ${runRecord.openIncident.id}]` : null);
+  const raiseRunIncident = (): void => {
+    const tag = runIncidentTag();
+    if (tag) exec!.onIncident({ kind: 'previous-run-unsafe', message: `${runRecord!.openIncident!.message} ${tag}`, at: runRecord!.openIncident!.at });
+  };
+  // Blokace má jedno místo: incident z minula nepřepíše blokaci, kterou vyvolal start (např. `flatten-interrupted`).
+  // Zůstane na disku a ukáže se po jejím potvrzení (potvrzení cizí karty ho nesmaže — viz `blockedBefore` níže).
+  if (exec.state().blocked === null) raiseRunIncident();
+  else if (runIncidentTag()) console.log(`[běh] incident z minulého běhu čeká za jinou blokací: ${runRecord!.openIncident!.message}`);
   // Samočinné zápisy služby až teď: účet je potvrzený (u skutečného účtu opsanou větou). V režimu jen pro čtení nikdy.
   if (!READ_ONLY) exec.enableAutomation();
   exec.subscribe((state) => broadcast({ type: 'state', state }));
@@ -1119,11 +1197,36 @@ async function main(): Promise<void> {
           if (draining) throw new Error('Probíhá potvrzený restart služby.');
           activeCommands++;
           commandEpoch++;
-          let result;
+          let result: LocalExecResult;
+          // Co právě ukazovala karta „Nové vstupy stojí“: trvalý incident smaže jen potvrzení, které patřilo jemu.
+          const blockedBefore = exec!.state().blocked;
           try {
             result = await exec!.execute(message.command);
+            if (!READ_ONLY_OPS.has(String(rawCommand.op)) && (result.ok || result.sent !== false)) lastWriteAt = Date.now();
             if ((!result.ok && result.sent === 'unknown') || (result.ok && rawCommand.op === 'flatten' && (result.result as { status?: string } | null)?.status === 'indeterminate')) uncertainWrite = true;
             if (result.ok && access.local && rawCommand.op === 'ack') uncertainWrite = false;
+            if (result.ok && access.local && rawCommand.op === 'ack' && runIncidentTag()) {
+              // Trvalý incident smaže jen potvrzení, jehož karta ukazovala PRÁVĚ tento incident, se spojením k účtu
+              // (aktuální stav) a jen když zápis na disk projde. Jinak zůstává — v paměti se hned zase ukáže (druhé
+              // potvrzení už patří jemu) a odpověď je chyba, ať appka neukáže „potvrzeno“. Pozor: obecné potvrzení
+              // v paměti (blokace, rezervace, nejistota noh) už proběhlo i tak — `ok: false` neznamená „nic se nestalo“.
+              const incident = runRecord!.openIncident!;
+              const shown = blockedBefore?.includes(runIncidentTag()!) === true;
+              const cleared = shown && broker.isConnected() ? acknowledgeRunIncident(runRecord!, incident.id) : null;
+              if (cleared) {
+                try { saveRun(cleared); console.log(`[běh] incident potvrzen na Macu: ${incident.message}`); }
+                catch (error) {
+                  raiseRunIncident();
+                  uncertainWrite = true;
+                  result = { ok: false, sent: false, error: `potvrzení incidentu nejde uložit (${(error as Error).message}) — nové vstupy dál stojí` };
+                }
+              } else {
+                raiseRunIncident();
+                result = { ok: false, sent: false, error: !shown
+                  ? 'incident z předchozího běhu služby je pořád otevřený — zkontroluj účet a potvrď ho znovu'
+                  : 'incident z předchozího běhu jde potvrdit jen se spojením k účtu (aktuální stav)' };
+              }
+            }
           } catch (error) { uncertainWrite = true; throw error; }
           finally { activeCommands--; }
           send(socket, { type: 'reply', id, ...result, serverMs: Math.round(performance.now() - receivedAt) });
@@ -1171,6 +1274,14 @@ async function main(): Promise<void> {
   const stop = (exitCode = 0): void => {
     if (draining) return;
     draining = true;
+    // Jako první a synchronně: posoudit riziko (ještě před odpojením — bez spojení by bylo vždy „neznámé“) a zapsat
+    // konec běhu. Neznámý stav = riziko (INV-UI-01); nebezpečný konec obchodu/zavírání = trvalý incident.
+    try {
+      const detail = runMode === 'trade' || runMode === 'close'
+        ? exposureDetail({ connected: broker.isConnected(), canRestart: exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }), activeCommands, uncertainWrite, recentWriteMs: lastWriteAt === null ? null : Date.now() - lastWriteAt })
+        : null;
+      finishRun(detail ? { exposed: true, detail } : { exposed: false });
+    } catch { finishRun({ exposed: true, detail: 'stav při ukončení nejde posoudit' }); }
     console.log('Končím (příkazy u Rithmicu zůstávají, jak jsou).');
     server.close();
     mobileServer?.close();
@@ -1178,8 +1289,7 @@ async function main(): Promise<void> {
     ticker.close();
     setTimeout(() => process.exit(exitCode), 200);
   };
-  process.on('SIGINT', () => stop());
-  process.on('SIGTERM', () => stop());
+  onSignal = () => stop();
   // Čtení (launchd): zastavený adaptér (např. vyčerpaný rozpočet přihlášení za výpadku sítě) nesmí tiše běžet
   // bez cen — skončit chybou, launchd za 30 s zkusí znovu; trvalé okno přihlášení drží strop.
   if (READ_JOB) setInterval(() => { if (broker.isHalted?.()) { console.error('[čtení] adaptér je zastavený — končím, launchd zkusí znovu'); stop(1); } }, 15_000).unref();
@@ -1188,6 +1298,7 @@ async function main(): Promise<void> {
 
 main().catch((error) => {
   const message = error instanceof Error ? error.message : String(error);
+  finishRunOnFailure?.(message);
   console.error('SELHALO:', message);
   // Čtení: odmítnuté přihlášení (heslo, oprávnění, vypnutý uživatel) se opakováním nespraví a časté pokusy můžou
   // účet zamknout → zastavit natrvalo (kód 0 = launchd nerestartuje) a čekat na ruční spuštění. Síť a vyčerpaný
