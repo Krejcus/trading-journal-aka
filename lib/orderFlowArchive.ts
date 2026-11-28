@@ -285,8 +285,8 @@ const ARCHIVE_REV_SPAN = 1_048_576;
 export class OrderFlowCombined implements OrderFlowReadable {
   constructor(private readonly live: OrderFlowStore, private readonly archive: OrderFlowArchiveView) {}
 
-  /** Od které minuty (s) platí živá data. */
-  private boundary(): number { return this.live.complete && this.live.symbol ? this.live.from : Infinity; }
+  /** Od které minuty (s) platí živá data: od skutečného začátku dat služby, ne od začátku okna snímku. */
+  private boundary(): number { return this.live.complete && this.live.symbol ? this.live.firstCovered() ?? Infinity : Infinity; }
   get symbol(): string | null { return this.live.symbol ?? this.archive.symbol; }
   get tickSize(): number { return this.live.symbol ? this.live.tickSize : this.archive.tickSize; }
   get floor(): number { return Math.max(this.live.symbol ? this.live.floor : 1, this.archive.symbol ? this.archive.floor : 1); }

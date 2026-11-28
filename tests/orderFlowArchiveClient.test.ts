@@ -129,6 +129,25 @@ describe('archiv order flow v appce — LIVE graf (služba + archiv)', () => {
     expect(combined.covered(M, M + 240)).toBe(true);
   });
 
+  it('okno snímku sahá dál než data služby (spuštěná odpoledne): do skutečného začátku dat archiv, ne prázdno', () => {
+    const view = new OrderFlowArchiveView(fakeCache([day])); view.attach();
+    view.setDates(['2026-11-25']);
+    const store = new OrderFlowStore();
+    // Služba si řekla o okno od M (teď mínus N dní), ale data má až od M + 120.
+    store.apply({ type: 'of-snapshot', sub: 1, reset: true, source: 'NQ', symbol: 'NQZ6', tickSize: 0.25, floor: 5, from: M, last: true,
+      minutes: [[M + 120, [100_010, 1, 0, 0]]], trades: [], coverage: [[M + 120, M + 180]] });
+    expect(store.firstCovered()).toBe(M + 120);
+    const combined = new OrderFlowCombined(store, view);
+    expect(combined.minutes()).toEqual([M, M + 60, M + 120]);
+    expect(combined.minuteCells(M)).toBeDefined(); // z archivu
+    expect(Array.from(combined.minuteCells(M + 120)!)).toEqual([100_010, 1, 0, 0]); // ze služby
+    // Bez pokrytí i bez živého toku služba nic nemá → celý graf z archivu.
+    const none = new OrderFlowStore();
+    none.apply({ type: 'of-snapshot', sub: 1, reset: true, source: 'NQ', symbol: 'NQZ6', tickSize: 0.25, floor: 5, from: M, last: true, minutes: [], trades: [], coverage: [] });
+    expect(none.firstCovered()).toBeNull();
+    expect(new OrderFlowCombined(none, view).minutes()).toEqual([M, M + 60, M + 120]);
+  });
+
   it('bez služby jen archiv; živá změna nepřepočítává profily starších dnů', () => {
     const view = new OrderFlowArchiveView(fakeCache([day])); view.attach();
     view.setDates(['2026-11-25']);

@@ -170,7 +170,8 @@ export function useOrderFlowLayer({ apiRef, apiEpoch, mode, cutoffMs = null, set
       let days = tradingDaysIn(span[0] - 86_400, span[1]);
       if (mode === 'live') {
         const live = orderFlowLink.store;
-        if (live.complete && live.symbol) { const firstLive = tradingDayKey(live.from); days = days.filter((d) => d <= firstLive); }
+        const liveStart = live.complete && live.symbol ? live.firstCovered() : null;
+        if (liveStart !== null) { const firstLive = tradingDayKey(liveStart); days = days.filter((d) => d <= firstLive); }
       }
       if (phone) days = days.slice(-3);
       archive.setDates(days);

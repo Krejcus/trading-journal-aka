@@ -206,6 +206,19 @@ export class OrderFlowStore implements OrderFlowReadable {
   }
 
   /** Je celý úsek [fromSec, toSec) pokrytý daty bez díry? */
+  /**
+   * Od kdy (s, začátek minuty) má služba OPRAVDU data: začátek prvního pokrytého úseku, jinak začátek živého toku;
+   * null = nic. `from` je jen okno, o které si appka řekla („teď mínus N dní“) — služba spuštěná včera odpoledne
+   * v něm ráno nemá nic a LIVE graf tam musí brát archiv (28. 11.).
+   */
+  firstCovered(): number | null {
+    if (!this.complete) return null;
+    let first: number | null = null;
+    for (const [start] of this.coverage) if (first === null || start < first) first = start;
+    if (first === null && this.liveSince !== null && !this.needsResync) first = Math.ceil(this.liveSince / 60_000) * 60;
+    return first === null ? null : Math.max(first, this.from);
+  }
+
   covered(fromSec: number, toSec: number): boolean {
     let cursor = fromSec;
     for (const [start, end] of this.coverage) {

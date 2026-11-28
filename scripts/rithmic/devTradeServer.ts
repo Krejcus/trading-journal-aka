@@ -30,6 +30,7 @@ import { mergeRithmicDisplayHistory } from '../../lib/rithmicCandleSeed';
 import { RithmicCandleBuilder } from '../../services/rithmic/rithmicCandleBuilder';
 import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/orderFlowFeed';
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
+import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
@@ -431,12 +432,43 @@ async function main(): Promise<void> {
   let uncertainWrite = false;
   let checkingRestart = false;
   type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
-  /** Historie se drží v paměti procesu: dotaz na Rithmic nejvýš jednou za minutu, souběžná připojení sdílí jeden. */
+  /**
+   * Historie se drží v paměti procesu: dotaz na Rithmic nejvýš jednou za minutu, souběžná připojení sdílí jeden.
+   * `at` = kdy se naposledy úspěšně načetla (0 = zatím ne; svíčky můžou být z disku). Po selhání rozhoduje
+   * `historyRetryAt` (rostoucí odstup) — oddělené od `at`, jinak se po obnově spojení nic nenačetlo (28. 11.).
+   */
   let historyCache: { bars: Bar[]; at: number } = { bars: [], at: 0 };
   let historyLoading: Promise<Bar[]> | null = null;
+  let historyFailures = 0;
+  let historyRetryAt = 0;
+  let historyRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Poslední svíčky na disku: po restartu (víkend, zavřený trh, odmítnutá historie) má graf hned co kreslit. */
+  const historyFile = (): string => join(stateDir, `history-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}-${CONTRACT}.json`);
+  const saveHistoryFile = (bars: Bar[]): void => {
+    if (!bars.length) return;
+    try {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(`${historyFile()}.tmp`, historyFileContent(CONTRACT, bars, Date.now()), { mode: 0o600 });
+      renameSync(`${historyFile()}.tmp`, historyFile());
+    } catch (error) { console.log(`[historie] svíčky nejde uložit na disk (${error instanceof Error ? error.message : String(error)})`); }
+  };
+  /** Úspěšné načtení po předchozím selhání: připojené stránky se připojí znovu a dostanou čerstvé svíčky. */
+  const historyRecovered = (): void => { for (const socket of clients) socket.close(4000, 'history restored'); };
+  /** Další pokus sám od sebe (nečeká se, až někdo otevře stránku); vždy jen jeden naplánovaný. */
+  const scheduleHistoryRetry = (): void => {
+    if (historyRetryTimer) clearTimeout(historyRetryTimer);
+    historyRetryTimer = setTimeout(() => {
+      historyRetryTimer = null;
+      if (forcedOut) return;
+      const before = historyFailures;
+      void recentHistory().then((bars) => { if (before > 0 && historyFailures === 0 && bars.length > 0) historyRecovered(); });
+    }, Math.max(1_000, historyRetryAt - Date.now()));
+    historyRetryTimer.unref();
+  };
   function recentHistory(): Promise<Bar[]> {
     if (!historyOk) return Promise.resolve(historyCache.bars);
-    if (Date.now() - historyCache.at < 60_000) return Promise.resolve(historyCache.bars);
+    if (historyCache.at > 0 && Date.now() - historyCache.at < 60_000) return Promise.resolve(historyCache.bars);
+    if (Date.now() < historyRetryAt) return Promise.resolve(historyCache.bars);
     if (historyLoading) return historyLoading;
     historyLoading = (async () => {
       try {
@@ -464,14 +496,24 @@ async function main(): Promise<void> {
         const bars = [...byTime.values()].sort((x, y) => x.time - y.time);
         if (!gotAny) throw failure ?? new Error('historie bez dat');
         historyCache = { bars: bars.length > 0 ? bars : historyCache.bars, at: Date.now() };
+        if (historyFailures > 0) console.log(`[historie] načtena po ${historyFailures} neúspěšných pokusech (${historyCache.bars.length} svíček)`);
+        historyFailures = 0;
+        historyRetryAt = 0;
+        saveHistoryFile(historyCache.bars);
         if (failure) console.log(`[historie] načteno jen ${bars.length} svíček (starší kus selhal: ${failure instanceof Error ? failure.message : String(failure)})`);
       } catch (error) {
-        // Selhání nesmí být tiché: poslední známá historie zůstává, další pokus nejdřív za 5 minut (každý pokus po
-        // selhání znamená i nové přihlášení spojení pro historii — žádné přihlašování ve smyčce).
-        historyCache = { bars: historyCache.bars, at: Date.now() + 4 * 60_000 };
-        console.log(`[historie] čtení selhalo (${error instanceof Error ? error.message : String(error)}) — nechávám poslední známou (${historyCache.bars.length} svíček); spojení pro historii otevřu znovu`);
+        // Selhání nesmí být tiché: poslední známá historie (i z disku) zůstává a další pokus přijde SÁM s rostoucím
+        // odstupem (5, 10, 20, pak 30 min) — žádné dotazy ani přihlašování ve smyčce.
+        historyFailures += 1;
+        const delay = historyRetryDelayMs(historyFailures);
+        historyRetryAt = Date.now() + delay;
+        // Výslovné odmítnutí (např. „permission denied“) neznamená mrtvé spojení: nové přihlášení by nepomohlo a jen
+        // by bralo přihlášení. Zavírá se jen spojení, které neodpovídá (vypršení, výpadek).
+        const rejected = error instanceof RithmicRequestError && error.outcome === 'rejected';
+        console.log(`[historie] čtení selhalo (${error instanceof Error ? error.message : String(error)}) — nechávám poslední známou (${historyCache.bars.length} svíček); další pokus za ${Math.round(delay / 60_000)} min${rejected ? '' : ', spojení pro historii otevřu znovu'}`);
+        scheduleHistoryRetry();
         // Plant, který neodpovídá ani na malý dotaz, je nejspíš napůl mrtvý: zavřít → obnova ho za 5 s připojí znovu.
-        ticker.closePlant('history');
+        if (!rejected) ticker.closePlant('history');
       } finally {
         historyLoading = null;
       }
@@ -596,10 +638,12 @@ async function main(): Promise<void> {
           } else {
             historyOk = true;
             console.log('[historie] obnovena');
-            // Stránky, které se připojily bez historie, ji jinak nedostanou: hned načíst a připojit je znovu (jako u cen).
-            if (historyCache.bars.length === 0 && Date.now() - historyCache.at >= 60_000) {
-              historyCache = { bars: [], at: 0 };
-              void recentHistory().then((bars) => { if (bars.length > 0) for (const socket of clients) socket.close(4000, 'history restored'); });
+            // Bez úspěšně načtené historie (prázdná nebo jen z disku) ji po obnově zkusit načíst a stránky připojit znovu
+            // (jako u cen). Lhůta po selhání se NEnuluje: obnova přichází 5 s po zavření spojení a nulování by z vypršení
+            // udělalo přihlašování ve smyčce — po selhání pokus přinese naplánovaný časovač (28. 11.).
+            if ((historyCache.at === 0 || historyFailures > 0) && Date.now() >= historyRetryAt) {
+              const before = historyCache.bars;
+              void recentHistory().then((bars) => { if (bars.length > 0 && bars !== before) historyRecovered(); });
             }
           }
           restoring.delete(plant);
@@ -675,11 +719,17 @@ async function main(): Promise<void> {
     CONTRACT = front;
   }
   // Historie svíček (jen čtení): po připojení stránky doplní poslední dny, které graf jinak nemá.
+  // Poslední svíčky z disku (stejný systém a kontrakt, nejvýš 10 dní): graf má co kreslit hned, i bez trhu
+  // a i když Rithmic historii zrovna nedá. Čerstvá historie je při prvním připojení stránky přepíše.
+  try {
+    const stored = parseHistoryFile(JSON.parse(readFileSync(historyFile(), 'utf8')), CONTRACT, Date.now());
+    if (stored.length) { historyCache = { bars: stored, at: 0 }; console.log(`[historie] z disku ${stored.length} svíček (do ${new Date(stored[stored.length - 1].time * 1_000).toLocaleString('cs-CZ')})`); }
+  } catch { /* soubor ještě není */ }
   try {
     await ticker.connect(['history']);
     historyOk = true;
   } catch (error) {
-    console.log(`[historie] nedostupná (${error instanceof Error ? error.message : String(error)}) — graf začne od startu procesu`);
+    console.log(`[historie] nedostupná (${error instanceof Error ? error.message : String(error)}) — graf začne ${historyCache.bars.length ? 'svíčkami z disku' : 'od startu procesu'}`);
   }
   const ref = await ticker.referenceData(CONTRACT, 'CME');
   const tickSize = ref?.tickSize ?? 0.25;

@@ -288,6 +288,12 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-11-28 — Claude: LIVE graf i bez trhu (svíčky z disku, opakování historie) + bubliny z archivu před startem služby
+- **Příčina prázdného grafu (sobota):** po restartu čtecí služby Rithmic odmítl historii svíček („unknown request“, pak „permission denied“), služba neměla ani jednu svíčku a trh byl zavřený → „Čekám na první cenu“. Po selhání se navíc historie nezkusila znovu: čas pokusu posunutý do budoucna blokoval načtení po obnově spojení.
+- **Služba (devTradeServer, jen zobrazení):** poslední úspěšně načtené svíčky se ukládají do `~/Library/Application Support/AlphaTrade/rithmic/history-<systém>-<kontrakt>.json` (nejvýš 10 dní, stejný kontrakt) a po startu se pošlou hned. Po selhání další pokus SÁM za 5, 10, 20, pak 30 min (`services/rithmic/historyCache.ts`); výslovné odmítnutí spojení pro historii nezavírá (nové přihlášení by nepomohlo); obnova spojení lhůtu nenuluje (žádná smyčka přihlášení).
+- **Bubliny v LIVE jen od 16:00 včerejška:** hranice mezi archivem a živými daty byla „začátek okna snímku“ (teď mínus N dní), ne skutečný začátek dat služby — dopoledne pátku tak nebralo ani archiv. Nově `OrderFlowStore.firstCovered()` (první pokrytý úsek / živý tok) a archiv do něj (`lib/orderFlowArchive.ts`, `useOrderFlowLayer`).
+- Testy: `tests/rithmicHistoryCache.test.ts`, nový případ v `tests/orderFlowArchiveClient.test.ts`; typecheck 0, celá sada prošla. V prohlížeči ani proti Rithmicu před nasazením neověřeno.
+
 ### 2026-11-28 — Claude: automatické doplňování archivu order flow (launchd) + čísla v malých bublinách
 
 - `com.alphatrade.orderflow-sync` (launchd, každou hodinu, RunAtLoad) NAINSTALOVÁNO přes
