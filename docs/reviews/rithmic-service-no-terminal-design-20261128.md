@@ -314,3 +314,15 @@ ochrany proti bracketům u brokera.
   stav NEpřesouvat; místo toho jediný kanonický checkout služby (`~/alphatrade-worktrees/rithmic`) — služba na skutečném účtu
   odmítne start z jiné cesty (realpath skriptu ≠ kanonická cesta), `lucid.sh` a instalátory totéž. `results/` toho checkoutu
   zůstává jediným stavem, žádná migrace, žádné náhrobky. Fáze 2b (launchd obchod) pak běží z téhož checkoutu.
+
+#### Krok 2 — rozhodnutí a stav (28. 11. večer)
+- **Filip zvolil jednodušší cestu: jeden kanonický checkout.** Stav se NEpřesouvá. Skutečný účet (obchod i zavírání) se smí
+  spustit jen ze složky `~/alphatrade-worktrees/rithmic/scripts/rithmic` (vedle ní je `results/` se stavem). Rithmic Test a
+  režim jen pro čtení odkudkoli. Na main **6b8d3fd8** (nasazeno do checkoutu služby; critic OK s výhradami, opraveno):
+  - `services/rithmic/serviceCheckout.ts` — porovnává složku skriptu (ne kořen repa), domov z `os.userInfo()` (ne `$HOME`),
+    kanonická cesta nesmí být symlink; hláška radí zavřít v platformě brokera;
+  - `devTradeServer.ts` kontroluje hned na začátku `main()` — dřív než zámek, záznam běhu, přihlášení a souhlas;
+  - `lucid.sh` totéž (domov přes `dscl`); `grantLiveTrading.ts` vydá souhlas jen z kanonického checkoutu, odvolá ho
+    odkudkoli s ověřením (nenulový kód, když kanonický checkout chybí nebo soubor nejde smazat);
+  - ověřeno naostro: `--close-only` z jiného checkoutu skončí hláškou bez přihlášení a bez zápisu.
+- Původní plán přesunu stavu (výše) je odložený; vrátit se k němu má smysl jen pro připnuté vydání mimo git ve fázi 2b.

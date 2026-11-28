@@ -288,6 +288,19 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-11-28 — Claude: skutečný účet jen z jednoho checkoutu (krok 2 jinak) + smyčka přihlášení čtení
+- **Krok 2 fáze 2-0:** přesun trvalého stavu na pevnou cestu Codex zablokoval (na maketě: se zachovaným záznamem ochrany
+  opakovaný Flatten nic neodešle, s prázdným odešle nové zavření — ztráta stavu mění nouzové zavření). Filip zvolil
+  jednodušší cestu: skutečný účet (obchod i zavírání) jen z `~/alphatrade-worktrees/rithmic/scripts/rithmic`
+  (`services/rithmic/serviceCheckout.ts`, kontrola v `devTradeServer.ts` před zámkem i přihlášením, `lucid.sh`,
+  `grantLiveTrading.ts`: vydat jen odtud, odvolat odkudkoli). Na main 6b8d3fd8, critic OK s výhradami (opraveno).
+  Stav nikde jinde neležel (ověřeno). **Pro agenty: odvolání souhlasu je teď globální, ne jen pro vlastní checkout.**
+- **Smyčka přihlášení:** 28. 11. večer Rithmic nepotvrzoval kontrakt MNQ, čtecí služba skončila chybou a launchd ji
+  každých 30 s spouštěl znovu (každý start nová přihlášení), až Rithmic přihlášení odmítl (`13 permission denied`).
+  Přihlášení cen a historie mají teď vlastní trvalé okno 24/h (298efa6f). Služba čtení stojí; 29. 11. 15:00 ji spustí
+  naplánovaná úloha (jeden pokus, při chybě `launchctl bootout`).
+- **Krok 1** (záznam běhu, kernelový zámek, potvrzení se shownBlockedId) je přenesený na aktuální main, jen lokálně.
+
 ### 2026-11-28 — Claude: krok 1 fáze 2-0 po pěti kolech Codexu (gpt-6.2-astra) a oponentuře — opravy
 - Codex 1. kolo BLOKUJE (13 bodů), 2.–5. kolo BLOKUJE s užšími nálezy; copier-design-critic po každém kole, poslední verdikt **OK** (5. kolo jen delta).
 - **Zámek** je teď kernelový: `O_EXLOCK|O_NONBLOCK` (0x20) na stabilním `service-*.flock`, který se nikdy nemaže; `service-*.lock` (PID+boot) jen informační, zapsaný atomicky po získání zámku, smazaný při konci (jen svůj). Přechod: jednořádkový obsah starší verze s živým PID = nespouštět. Převzetí přejmenováním a kontrola každých 5 s odstraněny.
