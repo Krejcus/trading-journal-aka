@@ -365,9 +365,9 @@ export class LocalExec {
    */
   private onFill(fill: BrokerFill): void {
     if (!(fill.quantity > 0) || !Number.isFinite(fill.price)) return;
-    if (this.autoCanceled.has(fill.brokerOrderId)) {
-      this.autoCanceled.delete(fill.brokerOrderId);
-      this.blockWith('auto-cancel-late-fill', `příkaz ${fill.brokerOrderId}, který služba samočinně zrušila, se přesto vyplnil (${fill.quantity} ks) — zkontroluj pozici a její SL/TP`);
+    if (this.autoCanceled.has(fill.brokerOrderId) && !this.autoCancelFillIds.has(fill.fillId)) {
+      this.autoCancelFillIds.add(fill.fillId);
+      this.autoCancelGrew(fill.brokerOrderId, (this.autoCanceled.get(fill.brokerOrderId) ?? 0) + fill.quantity, `exekuce ${fill.quantity} ks`);
     }
     const signed = fill.side === 'Buy' ? fill.quantity : -fill.quantity;
     // (Čas vyplnění z brány se s místními hodinami neporovnává — hodiny se liší; změřeno 17. 11.: karta pak nevznikla
@@ -457,6 +457,8 @@ export class LocalExec {
     if (event.type === 'order') {
       const before = this.orders.get(event.order.brokerOrderId);
       this.orders.set(event.order.brokerOrderId, event.order);
+      // Vyplnění samočinně zrušeného příkazu zjištěné ze stavu příkazu (i ze snímku po obnově spojení).
+      this.autoCancelGrew(event.order.brokerOrderId, event.order.filledQuantity, 'stav příkazu');
       if (event.order.tag) this.reserved.delete(event.order.tag); // kniha příkaz zná → počítá se z ní
       // Vlastní vstup se vyplnil: dokud nepřijde zpráva o pozici, počítá se vyplněné množství zvlášť
       // (jinak by mezi vyplněním a pozicí „zmizelo" a další vstup by obešel strop).
@@ -651,8 +653,18 @@ export class LocalExec {
   private consentEndedReported = false;
   /** Samočinné pokusy o zrušení (zastavení i osiřelé přikoupení) — jeden na příkaz za proces, společná evidence. */
   private readonly autoCancelTried = new Set<string>();
-  /** Samočinně zrušené příkazy (čas zrušení): pozdní vyplnění kteréhokoli z nich = blokující incident. */
+  /**
+   * Samočinně zrušené příkazy → naposledy ohlášené kumulativní vyplnění. KAŽDÝ další přírůstek (živá exekuce, změna
+   * příkazu, snímek po obnově spojení) = blokující incident, pokaždé znovu (Codex 29. 11., 5. kolo, P1-4).
+   */
   private readonly autoCanceled = new Map<string, number>();
+  private readonly autoCancelFillIds = new Set<string>();
+  private autoCancelGrew(orderId: string, filled: number, how: string): void {
+    const known = this.autoCanceled.get(orderId);
+    if (known === undefined || !(filled > known)) return;
+    this.autoCanceled.set(orderId, filled);
+    this.blockWith('auto-cancel-late-fill', `příkaz ${orderId}, který služba samočinně zrušila, se přesto vyplnil (${how}; celkem ${filled} ks) — zkontroluj pozici a její SL/TP`);
+  }
   /** Přikoupení s ohlášeným nejasným stavem (žádný pokus o zrušení neodešel — nesmí blokovat pozdější pokus). */
   private readonly addUnresolvedReported = new Set<string>();
   /** Souhlas se skutečným účtem skončil a vlastní vstupy dál čekají: ohlásit (jednou), nic nerušit — rozhoduje člověk. */
@@ -729,7 +741,7 @@ export class LocalExec {
             // Zpráva o zrušení může předběhnout exekuci (změřeno, rithmicBrokerRegression): u víc kusů autoritativní
             // čtení, a každé pozdější vyplnění tohoto příkazu = blokující incident (Codex 29. 11., 4. kolo, P1-5).
             if (order.quantity > 1) { const problem = await this.canceledUnfilled(accountId, order.brokerOrderId); if (problem) return problem; }
-            this.autoCanceled.set(order.brokerOrderId, this.now());
+            this.autoCanceled.set(order.brokerOrderId, current.filledQuantity);
             return 'canceled';
           }
           return current.filledQuantity > filledBefore ? `mezitím se vyplnilo ${current.filledQuantity - filledBefore} ks` : `skončil stavem ${current.status}`;
@@ -808,7 +820,7 @@ export class LocalExec {
     if (accountId === undefined || !this.connected || !this.automation || (this.config.pendingAdd !== true && this.config.pendingAddWatch !== true)) return;
     if ((this.config.accountProblem?.() ?? null) !== null) return; // cizí / nejasný účet: žádná automatika
     for (const order of this.orders.values()) {
-      if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.autoCancelTried.has(order.brokerOrderId) || this.addUnresolvedReported.has(order.brokerOrderId)) continue;
+      if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.autoCancelTried.has(order.brokerOrderId)) continue;
       if ((this.positions.get(order.symbol)?.netQuantity ?? 0) !== 0) { this.addFlatSince.delete(order.brokerOrderId); continue; }
       if (this.broker.executionNet(accountId, order.symbol) !== 0) {
         // Kniha říká nula, potvrzená vyplnění ještě ne: zkusit znovu vlastním časovačem (na klidném účtu jiná událost
@@ -816,6 +828,7 @@ export class LocalExec {
         const since = this.addFlatSince.get(order.brokerOrderId) ?? this.now();
         this.addFlatSince.set(order.brokerOrderId, since);
         if (this.now() - since >= 5_000) {
+          if (this.addUnresolvedReported.has(order.brokerOrderId)) continue; // ohlášeno; po srovnání stavu se zkusí zrušit
           this.addUnresolvedReported.add(order.brokerOrderId);
           this.blockWith('pending-add-unresolved', `pozice na ${order.symbol} vypadá zavřená, ale potvrzená vyplnění to nedokládají — čekající přikoupení ${order.brokerOrderId} dál pracuje; ověř stav a zruš ho ručně`);
         } else if (!this.addTimer) {
@@ -1738,9 +1751,8 @@ export class LocalExec {
               if (error instanceof BrokerRequestNotSentError) throw error; // nic neodešlo, pozice je ve stejném stavu jako předtím
               // Výsledek není znám: na burze může pracovat pár, o kterém služba neví → další ochrana až po potvrzení.
               const message = `výsledek zadání páru SL+TP není znám (${error instanceof Error ? error.message : String(error)}) — ověř u brokera, jakou ochranu pozice má`;
-              this.incidents.push({ kind: 'protect-pair-uncertain', message, at: this.now() });
-              this.setBlocked(`protect-pair-uncertain: ${message}`.slice(0, 240), '');
-              this.legsUncertain.add(symbol);
+              // Karta nese kontrakt: potvrzení jiné (starší) karty nejistotu tohoto páru neuvolní (Codex 29. 11., 5. kolo, P1-3).
+              this.raiseUncertainBlock('protect-pair-uncertain', message, symbol);
               this.changed();
               return { ok: false, sent: 'unknown', error: message };
             }

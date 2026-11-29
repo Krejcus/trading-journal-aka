@@ -68,6 +68,23 @@ const serviceHoldFile = join(userInfo().homedir, 'Library', 'Application Support
 const serviceFailFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'service-start-failures.json');
 /** Značka „probíhá instalace“ (zapisuje a maže jen instalátor): start se jí řídí jako blokací. */
 const serviceInstallMark = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'service-install-in-progress');
+/**
+ * Platí značka instalace? Jen dokud běží instalátor, který ji zapsal (PID + boot Macu ve značce). Po výpadku proudu
+ * uprostřed instalace by jinak služba po restartu nenaběhla, i s otevřenou pozicí (Codex 29. 11., 5. kolo, P1-5).
+ */
+function installMarkActive(): string | null {
+  const content = holdState(() => readFileSync(serviceInstallMark, 'utf8'));
+  if (content === null) return null;
+  const pid = Number(/PID (\d+)/.exec(content)?.[1]);
+  const boot = /boot ([0-9A-Fa-f-]+)/.exec(content)?.[1] ?? null;
+  const current = currentBootId();
+  if (!Number.isSafeInteger(pid) || pid <= 0) return content; // neznámý tvar = blokace (bezpečná strana)
+  if ((boot && current && boot !== current) || !processAlive(pid)) {
+    console.log(`[služba] značka instalace patří instalátoru, který už neběží (${content}) — nevšímám si jí`);
+    return null;
+  }
+  return content;
+}
 /** Ruční blokace úlohy (trvanlivě); selhání zápisu se ohlásí — konec kódem 0 stejně zabrání restartu launchd. */
 function holdJob(file: string, reason: string): void {
   try { mkdirSync(dirname(file), { recursive: true }); writeFileDurable(file, `${new Date().toISOString()} ${reason.slice(0, 300)}`); }
@@ -298,7 +315,7 @@ async function main(): Promise<void> {
   if (SERVICE_JOB) {
     // Nečitelná blokace (EACCES…) = blokace — nepřihlašovat se při neověřitelném stavu (Codex 29. 11., 3. kolo, P2).
     // Značka probíhající instalace je oddělená od blokace (instalátor maže jen svou — Codex 29. 11., 4. kolo, P2).
-    const reason = holdState(() => readFileSync(serviceHoldFile, 'utf8')) ?? holdState(() => readFileSync(serviceInstallMark, 'utf8'));
+    const reason = holdState(() => readFileSync(serviceHoldFile, 'utf8')) ?? installMarkActive();
     if (reason !== null) {
       console.log(`[služba] čeká na ruční spuštění (${reason}) — znovu: scripts/rithmic/install-rithmic-service.sh`);
       process.exit(0);
@@ -1040,13 +1057,23 @@ async function main(): Promise<void> {
   if (installedAccount && 'problem' in installedAccount) console.error(`[obchod] ${installedAccount.problem} — z appky se nic neodesílá (ani zavření)`);
   let haltMaxSeen = 0;
   /** Zastavení z appky, které nešlo zapsat (zámek drží zaseknutý proces): platí v paměti do restartu — brzda nesmí selhat. */
-  let haltForced: { reason: string; generation: number } | null = null;
+  let haltForced: { reason: string; by: string } | null = null;
+  /** Dopsat čekající zastavení na disk (volá se pravidelně); po úspěchu platí disková generace. */
+  const flushForcedHalt = (): void => {
+    if (!haltForced) return;
+    try {
+      changeTradingHalt(haltFile, { on: true, by: haltForced.by, now: Date.now(), requireRecord: ALWAYS });
+      console.log('[obchod] čekající nouzové zastavení je zapsané na disk');
+      haltForced = null;
+    } catch { /* zkusí se znovu */ }
+  };
+  if (LIVE_TRADING && !IS_TEST_SYSTEM) setInterval(flushForcedHalt, 2_000).unref();
   const haltNow = (): HaltState => {
     // Stálá služba: záznam zakládá instalátor → chybějící = zastaveno i po restartu (Codex 29. 11., 3. kolo, P1-4).
     const next = effectiveHalt(readTradingHalt(haltFile, nodeReadFile, { requireRecord: ALWAYS }), haltMaxSeen);
     haltMaxSeen = next.maxSeen;
-    // Paměťové zastavení má VLASTNÍ generaci (novější než disk): staré „off“ pro diskovou generaci ho nezruší (Codex 4. kolo, P1-3).
-    return haltForced ? { halted: true, generation: haltForced.generation, reason: haltForced.reason } : next.state;
+    // Čekající zastavení: zastaveno vždy; generace -1 = žádné „off“ ho nevypne (vypnout jde až po zápisu na disk).
+    return haltForced ? { halted: true, generation: -1, reason: haltForced.reason } : next.state;
   };
   let rms: Awaited<ReturnType<typeof broker.readQuantityLimits>> = null;
   let rmsAt = 0;
@@ -1184,6 +1211,8 @@ async function main(): Promise<void> {
   });
   exec.attach();
   await broker.start();
+  // Vynucené odhlášení / odmítnutí během startu: blokace je zapsaná — automatiku nespouštět, start ukončit.
+  if (pendingJobHold) throw new Error(`během startu: ${pendingJobHold}`);
   await refreshLimits();
   setInterval(() => {
     const at = Date.now();
@@ -1210,12 +1239,15 @@ async function main(): Promise<void> {
     }, 10_000).unref();
     const cfg = tradingConfig?.ok ? tradingConfig.config : null;
     console.log(problem
-      ? `\n*** SKUTEČNÝ ÚČET ${SYSTEM}: nové vstupy STOJÍ — ${problem} (zavřít a SL/TP jdou) ***\n`
+      ? `\n*** SKUTEČNÝ ÚČET ${SYSTEM}: nové vstupy STOJÍ — ${problem} (${installedAccount && accountWriteProblem(installedAccount, sessionAccounts()) ? 'ZAVŘÍT ANI SL/TP z appky NEJDE — R|Trader' : 'zavřít a SL/TP jdou'}) ***\n`
       : `\n*** SKUTEČNÝ ÚČET ${SYSTEM} / ${cfg!.account}: obchod připravený · strop ${cfg!.maxQuantity === 'rms' ? 'podle RMS' : cfg!.maxQuantity + ' ks'} · SL ${cfg!.requireStop ? 'povinný' : 'nepovinný'} ***\n`);
   } else if (LIVE_TRADING) {
     // Až teď je znám účet přihlášení. Bez platného souhlasu služba vůbec nepoběží (ne „poběží a uvidí se").
     const names = accountNames();
-    const problem = CLOSE_ONLY ? (names.length === 1 ? null : `přihlášení má ${names.length} účtů — služba pracuje jen s jedním`) : consentProblem();
+    // Účet z lucid.env musí být PŘESNĚ jediný účet relace už při startu — věta pak potvrzuje tentýž účet, který hlídá
+    // každý zápis (Codex 29. 11., 5. kolo, P1-2).
+    const identity = installedAccount ? accountWriteProblem(installedAccount, sessionAccounts()) : null;
+    const problem = identity ?? (CLOSE_ONLY ? (names.length === 1 ? null : `přihlášení má ${names.length} účtů — služba pracuje jen s jedním`) : consentProblem());
     if (problem) { broker.stop(); throw new Error(`${CLOSE_ONLY ? 'Režim jen pro zavírání nejde spustit' : 'Obchodování na skutečném účtu není povolené'}: ${problem}`); }
     const account = CLOSE_ONLY ? names[0] : startConsent!.account;
     const phrase = CLOSE_ONLY ? `ZAVIRAT ${account}` : liveConsentPhrase(account);
@@ -1311,7 +1343,8 @@ async function main(): Promise<void> {
         now, weeklyAllowedTwice: first.allowed && spendRmsQuery(first.state, now, weeklyCap).allowed,
         recentAccountLogins: logins as number[], accountLoginCap: ALWAYS ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP,
         // Nástupce se musí přihlásit i ke cenám a historii (dvě přihlášení ve vlastním okně) — Codex 29. 11., v3 P1-7.
-        recentPlantLogins: plantLogins, plantLoginCap: PLANT_LOGINS_PER_HOUR,
+        // Okno cen a historie z DISKU (nástupce startuje z něj; nečitelné = žádné předání).
+        recentPlantLogins: (() => { const stored: unknown = JSON.parse(readFileSync(plantWindowFile, 'utf8')); if (!Array.isArray(stored) || !stored.every(Number.isFinite)) throw new Error('okno cen'); return stored as number[]; })(), plantLoginCap: PLANT_LOGINS_PER_HOUR,
       });
     } catch { return false; }
   }
@@ -1350,7 +1383,7 @@ async function main(): Promise<void> {
     const now = Date.now();
     // Identita hned (systém, režim, kontrakt) se svíčkami od startu; historie dorazí druhou zprávou, až bude.
     const liveBars = (at: number, after: number) => [...candles.finished(CONTRACT), ...(candles.current(CONTRACT, at) ? [candles.current(CONTRACT, at)!] : [])].filter((bar) => bar.time > after);
-    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: alwaysSnapshot().problem } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: alwaysSnapshot().problem } : {}), ...(installedAccount ? { closeBlocked: accountWriteProblem(installedAccount, sessionAccounts()) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
     if (alertWatch) send(socket, { type: 'alerts', ...alertWatch.status() });
@@ -1469,17 +1502,15 @@ async function main(): Promise<void> {
             if (!on && !access.local) throw new Error('obchod jde znovu povolit jen na Macu, kde služba běží');
             // Vypnout jen generaci, kterou obsluha viděla (opožděné „off“ nesmí zrušit novější „on“).
             if (!on && !Number.isSafeInteger(rawCommand.generation)) throw new Error('nouzové zastavení: vypnutí musí nést generaci (generation), kterou vypínáš');
-            // Paměťové zastavení: vypnout jde jen s JEHO generací (a pak se vypíná i disk podle jeho aktuální generace).
-            if (!on && haltForced && rawCommand.generation !== haltForced.generation) throw new Error(`stav zastavení se mezitím změnil (generace ${haltForced.generation}) — zkontroluj a zkus znovu`);
+            // Zastavení čekající na zápis na disk (zámek držel jiný proces): vypnout teď nejde vůbec — nejdřív se musí
+            // trvale zapsat (služba to zkouší sama), pak platí běžná generace (Codex 29. 11., 5. kolo, P1-1).
+            if (!on && haltForced) throw new Error('nouzové zastavení se teprve zapisuje na disk (zámek drží jiný proces) — vypnout půjde, až se zapíše');
             try {
-              const expect = !on && haltForced ? readTradingHalt(haltFile, nodeReadFile, { requireRecord: ALWAYS }).generation : rawCommand.generation as number;
-              changeTradingHalt(haltFile, { on, ...(on ? {} : { expectGeneration: expect }), by: access.label, now: Date.now(), requireRecord: ALWAYS });
-              if (!on) haltForced = null;
+              changeTradingHalt(haltFile, { on, ...(on ? {} : { expectGeneration: rawCommand.generation as number }), by: access.label, now: Date.now(), requireRecord: ALWAYS });
             } catch (error) {
               if (!on) throw error;
-              // Zapnout se musí povést vždy: bez zápisu aspoň v paměti (do restartu), s novou generací, a nahlásit.
-              const generation = Math.max(Date.now(), (haltForced?.generation ?? 0) + 1, readTradingHalt(haltFile, nodeReadFile).generation + 1);
-              haltForced = { reason: `nouzové zastavení z appky (zápis selhal: ${(error as Error).message}) — platí do restartu služby`, generation };
+              // Zapnout se musí povést vždy: platí hned v paměti a služba zápis opakuje, dokud se nepovede.
+              haltForced = { reason: `nouzové zastavení z appky (${access.label}) — zápis na disk čeká: ${(error as Error).message}`, by: access.label };
               console.error(`[obchod] ${haltForced.reason}`);
             }
             exec!.checkConsent();

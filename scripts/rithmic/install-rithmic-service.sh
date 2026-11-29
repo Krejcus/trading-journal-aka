@@ -54,6 +54,9 @@ REPO="$(cd "${0:A:h}/../.." && pwd -P)"
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
 ENV_FILE="$REPO/scripts/rithmic/results/lucid.env"
 [ -f "$ENV_FILE" ] || die "Chybí $ENV_FILE."
+for NAME in LUCID_USER LUCID_ACCOUNT TAILSCALE_LOGIN; do
+  [ "$(grep -cE "^[[:space:]]*(export[[:space:]]+)?$NAME=" "$ENV_FILE" || true)" -le 1 ] || die "V $ENV_FILE je $NAME přiřazený víckrát — nech jen jedno přiřazení."
+done
 source "$ENV_FILE"
 [ -n "${LUCID_USER:-}" ] && [ -n "${LUCID_ACCOUNT:-}" ] && [ -n "${TAILSCALE_LOGIN:-}" ] || die "V $ENV_FILE chybí LUCID_USER, LUCID_ACCOUNT nebo TAILSCALE_LOGIN."
 LOADER="$REPO/node_modules/tsx/dist/loader.mjs"
@@ -75,7 +78,15 @@ READ_PLIST="$ACCOUNT_HOME/Library/LaunchAgents/$READ_LABEL.plist"
 
 # Jedna instalace najednou (Codex 29. 11., 3. kolo, P1-7).
 INSTALL_LOCK="$STATE/install-rithmic-service.lock.d"
-mkdir "$INSTALL_LOCK" 2>/dev/null || die "Jiná instalace služby právě běží ($INSTALL_LOCK) — po jejím konci (nebo po kontrole, že neběží) složku smaž."
+BOOT="$(sysctl -n kern.bootsessionuuid 2>/dev/null || echo neznamy)"
+if ! mkdir "$INSTALL_LOCK" 2>/dev/null; then
+  # Zbytek po instalaci přerušené výpadkem (jiný boot Macu nebo mrtvý PID) se převezme; živá instalace ne.
+  OWNER="$(cat "$INSTALL_LOCK/owner" 2>/dev/null || true)"; OWNER_PID="${OWNER%% *}"; OWNER_BOOT="${OWNER#* }"
+  if [ -n "$OWNER_PID" ] && [ "$OWNER_BOOT" = "$BOOT" ] && kill -0 "$OWNER_PID" 2>/dev/null; then die "Jiná instalace služby právě běží (PID $OWNER_PID)."; fi
+  [ -n "$OWNER" ] || die "Složka zámku instalace $INSTALL_LOCK nemá vlastníka — ověř, že žádná instalace neběží, a smaž ji."
+  echo "Převzímám zámek instalace po neběžící instalaci ($OWNER)."
+fi
+print -r -- "$$ $BOOT" > "$INSTALL_LOCK/owner"
 MARK="$STATE/service-install-in-progress"
 SYNC_PARKED="$STATE/orderflow-sync.plist.parked-by-installer"
 MARK_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0; SERVICE_BOOTED_OUT=0
@@ -84,13 +95,13 @@ cleanup() {
   # během instalace). Při neúspěchu vrátit odstavené čtení, doplňování archivu a starou službu.
   [ "$MARK_OURS" != 1 ] || rm -f "$MARK"
   if [ "$DONE" != 1 ]; then
-    [ ! -f "$SYNC_PARKED" ] || [ -f "$SYNC_PLIST" ] || mv "$SYNC_PARKED" "$SYNC_PLIST" 2>/dev/null || true
+    [ "${SYNC_PARKED_OURS:-0}" != 1 ] || [ ! -f "$SYNC_PARKED" ] || [ -f "$SYNC_PLIST" ] || mv "$SYNC_PARKED" "$SYNC_PLIST" 2>/dev/null || true
     # Starou službu jsme odpojili a instalace selhala: radši ji vrátit (s incidentem je bezpečnější než žádná).
     [ "$SERVICE_BOOTED_OUT" != 1 ] || [ ! -f "$PLIST" ] || launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || true
     [ "$READ_STOPPED" != 1 ] || [ ! -f "$READ_PLIST" ] || launchctl bootstrap "$DOMAIN" "$READ_PLIST" 2>/dev/null || true
     [ "$SYNC_STOPPED" != 1 ] || [ ! -f "$SYNC_PLIST" ] || launchctl bootstrap "$DOMAIN" "$SYNC_PLIST" 2>/dev/null || true
   fi
-  rmdir "$INSTALL_LOCK" 2>/dev/null || true
+  rm -f "$INSTALL_LOCK/owner"; rmdir "$INSTALL_LOCK" 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -110,13 +121,16 @@ fi
 
 # 3) Značka „probíhá instalace“ (vlastní soubor, ne blokace služby): restartující se úloha se nepřihlásí — služba ji čte
 #    hned po zámku, před přihlášením.
-print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$)" > "$MARK"; MARK_OURS=1
+print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$, boot $BOOT)" > "$MARK"; MARK_OURS=1
+# Blokace služby při startu instalace: na konci se smaže jen tahle (vznikne-li během instalace nová, instalace skončí).
+HOLD_AT_START="$(cat "$HOLD" 2>/dev/null || true)"
 
 # 4) Čtení a doplňování archivu (jen čtou) odstavit hned: držely by zámek účtu a v mezeře by ho mohly vzít.
 #    Při neúspěchu instalace se vrátí (cleanup). Plist čtení se maže až po úspěchu.
 launchctl list "$SYNC_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$SYNC_LABEL" 2>/dev/null || true; SYNC_STOPPED=1; }
 # Starý plist archivu odložit: po přihlášení k Macu by jinak RunAtLoad pustil starou verzi (Codex 29. 11., 4. kolo, P2).
-[ ! -f "$SYNC_PLIST" ] || mv "$SYNC_PLIST" "$SYNC_PARKED"
+SYNC_PARKED_OURS=0
+[ ! -f "$SYNC_PLIST" ] || { mv "$SYNC_PLIST" "$SYNC_PARKED" && SYNC_PARKED_OURS=1; }
 launchctl list "$READ_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$READ_LABEL" 2>/dev/null || true; READ_STOPPED=1; }
 for _ in {1..30}; do launchctl list "$READ_LABEL" >/dev/null 2>&1 || break; sleep 1; done
 for _ in {1..30}; do pgrep -f "orderFlowBackfill|orderflow-sync" >/dev/null || break; sleep 1; done
@@ -126,7 +140,7 @@ for _ in {1..30}; do pgrep -f "orderFlowBackfill|orderflow-sync" >/dev/null || b
 OLD_RUN="$("${HELPER[@]}" run --key "$KEY" | awk '{print $1}')"
 LOCK_RC=0; HOLDER="$("${HELPER[@]}" lock --key "$KEY")" || LOCK_RC=$?
 if [ "$LOCK_RC" = 3 ]; then
-  JOB_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')"
+  JOB_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p' || true)"
   [ -n "$JOB_PID" ] && [ "$HOLDER" = "$JOB_PID" ] || die "Účet drží proces ${HOLDER:-?}, ne stálá služba (${JOB_PID:-neběží}) — nic neměním. Ověř: ps -p ${HOLDER:-0} -o command"
   HANDOFF_RC=0
   "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" --user "$LUCID_USER" || HANDOFF_RC=$?
@@ -144,19 +158,21 @@ elif [ "$LOCK_RC" != 0 ]; then
 else
   # Zámek TÉTO instance je volný, ale launchd úloha běží = služba jiné instance (např. změněný LUCID_USER) s možnou
   # pozicí. Nic neodpojovat (Codex 29. 11., 4. kolo, P1-1).
-  LIVE_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')"
+  LIVE_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p' || true)"
   [ -z "$LIVE_PID" ] || die "Stálá služba běží (PID $LIVE_PID), ale nedrží zámek účtu $LUCID_USER — patří jiné instanci. Nic neměním; nejdřív ji ukonči mimo pozici."
 fi
 
 # 6) Starou službu odpojit (skončila předáním, nebo neběží) a ověřit, že zámek účtu je volný.
 launchctl list "$LABEL" >/dev/null 2>&1 && SERVICE_BOOTED_OUT=1
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-for _ in {1..30}; do [ -z "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" ] && break; sleep 1; done
+for _ in {1..30}; do [ -z "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p' || true)" ] && break; sleep 1; done
 LOCK_RC=0; "${HELPER[@]}" lock --key "$KEY" >/dev/null || LOCK_RC=$?
 [ "$LOCK_RC" = 0 ] || die "Zámek účtu po odpojení úloh pořád někdo drží — nic dalšího nespouštím (ps -ef | grep devTradeServer)."
 
 # 7) Konfigurace, záznam nouzového zastavení (chybějící = zastaveno), starý souhlas pryč.
-HAD_CONFIG=0; [ -f "$STATE/trading-$KEY.json" ] && HAD_CONFIG=1
+# Stopa předchozí instalace (konfigurace, záznam běhu, plist) = chybějící záznam zastavení se založí jako ZASTAVENO.
+HAD_CONFIG=0
+{ [ -f "$STATE/trading-$KEY.json" ] || [ -f "$STATE/run-$KEY.json" ] || [ -f "$PLIST" ]; } && HAD_CONFIG=1
 "${HELPER[@]}" commit --from "$NEXT" --to "$STATE/trading-$KEY.json" || die "Konfiguraci nejde zapsat."
 rm -f "$NEXT"
 "${HELPER[@]}" init-halt --key "$KEY" --had-config "$HAD_CONFIG" || die "Záznam nouzového zastavení nejde založit."
@@ -165,7 +181,9 @@ CONSENT="$REPO/scripts/rithmic/results/live-trading-consent.json"
 # Ruční spuštění ruší blokace po odmítnutém přihlášení / opakovaných pádech (i naši značku instalace).
 rm -f "$STATE/service-start-failures.json" "$STATE/read-manual-start-required"
 
-cat > "$PLIST" <<PLIST_EOF
+cat > "$PLIST.new" <<PLIST_EOF
+plutil -lint "$PLIST.new" >/dev/null || die "Nový plist je neplatný — stará služba zůstává odpojená, vracím ji."
+mv "$PLIST.new" "$PLIST"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -197,6 +215,8 @@ cat > "$PLIST" <<PLIST_EOF
 </dict></plist>
 PLIST_EOF
 
+HOLD_NOW="$(cat "$HOLD" 2>/dev/null || true)"
+[ "$HOLD_NOW" = "$HOLD_AT_START" ] || die "Služba během instalace zapsala blokaci: $HOLD_NOW — nic nespouštím, zkontroluj log a účet (Codex 29. 11., 5. kolo)."
 rm -f "$HOLD" "$MARK"; MARK_OURS=0
 launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchd úlohu nepřijal — služba NEBĚŽÍ (zkontroluj $PLIST)."
 # Návrat ke staré službě končí až s přijatým nástupcem; čtení odchází definitivně.

@@ -161,5 +161,6 @@ describe('lucid.env jako zsh source (Codex 4. kolo P1-2)', () => {
     expect(envValue('  LUCID_USER=jan # pozn', 'LUCID_USER')).toBe('jan');
     expect(envValue('XLUCID_USER=jan', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=', 'LUCID_USER')).toBeNull();
+    expect(envValue('LUCID_USER=a\nLUCID_USER=b', 'LUCID_USER')).toBeNull(); // dvojznačné
   });
 });

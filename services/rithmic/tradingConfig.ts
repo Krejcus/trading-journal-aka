@@ -190,7 +190,10 @@ export function describeConfig(config: TradingConfig): string {
  * jako možná dokončené předání). null = není.
  */
 export function envValue(content: string, name: string): string | null {
-  const match = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}=(?:"([^"\\n]*)"|'([^'\\n]*)'|([^\\s#]*))`, 'm').exec(content);
+  const pattern = `^[ \\t]*(?:export[ \\t]+)?${name}=(?:"([^"\\n]*)"|'([^'\\n]*)'|([^\\s#]*))`;
+  // Víc přiřazení = dvojznačné (shell bere poslední, čtečka by vzala první) → jako by nebylo (Codex 5. kolo, P2).
+  if ((content.match(new RegExp(pattern, 'gm')) ?? []).length > 1) return null;
+  const match = new RegExp(pattern, 'm').exec(content);
   const value = match ? (match[1] ?? match[2] ?? match[3] ?? '') : '';
   return value ? value : null;
 }

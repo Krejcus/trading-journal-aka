@@ -461,6 +461,7 @@ Critic: OPRAVIT (0× P1, 5× P2). Codex 3. kolo: BLOKUJE (7× P1, 8× P2). Oprav
 **Runbook (doplněk):**
 - Služba stojí v blokaci (`service-manual-start-required`): příčina v `service.log`; po kontrole `scripts/rithmic/install-rithmic-service.sh` (bez voleb = stejná konfigurace). Pozici mezitím zavřeš `scripts/rithmic/lucid.sh zavirani` nebo v R|Trader.
 - `pkill`/`launchctl kill` (SIGTERM) = konec kódem 0 → launchd službu znovu nespustí. Appka ukáže „služba neběží“ (neznámo, ne flat — INV-UI-01). Spustit znovu: instalátor.
+- Zastaralý lucid.env (jiný účet než relace) zastaví i `lucid.sh zavirani` — zbývá R|Trader; po opravě lucid.env instalátor.
 - R|Trader se stejným uživatelem = vynucené odhlášení služby → služba skončí v blokaci. Po zavření R|Traderu: instalátor bez voleb.
 - Chybějící záznam zastavení u už nainstalované služby instalátor založí jako ZAPNUTÝ (obchod povolíš výslovně `haltTrading.ts off`).
 - Nouzové zastavení: `npx tsx scripts/rithmic/haltTrading.ts on` (odkudkoli i z telefonu); vypnout `… off` jen na Macu (vypíná viděnou generaci).
@@ -477,5 +478,17 @@ Critic: OPRAVIT (0× P1, 5× P2). Codex 3. kolo: BLOKUJE (7× P1, 8× P2). Oprav
 - značka instalace je oddělený soubor (blokaci služby instalátor nemaže); návrat ke staré službě až do přijetí nástupce; starý plist archivu se odloží a vrátí jen při neúspěchu;
 - předání přijme otisk i starší tvar identity (c7201588); po potvrzení je nedoložený výsledek vždy kód 4;
 - důvod blokace zahrnuje rozpor identity účtu (zavření pak nejde).
+
+**Critic 5. kolo: OK** (5× P3, bez škody). **Codex 5. kolo (BLOKUJE, 6× P1, 6× P2 na `c627fe9a`) — opraveno:**
+- zastavení, které nejde zapsat (zámek drží jiný proces), platí hned v paměti a služba ho každé 2 s dopisuje na disk; do té doby ho NEJDE vypnout (žádná paměťová generace, kterou by šlo spárovat se starým `off`); restart před zápisem ho ztratí (vědomě, vypsáno v logu);
+- `lucid.sh zavirani` i obchod se souhlasem: účet z lucid.env musí být už při startu přesně jediný účet relace (věta potvrzuje tentýž účet, který hlídá každý zápis);
+- nejistý pár SL+TP po chybě nese kontrakt (potvrzení starší karty jeho nejistotu neuvolní);
+- pozdní vyplnění samočinně zrušeného příkazu se hlídá trvale — živá exekuce, změna příkazu i snímek po obnově; každý přírůstek = nová blokace;
+- značka instalace i zámek instalace nesou PID a boot Macu — po výpadku proudu uprostřed instalace služba naběhne a instalace jde spustit;
+- stopa předchozí instalace (konfigurace, záznam běhu nebo plist) = chybějící záznam zastavení se založí ZASTAVENÝ;
+- dvojí přiřazení v lucid.env instalátor odmítne a čtečka ho bere jako chybějící;
+- **chyba:** `launchctl list` nenačtené úlohy s `pipefail` ukončil instalátor potichu (první instalace by nedoběhla) — opraveno i v `lucid.sh`;
+- nový plist se zapisuje atomicky (`plutil -lint`), blokace služby vzniklá během instalace instalaci zastaví (nesmaže se), vrací se jen plist archivu odložený touto instalací;
+- osiřelé přikoupení po srovnání stavu dostane pokus o zrušení; blokace z vynuceného odhlášení během startu zastaví start před automatikou; okno cen pro předání se čte z disku; `closeBlocked` v hello a pravdivý výpis v logu, když nejde ani zavřít.
 
 **Zbývá (mimo tento verdikt):** tlačítko a stav zastavení v appce (web, telefon); rotace sdíleného tokenu skutečného účtu; část I (provoz); částečně vyplněný vstup při zastavení ověřit u Rithmicu (zrušení zbytku vs. SL/TP vyplněné části); nulový seznam účtů dál shodí start adaptéru (počítá se jako drahý neúspěch); stálý režim nejde na Rithmic Test → první ostré ověření na Lucidu.
