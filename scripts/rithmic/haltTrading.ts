@@ -44,7 +44,8 @@ if (!user && mode === 'on') {
     try { const fd = nodeLockFs.tryLock(kernelLockPath(join(stateDir, `service-${key}.lock`))); if (fd === null) return true; nodeLockFs.close(fd); return false; } catch { return true; }
   };
   const installed = names.map((name) => /^trading-([A-Za-z0-9_-]+)\.json$/.exec(name)?.[1]).filter((key): key is string => Boolean(key) && !key!.startsWith('halt-'));
-  const manual = names.map((name) => /^run-([A-Za-z0-9_-]+)\.json$/.exec(name)?.[1]).filter((key): key is string => Boolean(key) && !installed.includes(key!) && running(key!));
+  // Zámek se zkouší jen u instancí ZADANÉHO systému (sonda ho na okamžik drží — critic 29. 11., P3-7).
+  const manual = names.map((name) => /^run-([A-Za-z0-9_-]+)\.json$/.exec(name)?.[1]).filter((key): key is string => Boolean(key) && !installed.includes(key!) && systemOf(key!) === system && running(key!));
   const keys = [...new Set([...installed, ...manual])].filter((key) => systemOf(key) === system);
   if (keys.length === 0) { console.error(`Neznám uživatele Rithmicu a pro ${system} není nainstalovaná ani běžící služba — není co zastavit.`); process.exit(2); }
   let failed = 0;

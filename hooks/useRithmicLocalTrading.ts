@@ -38,7 +38,7 @@ const parseHalt = (raw: unknown): RithmicTradingHalt | null => {
   const value = raw as Partial<RithmicTradingHalt> | null;
   return value && typeof value.halted === 'boolean' && typeof value.generation === 'number' ? { halted: value.halted, generation: value.generation, reason: typeof value.reason === 'string' ? value.reason : null } : null;
 };
-interface Hello { alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
+interface Hello { maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
@@ -318,6 +318,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
         // Příkazy smí odejít až po novém `hello` + `state` z nového spojení.
         onSessionReset: () => {
           setAlertWatch(null);
+          // Stav zastavení ze staré relace nesmí žít dál (povolení až po novém hello — critic 29. 11., P3-1).
+          setTradingHalt(null);
+          setTradingBlocked(null);
           const ui = uiTick.current;
           if (ui.timer !== null) clearTimeout(ui.timer);
           uiTick.current = { price: null, bar: null, dirty: false, timer: null };
@@ -521,7 +524,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const NOT_READY = 'Spojení s Rithmicem není připravené — nic se neodeslalo.';
   const inPosition = Boolean(state?.positions.some((item) => item.symbol === hello?.symbol));
   // Zastavení / blokace stálého obchodu: jen zobrazení důvodu — vstup odmítne služba sama.
-  const entryBlockedReason = tradingHalt?.halted ? 'Obchod je nouzově zastavený — nové vstupy nejdou (zavřít a SL/TP jdou).' : tradingBlocked ? `Nové vstupy stojí: ${tradingBlocked}` : uncertain.some(item => !item.confirmed) ? 'Nejdřív ověř výsledek předchozího příkazu.' : readOnly ? 'Účet je připojený jen pro čtení — příkazy jsou vypnuté.' : hello?.closeOnly ? 'Účet je v režimu jen pro zavírání.' : !maxContracts ? 'Limit RMS není dostupný nebo je nulový.' : entryReady ? (inPosition && !scaleInRef.current?.canAdd ? scaleInRef.current?.reason ?? IN_POSITION : null)
+  const entryBlockedReason = tradingHalt?.halted ? 'Obchod je nouzově zastavený — nové vstupy nejdou.' : tradingBlocked ? `Nové vstupy stojí: ${tradingBlocked}` : uncertain.some(item => !item.confirmed) ? 'Nejdřív ověř výsledek předchozího příkazu.' : readOnly ? 'Účet je připojený jen pro čtení — příkazy jsou vypnuté.' : hello?.closeOnly ? 'Účet je v režimu jen pro zavírání.' : !maxContracts ? 'Limit RMS není dostupný nebo je nulový.' : entryReady ? (inPosition && !scaleInRef.current?.canAdd ? scaleInRef.current?.reason ?? IN_POSITION : null)
     : link !== 'open' ? 'Místní proces Rithmicu není připojený.'
     : !state?.connected ? 'Rithmic je odpojený.'
     : silent ? 'Místní proces neodpovídá — jde jen zavřít pozici.'
@@ -541,13 +544,15 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
    * Nouzové zastavení (stálý obchod): ZAPNOUT odkudkoli, VYPNOUT jen na Macu a jen viděnou generaci (služba to ověří).
    * Není to obchodní příkaz: nejde do deníku ani mezi nejisté příkazy. Výsledek = stav, jak ho služba přečte.
    */
-  const changeTradingHalt = useCallback(async (on: boolean): Promise<{ ok: boolean; error?: string }> => {
-    const generation = tradingHalt?.generation;
-    const reply = await (connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation }) }) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
+  /** Vypnutí nese generaci, kterou obsluha VÝSLOVNĚ potvrdila (ne tu, která je zrovna vykreslená — critic P2-1). */
+  const changeTradingHalt = useCallback(async (on: boolean, confirmedGeneration?: number): Promise<{ ok: boolean; unknown?: boolean; error?: string }> => {
+    if (!on && typeof confirmedGeneration !== 'number') return { ok: false, error: 'Povolení musí nést potvrzenou generaci zastavení.' };
+    const reply = await (connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation: confirmedGeneration }) }) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
     const next = parseHalt((reply.result as { tradingHalt?: unknown } | undefined)?.tradingHalt);
     if (next) setTradingHalt(next);
-    return reply.ok ? { ok: true } : { ok: false, error: reply.error ?? 'Služba požadavek nepřijala.' };
-  }, [tradingHalt?.generation]);
+    if (reply.ok) return { ok: true };
+    return { ok: false, unknown: reply.sent === 'unknown', error: reply.sent === 'unknown' ? 'Výsledek není znám — stav ukáže služba po obnovení spojení.' : reply.error ?? 'Služba požadavek nepřijala.' };
+  }, []);
   const alertFiredListeners = useRef(new Set<(fired: RithmicAlertFired) => void>());
   /** Odběr křížení ohlášených službou (jen zobrazení). Vrací odhlášení. */
   const onAlertFired = useCallback((listener: (fired: RithmicAlertFired) => void): (() => void) => {
@@ -1023,7 +1028,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   return {
     alertWatch, sendAlertCommand, onAlertFired,
     /** Stálý obchod (služba pod launchd): stav zastavení, důvod blokace vstupů, zda nejde ani zavřít. Jen zobrazení. */
-    alwaysTrading: hello?.alwaysTrading === true, tradingHalt, tradingBlocked, closeBlocked: typeof hello?.closeBlocked === 'string' ? hello.closeBlocked : null, changeTradingHalt,
+    alwaysTrading: hello?.alwaysTrading === true, tradingHalt, tradingBlocked,
+    /** Tento klient je Mac, kde služba běží (služba posílá PID jen místním klientům) — jen tady jde obchod povolit. */
+    localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked: typeof hello?.closeBlocked === 'string' ? hello.closeBlocked : null, changeTradingHalt,
     liveFills,
     legsRemovable,
     reducible, reduceOne,

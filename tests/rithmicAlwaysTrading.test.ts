@@ -235,14 +235,20 @@ describe('instalátor: plist se opravdu vyrobí (critic 6. kolo)', () => {
 describe('zastavení v appce (web)', () => {
   const hook = readFileSync('hooks/useRithmicLocalTrading.ts', 'utf8');
   const desk = readFileSync('components/RithmicLiveChart.tsx', 'utf8');
-  it('hook: stav z hello i ze zpráv, vypnutí nese viděnou generaci, požadavek mimo deník příkazů', () => {
+  it('hook: stav z hello i ze zpráv, reset relace ho maže, vypnutí nese POTVRZENOU generaci', () => {
     expect(hook).toContain("setTradingHalt(parseHalt(info.tradingHalt));");
     expect(hook).toContain("} else if (message.type === 'trading-halt') {");
-    expect(hook).toContain("connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation }) })");
+    expect(hook).toContain("connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation: confirmedGeneration }) })");
+    expect(hook).toContain("if (!on && typeof confirmedGeneration !== 'number') return");
+    expect(hook).toContain("          setTradingHalt(null);\n          setTradingBlocked(null);");
     expect(hook).toContain("const entryBlockedReason = tradingHalt?.halted ?");
   });
-  it('PC: zastavit jedním klikem, povolit dvěma; jen skutečný účet stálé služby, ne jen pro čtení', () => {
-    expect(desk).toContain("const haltControl = trading.liveAccount && trading.alwaysTrading && !trading.readOnly && link === 'open';");
-    expect(desk).toContain("onClick={() => { if (!tradingHalt?.halted) runHalt(true); else if (resumeArmed) runHalt(false); else setResumeArmed(true); }}");
+  it('PC: zastavení má pevné místo (ostatní tlačítka nad ním), po zastavení štítek; povolení jinde, jen místní Mac, dialog s generací', () => {
+    expect(desk).toContain('const haltControl = tradingHalt != null && !trading.readOnly;');
+    expect(desk).toContain("const resumeOffered = haltControl && tradingHalt?.halted === true && trading.localAdmin && trading.helloFresh && link === 'open';");
+    expect(desk).toContain('void changeTradingHalt(false, shown.generation)');
+    expect(desk).toContain('const haltSettled = () => Date.now() - haltChangedAt.current >= 1_500;');
+    expect(desk).toContain('{haltSlot}\n      </div>,\n      document.body,'); // i v prázdném stavu bez ceny
+    expect(desk).not.toContain('resumeArmed');
   });
 });

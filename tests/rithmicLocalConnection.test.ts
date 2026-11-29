@@ -88,6 +88,21 @@ describe('spojení s místní službou Rithmicu', () => {
     t.connection.stop();
   });
 
+  it('nouzové zastavení: ZAPNOUT jde i při mlčící službě, VYPNOUT ne; výpadek ho nedělá nejistým příkazem (critic P2-2/P2-3)', async () => {
+    const t = setup();
+    t.connection.start();
+    const socket = t.sockets[0];
+    socket.open();
+    vi.setSystemTime(Date.now() + 6_000); // služba mlčí déle než lhůta tepu
+    expect(await t.connection.send({ op: 'trading-halt', on: false, generation: 5 })).toMatchObject({ ok: false, sent: false });
+    const halt = t.connection.send({ op: 'trading-halt', on: true });
+    expect(socket.sent.map((item) => item.command.op)).toEqual(['trading-halt']);
+    socket.drop(); // bez odpovědi
+    expect(await halt).toMatchObject({ ok: false, sent: 'unknown' });
+    expect(t.uncertain).toEqual([]); // nejde mezi nejisté příkazy k brokerovi
+    t.connection.stop();
+  });
+
   it('bez otevřeného spojení příkaz neodejde a není nejistý', async () => {
     const t = setup();
     t.connection.start();

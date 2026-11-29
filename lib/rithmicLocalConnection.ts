@@ -62,7 +62,8 @@ const RESYNC_GAP_MS = 30_000;
  * Zprávy službě, které NEJSOU obchodní příkaz: potvrzení incidentu, dohledání a upozornění na cenu (klíč a seznam).
  * Neukládají se do deníku příkazů a jejich selhání nikdy není „nejistý příkaz“ — k brokerovi z nich nic nejde.
  */
-const UNTRACKED_OPS = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set']);
+// `trading-halt` = nouzové zastavení služby (ne příkaz k brokerovi — critic 29. 11., P2-2).
+const UNTRACKED_OPS = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt']);
 const tracked = (op: string): boolean => !UNTRACKED_OPS.has(op);
 
 export class RithmicLocalConnection {
@@ -202,7 +203,9 @@ export class RithmicLocalConnection {
       const socket = this.socket;
       if (!socket || socket.readyState !== OPEN || !this.authenticated) { resolve({ ok: false, sent: false, error: 'místní proces není připojený' }); return; }
       // Timers and React may still be suspended when a click arrives after sleep.
-      if (command.op !== 'flatten' && command.op !== 'lookup' && this.now() - this.lastHeartbeatAt > this.beatTimeoutMs) {
+      // Brzda nečeká na čerstvý stav: zavřít a ZAPNOUT nouzové zastavení jde i při mlčící službě (INV-BRAKE-03).
+      const brake = command.op === 'flatten' || command.op === 'lookup' || (command.op === 'trading-halt' && command.on === true);
+      if (!brake && this.now() - this.lastHeartbeatAt > this.beatTimeoutMs) {
         resolve({ ok: false, sent: false, error: 'Místní služba neodpovídá — počkej na obnovení stavu účtu.' });
         return;
       }
