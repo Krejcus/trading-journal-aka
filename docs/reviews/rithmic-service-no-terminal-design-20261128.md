@@ -328,3 +328,45 @@ ochrany proti bracketům u brokera.
     odkudkoli s ověřením (nenulový kód, když kanonický checkout chybí nebo soubor nejde smazat);
   - ověřeno naostro: `--close-only` z jiného checkoutu skončí hláškou bez přihlášení a bez zápisu.
 - Původní plán přesunu stavu (výše) je odložený; vrátit se k němu má smysl jen pro připnuté vydání mimo git ve fázi 2b.
+
+## Fáze 2 v3 — účty pořád připravené k obchodu (rozhodnutí Filipa 29. 11.)
+
+Filip: „nechci nic furt potvrzovat… když jednou zapnu, ať to funguje stále… žádný přepínač ani existovat nemusí, účty
+půjdou obchodovat (přepínače jen u kopírky).“ → **Žádný souhlas, žádné Touch ID, žádná věta.** Funguje jako běžná
+platforma: účet je připravený a příkaz odejde jen kliknutím v appce (výběr účtu v liště grafu). Fáze 2a (Touch ID) a 2c
+(lišta) se ruší.
+
+**Změna výchozího stavu (vědomě, INV-DEFAULT-01 obdobou):** dřív „obchod vypnutý, zapíná člověk opsáním věty na ≤ 24 h“;
+nově „obchod připravený pořád“. Hranicí zůstává lidské kliknutí na příkaz v appce. Pojistky, které zůstávají:
+- trvalý incident po nebezpečném konci běhu (krok 1): nové vstupy stojí do jednoho potvrzení na Macu; zavřít a SL/TP jdou;
+- blokující incidenty LocalExec (nejistý zápis, nesoulad ochrany…), strop kusů a limity RMS propky, pravidla vstupu (SL);
+- **nouzové zastavení** (nové): soubor `trading-halt.json` v `results/` kanonického checkoutu; dokud existuje, nové vstupy
+  stojí (stejná cesta jako dnešní odvolaný souhlas — kontrola před každým vstupem a každých 10 s). Zapne/vypne ho
+  `scripts/rithmic/haltTrading.ts on|off` odkudkoli; zavírání a SL/TP jdou vždy;
+- jeden účet na přihlášení (víc účtů = nové vstupy stojí, dokud nebude obsluha více účtů — samostatná práce).
+
+**Služba:** nový režim `--always-trading` (jen skutečný systém, jen z kanonického checkoutu): bez TTY, bez souhlasu, bez věty.
+Nastavení, které dřív neslo souhlas, jde z konfigurace spouštěče (`lucid.env` / plist): strop kusů (`rms` nebo číslo),
+povinný SL (výchozí ano), `--multi-entry`. Záznam běhu = režim `trade` (pád v něm = trvalý incident, krok 1).
+
+**launchd:** `com.alphatrade.rithmic-service` nahradí `com.alphatrade.rithmic-read` (tatáž služba dodává ceny, alerty,
+order flow i telefon). KeepAlive jen po chybě (ThrottleInterval 30), trvalá okna přihlášení (účet 20/h, ceny a historie
+24/h), odmítnuté přihlášení = blokace do ruční instalace (jako dnes u čtení). Instalátor `install-rithmic-service.sh`.
+
+**Restart bez incidentu (nasazení nové verze):** instalátor službu NEZABIJE. Požádá ji přes místní spojení o řízené
+předání (existující `maintenanceRestart` → `maintenanceReady` → `maintenanceCommit`, tj. flat, žádné čekající příkazy, žádný
+nejistý zápis, žádný nevyrovnaný kontrakt, 5 s od zápisu); služba pak sama skončí čistě a instalátor spustí novou. Když
+účet flat není → instalátor odmítne a řekne proč (zkusit, až nebude pozice). Vynucené `--force` jen ručně (pak incident).
+
+**Stahování historie (orderflow-sync):** obchodní službu NIKDY nezastavuje. Historie se stahuje jen, když žádná služba
+neběží; order flow za dobu běhu služby nahrává služba sama (archiv se z něj staví).
+
+**`lucid.sh`:** zůstává jako záloha (Rithmic Test, ruční běh, když launchd úloha neběží); s běžící launchd službou jen ohlásí,
+že služba běží.
+
+**Vědomé riziko:** bez souhlasu může příkaz na skutečný účet poslat cokoli, co zná místní klíč (`dev-token`) — i agent
+nebo skript. Opatření: pravidlo v AGENTS.md (agenti nikdy neposílají příkazy na port 3311 / skutečný účet), skripty
+(`nightSuite`, `measure*`) jen na port Rithmic Test, nouzové zastavení jedním příkazem.
+
+**Dotčená pravidla:** INV-DEFAULT-01 (změna výchozího stavu — rozhodnutí Filipa), INV-DEFAULT-03 (incident přežije restart),
+INV-RECON-02, INV-OUTBOX-01, INV-UI-01/02, INV-BRAKE-02/03 (zavřít vždy), INV-TRAD-09 (okna přihlášení), INV-WORKER-01 (zámek).
