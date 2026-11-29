@@ -32,6 +32,8 @@ import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
+import { NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
+import { nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
@@ -67,7 +69,13 @@ let finishRunOnFailure: ((message: string) => void) | null = null;
  * vlastních příkazů, částečné zavření a správa SL/TP fungují. I tohle spouští jen člověk u terminálu.
  */
 const CLOSE_ONLY = process.argv.includes('--close-only');
-const LIVE_TRADING = process.argv.includes('--live-trading') || CLOSE_ONLY;
+/**
+ * Stále připravený obchod na skutečném účtu (fáze 2 v3.1, rozhodnutí Filipa 29. 11.): bez souhlasu s platností, bez
+ * věty a bez terminálu — spouští launchd. Strop, povinný SL, účet a funkce nese konfigurace od instalátoru
+ * (services/rithmic/tradingConfig.ts); nouzové zastavení services/rithmic/tradingHalt.ts. Příkaz odejde jen kliknutím v appce.
+ */
+const ALWAYS = process.argv.includes('--always-trading');
+const LIVE_TRADING = process.argv.includes('--live-trading') || CLOSE_ONLY || ALWAYS;
 /**
  * Order flow pro indikátory Bubliny a Volume profil (objem po cenách, velké obchody; u MNQ navíc odběr NQ).
  * Výchozí stav je vypnuto. JEN ZOBRAZENÍ: nic z toho nejde do cen pro příkazy, upozornění ani svíček
@@ -145,6 +153,7 @@ function fileProtectionStore(path: string): ProtectionStore {
 async function main(): Promise<void> {
   let CONTRACT = requestedContract;
   if (LIVE_TRADING && READ_ONLY) throw new Error('--live-trading a --read-only se vylučují');
+  if (ALWAYS && (CLOSE_ONLY || process.argv.includes('--live-trading'))) throw new Error('--always-trading se nekombinuje s --live-trading ani --close-only');
   if (LIVE_TRADING && SYSTEM === 'Rithmic Test') throw new Error('--live-trading je jen pro skutečný systém; Rithmic Test ho nepotřebuje');
   if (SYSTEM !== 'Rithmic Test' && !READ_ONLY && !LIVE_TRADING) throw new Error('Jiný systém než Rithmic Test jde spustit jen s --read-only (nebo s --live-trading a platným souhlasem)');
   if (SYSTEM !== 'Rithmic Test' && !/^rprotocol(-[a-z0-9]+)?\.rithmic\.com$/.test(GATEWAY)) throw new Error(`Neznámá brána ${GATEWAY}`);
@@ -168,9 +177,9 @@ async function main(): Promise<void> {
   const alive = (pid: number): boolean => processAlive(pid);
   const holderOf = () => parseLock(nodeLockFs.read(lockFile));
   const resumeWithTouch = process.argv.includes('--resume-touch-id');
-  if (resumeWithTouch && (!LIVE_TRADING || CLOSE_ONLY || SYSTEM !== 'LucidTrading' || process.platform !== 'darwin')) throw new Error('Obnovení vyžaduje obchodní režim Lucidu na Macu.');
+  if (resumeWithTouch && (!LIVE_TRADING || CLOSE_ONLY || ALWAYS || SYSTEM !== 'LucidTrading' || process.platform !== 'darwin')) throw new Error('Obnovení vyžaduje obchodní režim Lucidu na Macu.');
   let startConsent: LiveTradingConsent | null = null;
-  if (LIVE_TRADING) {
+  if (LIVE_TRADING && !ALWAYS) {
     // Obchodování na skutečném účtu spouští jen člověk u terminálu: po přihlášení opíše větu s číslem účtu.
     // Soubor se souhlasem sám nestačí (zapsat ho umí kterýkoli proces) — je to jen časové omezení a odvolání.
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('--live-trading jde spustit jen z interaktivního terminálu (potvrzuje se opsáním věty)');
@@ -213,6 +222,7 @@ async function main(): Promise<void> {
   let heldBy: number | null = null;
   { const holder = holderOf(); heldBy = holder && holderAlive(holder, bootId, alive) ? holder.pid : null; }
   const grantUnchanged = () => {
+    if (ALWAYS) return true; // stále připravený obchod nemá souhlas (předání váže verze 2 — část G)
     try {
       const current = JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'live-trading-consent.json'), 'utf8'));
       return !!startConsent && JSON.stringify(current) === JSON.stringify(startConsent) && Date.now() < startConsent.expiresAt;
@@ -257,6 +267,17 @@ async function main(): Promise<void> {
   // Trvalý záznam běhu (fáze 2-0): start pozná, že předchozí obchodní běh skončil pádem nebo s otevřeným rizikem,
   // a takový incident drží do potvrzení na Macu (INV-DEFAULT-03). Až po zámku a po výstupech úlohy čtení.
   const runMode: ServiceRunMode = READ_ONLY ? 'read' : !LIVE_TRADING ? 'test' : CLOSE_ONLY ? 'close' : 'trade';
+  // Stále připravený obchod: konfigurace od instalátoru a nouzové zastavení (obojí v Application Support, ne v checkoutu).
+  const tradingConfigFile = join(stateDir, `trading-${instanceKey}.json`);
+  const haltFile = join(stateDir, `trading-halt-${instanceKey}.json`);
+  const readTradingConfigNow = (): TradingConfigResult => {
+    let raw: unknown = null;
+    try { raw = JSON.parse(readFileSync(tradingConfigFile, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') raw = { version: -1 }; }
+    return parseTradingConfig(raw, { system: SYSTEM, user: creds.user });
+  };
+  // Konfigurace se čte jednou při startu (změna = nová instalace a řízené předání); zastavení při každé kontrole.
+  const tradingConfig: TradingConfigResult | null = ALWAYS ? readTradingConfigNow() : null;
+  if (tradingConfig && tradingConfig.ok === false) console.error(`[obchod] ${tradingConfig.problem} — nové vstupy stojí, čtení, zavírání a správa ochrany jdou`);
   const runFile = join(stateDir, `run-${instanceKey}.json`);
   const runId = randomBytes(8).toString('hex');
   let runRecord: ServiceRunRecord | null = null;
@@ -895,7 +916,12 @@ async function main(): Promise<void> {
   const accountNames = (): string[] => entries.filter((entry) => entry.system === SYSTEM).map((entry) => entry.accountId);
   const consentProblem = (): string | null => liveTradingConsentProblem(readConsent(), { system: SYSTEM, user: creds.user, accounts: accountNames(), now: Date.now() });
   // Souhlas platný při startu určuje strop a povinnost SL; jiný souhlas (nové vydání) chce restart služby.
-  const manualCap = typeof startConsent?.maxQuantity === 'number' ? startConsent.maxQuantity : 2_147_483_647;
+  // Stále připravený obchod: strop z konfigurace; neplatná konfigurace = 1 (vstupy stejně stojí — `problem`).
+  const alwaysCap = tradingConfig?.ok ? (tradingConfig.config.maxQuantity === 'rms' ? 2_147_483_647 : tradingConfig.config.maxQuantity) : 1;
+  const manualCap = ALWAYS ? alwaysCap : typeof startConsent?.maxQuantity === 'number' ? startConsent.maxQuantity : 2_147_483_647;
+  const features = tradingConfig?.ok ? tradingConfig.config.features : NO_FEATURES;
+  const alwaysRequireStop = tradingConfig?.ok ? tradingConfig.config.requireStop : true;
+  const haltNow = (): HaltState => readTradingHalt(haltFile, nodeReadFile);
   let rms: Awaited<ReturnType<typeof broker.readQuantityLimits>> = null;
   let rmsAt = 0;
   let rmsEpoch: number | undefined;
@@ -941,22 +967,30 @@ async function main(): Promise<void> {
     // Všechny funkce (čekající přikoupení Limitem, výměna více párů, rozdělení vstupu, opakované přikoupení) na testu
     // vždy; na skutečném účtu jen v obchodním režimu, který spustil člověk opsáním věty (rozhodnutí Filipa 19. 11.:
     // testujeme je na Lucidu). Proti brokerovi je ověřený jen základ — vstup se SL/TP, posuny, zavření.
-    ...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY) ? { pendingAdd: true, multiPairSwap: true, entrySplit: true, maxProtectedParts: 20 } : { pendingAdd: false, multiPairSwap: false, entrySplit: false }),
+    ...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && !ALWAYS) ? { pendingAdd: true, multiPairSwap: true, entrySplit: true, maxProtectedParts: 20 } : { pendingAdd: false, multiPairSwap: false, entrySplit: false }),
+    // Stále připravený obchod: neověřené funkce jen výslovně z konfigurace (výchozí vypnuto — oponentura 29. 11., P2-7).
+    ...(ALWAYS ? { pendingAdd: features.pendingAdd, multiPairSwap: features.multiPairSwap, entrySplit: features.entrySplit, ...(features.entrySplit || features.multiPairSwap ? { maxProtectedParts: 20 } : {}) } : {}),
     // Jen pro zavírání: hlídač čekajících přikoupení musí běžet dál — po zavření pozice zruší zapomenuté přikoupení,
     // které by jinak otevřelo nový obchod. Nové vstupy tu odmítá souhlas (`problem` níže), takže nic dalšího nepovolí.
     ...(CLOSE_ONLY ? { pendingAdd: true } : {}),
     ...(IS_TEST_SYSTEM ? { bareAdd: true } : {}),
     // Víc čekajících vstupů a vstupy s libovolnými SL/TP (Filip 26. 11. 2026): na testu vždy; na skutečném účtu jen
     // v obchodním režimu a jen když je spouštěč výslovně zapne (`--multi-entry`) — proti brokerovi zatím neověřeno.
-    ...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && process.argv.includes('--multi-entry')) ? { multiEntry: true } : {}),
+    ...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && process.argv.includes('--multi-entry')) || (ALWAYS && features.multiEntry) ? { multiEntry: true } : {}),
     // Správa částí pozice zvlášť je zapnutá vždy, i v režimu jen pro zavírání: pozici postavenou s víc vstupy
     // musí jít spravovat (posun SL/TP), i když nové vstupy nejdou.
     ...(IS_TEST_SYSTEM || LIVE_TRADING ? { multiManage: true } : {}),
     // Skutečný účet: přikoupení bez SL/TP jen když souhlas vydaný na Macu SL NEVYŽADUJE (`--allow-no-stop`) — pak
     // už jde i první vstup bez SL, takže přikoupení bez SL/TP nic nového nepovoluje.
-    ...(LIVE_TRADING && !CLOSE_ONLY && startConsent?.requireStop === false ? { bareAdd: true } : {}),
+    ...(LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && startConsent?.requireStop === false ? { bareAdd: true } : {}),
+    ...(ALWAYS && features.bareAdd && !alwaysRequireStop ? { bareAdd: true } : {}),
     systemName: SYSTEM, allowedSystems: LIVE_TRADING ? [SYSTEM] : ['Rithmic Test'],
-    ...(LIVE_TRADING ? { liveTrading: {
+    ...(ALWAYS ? { liveTrading: {
+      requireStop: alwaysRequireStop,
+      // Nouzové zastavení ∪ neplatná konfigurace ∪ jiný než jediný nainstalovaný účet (kontrola při každém vstupu).
+      problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }); },
+      epoch: () => haltNow().generation,
+    } } : LIVE_TRADING ? { liveTrading: {
       requireStop: startConsent?.requireStop !== false,
       problem: () => {
         if (CLOSE_ONLY) return 'služba běží jen pro zavírání a správu ochrany (--close-only)';
@@ -1010,7 +1044,16 @@ async function main(): Promise<void> {
   // Jen kontrola, ZDA je čas číst (rozestupy a strop hlídá refreshLimits) — samotný dotaz odejde po přihlášení, po oznámení změny účtu od Rithmicu a jinak jen jako pojistka jednou za 6 hodin.
   setInterval(() => void refreshLimits(), 15_000).unref();
   if (!READ_ONLY && !LIVE_TRADING && broker.environment !== 'demo') throw new Error('Adaptér není v demo prostředí — končím');
-  if (LIVE_TRADING) {
+  if (ALWAYS) {
+    // Stále připravený obchod: žádná věta ani souhlas. Problém (účet, konfigurace, zastavení) nové vstupy jen zastaví —
+    // služba běží dál (čtení, zavírání, správa ochrany), nekončí a launchd ji nerestartuje ve smyčce.
+    const problem = exec!.state() && (() => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }); })();
+    setInterval(() => exec?.checkConsent(), 10_000).unref();
+    const cfg = tradingConfig?.ok ? tradingConfig.config : null;
+    console.log(problem
+      ? `\n*** SKUTEČNÝ ÚČET ${SYSTEM}: nové vstupy STOJÍ — ${problem} (zavřít a SL/TP jdou) ***\n`
+      : `\n*** SKUTEČNÝ ÚČET ${SYSTEM} / ${cfg!.account}: obchod připravený · strop ${cfg!.maxQuantity === 'rms' ? 'podle RMS' : cfg!.maxQuantity + ' ks'} · SL ${cfg!.requireStop ? 'povinný' : 'nepovinný'} ***\n`);
+  } else if (LIVE_TRADING) {
     // Až teď je znám účet přihlášení. Bez platného souhlasu služba vůbec nepoběží (ne „poběží a uvidí se").
     const names = accountNames();
     const problem = CLOSE_ONLY ? (names.length === 1 ? null : `přihlášení má ${names.length} účtů — služba pracuje jen s jedním`) : consentProblem();
@@ -1065,7 +1108,8 @@ async function main(): Promise<void> {
 
   // Přístup: Origin (proti cizí webové stránce) A token (proti komukoli jinému v síti — Origin si
   // neprohlížečový klient nastaví sám). Token je v souboru jen pro tohoto uživatele a v odkazu.
-  const tokenPath = join(results, 'dev-token');
+  // Rithmic Test má VLASTNÍ klíč: skripty a stránky pro test (nightSuite, measure*, QA) tak neznají klíč ke skutečnému účtu.
+  const tokenPath = join(results, IS_TEST_SYSTEM ? 'dev-token-rithmic-test' : 'dev-token');
   let token = '';
   try {
     token = readFileSync(tokenPath, 'utf8').trim();
@@ -1137,7 +1181,7 @@ async function main(): Promise<void> {
     const now = Date.now();
     // Identita hned (systém, režim, kontrakt) se svíčkami od startu; historie dorazí druhou zprávou, až bude.
     const liveBars = (at: number, after: number) => [...candles.finished(CONTRACT), ...(candles.current(CONTRACT, at) ? [candles.current(CONTRACT, at)!] : [])].filter((bar) => bar.time > after);
-    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingHalt: haltNow() } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
     if (alertWatch) send(socket, { type: 'alerts', ...alertWatch.status() });
@@ -1227,7 +1271,7 @@ async function main(): Promise<void> {
           const at = Date.now();
           recent = recent.filter((time) => at - time < 10_000);
           // Brzda (zavření) se neomezuje nikdy.
-          if (message.command.op !== 'flatten') {
+          if (message.command.op !== 'flatten' && message.command.op !== ('trading-halt' as string)) { // brzda a nouzové zastavení se neomezují
             if (recent.length >= 20) throw new Error('příliš mnoho příkazů za krátkou dobu');
             recent.push(at);
           }
@@ -1243,6 +1287,20 @@ async function main(): Promise<void> {
           if (rawCommand.op === 'pair-start' || rawCommand.op === 'devices' || rawCommand.op === 'revoke-device') {
             if (!access.local) throw new Error('správa zařízení jde jen z Macu, kde služba běží');
             send(socket, { type: 'reply', id, ok: true, result: manageDevices(rawCommand) });
+            return;
+          }
+          // Nouzové zastavení (stále připravený obchod): ZAPNOUT jde odkudkoli (i telefon s jakýmkoli rozsahem — snižuje
+          // riziko), VYPNOUT jen na Macu. Zápis trvanlivý s novou generací; odpověď nese stav, jak ho služba přečte.
+          if (rawCommand.op === 'trading-halt') {
+            if (!ALWAYS) throw new Error('nouzové zastavení patří ke stále připravenému obchodu (--always-trading)');
+            const on = rawCommand.on === true;
+            if (!on && !access.local) throw new Error('obchod jde znovu povolit jen na Macu, kde služba běží');
+            writeTradingHalt(haltFile, nextHaltRecord(haltNow(), on, access.label, Date.now()));
+            exec!.checkConsent();
+            const state = haltNow();
+            console.log(`[obchod] nouzové zastavení ${state.halted ? 'ZAPNUTO' : 'vypnuto'} (${access.label}, generace ${state.generation})`);
+            send(socket, { type: 'reply', id, ok: true, result: { tradingHalt: state } });
+            broadcast({ type: 'trading-halt', tradingHalt: state });
             return;
           }
           const denied = scopeProblem(access.scope, rawCommand.op);
@@ -1302,7 +1360,14 @@ async function main(): Promise<void> {
       })();
     });
   };
-  server.on('connection', (socket) => serveClient(socket, { scope: 'full', local: true, label: 'tento Mac' }));
+  // Skutečný systém: zapisovat smí jen appka (produkce a vývojová :3000). QA stránka (4185), náhled designu (5273)
+  // a další povolené původy jen čtou — na skutečném účtu by „měření“ bylo skutečným obchodem (Codex/oponentura 29. 11.).
+  const TRADE_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000', 'https://alphatrade-mentor-15.vercel.app']);
+  server.on('connection', (socket, req) => {
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/$/, '') : '';
+    const scope: DeviceScope = IS_TEST_SYSTEM || TRADE_ORIGINS.has(origin) ? 'full' : 'read';
+    serveClient(socket, { scope, local: true, label: scope === 'full' ? 'tento Mac' : `tento Mac (${origin || 'bez původu'}, jen čtení)` });
+  });
 
   // ── Spárovaná zařízení (telefon) ────────────────────────────────────────────────────────────────────────────
   // Vlastní port JEN pro spárovaná zařízení: sem míří Tailscale Serve. Klíč ze souboru (PC) tu neplatí, takže

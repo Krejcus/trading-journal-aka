@@ -11,7 +11,7 @@ import WebSocket from 'ws';
 
 const i = process.argv.indexOf('--port');
 const PORT = i >= 0 ? process.argv[i + 1] : '3312';
-const token = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'dev-token'), 'utf8').trim();
+const token = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'dev-token-rithmic-test'), 'utf8').trim();
 const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=${token}`, { origin: 'http://localhost:3000' });
 const t0 = Date.now();
 const log = (text: string) => console.log(`${String(Date.now() - t0).padStart(6)} ms  ${text}`);

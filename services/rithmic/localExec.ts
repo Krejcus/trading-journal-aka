@@ -100,7 +100,12 @@ export interface LocalExecConfig {
    * odmítne vše. `problem()` se ptá před každým příkazem: bez platného souhlasu nevznikne nová expozice
    * (vstup, přikoupení); zavření, rušení a správa ochrany jdou vždy.
    */
-  liveTrading?: { problem: () => string | null; requireStop: boolean };
+  /**
+   * Skutečný účet: `problem` = proč teď nový vstup nepustit (souhlas, nouzové zastavení, účet, konfigurace).
+   * `epoch` (volitelné) = generace nouzového zastavení: vstup přijatý za jiné generace před zápisem neodejde
+   * (rychlé zapnutí a vypnutí zastavení během čekání nepustí pokyn z doby před ním — fáze 2 v3.1, B).
+   */
+  liveTrading?: { problem: () => string | null; requireStop: boolean; epoch?: () => number };
   closeStore?: {
     load(account: string): { pending: LocalExecClose[]; closed: LocalExecClose[] } | null;
     save(account: string, state: { pending: LocalExecClose[]; closed: LocalExecClose[] }): void;
@@ -576,6 +581,9 @@ export class LocalExec {
   private readonly protectiveReported = new Set<string>();
   private protectiveTimer: ReturnType<typeof setTimeout> | null = null;
   /** Stav souhlasu; chyba při zjišťování = souhlas neplatí (nikdy výjimka — ta by zablokovala i zavření). */
+  private liveEpoch(): number | undefined {
+    try { return this.config.liveTrading?.epoch?.(); } catch { return -1; }
+  }
   private consentProblem(): string | null {
     if (!this.config.liveTrading) return null;
     try { return this.config.liveTrading.problem(); } catch (error) { return `souhlas nejde ověřit (${error instanceof Error ? error.message : String(error)})`; }
@@ -1262,6 +1270,8 @@ export class LocalExec {
           if (command.reduceOnly !== undefined && command.reduceOnly !== true) refuse('reduceOnly smí být jen true (nebo chybět)');
           // Odebrání z pozice (ne vstup): tržní příkaz PROTI pozici bez SL/TP, který ji jen zmenší — viz `quickMarketProblem`.
           const reduceOnly = command.reduceOnly === true;
+          // Generace nouzového zastavení při přijetí (porovná se těsně před zápisem).
+          const acceptedEpoch = live ? this.liveEpoch() : undefined;
           const tag = reduceOnly ? `${CUT_TAG}${clientId}` : `ui-${clientId}`;
           // Idempotence i přes restart služby: značku nesmí nést žádný dnešní příkaz (kniha po
           // výchozím stavu zná i dokončené).
@@ -1455,6 +1465,7 @@ export class LocalExec {
             if (reduceOnly) return null;
             const problem = live ? this.consentProblem() : null;
             if (problem !== null) return `obchodování na skutečném účtu je vypnuté: ${problem}`;
+            if (live && acceptedEpoch !== undefined && this.liveEpoch() !== acceptedEpoch) return 'nouzové zastavení se od přijetí příkazu změnilo — vstup neodešel, zadej ho znovu';
             return this.blocked !== null ? `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})` : null;
           };
           if (stopTicks === undefined && targetTicks === undefined) {

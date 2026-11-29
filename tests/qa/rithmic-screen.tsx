@@ -19,7 +19,9 @@ if (fromHash) {
 }
 let TOKEN = fromHash ?? '';
 if (!TOKEN) { try { TOKEN = window.localStorage.getItem(TOKEN_KEY) ?? ''; } catch { /* soukromé okno */ } }
-const SERVER = `${LOCAL ? 'ws://127.0.0.1:3311' : `ws://${window.location.hostname}:8080`}/?token=${encodeURIComponent(TOKEN)}`;
+// JEN Rithmic Test (port 3321) a jen z tohoto Macu: stránka se tváří jako simulace a měření posílá desítky příkazů —
+// na skutečném účtu (3311, telefon přes 8080) by to byl skutečný obchod (Codex 29. 11., fáze 2 v3 P1-1).
+const SERVER = LOCAL ? `ws://127.0.0.1:3321/?token=${encodeURIComponent(TOKEN)}` : '';
 
 interface Timing { label: string; ms: number }
 
@@ -29,7 +31,7 @@ function App() {
   /** Čekající měření klik → čára: splní se prvním stavem, který podmínce vyhoví, + vykreslení. */
   const pending = useRef<Array<{ label: string; t0: number; done: (s: LocalExecState) => boolean }>>([]);
   const onMeasure = useCallback((label: string, done: (s: LocalExecState) => boolean) => { pending.current.push({ label, t0: performance.now(), done }); }, []);
-  const trading = useRithmicLocalTrading({ url: SERVER, enabled: true, onMeasure });
+  const trading = useRithmicLocalTrading({ url: SERVER, enabled: Boolean(SERVER), onMeasure });
   const { link, state, symbol, price, position, marketData, events, onPlaceEntry, onManageEntry } = trading;
 
   useEffect(() => {
@@ -50,6 +52,10 @@ function App() {
     : !state?.connected ? 'Rithmic je odpojený.' : state.blocked ? `Nové vstupy stojí: ${state.blocked}` : null;
   const rejection = state?.rejections.at(-1);
 
+  // Jen Rithmic Test: jiný systém (skutečný účet) = žádný graf ani lístek, nic se nepošle.
+  if (!SERVER || (trading.system && trading.system !== 'Rithmic Test')) {
+    return <div style={{ height: '100dvh', display: 'grid', placeItems: 'center', font: '14px system-ui', color: '#fca5a5', background: '#0b0f16' }}>Tahle stránka je jen pro Rithmic Test na tomto Macu{trading.system ? ` — služba hlásí „${trading.system}“` : ''}. Nic se neodesílá.</div>;
+  }
   return (
     <>
       {marketData ? (

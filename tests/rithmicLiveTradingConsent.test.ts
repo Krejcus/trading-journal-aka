@@ -39,7 +39,9 @@ describe('souhlas s obchodováním na skutečném účtu', () => {
 
   it('server: výchozí stav je vypnuto, souhlas se ověřuje před přihlášením, po něm a před každým vstupem', () => {
     const server = readFileSync('scripts/rithmic/devTradeServer.ts', 'utf8');
-    expect(server).toMatch(/const LIVE_TRADING = process\.argv\.includes\('--live-trading'\) \|\| CLOSE_ONLY;/);
+    // Režim se souhlasem (lucid.sh obchod) dál existuje vedle stále připraveného obchodu (--always-trading, fáze 2 v3.1):
+    // ten nemá souhlas, ale konfiguraci a nouzové zastavení (tests/rithmicAlwaysTrading.test.ts).
+    expect(server).toMatch(/const LIVE_TRADING = process\.argv\.includes\('--live-trading'\) \|\| CLOSE_ONLY \|\| ALWAYS;/);
     // režim jen pro zavírání: bez souhlasu, ale služba v něm odmítá každý vstup
     expect(server).toMatch(/if \(CLOSE_ONLY\) return 'služba běží jen pro zavírání a správu ochrany \(--close-only\)';/);
     // kontroly příkazů na skutečném trhu chtějí čerstvou cenu ze živého spojení

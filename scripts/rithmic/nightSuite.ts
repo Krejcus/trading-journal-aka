@@ -13,7 +13,7 @@ import WebSocket from 'ws';
 const arg = (name: string) => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const PORT = arg('port') ?? '3321'; // Rithmic Test (skutečný účet je na 3311 a sada ho odmítne)
 const ONLY = arg('only')?.split(',') ?? null;
-const token = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'dev-token'), 'utf8').trim();
+const token = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'dev-token-rithmic-test'), 'utf8').trim();
 const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=${token}`, { origin: 'http://localhost:3000' });
 type Order = { orderId: string; role: string; status: string; price?: number; quantity: number; filledQuantity: number; tag?: string; entryType?: string; plannedStop?: number; plannedTarget?: number; entryId?: string };
 type State = { positions: Array<{ symbol: string; netQuantity: number; averagePrice?: number }>; orders: Order[]; blocked: string | null; incidents: Array<{ kind: string; message: string; at: number }>; closes: Array<Record<string, unknown>> };

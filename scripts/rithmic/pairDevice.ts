@@ -15,11 +15,18 @@ import { fileURLToPath } from 'node:url';
 import WebSocket from 'ws';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
-const PORT = arg('port') ?? '3311';
-const token = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', 'dev-token'), 'utf8').trim();
+// Výchozí Rithmic Test a rozsah jen čtení; skutečný účet (3311) jen výslovně --port, plný rozsah tam jen z terminálu
+// (zařízení s plným rozsahem obchoduje stále — oponentura 29. 11., fáze 2 v3 P1-3).
+const PORT = arg('port') ?? '3321';
+const TEST = PORT === '3321';
+const scope = arg('scope') ?? 'read';
+if (!['full', 'close', 'read'].includes(scope)) { console.error('Neznámý rozsah — full, close nebo read.'); process.exit(2); }
+const pairing = !process.argv.includes('--list') && !arg('revoke');
+if (pairing && !TEST && scope === 'full' && (!process.stdin.isTTY || !process.stdout.isTTY)) { console.error('Plný rozsah na skutečném účtu jde spárovat jen z terminálu.'); process.exit(2); }
+const token = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'results', TEST ? 'dev-token-rithmic-test' : 'dev-token'), 'utf8').trim();
 const command: Record<string, unknown> = process.argv.includes('--list') ? { op: 'devices' }
   : arg('revoke') ? { op: 'revoke-device', deviceId: arg('revoke') }
-    : { op: 'pair-start', scope: arg('scope') ?? 'full' };
+    : { op: 'pair-start', scope };
 const SCOPE_TEXT: Record<string, string> = { full: 'vše, co dovolí režim služby', close: 'jen zavírat a spravovat ochranu', read: 'jen číst' };
 
 const ws = new WebSocket(`ws://127.0.0.1:${PORT}/?token=${token}`, { origin: 'http://localhost:3000' });

@@ -289,7 +289,8 @@ describe('hook místního procesu', () => {
     expect(UNIFIED_LINE_TICKS).toBe(4);
     expect(hook).toMatch(/const sameLine = \(a: number \| undefined, b: number \| undefined\) => a !== undefined && b !== undefined && Math\.abs\(a - b\) <= lineTolerance;/);
     // Spouštěč: víc vstupů na skutečném účtu jen na výslovné zapnutí; správa částí vždy, i v režimu jen pro zavírání.
-    expect(server).toMatch(/\.\.\.\(IS_TEST_SYSTEM \|\| \(LIVE_TRADING && !CLOSE_ONLY && process\.argv\.includes\('--multi-entry'\)\) \? \{ multiEntry: true \} : \{\}\)/);
+    // Režim se souhlasem: --multi-entry; stále připravený obchod: jen z konfigurace instalátoru (fáze 2 v3.1).
+    expect(server).toContain("...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && process.argv.includes('--multi-entry')) || (ALWAYS && features.multiEntry) ? { multiEntry: true } : {}),");
     expect(server).toMatch(/\.\.\.\(IS_TEST_SYSTEM \|\| LIVE_TRADING \? \{ multiManage: true \} : \{\}\)/);
     expect(chart).toMatch(/entryScaleIn=\{trading\.scaleIn\}/);
   });
@@ -389,13 +390,14 @@ describe('hook místního procesu', () => {
     expect(chart).toMatch(/liveFills=\{trading\.liveFills\}/);
     // čekající přikoupení Limitem, dělení vstupu, výměna nohy za pár a víc částí: Rithmic Test vždy; skutečný účet jen
     // v obchodním režimu (opsaná věta), nikdy jen pro čtení ani jen pro zavírání — Filip schválil 19. 11. pro test na Lucidu
-    expect(server).toMatch(/\.\.\.\(IS_TEST_SYSTEM \|\| \(LIVE_TRADING && !CLOSE_ONLY\) \? \{ pendingAdd: true, multiPairSwap: true, entrySplit: true, maxProtectedParts: 20 \} : \{ pendingAdd: false, multiPairSwap: false, entrySplit: false \}\)/);
+    expect(server).toContain('...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && !ALWAYS) ? { pendingAdd: true, multiPairSwap: true, entrySplit: true, maxProtectedParts: 20 } : { pendingAdd: false, multiPairSwap: false, entrySplit: false }),');
     // jen pro zavírání: hlídač čekajících přikoupení běží (zruší zapomenuté přikoupení po zavření pozice)
     expect(server).toMatch(/\.\.\.\(CLOSE_ONLY \? \{ pendingAdd: true \} : \{\}\)/);
     // zařízení: Test a skutečný účet mají každý svůj seznam (druhá instance nesmí vzkřísit odvolaný telefon)
     expect(server).toMatch(/IS_TEST_SYSTEM \? 'devices-rithmic-test\.json' : 'devices\.json'/);
     // přikoupení bez SL/TP na skutečném účtu jen se souhlasem, který SL nevyžaduje
-    expect(server).toMatch(/LIVE_TRADING && !CLOSE_ONLY && startConsent\?\.requireStop === false \? \{ bareAdd: true \}/);
+    expect(server).toMatch(/LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && startConsent\?\.requireStop === false \? \{ bareAdd: true \}/);
+    expect(server).toContain('...(ALWAYS && features.bareAdd && !alwaysRequireStop ? { bareAdd: true } : {}),');
     expect(server).toMatch(/if \(!READ_ONLY\) exec\.enableAutomation\(\);/);
     expect(server.indexOf('exec.enableAutomation()')).toBeGreaterThan(server.indexOf("if (typed !== phrase) { broker.stop();"));
     // ochrana zůstává denní: služba platnost do zrušení neposílá

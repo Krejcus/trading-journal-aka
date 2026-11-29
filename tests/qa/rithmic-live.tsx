@@ -23,7 +23,9 @@ if (fromHash) {
 }
 let TOKEN = fromHash ?? '';
 if (!TOKEN) { try { TOKEN = window.localStorage.getItem(TOKEN_KEY) ?? ''; } catch { /* soukromé okno */ } }
-const SERVER = `${LOCAL ? 'ws://127.0.0.1:3311' : `ws://${window.location.hostname}:8080`}/?token=${encodeURIComponent(TOKEN)}`;
+// JEN Rithmic Test (port 3321) a jen z tohoto Macu: stránka se tváří jako simulace a měření posílá desítky příkazů —
+// na skutečném účtu (3311, telefon přes 8080) by to byl skutečný obchod (Codex 29. 11., fáze 2 v3 P1-1).
+const SERVER = LOCAL ? `ws://127.0.0.1:3321/?token=${encodeURIComponent(TOKEN)}` : '';
 interface Bar { time: number; open: number; high: number; low: number; close: number }
 interface Hello { system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; serverMs?: number }
@@ -69,6 +71,7 @@ function App() {
   }, []);
 
   useEffect(() => {
+    if (!SERVER) { say('Stránka jde otevřít jen na tomto Macu a jen proti Rithmic Test.', 'bad'); return undefined; }
     const socket = new WebSocket(SERVER);
     socketRef.current = socket;
     socket.onopen = () => { setLink('open'); say('Připojeno. Příkazy jdou na Rithmic Test (simulované peníze). První vysoká svíčka je jen pomocná kvůli měřítku.'); };
@@ -76,6 +79,8 @@ function App() {
     socket.onmessage = (event) => {
       const message = JSON.parse(String(event.data));
       if (message.type === 'hello') {
+        // Pojistka navíc: jiný systém než Rithmic Test = hned odpojit, nic neposílat.
+        if ((message as Hello).system !== 'Rithmic Test') { socket.close(); say(`Tahle stránka je jen pro Rithmic Test — služba hlásí „${(message as Hello).system}“. Odpojeno, nic se neodeslalo.`, 'bad'); return; }
         setHello(message as Hello);
         const startPrice = (message as Hello).price;
         if (typeof startPrice === 'number') { priceRef.current = startPrice; setPrice(startPrice); }
