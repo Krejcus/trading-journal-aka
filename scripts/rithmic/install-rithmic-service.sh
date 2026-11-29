@@ -68,6 +68,20 @@ for v in "$LUCID_USER" "$LUCID_ACCOUNT" "$TAILSCALE_LOGIN" "$REPO" "$NODE"; do
   [[ "$v" =~ '^[A-Za-z0-9@._/ +-]+$' ]] || die "Neočekávaný znak v hodnotě pro plist: $v"
 done
 HELPER=("$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceInstall.ts")
+# Stav launchd úlohy BEZ subshellu (die funguje): JQ_STATE = absent | loaded, JQ_PID = PID nebo prázdné.
+# Chyba dotazu (cokoli kromě „Could not find service“) = konec, nikdy „úloha neběží“ (Codex 29. 11., 6. kolo, P1-1).
+job_query() {
+  local out rc=0
+  out="$(launchctl print "$DOMAIN/$1" 2>&1)" || rc=$?
+  JQ_PID=""
+  if [ "$rc" = 0 ]; then
+    JQ_STATE=loaded
+    JQ_PID="$(print -r -- "$out" | sed -n 's/^	pid = \([0-9][0-9]*\)$/\1/p' | head -1 || true)"
+    return 0
+  fi
+  if [ "$rc" = 113 ] || print -r -- "$out" | grep -q "Could not find service"; then JQ_STATE=absent; return 0; fi
+  die "Stav launchd úlohy $1 nejde zjistit (kód $rc) — nic neměním."
+}
 
 mkdir -p "$STATE" "$LOGDIR" "$(dirname "$PLIST")"
 KEY="$("$NODE" -e 'process.stdout.write(Buffer.from(JSON.stringify(["LucidTrading", process.argv[1]])).toString("base64url"))' "$LUCID_USER")"
@@ -87,6 +101,9 @@ if ! mkdir "$INSTALL_LOCK" 2>/dev/null; then
   echo "Převzímám zámek instalace po neběžící instalaci ($OWNER)."
 fi
 print -r -- "$$ $BOOT" > "$INSTALL_LOCK/owner"
+# Blokace služby při startu instalace (PŘED plánem a čekáním na „ano“): na konci se smaže jen tahle; vznikne-li
+# během instalace nová, instalace skončí (Codex 29. 11., 6. kolo).
+HOLD_AT_START="$(cat "$HOLD" 2>/dev/null || true)"
 MARK="$STATE/service-install-in-progress"
 SYNC_PARKED="$STATE/orderflow-sync.plist.parked-by-installer"
 MARK_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0; SERVICE_BOOTED_OUT=0
@@ -121,13 +138,17 @@ fi
 
 # 3) Značka „probíhá instalace“ (vlastní soubor, ne blokace služby): restartující se úloha se nepřihlásí — služba ji čte
 #    hned po zámku, před přihlášením.
-print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$, boot $BOOT)" > "$MARK"; MARK_OURS=1
-# Blokace služby při startu instalace: na konci se smaže jen tahle (vznikne-li během instalace nová, instalace skončí).
-HOLD_AT_START="$(cat "$HOLD" 2>/dev/null || true)"
+# Atomicky (dočasný soubor + přejmenování): prázdná značka po výpadku proudu by jinak blokovala navždy.
+print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$, boot $BOOT)" > "$MARK.tmp" && mv "$MARK.tmp" "$MARK"; MARK_OURS=1
 
 # 4) Čtení a doplňování archivu (jen čtou) odstavit hned: držely by zámek účtu a v mezeře by ho mohly vzít.
 #    Při neúspěchu instalace se vrátí (cleanup). Plist čtení se maže až po úspěchu.
-launchctl list "$SYNC_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$SYNC_LABEL" 2>/dev/null || true; SYNC_STOPPED=1; }
+job_query "$SYNC_LABEL"
+if [ "$JQ_STATE" = loaded ]; then
+  launchctl bootout "$DOMAIN/$SYNC_LABEL" 2>/dev/null || true; SYNC_STOPPED=1
+  for _ in {1..30}; do job_query "$SYNC_LABEL"; [ "$JQ_STATE" = absent ] && break; sleep 1; done
+  [ "$JQ_STATE" = absent ] || die "Doplňování archivu se nepodařilo odpojit — nic neměním."
+fi
 # Starý plist archivu odložit: po přihlášení k Macu by jinak RunAtLoad pustil starou verzi (Codex 29. 11., 4. kolo, P2).
 SYNC_PARKED_OURS=0
 [ ! -f "$SYNC_PLIST" ] || { mv "$SYNC_PLIST" "$SYNC_PARKED" && SYNC_PARKED_OURS=1; }
@@ -140,7 +161,7 @@ for _ in {1..30}; do pgrep -f "orderFlowBackfill|orderflow-sync" >/dev/null || b
 OLD_RUN="$("${HELPER[@]}" run --key "$KEY" | awk '{print $1}')"
 LOCK_RC=0; HOLDER="$("${HELPER[@]}" lock --key "$KEY")" || LOCK_RC=$?
 if [ "$LOCK_RC" = 3 ]; then
-  JOB_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p' || true)"
+  job_query "$LABEL"; JOB_PID="$JQ_PID"
   [ -n "$JOB_PID" ] && [ "$HOLDER" = "$JOB_PID" ] || die "Účet drží proces ${HOLDER:-?}, ne stálá služba (${JOB_PID:-neběží}) — nic neměním. Ověř: ps -p ${HOLDER:-0} -o command"
   HANDOFF_RC=0
   "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" --user "$LUCID_USER" || HANDOFF_RC=$?
@@ -158,14 +179,15 @@ elif [ "$LOCK_RC" != 0 ]; then
 else
   # Zámek TÉTO instance je volný, ale launchd úloha běží = služba jiné instance (např. změněný LUCID_USER) s možnou
   # pozicí. Nic neodpojovat (Codex 29. 11., 4. kolo, P1-1).
-  LIVE_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p' || true)"
+  job_query "$LABEL"; LIVE_PID="$JQ_PID"
   [ -z "$LIVE_PID" ] || die "Stálá služba běží (PID $LIVE_PID), ale nedrží zámek účtu $LUCID_USER — patří jiné instanci. Nic neměním; nejdřív ji ukonči mimo pozici."
 fi
 
 # 6) Starou službu odpojit (skončila předáním, nebo neběží) a ověřit, že zámek účtu je volný.
 launchctl list "$LABEL" >/dev/null 2>&1 && SERVICE_BOOTED_OUT=1
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-for _ in {1..30}; do [ -z "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p' || true)" ] && break; sleep 1; done
+for _ in {1..30}; do job_query "$LABEL"; [ "$JQ_STATE" = absent ] && break; sleep 1; done
+[ "$JQ_STATE" = absent ] || die "Starou službu se nepodařilo odpojit z launchd — nic dalšího nespouštím."
 LOCK_RC=0; "${HELPER[@]}" lock --key "$KEY" >/dev/null || LOCK_RC=$?
 [ "$LOCK_RC" = 0 ] || die "Zámek účtu po odpojení úloh pořád někdo drží — nic dalšího nespouštím (ps -ef | grep devTradeServer)."
 

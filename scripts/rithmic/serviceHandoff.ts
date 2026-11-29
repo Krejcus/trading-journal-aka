@@ -14,13 +14,13 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canonicalServiceDir } from '../../services/rithmic/serviceCheckout';
-import { envValue } from '../../services/rithmic/tradingConfig';
+import { envAssignments, envValue } from '../../services/rithmic/tradingConfig';
 import { parseRunRecord } from '../../services/rithmic/serviceState';
 import { haltInstanceTag } from '../../services/rithmic/tradingHalt';
 
 const home = userInfo().homedir;
 const results = join(canonicalServiceDir(home), 'results');
-const user = process.argv.includes('--user') ? process.argv[process.argv.indexOf('--user') + 1] : (() => { try { return envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_USER') ?? undefined; } catch { return undefined; } })();
+const user = process.argv.includes('--user') ? process.argv[process.argv.indexOf('--user') + 1] : (() => { try { return ((content: string) => (envAssignments(content, 'LUCID_USER') > 1 ? undefined : envValue(content, 'LUCID_USER') ?? undefined))(readFileSync(join(results, 'lucid.env'), 'utf8')); } catch { return undefined; } })();
 if (!user) { console.error('Neznám uživatele Rithmicu (lucid.env).'); process.exit(2); }
 const instanceKey = Buffer.from(JSON.stringify(['LucidTrading', user])).toString('base64url');
 const runFile = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', `run-${instanceKey}.json`);

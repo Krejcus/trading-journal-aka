@@ -366,8 +366,12 @@ export class LocalExec {
   private onFill(fill: BrokerFill): void {
     if (!(fill.quantity > 0) || !Number.isFinite(fill.price)) return;
     if (this.autoCanceled.has(fill.brokerOrderId) && !this.autoCancelFillIds.has(fill.fillId)) {
+      // Každá nová exekuce = karta; evidence se ale vede JEN z brokerova kumulativu příkazu (exekuce i změna příkazu
+      // za tentýž kus by jinak počítaly dvakrát a skutečný další kus ze snímku by se přeskočil — Codex 6. kolo, P1-3).
       this.autoCancelFillIds.add(fill.fillId);
-      this.autoCancelGrew(fill.brokerOrderId, (this.autoCanceled.get(fill.brokerOrderId) ?? 0) + fill.quantity, `exekuce ${fill.quantity} ks`);
+      const known = this.autoCanceled.get(fill.brokerOrderId) ?? 0;
+      this.autoCanceled.set(fill.brokerOrderId, Math.max(known, this.orders.get(fill.brokerOrderId)?.filledQuantity ?? 0));
+      this.blockWith('auto-cancel-late-fill', `příkaz ${fill.brokerOrderId}, který služba samočinně zrušila, se přesto vyplnil (exekuce ${fill.quantity} ks) — zkontroluj pozici a její SL/TP`);
     }
     const signed = fill.side === 'Buy' ? fill.quantity : -fill.quantity;
     // (Čas vyplnění z brány se s místními hodinami neporovnává — hodiny se liší; změřeno 17. 11.: karta pak nevznikla

@@ -32,7 +32,7 @@ import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
-import { accountWriteProblem, envValue, installedAccountOf, installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
+import { accountWriteProblem, envAssignments, envValue, installedAccountOf, installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
 import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
@@ -1050,8 +1050,11 @@ async function main(): Promise<void> {
   const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {
     let raw: unknown = null;
     if (ALWAYS) { try { raw = JSON.parse(readFileSync(tradingConfigFile, 'utf8')); } catch { raw = null; } }
-    let envAccount: string | null = null;
-    try { envAccount = envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_ACCOUNT'); } catch { envAccount = null; }
+    let envAccount: string | null | { ambiguous: true } = null;
+    try {
+      const content = readFileSync(join(results, 'lucid.env'), 'utf8');
+      envAccount = envAssignments(content, 'LUCID_ACCOUNT') > 1 ? { ambiguous: true } : envValue(content, 'LUCID_ACCOUNT');
+    } catch { envAccount = null; }
     return installedAccountOf(raw, envAccount);
   })() : null;
   if (installedAccount && 'problem' in installedAccount) console.error(`[obchod] ${installedAccount.problem} — z appky se nic neodesílá (ani zavření)`);

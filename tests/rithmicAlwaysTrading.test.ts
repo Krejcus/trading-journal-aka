@@ -202,6 +202,9 @@ describe('řízené předání v2 (fáze 2 v3.1, G)', () => {
     expect(installer).toContain('if [ "$HANDOFF_RC" != 0 ] && [ "$HANDOFF_RC" != 4 ]; then die "Předání neprošlo');
     // volný zámek instance, ale živá launchd služba = jiná instance → nic neodpojit
     expect(installer).toContain('[ -z "$LIVE_PID" ] || die "Stálá služba běží');
+    // chyba dotazu na launchd ≠ „úloha neběží“
+    expect(installer).toContain('job_query "$LABEL"; LIVE_PID="$JQ_PID"');
+    expect(installer).toContain('die "Stav launchd úlohy $1 nejde zjistit');
     // vlastní značka instalace, blokaci služby instalátor při neúspěchu nemění
     expect(installer).toContain('MARK="$STATE/service-install-in-progress"');
     expect(installer).not.toContain('HOLD_BACKUP');

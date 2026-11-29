@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { spendRmsQuery, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, rmsBudgetWeek } from '../services/rithmic/rmsQueryBudget';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../services/rithmic/serviceRecovery';
-import { accountWriteProblem, envValue, installedAccountOf, planInstallConfig } from '../services/rithmic/tradingConfig';
+import { accountWriteProblem, envAssignments, envValue, installedAccountOf, planInstallConfig } from '../services/rithmic/tradingConfig';
 import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt, withHaltLock } from '../services/rithmic/tradingHalt';
 
 const H = 3_600_000;
@@ -162,5 +162,15 @@ describe('lucid.env jako zsh source (Codex 4. kolo P1-2)', () => {
     expect(envValue('XLUCID_USER=jan', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=a\nLUCID_USER=b', 'LUCID_USER')).toBeNull(); // dvojznačné
+  });
+});
+
+describe('dvojí přiřazení v lucid.env blokuje (Codex 6. kolo P1-2, P2-1)', () => {
+  it('počítá i dvě přiřazení na jednom řádku; dvojznačný účet = žádný zápis, ani když konfigurace sedí', () => {
+    expect(envAssignments('LUCID_USER=a LUCID_USER=b', 'LUCID_USER')).toBe(2);
+    expect(envAssignments('export LUCID_ACCOUNT=A\n# LUCID_ACCOUNT_OLD=x', 'LUCID_ACCOUNT')).toBe(1);
+    expect(envValue('LUCID_USER=a LUCID_USER=b', 'LUCID_USER')).toBeNull();
+    const installed = installedAccountOf({ account: 'LT-A' }, { ambiguous: true });
+    expect(accountWriteProblem(installed, ['LT-A'])).toMatch(/víckrát/);
   });
 });

@@ -110,10 +110,12 @@ export function installedCodeProblem(input: { head: string | null; dirty: string
  * zasáhly první účet relace. Zdroje: pole `account` konfigurace a `LUCID_ACCOUNT` z lucid.env. Žádný, nebo dva
  * různé = žádný zápis k brokerovi (kromě potvrzení incidentu).
  */
-export function installedAccountOf(raw: unknown, envAccount: string | null): { account: string } | { problem: string } {
+export function installedAccountOf(raw: unknown, envAccount: string | null | { ambiguous: true }): { account: string } | { problem: string } {
+  // Dvojí přiřazení účtu v lucid.env = nikdy „jako by nebylo“ — blokuje každý zápis (Codex 29. 11., 6. kolo, P1-2).
+  if (envAccount && typeof envAccount === 'object') return { problem: 'lucid.env přiřazuje LUCID_ACCOUNT víckrát — nech jen jedno přiřazení' };
   const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).account : undefined;
   const fromConfig = text(value) ? value : null;
-  const fromEnv = envAccount && envAccount.length <= 120 ? envAccount : null;
+  const fromEnv = typeof envAccount === 'string' && envAccount.length <= 120 ? envAccount : null;
   if (!fromConfig && !fromEnv) return { problem: 'nainstalovaný účet nejde zjistit (konfigurace ani lucid.env)' };
   if (fromConfig && fromEnv && fromConfig !== fromEnv) return { problem: `konfigurace služby (${fromConfig}) a lucid.env (${fromEnv}) uvádějí jiný účet — spusť instalátor` };
   return { account: (fromConfig ?? fromEnv) as string };
@@ -191,9 +193,14 @@ export function describeConfig(config: TradingConfig): string {
  */
 export function envValue(content: string, name: string): string | null {
   const pattern = `^[ \\t]*(?:export[ \\t]+)?${name}=(?:"([^"\\n]*)"|'([^'\\n]*)'|([^\\s#]*))`;
-  // Víc přiřazení = dvojznačné (shell bere poslední, čtečka by vzala první) → jako by nebylo (Codex 5. kolo, P2).
-  if ((content.match(new RegExp(pattern, 'gm')) ?? []).length > 1) return null;
+  // Víc přiřazení (i na jednom řádku) = dvojznačné: volající to musí zjistit `envAssignments` a blokovat.
+  if (envAssignments(content, name) > 1) return null;
   const match = new RegExp(pattern, 'm').exec(content);
   const value = match ? (match[1] ?? match[2] ?? match[3] ?? '') : '';
   return value ? value : null;
+}
+
+/** Počet přiřazení proměnné kdekoli v souboru (i víc na jednom řádku: `A=1 A=2`) — víc než 1 = dvojznačné. */
+export function envAssignments(content: string, name: string): number {
+  return (content.match(new RegExp(`(?:^|[\\s;])(?:export[ \\t]+)?${name}=`, 'gm')) ?? []).length;
 }
