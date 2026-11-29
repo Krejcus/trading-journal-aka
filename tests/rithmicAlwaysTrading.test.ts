@@ -91,6 +91,9 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     expect(server).toContain('refusedPlants.add(plant);');
     expect(server).toContain('requestJobHold?.(`vynucené odhlášení spojení ${plant}');
     expect(server).toContain('haltOnLoginRejected: true,');
+    // levné opakování startu nepřihlašuje ceny a historii, když by účet stejně neprošel
+    expect(server.indexOf('const block = accountLoginPrecheck();')).toBeGreaterThan(0);
+    expect(server.indexOf('const block = accountLoginPrecheck();')).toBeLessThan(server.indexOf("if (!plantLoginAllowed('ticker')) throw"));
     // nečitelná blokace = blokace
     expect(server).toContain("const reason = holdState(() => readFileSync(serviceHoldFile, 'utf8'));");
     expect(server).toContain('const loginCap = READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;');
@@ -108,7 +111,9 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     expect(installer).toContain('mkdir "$INSTALL_LOCK" 2>/dev/null || die');
     expect(installer).toContain('[ -n "$JOB_PID" ] && [ "$HOLDER" = "$JOB_PID" ] || die');
     expect(installer).toContain('verify --key "$KEY" --label "$LABEL" --old-run');
-    expect(installer).toContain('init-halt --key "$KEY"');
+    expect(installer).toContain('init-halt --key "$KEY" --had-config "$HAD_CONFIG"');
+    // nejistý výsledek předání a živá stará služba = nic neodpojovat
+    expect(installer).toContain('if [ "$HANDOFF_RC" != 0 ] && kill -0 "$JOB_PID" 2>/dev/null; then');
     expect(installer).toContain('<string>--always-trading</string>');
     expect(installer).toContain('<key>RITHMIC_SERVICE_JOB</key><string>1</string>');
     expect(installer).toContain('launchctl bootout "$DOMAIN/$READ_LABEL"');

@@ -497,6 +497,16 @@ async function main(): Promise<void> {
     // Značky z budoucnosti (posun hodin) se zahodí — jinak by okno blokovalo přihlášení natrvalo.
     recentLogins = Array.isArray(stored) && stored.every((at) => Number.isFinite(at)) ? (stored as number[]).filter((at) => at <= Date.now()) : Array.from({ length: RMS_LOGINS_PER_HOUR_CAP }, () => Date.now());
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') recentLogins = Array.from({ length: RMS_LOGINS_PER_HOUR_CAP }, () => Date.now()); }
+  /** Projde teď přihlášení k účtu (bez utracení)? null = ano, jinak důvod. */
+  const accountLoginPrecheck = (): string | null => {
+    const now = Date.now();
+    const loginCap = READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;
+    if (!rmsLoginAllowed(recentLogins, now, loginCap).allowed) return `okno přihlášení k účtu (${loginCap}/h) je plné`;
+    let stored: unknown = undefined;
+    try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
+    if (!spendRmsQuery(stored, now, READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP).allowed) return 'týdenní rozpočet dotazů je vyčerpaný (nebo nečitelný)';
+    return null;
+  };
   /** Poslední odmítnutí přihlášení k účtu bylo kvůli rozpočtu / oknu (samo se uvolní), ne kvůli stavu. */
   let budgetRefused = false;
   const loginAllowed = (): boolean => {
@@ -933,6 +943,12 @@ async function main(): Promise<void> {
       },
     },
   });
+  // Stálá služba: když by přihlášení k účtu stejně neprošlo (okno 12/h, týden 300), nepřihlašovat ani ceny a historii —
+  // levné opakování by jinak každých 30 s spálilo dvě přihlášení a okno cen (critic 29. 11., 4. kolo, P2-2). Jen čtení.
+  if (SERVICE_JOB) {
+    const block = accountLoginPrecheck();
+    if (block) throw new Error(`${block} — k Rithmicu se teď nepřipojuji (launchd to zkusí znovu)`);
+  }
   if (!plantLoginAllowed('ticker')) throw new Error('hodinový strop přihlášení k Rithmicu je vyčerpán — k Rithmicu se teď nepřipojuji (launchd to zkusí znovu, až se okno uvolní)');
   await ticker.connect(['ticker']);
   // A root explicitly requests the current delivery month. Pin it for the entire session.

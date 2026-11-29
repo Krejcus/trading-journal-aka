@@ -8,7 +8,8 @@
  *   serviceInstall.ts lock   --key K                 kernelový zámek služby: 0 = volný, 3 = drží ho proces (vypíše PID)
  *   serviceInstall.ts run    --key K                 runId a stav posledního běhu (pro ověření nástupce)
  *   serviceInstall.ts verify --key K --label L --old-run R    nástupce: PID z launchd, nový běh `running`, drží zámek
- *   serviceInstall.ts init-halt --key K              založí záznam nouzového zastavení, když chybí (existující nemění)
+ *   serviceInstall.ts init-halt --key K --had-config 0|1   chybějící záznam založí: první instalace = obchod jede,
+ *       už nainstalovaná služba = ZASTAVENO (záznam zmizel); existující nemění
  */
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -100,14 +101,18 @@ if (command === 'plan') {
   const key = need('key');
   const file = join(STATE, `trading-halt-${key}.json`);
   // Chybí (nikdy nebyl): pod zámkem založit „obchod jede“. Od teď je chybějící záznam ve službě = zastaveno.
-  const created = withHaltLock(file, () => {
+  const created = withHaltLock(file, (): 'halted' | 'running' | null => {
     const now = readTradingHalt(file, nodeReadFile);
     if (now.generation !== 0 || now.halted) return null;
-    writeTradingHalt(file, nextHaltRecord(now, false, 'instalátor', Date.now()));
-    return true;
+    // Záznam chybí, ale služba už nainstalovaná byla = záznam zmizel (smazání ruší zastavení jen výslovně) → založit
+    // ZASTAVENO (critic 29. 11., 4. kolo, P2-1). Povolený obchod jen při první instalaci.
+    const hadConfig = arg('had-config') !== '0';
+    writeTradingHalt(file, nextHaltRecord(now, hadConfig, hadConfig ? 'instalátor (záznam zmizel)' : 'instalátor', Date.now()));
+    return hadConfig ? 'halted' : 'running';
   });
   const current = readTradingHalt(file, nodeReadFile);
-  if (created) console.log('Nouzové zastavení: založeno, obchod povolen.');
+  if (created === 'running') console.log('Nouzové zastavení: založeno, obchod povolen.');
+  else if (created === 'halted') console.log('Nouzové zastavení: záznam chyběl u už nainstalované služby — založen jako ZAPNUTÝ. Obchod povolíš: npx tsx scripts/rithmic/haltTrading.ts off');
   else {
     console.log(`Nouzové zastavení: ${current.halted ? `ZAPNUTÉ (${current.reason}) — vypnout: npx tsx scripts/rithmic/haltTrading.ts off` : 'vypnuté'} (generace ${current.generation}).`);
   }

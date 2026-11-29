@@ -76,7 +76,7 @@ READ_PLIST="$ACCOUNT_HOME/Library/LaunchAgents/$READ_LABEL.plist"
 # Jedna instalace najednou (Codex 29. 11., 3. kolo, P1-7).
 INSTALL_LOCK="$STATE/install-rithmic-service.lock.d"
 mkdir "$INSTALL_LOCK" 2>/dev/null || die "Jiná instalace služby právě běží ($INSTALL_LOCK) — po jejím konci (nebo po kontrole, že neběží) složku smaž."
-HOLD_BACKUP=""; HOLD_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0
+HOLD_BACKUP=""; HOLD_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0; SERVICE_BOOTED_OUT=0
 cleanup() {
   # Neúspěch: vrátit blokaci do stavu před instalací (naše značka „instalace“ nesmí službu zablokovat navždy)
   # a vrátit odstavené čtení a doplňování archivu.
@@ -84,6 +84,8 @@ cleanup() {
     if [ "$HOLD_OURS" = 1 ]; then
       if [ -n "$HOLD_BACKUP" ]; then print -r -- "$HOLD_BACKUP" > "$HOLD"; else rm -f "$HOLD"; fi
     fi
+    # Starou službu jsme odpojili a instalace selhala: radši ji vrátit (s incidentem je bezpečnější než žádná).
+    [ "$SERVICE_BOOTED_OUT" != 1 ] || [ ! -f "$PLIST" ] || launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || true
     [ "$READ_STOPPED" != 1 ] || [ ! -f "$READ_PLIST" ] || launchctl bootstrap "$DOMAIN" "$READ_PLIST" 2>/dev/null || true
     [ "$SYNC_STOPPED" != 1 ] || [ ! -f "$SYNC_PLIST" ] || launchctl bootstrap "$DOMAIN" "$SYNC_PLIST" 2>/dev/null || true
   fi
@@ -126,6 +128,9 @@ if [ "$LOCK_RC" = 3 ]; then
   HANDOFF_RC=0
   "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" || HANDOFF_RC=$?
   if [ "$HANDOFF_RC" = 1 ]; then die "Předání neprošlo — běžící služba zůstává (zkus to, až nebudeš v pozici)."; fi
+  if [ "$HANDOFF_RC" != 0 ] && kill -0 "$JOB_PID" 2>/dev/null; then
+    die "Předání skončilo nejistě a stará služba (PID $JOB_PID) pořád běží — nic neodpojuji. Zkontroluj účet a zkus to znovu."
+  fi
   if [ "$HANDOFF_RC" != 0 ]; then
     # Služba už mohla skončit: neříkat, že běží. Nová verze naběhne tak jako tak (s incidentem je bezpečnější než žádná).
     echo "POZOR: předání skončilo nejistě — stará služba už nemusí běžet. Instaluji novou; po startu zkontroluj účet a incident." >&2
@@ -135,15 +140,17 @@ elif [ "$LOCK_RC" != 0 ]; then
 fi
 
 # 6) Starou službu odpojit (skončila předáním, nebo neběží) a ověřit, že zámek účtu je volný.
+launchctl list "$LABEL" >/dev/null 2>&1 && SERVICE_BOOTED_OUT=1
 launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
 for _ in {1..30}; do [ -z "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" ] && break; sleep 1; done
 LOCK_RC=0; "${HELPER[@]}" lock --key "$KEY" >/dev/null || LOCK_RC=$?
 [ "$LOCK_RC" = 0 ] || die "Zámek účtu po odpojení úloh pořád někdo drží — nic dalšího nespouštím (ps -ef | grep devTradeServer)."
 
 # 7) Konfigurace, záznam nouzového zastavení (chybějící = zastaveno), starý souhlas pryč.
+HAD_CONFIG=0; [ -f "$STATE/trading-$KEY.json" ] && HAD_CONFIG=1
 "${HELPER[@]}" commit --from "$NEXT" --to "$STATE/trading-$KEY.json" || die "Konfiguraci nejde zapsat."
 rm -f "$NEXT"
-"${HELPER[@]}" init-halt --key "$KEY" || die "Záznam nouzového zastavení nejde založit."
+"${HELPER[@]}" init-halt --key "$KEY" --had-config "$HAD_CONFIG" || die "Záznam nouzového zastavení nejde založit."
 CONSENT="$REPO/scripts/rithmic/results/live-trading-consent.json"
 [ -f "$CONSENT" ] && mv "$CONSENT" "$CONSENT.ignored-$(date +%Y%m%d%H%M%S)"
 # Ruční spuštění ruší blokace po odmítnutém přihlášení / opakovaných pádech (i naši značku instalace).
@@ -194,6 +201,8 @@ if [ -x "$REPO/scripts/rithmic/install-orderflow-sync.sh" ]; then
   "$REPO/scripts/rithmic/install-orderflow-sync.sh" >/dev/null 2>&1 && echo "Doplňování archivu přeinstalováno." || echo "VAROVÁNÍ: doplňování archivu je vypnuté — spusť scripts/rithmic/install-orderflow-sync.sh ručně."
 fi
 echo "Nainstalováno: $LABEL (commit ${COMMIT:0:8})."
+# Stav obchodu podle služby (připravený / proč stojí) — úspěch instalace neznamená, že vstupy jdou.
+grep -a "SKUTEČNÝ ÚČET" "$LOGDIR/service.log" 2>/dev/null | tail -1 | sed 's/^/Služba: /' || true
 echo "Log: $LOGDIR/service.log · nouzové zastavení: npx tsx scripts/rithmic/haltTrading.ts on"
 echo "Spárovaná zařízení (rozsah full obchoduje taky):"
 "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/pairDevice.ts" --port 3311 --list 2>&1 | sed 's/^/  /' || echo "  (seznam nejde načíst — npx tsx scripts/rithmic/pairDevice.ts --port 3311 --list)"

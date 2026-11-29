@@ -461,6 +461,10 @@ Critic: OPRAVIT (0× P1, 5× P2). Codex 3. kolo: BLOKUJE (7× P1, 8× P2). Oprav
 **Runbook (doplněk):**
 - Služba stojí v blokaci (`service-manual-start-required`): příčina v `service.log`; po kontrole `scripts/rithmic/install-rithmic-service.sh` (bez voleb = stejná konfigurace). Pozici mezitím zavřeš `scripts/rithmic/lucid.sh zavirani` nebo v R|Trader.
 - `pkill`/`launchctl kill` (SIGTERM) = konec kódem 0 → launchd službu znovu nespustí. Appka ukáže „služba neběží“ (neznámo, ne flat — INV-UI-01). Spustit znovu: instalátor.
+- R|Trader se stejným uživatelem = vynucené odhlášení služby → služba skončí v blokaci. Po zavření R|Traderu: instalátor bez voleb.
+- Chybějící záznam zastavení u už nainstalované služby instalátor založí jako ZAPNUTÝ (obchod povolíš výslovně `haltTrading.ts off`).
 - Nouzové zastavení: `npx tsx scripts/rithmic/haltTrading.ts on` (odkudkoli i z telefonu); vypnout `… off` jen na Macu (vypíná viděnou generaci).
+
+**Critic 4. kolo (OPRAVIT, 2× P2) — opraveno:** instalátor u už nainstalované služby se smazaným záznamem zastavení založí ZASTAVENO; stálá služba před prvním přihlášením cen a historie ověří (bez utracení), že projde přihlášení k účtu, jinak kód 1 bez přihlášení. Navíc: nejisté předání se živou starou službou = nic neodpojit; neúspěšná instalace po odpojení vrátí starou službu; instalátor vypíše stav obchodu z logu.
 
 **Zbývá (mimo tento verdikt):** tlačítko a stav zastavení v appce (web, telefon); rotace sdíleného tokenu skutečného účtu; část I (provoz); částečně vyplněný vstup při zastavení ověřit u Rithmicu (zrušení zbytku vs. SL/TP vyplněné části); nulový seznam účtů dál shodí start adaptéru (počítá se jako drahý neúspěch); stálý režim nejde na Rithmic Test → první ostré ověření na Lucidu.
