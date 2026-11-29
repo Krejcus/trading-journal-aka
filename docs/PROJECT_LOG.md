@@ -300,8 +300,11 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   oprav: docs/reviews/rithmic-service-no-terminal-design-20261128.md („Fáze 2 v3.1“ a navazující odstavce).
 - **Pro agenty:** stálý režim na Rithmic Test záměrně nejde → první ostré ověření je až na Lucidu. Instalátor nespouštěj
   (TTY, rozhoduje Filip). Při nainstalované službě `lucid.sh` jde jen `zavirani` a jen když služba neběží.
-- Zbývá: tlačítko a stav zastavení v appce (web + telefon), rotace tokenu skutečného účtu, provoz (část I),
-  ověření zrušení zbytku částečně vyplněného vstupu u Rithmicu.
+- **Tlačítko zastavení v appce (PC):** „Zastavit obchod“ na pevném místě vlevo dole, „Povolit obchod…“ jinde
+  s dialogem a potvrzenou generací (jen Mac); karty stavu na PC i telefonu (telefon bez tlačítka — rozhodne Filip).
+- **Otevřené (chce změnu služby = novou instalaci):** služba nerozesílá změnu zastavení ze souboru (terminál) ani
+  dopsání čekajícího zastavení; `closeBlocked` jen v hello. UI tím selže bezpečně (starý stav do přepojení).
+- Zbývá dál: rotace tokenu skutečného účtu, provoz (část I), ověření zrušení zbytku částečně vyplněného vstupu.
 
 ### 2026-11-28 — Claude: skutečný účet jen z jednoho checkoutu (krok 2 jinak) + smyčka přihlášení čtení
 - **Krok 2 fáze 2-0:** přesun trvalého stavu na pevnou cestu Codex zablokoval (na maketě: se zachovaným záznamem ochrany

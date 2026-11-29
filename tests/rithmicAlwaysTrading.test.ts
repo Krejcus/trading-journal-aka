@@ -246,7 +246,7 @@ describe('zastavení v appce (web)', () => {
   it('PC: zastavení má pevné místo (ostatní tlačítka nad ním), po zastavení štítek; povolení jinde, jen místní Mac, dialog s generací', () => {
     expect(desk).toContain('const haltControl = tradingHalt != null && !trading.readOnly;');
     expect(desk).toContain("const resumeOffered = haltControl && tradingHalt?.halted === true && trading.localAdmin && trading.helloFresh && link === 'open';");
-    expect(desk).toContain('void changeTradingHalt(false, shown.generation)');
+    expect(desk).toContain('.then(() => changeTradingHalt(false, shown.generation))');
     expect(desk).toContain('const haltSettled = () => Date.now() - haltChangedAt.current >= 1_500;');
     expect(desk).toContain('{haltSlot}\n      </div>,\n      document.body,'); // i v prázdném stavu bez ceny
     expect(desk).not.toContain('resumeArmed');

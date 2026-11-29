@@ -189,7 +189,7 @@ describe('hook místního procesu', () => {
     // Nejistou odpověď služby zapisuje příjem odpovědi pro každý příkaz kromě potvrzení incidentu, dohledání
     // a zpráv o upozorněních na cenu (ty nejsou příkaz).
     expect(conn).toMatch(/if \(tracked\(pending\.op\) && !reply\.ok && reply\.sent !== false\) this\.options\.handlers\.onUncertain\(/);
-    expect(conn).toMatch(/const UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set'\]\);/);
+    expect(conn).toMatch(/const UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt'\]\);/);
     expect(hook.match(/op: 'flatten'/g)).toHaveLength(2);
   });
 

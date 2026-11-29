@@ -104,15 +104,15 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   const { tradingHalt, tradingBlocked, closeBlocked, changeTradingHalt } = trading;
   const haltControl = tradingHalt != null && !trading.readOnly;
   const [haltBusy, setHaltBusy] = useState(false);
-  const [haltNote, setHaltNote] = useState<{ at: number; text: string } | null>(null);
+  const [haltNote, setHaltNote] = useState<{ at: number; text: string; unknown?: boolean } | null>(null);
   // Po změně stavu zastavení se kliky chvíli neberou (tlačítko změnilo význam — INV-UI-01, critic P1).
   const haltChangedAt = useRef(0);
   useEffect(() => { haltChangedAt.current = Date.now(); }, [tradingHalt?.halted, tradingHalt?.generation]);
   const haltSettled = () => Date.now() - haltChangedAt.current >= 1_500;
   const stopTrading = useCallback(() => {
-    if (haltBusy || !haltSettled()) return;
+    if (haltBusy) return; // zastavení riziko snižuje — bez pojistky proti změně významu (critic P3-B)
     setHaltBusy(true);
-    void changeTradingHalt(true).then(result => setHaltNote(result.ok ? null : { at: Date.now(), text: result.error ?? 'Neodesláno.' })).finally(() => setHaltBusy(false));
+    void changeTradingHalt(true).then(result => setHaltNote(result.ok ? null : { at: Date.now(), text: result.error ?? 'Neodesláno.', unknown: result.unknown === true })).finally(() => setHaltBusy(false));
   }, [changeTradingHalt, haltBusy]); // eslint-disable-line react-hooks/exhaustive-deps
   // Povolit = jiné místo + výslovné potvrzení v dialogu s generací, kterou obsluha vidí; odešle se PRÁVĚ ta (critic P2-1).
   const resumeTrading = useCallback(() => {
@@ -120,7 +120,8 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
     if (haltBusy || !shown?.halted || !haltSettled()) return;
     if (!window.confirm(`Znovu povolit nové vstupy na skutečném účtu?\n\nZastavení: ${shown.reason ?? 'bez důvodu'}\nGenerace: ${shown.generation}`)) return;
     setHaltBusy(true);
-    void changeTradingHalt(false, shown.generation).then(result => setHaltNote(result.ok ? null : { at: Date.now(), text: result.error ?? 'Neodesláno.' })).finally(() => setHaltBusy(false));
+    // Dialog blokoval vlákno: nejdřív zpracovat čekající tep služby, pak odeslat (jinak „služba neodpovídá“ — critic P3-A).
+    void new Promise<void>((resolve) => { window.setTimeout(resolve, 50); }).then(() => changeTradingHalt(false, shown.generation)).then(result => setHaltNote(result.ok ? null : { at: Date.now(), text: result.error ?? 'Neodesláno.', unknown: result.unknown === true })).finally(() => setHaltBusy(false));
   }, [changeTradingHalt, haltBusy, tradingHalt]); // eslint-disable-line react-hooks/exhaustive-deps
   const resumeOffered = haltControl && tradingHalt?.halted === true && trading.localAdmin && trading.helloFresh && link === 'open';
   // Pevné místo zastavení vlevo dole; ostatní tlačítka se skládají nad něj (nikdy mu nevezmou místo — critic P2-4).
@@ -169,7 +170,7 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
     ...(tradingHalt?.halted ? [card(`rithmic-halt:${tradingHalt.generation}`, 'red', 'Stop', 'Obchod je nouzově zastavený', tradingHalt.reason ?? 'Nové vstupy nejdou.')]
       : tradingBlocked ? [card(`rithmic-trading-blocked:${tradingBlocked}`, 'amber', 'Pozor', 'Nové vstupy stojí', tradingBlocked)] : []),
     ...(closeBlocked ? [card(`rithmic-close-blocked:${closeBlocked}`, 'red', 'Stop', 'Z appky nejde ani zavřít', `${closeBlocked} — pozici zavři v R|Trader.`)] : []),
-    ...(haltNote ? [card(`rithmic-halt-note:${haltNote.at}`, 'red', 'Chyba', 'Nouzové zastavení se nezměnilo', haltNote.text)] : []),
+    ...(haltNote ? [card(`rithmic-halt-note:${haltNote.at}`, haltNote.unknown ? 'amber' : 'red', haltNote.unknown ? 'Pozor' : 'Chyba', haltNote.unknown ? 'Výsledek nouzového zastavení není znám' : 'Nouzové zastavení se nezměnilo', haltNote.text)] : []),
     ...(rejection ? [card(`rithmic-rejected:${rejection.at}`, 'amber', 'Odmít.', 'Rithmic příkaz odmítl', rejection.reason)] : []),
   ], [sessionWarning, uncertainList, closeNote, reduceNote, link, blocked, ackNote, rejection?.at, rejection?.reason, trading.legsNote, trading.readOnly, trading.workingOrders, tradingHalt?.halted, tradingHalt?.generation, tradingHalt?.reason, tradingBlocked, closeBlocked, haltNote]); // eslint-disable-line react-hooks/exhaustive-deps
 

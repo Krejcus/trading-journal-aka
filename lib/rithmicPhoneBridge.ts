@@ -165,7 +165,7 @@ export function rithmicPhoneCards(input: {
       ? { id: `blocked:${input.blocked}`, tone: 'amber', title: 'Služba hlásí stav účtu', text: `${input.blocked} Účet je připojený jen pro čtení — nic se neposílá.` }
       : { id: `blocked:${input.blocked}`, tone: 'red', title: 'Nové vstupy stojí', text: `${input.blocked} Zkontroluj účet u brokera a potvrď.`, action: { kind: 'ack', label: 'Potvrdit incident', disabled: input.link !== 'open' } });
   }
-  if (input.tradingHalt?.halted) out.push({ id: `halt:${input.tradingHalt.generation}`, tone: 'red', title: 'Obchod je nouzově zastavený', text: `${input.tradingHalt.reason ?? 'Nové vstupy nejdou.'} Zavřít a SL/TP jdou; povolit obchod jde jen na Macu.` });
+  if (input.tradingHalt?.halted) out.push({ id: `halt:${input.tradingHalt.generation}`, tone: 'red', title: 'Obchod je nouzově zastavený', text: `${input.tradingHalt.reason ?? 'Nové vstupy nejdou.'} Povolit obchod jde jen na Macu.` });
   else if (input.tradingBlocked) out.push({ id: `trading-blocked:${input.tradingBlocked}`, tone: 'amber', title: 'Nové vstupy stojí', text: input.tradingBlocked });
   if (input.closeBlocked) out.push({ id: `close-blocked:${input.closeBlocked}`, tone: 'red', title: 'Z appky nejde ani zavřít', text: `${input.closeBlocked} — pozici zavři v R|Trader.` });
   if (input.ackNote) out.push({ id: `ack:${input.ackNote.at}`, tone: 'red', title: 'Incident se nepotvrdil', text: input.ackNote.text, action: { kind: 'dismiss', label: 'Zavřít' } });
