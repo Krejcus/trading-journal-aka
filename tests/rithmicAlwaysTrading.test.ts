@@ -18,7 +18,9 @@ describe('stále připravený obchod (--always-trading) — zapojení ve služb�
     expect(server).toContain("(LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && process.argv.includes('--multi-entry'))");
   });
   it('kontrola vstupu = zastavení ∪ konfigurace ∪ účet; generace zastavení; problém služby jen zastaví vstupy (nekončí)', () => {
-    expect(server).toContain('problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }); },');
+    expect(server).toContain('problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }) ?? codeProblem; },');
+    // E: jen nainstalovaná verze (git HEAD + čistý strom), zjištěno jednou při startu
+    expect(server).toContain("return installedCodeProblem({ head: git(['rev-parse', 'HEAD'])?.trim() ?? null, dirty: git(['status', '--porcelain', '--untracked-files=no']), installedCommit: tradingConfig.config.installedCommit });");
     expect(server).toContain('epoch: () => haltNow().generation,');
     const block = server.slice(server.indexOf('  if (ALWAYS) {\n    // Stále připravený obchod: žádná věta ani souhlas.'), server.indexOf('  } else if (LIVE_TRADING) {'));
     expect(block).not.toContain('throw new Error');

@@ -32,7 +32,7 @@ import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
-import { NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
+import { installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
 import { nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
@@ -278,6 +278,14 @@ async function main(): Promise<void> {
   // Konfigurace se čte jednou při startu (změna = nová instalace a řízené předání); zastavení při každé kontrole.
   const tradingConfig: TradingConfigResult | null = ALWAYS ? readTradingConfigNow() : null;
   if (tradingConfig && tradingConfig.ok === false) console.error(`[obchod] ${tradingConfig.problem} — nové vstupy stojí, čtení, zavírání a správa ochrany jdou`);
+  // Jen nainstalovaná verze (E): zjistí se jednou při startu (kód běžícího procesu se nemění).
+  const codeProblem: string | null = (() => {
+    if (!ALWAYS || !tradingConfig?.ok) return null;
+    const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+    const git = (args: string[]): string | null => { try { return execFileSync('/usr/bin/git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }); } catch { return null; } };
+    return installedCodeProblem({ head: git(['rev-parse', 'HEAD'])?.trim() ?? null, dirty: git(['status', '--porcelain', '--untracked-files=no']), installedCommit: tradingConfig.config.installedCommit });
+  })();
+  if (codeProblem) console.error(`[obchod] ${codeProblem} — nové vstupy stojí`);
   const runFile = join(stateDir, `run-${instanceKey}.json`);
   const runId = randomBytes(8).toString('hex');
   let runRecord: ServiceRunRecord | null = null;
@@ -988,7 +996,7 @@ async function main(): Promise<void> {
     ...(ALWAYS ? { liveTrading: {
       requireStop: alwaysRequireStop,
       // Nouzové zastavení ∪ neplatná konfigurace ∪ jiný než jediný nainstalovaný účet (kontrola při každém vstupu).
-      problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }); },
+      problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }) ?? codeProblem; },
       epoch: () => haltNow().generation,
     } } : LIVE_TRADING ? { liveTrading: {
       requireStop: startConsent?.requireStop !== false,
@@ -1047,7 +1055,7 @@ async function main(): Promise<void> {
   if (ALWAYS) {
     // Stále připravený obchod: žádná věta ani souhlas. Problém (účet, konfigurace, zastavení) nové vstupy jen zastaví —
     // služba běží dál (čtení, zavírání, správa ochrany), nekončí a launchd ji nerestartuje ve smyčce.
-    const problem = exec!.state() && (() => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }); })();
+    const problem = (() => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }) ?? codeProblem; })();
     setInterval(() => exec?.checkConsent(), 10_000).unref();
     const cfg = tradingConfig?.ok ? tradingConfig.config : null;
     console.log(problem

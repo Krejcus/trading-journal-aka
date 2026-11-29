@@ -86,3 +86,19 @@ export function tradingProblem(input: { config: TradingConfigResult; halt: strin
   if (input.accounts[0] !== parsed.config.account) return `přihlášení vidí účet ${input.accounts[0]}, služba je nainstalovaná pro ${parsed.config.account} — nové vstupy stojí`;
   return null;
 }
+
+/**
+ * Jen nainstalovaná verze (fáze 2 v3.1, E): launchd by po pádu nebo restartu Macu spustil cokoli, co je zrovna
+ * v kanonickém checkoutu (git pull, rozdělaná úprava). Obchod jen s commitem, který zapsal instalátor, a s čistým
+ * stromem (sledované soubory vč. package-lock). Jinak nové vstupy stojí — bez pádu a restartu ve smyčce.
+ */
+export function installedCodeProblem(input: { head: string | null; dirty: string | null; installedCommit: string | null }): string | null {
+  if (!input.installedCommit) return null; // bez platné konfigurace hlásí problém už konfigurace
+  if (input.head === null) return 'nejde ověřit verzi kódu služby (git) — nové vstupy stojí';
+  if (!input.head.startsWith(input.installedCommit) && !input.installedCommit.startsWith(input.head)) {
+    return `kód služby se změnil bez instalace (běží ${input.head.slice(0, 8)}, nainstalováno ${input.installedCommit.slice(0, 8)}) — spusť instalátor`;
+  }
+  if (input.dirty === null) return 'nejde ověřit, že kód služby je beze změn (git) — nové vstupy stojí';
+  if (input.dirty.trim() !== '') return `kód služby má neuložené změny (${input.dirty.trim().split('\n').length} souborů) — obchod jen s nainstalovanou verzí`;
+  return null;
+}

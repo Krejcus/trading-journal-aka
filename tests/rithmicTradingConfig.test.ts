@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { parseTradingConfig, tradingProblem } from '../services/rithmic/tradingConfig';
+import { installedCodeProblem, parseTradingConfig, tradingProblem } from '../services/rithmic/tradingConfig';
 import { nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt } from '../services/rithmic/tradingHalt';
 
 const who = { system: 'LucidTrading', user: 'LT-u' };
@@ -66,5 +66,16 @@ describe('nouzové zastavení (soubor, fail-closed, generace)', () => {
   it('generace roste i po poškozeném stavu', () => {
     expect(nextHaltRecord({ halted: true, generation: -1, reason: 'x' }, false, 'mac', 5).generation).toBe(1);
     expect(nextHaltRecord({ halted: false, generation: 7, reason: null }, true, 'cli', 5).generation).toBe(8);
+  });
+});
+
+describe('jen nainstalovaná verze kódu (E)', () => {
+  it('stejný commit a čistý strom = smí; jiný commit, neuložené změny nebo neověřitelné = nové vstupy stojí', () => {
+    expect(installedCodeProblem({ head: 'abc1234def', dirty: '', installedCommit: 'abc1234' })).toBeNull();
+    expect(installedCodeProblem({ head: 'fff0000aaa', dirty: '', installedCommit: 'abc1234' })).toMatch(/změnil bez instalace/);
+    expect(installedCodeProblem({ head: 'abc1234def', dirty: ' M package-lock.json\n M x.ts\n', installedCommit: 'abc1234' })).toMatch(/neuložené změny \(2 souborů\)/);
+    expect(installedCodeProblem({ head: null, dirty: '', installedCommit: 'abc1234' })).toMatch(/nejde ověřit verzi/);
+    expect(installedCodeProblem({ head: 'abc1234def', dirty: null, installedCommit: 'abc1234' })).toMatch(/nejde ověřit, že kód/);
+    expect(installedCodeProblem({ head: 'x', dirty: 'y', installedCommit: null })).toBeNull();
   });
 });
