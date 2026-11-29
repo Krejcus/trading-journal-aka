@@ -76,9 +76,9 @@ job_query() {
   JQ_PID=""
   if [ "$rc" = 0 ]; then
     JQ_STATE=loaded
-    JQ_PID="$(print -r -- "$out" | sed -n 's/^	pid = \([0-9][0-9]*\)$/\1/p' | head -1 || true)"
-    # Běžící úloha bez přečteného PID = nevím, kdo běží → konec (Codex 29. 11., 7. kolo).
-    if [ -z "$JQ_PID" ] && print -r -- "$out" | grep -q "^	state = running"; then die "launchd hlásí běžící $1, ale PID nejde přečíst — nic neměním."; fi
+    JQ_PID="$(print -r -- "$out" | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -1 || true)"
+    # Bez PID jen při VÝSLOVNĚ rozpoznaném neběžícím stavu; cokoli jiného (jiný formát výstupu) = konec (Codex 8. kolo).
+    if [ -z "$JQ_PID" ] && ! print -r -- "$out" | grep -qE '^[[:space:]]*state = not running$'; then die "launchd: stav úlohy $1 nejde jednoznačně určit (PID ani „not running“) — nic neměním."; fi
     return 0
   fi
   if [ "$rc" = 113 ] || print -r -- "$out" | grep -q "Could not find service"; then JQ_STATE=absent; return 0; fi

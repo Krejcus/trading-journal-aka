@@ -158,7 +158,7 @@ describe('lucid.env jako zsh source (Codex 4. kolo P1-2)', () => {
     expect(envValue('export LUCID_USER=jan\n', 'LUCID_USER')).toBe('jan');
     expect(envValue('LUCID_USER="jan novak"\n', 'LUCID_USER')).toBe('jan novak');
     expect(envValue("LUCID_ACCOUNT='LT-1'\nLUCID_USER=x", 'LUCID_ACCOUNT')).toBe('LT-1');
-    expect(envValue('  LUCID_USER=jan # pozn', 'LUCID_USER')).toBeNull(); // komentář za hodnotou = nepodporovaný tvar
+    expect(envValue('  LUCID_USER=jan # pozn', 'LUCID_USER')).toBe('jan'); // koncový komentář po mezeře (zsh stejně)
     expect(envValue('XLUCID_USER=jan', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=a\nLUCID_USER=b', 'LUCID_USER')).toBeNull(); // dvojznačné

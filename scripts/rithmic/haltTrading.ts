@@ -29,11 +29,16 @@ if (!user && mode === 'on') {
   // Uživatel nejde určit (chybí nebo je neplatný lucid.env): ZASTAVIT nesmí selhat → zastavit všechny nainstalované
   // instance (každá konfigurace `trading-<instance>.json`). Codex 29. 11., 7. kolo, P2.
   const stateDir = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
-  const keys = readdirSync(stateDir).map((name) => /^trading-([A-Za-z0-9_-]+)\.json$/.exec(name)?.[1]).filter((key): key is string => Boolean(key) && !key!.startsWith('halt-'));
+  // Instance = nainstalovaná konfigurace NEBO záznam běhu (i ruční lucid.sh obchod bez konfigurace); jen zadaného systému.
+  let names: string[] = [];
+  try { names = readdirSync(stateDir); } catch { names = []; }
+  const systemOf = (key: string): string | null => { try { const parsed = JSON.parse(Buffer.from(key, 'base64url').toString('utf8')) as unknown; return Array.isArray(parsed) && typeof parsed[0] === 'string' ? parsed[0] : null; } catch { return null; } };
+  const keys = [...new Set(names.map((name) => /^(?:trading|run)-([A-Za-z0-9_-]+)\.json$/.exec(name)?.[1]).filter((key): key is string => Boolean(key) && !key!.startsWith('halt-')))]
+    .filter((key) => systemOf(key) === system);
   if (keys.length === 0) { console.error('Neznám uživatele Rithmicu a žádná služba není nainstalovaná — není co zastavit.'); process.exit(2); }
   let failed = 0;
   for (const key of keys) {
-    try { changeTradingHalt(join(stateDir, `trading-halt-${key}.json`), { on: true, by: 'terminál (všechny instance)', now: Date.now(), requireRecord: true }); console.log(`Nouzové zastavení ZAPNUTO pro instanci ${haltInstanceTag(key)}.`); }
+    try { changeTradingHalt(join(stateDir, `trading-halt-${key}.json`), { on: true, by: 'terminál (všechny instance)', now: Date.now(), requireRecord: names.includes(`trading-${key}.json`) }); console.log(`Nouzové zastavení ZAPNUTO pro instanci ${haltInstanceTag(key)}.`); }
     catch (error) { failed += 1; console.error(`Instance ${haltInstanceTag(key)}: zastavení se NEPODAŘILO zapsat (${(error as Error).message}).`); }
   }
   process.exit(failed ? 1 : 3); // 3 = zapsáno, potvrzení od služby bez znalosti instance nečekám

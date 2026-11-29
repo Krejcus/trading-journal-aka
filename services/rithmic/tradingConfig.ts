@@ -199,7 +199,8 @@ export function parseLucidEnv(content: string): LucidEnv {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i].trim();
     if (line === '' || line.startsWith('#')) continue;
-    const match = /^(?:export[ \t]+)?([A-Z_][A-Z0-9_]*)=(?:"([A-Za-z0-9@._+\-/ ]*)"|'([A-Za-z0-9@._+\-/ ]*)'|([A-Za-z0-9@._+\-/]*))$/.exec(line);
+    // Koncový komentář po mezeře (`JMÉNO=hodnota # pozn.`) zsh bere stejně — povolený (Codex 8. kolo).
+    const match = /^(?:export[ \t]+)?([A-Z_][A-Z0-9_]*)=(?:"([A-Za-z0-9@._+\-/ ]*)"|'([A-Za-z0-9@._+\-/ ]*)'|([A-Za-z0-9@._+\-/]*))(?:[ \t]+#.*)?$/.exec(line);
     if (!match) return { ok: false, problem: `lucid.env: řádek ${i + 1} má nepodporovaný tvar (jen JMÉNO=hodnota, bez víc příkazů na řádku)` };
     if (Object.prototype.hasOwnProperty.call(values, match[1])) return { ok: false, problem: `lucid.env: ${match[1]} je přiřazený víckrát` };
     values[match[1]] = match[2] ?? match[3] ?? match[4] ?? '';
