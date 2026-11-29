@@ -1,4 +1,7 @@
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 const server = readFileSync('scripts/rithmic/devTradeServer.ts', 'utf8');
@@ -206,5 +209,22 @@ describe('řízené předání v2 (fáze 2 v3.1, G)', () => {
     expect(installer).not.toMatch(/sed -n 's\/\.\*"PID" = \\\(\[0-9\]\*\\\);\.\*\/\\1\/p'\)"/);
     expect(installer).toContain('[ "$HOLD_NOW" = "$HOLD_AT_START" ] || die');
     expect(installer).toContain('plutil -lint "$PLIST.new"');
+  });
+});
+
+describe('instalátor: plist se opravdu vyrobí (critic 6. kolo)', () => {
+  it('here-dokument dá platný plist a kontrola + přesun jsou ZA ním', () => {
+    const installer = readFileSync('scripts/rithmic/install-rithmic-service.sh', 'utf8');
+    const from = installer.indexOf('cat > "$PLIST.new" <<PLIST_EOF');
+    const end = installer.indexOf('\nPLIST_EOF\n', from) + '\nPLIST_EOF\n'.length;
+    const snippet = installer.slice(from, end);
+    expect(snippet).not.toContain('plutil');
+    expect(installer.slice(end, end + 200)).toMatch(/^plutil -lint "\$PLIST\.new"[^\n]*\nmv "\$PLIST\.new" "\$PLIST"\n/);
+    const dir = mkdtempSync(join(tmpdir(), 'plist-'));
+    const script = join(dir, 'make.zsh');
+    writeFileSync(script, `PLIST=${dir}/svc.plist LABEL=com.test NODE=/usr/bin/true LOADER=/x/loader.mjs LUCID_USER=u TAILSCALE_LOGIN=t REPO=/x LOGDIR=/x\n${snippet}`);
+    execFileSync('/bin/zsh', [script]);
+    if (process.platform === 'darwin') execFileSync('/usr/bin/plutil', ['-lint', join(dir, 'svc.plist.new')]);
+    expect(readFileSync(join(dir, 'svc.plist.new'), 'utf8')).toContain('<string>--always-trading</string>');
   });
 });

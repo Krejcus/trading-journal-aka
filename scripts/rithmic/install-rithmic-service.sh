@@ -182,8 +182,6 @@ CONSENT="$REPO/scripts/rithmic/results/live-trading-consent.json"
 rm -f "$STATE/service-start-failures.json" "$STATE/read-manual-start-required"
 
 cat > "$PLIST.new" <<PLIST_EOF
-plutil -lint "$PLIST.new" >/dev/null || die "Nový plist je neplatný — stará služba zůstává odpojená, vracím ji."
-mv "$PLIST.new" "$PLIST"
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -214,6 +212,8 @@ mv "$PLIST.new" "$PLIST"
   <key>ProcessType</key><string>Interactive</string>
 </dict></plist>
 PLIST_EOF
+plutil -lint "$PLIST.new" >/dev/null || die "Nový plist je neplatný — stará služba zůstává odpojená, vracím ji."
+mv "$PLIST.new" "$PLIST"
 
 HOLD_NOW="$(cat "$HOLD" 2>/dev/null || true)"
 [ "$HOLD_NOW" = "$HOLD_AT_START" ] || die "Služba během instalace zapsala blokaci: $HOLD_NOW — nic nespouštím, zkontroluj log a účet (Codex 29. 11., 5. kolo)."
