@@ -118,6 +118,6 @@ describe('rozpočet dotazů na limity účtu (RMS)', () => {
     expect(server).not.toMatch(/catch \{ rms = null; \}/);
     // Přihlášení jde do téhož rozpočtu a záznam leží mimo worktree.
     expect(server).toMatch(/createRithmicBroker\(\{\n    loginAllowed,/);
-    expect(server).toMatch(/join\(homedir\(\), 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-'/);
+    expect(server).toMatch(/join\(userInfo\(\)\.homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-'/);
   });
 });
