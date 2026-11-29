@@ -288,6 +288,21 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-11-29 — Claude: fáze 2 v3.1 — stále připravený obchod bez terminálu (postaveno, NENASAZENO)
+- **Rozhodnutí Filipa 29. 11.:** žádný souhlas, věta ani Touch ID — účet je pořád připravený, příkaz odejde jen
+  kliknutím v appce. Souhlas nahrazuje konfigurace od instalátoru (`trading-<instance>.json`: účet, strop výchozí 3,
+  povinný SL, neověřené funkce vypnuté, nainstalovaný commit) a nouzové zastavení (`haltTrading.ts on|off`).
+- Služba `com.alphatrade.rithmic-service` (launchd, `--always-trading`) nahrazuje službu čtení. Instalace JEN člověk
+  v terminálu: `scripts/rithmic/install-rithmic-service.sh` z kanonického checkoutu (TTY, změna rizika chce „ano“,
+  běžící služba jen přes řízené předání mimo pozici, úspěch až po ověření nástupce).
+- Větev `claude/tick-history-probe-20261127` (worktree orderflow-design), commity 246b2a90…ee7d528f. Oponentura:
+  critic OK (po 6 kolech), Codex 6 kol (P1 postupně 7→5→6→4, čím dál užší) — 7. kolo běží. Návrh a celý seznam
+  oprav: docs/reviews/rithmic-service-no-terminal-design-20261128.md („Fáze 2 v3.1“ a navazující odstavce).
+- **Pro agenty:** stálý režim na Rithmic Test záměrně nejde → první ostré ověření je až na Lucidu. Instalátor nespouštěj
+  (TTY, rozhoduje Filip). Při nainstalované službě `lucid.sh` jde jen `zavirani` a jen když služba neběží.
+- Zbývá: tlačítko a stav zastavení v appce (web + telefon), rotace tokenu skutečného účtu, provoz (část I),
+  ověření zrušení zbytku částečně vyplněného vstupu u Rithmicu.
+
 ### 2026-11-28 — Claude: skutečný účet jen z jednoho checkoutu (krok 2 jinak) + smyčka přihlášení čtení
 - **Krok 2 fáze 2-0:** přesun trvalého stavu na pevnou cestu Codex zablokoval (na maketě: se zachovaným záznamem ochrany
   opakovaný Flatten nic neodešle, s prázdným odešle nové zavření — ztráta stavu mění nouzové zavření). Filip zvolil
