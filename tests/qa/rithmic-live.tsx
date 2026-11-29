@@ -43,6 +43,7 @@ const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve,
 function App() {
   const [isDark] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? true);
   const [hello, setHello] = useState<Hello | null>(null);
+  const helloRef = useRef<Hello | null>(null);
   const [state, setState] = useState<LocalExecState | null>(null);
   const [price, setPrice] = useState<number | null>(null);
   const [link, setLink] = useState<'connecting' | 'open' | 'closed'>('connecting');
@@ -81,6 +82,7 @@ function App() {
       if (message.type === 'hello') {
         // Pojistka navíc: jiný systém než Rithmic Test = hned odpojit, nic neposílat.
         if ((message as Hello).system !== 'Rithmic Test') { socket.close(); say(`Tahle stránka je jen pro Rithmic Test — služba hlásí „${(message as Hello).system}“. Odpojeno, nic se neodeslalo.`, 'bad'); return; }
+        helloRef.current = message as Hello;
         setHello(message as Hello);
         const startPrice = (message as Hello).price;
         if (typeof startPrice === 'number') { priceRef.current = startPrice; setPrice(startPrice); }
@@ -139,6 +141,8 @@ function App() {
   const act = useCallback((label: string, command: LocalExecCommand, done: (state: LocalExecState) => boolean, timeoutMs = 8_000, failed?: (state: LocalExecState) => string | null): Promise<Measurement | null> => {
     const socket = socketRef.current;
     if (!socket || socket.readyState !== WebSocket.OPEN) { say('Neodesláno: místní proces není připojený.', 'bad'); return Promise.resolve(null); }
+    // Až po kladném hello od Rithmic Test (stránka posílá desítky příkazů — na skutečném účtu by to byl obchod).
+    if (helloRef.current?.system !== 'Rithmic Test') { say('Neodesláno: služba zatím nepotvrdila Rithmic Test.', 'bad'); return Promise.resolve(null); }
     return new Promise((resolve) => {
       const id = newId();
       const t0 = performance.now();

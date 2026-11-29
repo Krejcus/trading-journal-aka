@@ -105,8 +105,8 @@ describe('order flow ve službě — pojistky zapojení', () => {
 
   it('čtení (launchd, běží pořád) si nebere rezervu obchodu: nečte limity, nižší stropy dotazů a přihlášení', () => {
     expect(server).toMatch(/if \(READ_ONLY \|\| loadingLimits \|\| !broker\.isConnected\(\)\) return;/);
-    expect(server).toMatch(/spendRmsQuery\(stored, Date\.now\(\), READ_ONLY \? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP\)/);
-    expect(server).toMatch(/const loginCap = READ_ONLY \? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;/);
+    expect(server).toMatch(/spendRmsQuery\(stored, Date\.now\(\), READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP\)/);
+    expect(server).toMatch(/const loginCap = READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;/);
   });
 
   it('lucid.sh uvolní launchd čtení a vrátí ho jen, když značka patří jemu; služba se nespouští přes exec', () => {
@@ -125,7 +125,7 @@ describe('order flow ve službě — pojistky zapojení', () => {
     expect(branch).toMatch(/backfill\(until\)/);
     // Druhé odpojení jen v samoopravě a jen u úlohy, která neběží (PID null) — nikdy u běžící služby.
     expect(sync.match(/launchctl\('bootout'/g)).toHaveLength(2);
-    expect(sync).toMatch(/if \(!readJob \|\| DRY \|\| readJobPid\(\) !== null \|\| serviceRunning\(\) !== null/);
+    expect(sync).toMatch(/if \(!readJob \|\| tradingServiceInstalled \|\| DRY \|\| readJobPid\(\) !== null \|\| serviceRunning\(\) !== null/);
   });
 
   it('čtení pod launchd: odmítnuté přihlášení = trvalá blokace a kód 0, zastavený adaptér = konec kódem 1, místo pro lucid.sh = nespouštět', () => {

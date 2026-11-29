@@ -34,7 +34,7 @@ async function setup(options: { store?: DeviceStore; authTimeoutMs?: number } = 
     setTimeout(() => resolve({ messages, closed, refused: false }), waitMs);
   });
   const pair = async (scope?: string) => {
-    const { code } = gateway.manage({ op: 'pair-start', ...(scope ? { scope } : {}) }) as { code: string };
+    const { code } = gateway.manage({ op: 'pair-start', scope: scope ?? 'full' }) as { code: string };
     const reply = await talk({ pair: { code, name: 'iPhone Filip' } });
     return reply.messages.find((m) => m.type === 'paired') as { ok: boolean; key: string; deviceId: string; scope: string };
   };
@@ -79,11 +79,11 @@ describe('brána pro spárovaná zařízení', () => {
 
   it('kód jde použít jednou a špatné pokusy ho po pěti zneplatní', async () => {
     const t = await setup();
-    const { code } = t.gateway.manage({ op: 'pair-start' }) as { code: string };
+    const { code } = t.gateway.manage({ op: 'pair-start', scope: 'full' }) as { code: string };
     const ok = await t.talk({ pair: { code, name: 'A' } });
     expect(ok.messages[0]).toMatchObject({ type: 'paired', ok: true });
     expect((await t.talk({ pair: { code, name: 'B' } })).messages[0]).toMatchObject({ ok: false, error: 'na Macu není vydaný párovací kód' });
-    const second = t.gateway.manage({ op: 'pair-start' }) as { code: string };
+    const second = t.gateway.manage({ op: 'pair-start', scope: 'full' }) as { code: string };
     const errors: unknown[] = [];
     for (let i = 0; i < 5; i += 1) {
       errors.push((await t.talk({ pair: { code: 'ZZZZZZZZ', name: 'C' } }, 'capacitor://localhost', 150)).messages[0]?.error);
@@ -166,14 +166,14 @@ describe('brána pro spárovaná zařízení', () => {
     const t = await setup({ store: { load: () => { throw new Error('poškozený soubor'); }, save: () => undefined } });
     const reply = await t.talk({ auth: 'x'.repeat(43) });
     expect(reply.messages).toEqual([{ type: 'auth', ok: false, retry: true, error: 'služba nemá čitelný seznam zařízení' }]);
-    expect(() => t.gateway.manage({ op: 'pair-start' })).toThrow(/nejde přečíst/);
+    expect(() => t.gateway.manage({ op: 'pair-start', scope: 'full' })).toThrow(/nejde přečíst/);
     expect(t.gateway.summary()).toMatch(/NEJDE PŘEČÍST/);
   });
 
   it('když zařízení nejde uložit, klíč se nevydá', async () => {
     let saved: DeviceRegistryState = { devices: [] };
     const t = await setup({ store: { load: () => saved, save: () => { throw new Error('plný disk'); } } });
-    const { code } = t.gateway.manage({ op: 'pair-start' }) as { code: string };
+    const { code } = t.gateway.manage({ op: 'pair-start', scope: 'full' }) as { code: string };
     const reply = await t.talk({ pair: { code, name: 'A' } });
     expect(reply.messages[0]).toMatchObject({ type: 'paired', ok: false });
     expect(JSON.stringify(reply.messages)).not.toMatch(/"key"/);
@@ -186,5 +186,10 @@ describe('brána pro spárovaná zařízení', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect((await t.talk(undefined, 'capacitor://localhost', 100)).refused).toBe(true);
     await Promise.all(idle);
+  });
+  it('párování bez výslovného rozsahu (nebo s neznámým) server odmítne — nikdy nedá plný rozsah', async () => {
+    const t = await setup();
+    expect(() => t.gateway.manage({ op: 'pair-start' })).toThrow(/rozsah párování/);
+    expect(() => t.gateway.manage({ op: 'pair-start', scope: 'vše' })).toThrow(/rozsah párování/);
   });
 });

@@ -158,7 +158,9 @@ export function createDeviceGateway<S extends GatewaySocket>(options: {
       if (broken) throw new Error(`seznam zařízení nejde přečíst (${broken})`);
       const list = () => state.devices.map(({ keyHash: _hidden, ...device }) => ({ ...device, online: [...sockets.values()].includes(device.id) }));
       if (command.op === 'pair-start') {
-        const scope = command.scope === 'close' || command.scope === 'read' ? command.scope : 'full';
+        // Rozsah jen výslovně — chybějící nebo neznámý NEní plný (Codex 29. 11., A–E P1-4).
+        if (command.scope !== 'full' && command.scope !== 'close' && command.scope !== 'read') throw new Error('rozsah párování musí být full, close nebo read');
+        const scope = command.scope;
         pending = startPairing(now(), random, scope);
         log(`vydán párovací kód (rozsah ${scope})`);
         return { code: pending.code, expiresAt: pending.expiresAt, scope };

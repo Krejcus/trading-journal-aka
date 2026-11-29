@@ -860,13 +860,65 @@ describe('místní služba: skutečný účet je vypnutý, dokud ho nezapne plat
     t.broker.stop();
   });
 
-  it('nouzové zastavení (problém skutečného účtu): nové vstupy ne, odebrání z pozice (reduceOnly) projde přijetím', async () => {
+  it('nouzové zastavení (problém skutečného účtu): nové vstupy ne; odebrání stejnou cestou jako dřív — snížit riziko jde Zavřít', async () => {
     let problem: string | null = null;
     const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, positionSettleMs: 20, maxQuantity: 10, maxPosition: 10 } });
     problem = 'nouzové zastavení obchodu';
-    const res = await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, side: 'Sell', stopPrice: undefined, targetPrice: undefined, reduceOnly: true }));
-    expect((res as { error?: string }).error ?? '').not.toMatch(/vypnuté: nouzové zastavení/);
     expect(await t.run(entry())).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/vypnuté: nouzové zastavení/) });
+    expect(await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, side: 'Sell', stopPrice: undefined, targetPrice: undefined, reduceOnly: true }))).toMatchObject({ ok: false, sent: false });
+    t.broker.stop();
+  });
+
+  it('jiný než nainstalovaný účet: žádný zápis — ani zavření (zasáhlo by cizí účet); potvrzení incidentu jde', async () => {
+    let wrong: string | null = null;
+    const t = await setup({ config: { accountProblem: () => wrong, positionSettleMs: 20 } });
+    const placed = await t.run(entry());
+    expect(placed.ok).toBe(true);
+    wrong = 'přihlášení vidí účet B';
+    const before = t.frames();
+    expect(await t.run({ op: 'flatten', clientId: 'fx1', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/účet B.*platformě brokera/) });
+    expect(await t.run({ op: 'cancel', orderId: (placed as { result: { orderId: string } }).result.orderId })).toMatchObject({ ok: false, sent: false });
+    expect(await t.run(entry({ limitPrice: 6985 }))).toMatchObject({ ok: false, sent: false });
+    expect(t.frames()).toBe(before);
+    expect((await t.run({ op: 'ack' })).ok).toBe(true);
+    t.broker.stop();
+  });
+
+  it('stálá služba: při zastavení se vlastní čekající vstup jednou zruší (ne ochranné nohy), na jiném účtu ne', async () => {
+    let problem: string | null = null;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: true, positionSettleMs: 20 } });
+    t.exec.enableAutomation();
+    const placed = await t.run(entry());
+    expect(placed.ok).toBe(true);
+    await flush();
+    const entryId = (placed as { result: { orderId: string } }).result.orderId;
+    problem = 'nouzové zastavení obchodu';
+    t.exec.checkConsent();
+    await sleep(80);
+    expect(t.server.orders.get(entryId)?.status).not.toBe('open');
+    t.broker.stop();
+  });
+
+  it('víc vstupů nesmí obejít vypnuté přikoupení bez SL/TP', async () => {
+    const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, multiEntry: true, bareAdd: false } });
+    const first = await t.run(entry());
+    await flush();
+    t.server.fill((first as { result: { orderId: string } }).result.orderId, 6990);
+    await sleep(120);
+    const res = await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, stopPrice: undefined, targetPrice: undefined }));
+    expect(res).toMatchObject({ ok: false, sent: false });
+    t.broker.stop();
+  });
+
+  it('klient odvolaný během čekání na uložení záměru: vstup neodejde (poslední kontrola)', async () => {
+    const t = await setup({ config: { positionSettleMs: 20 } });
+    let revoked = false;
+    const original = t.broker.placeBracket.bind(t.broker);
+    t.broker.placeBracket = (async (request: Parameters<typeof original>[0]) => { revoked = true; return original(request); }) as typeof original;
+    const before = t.frames();
+    const res = await t.exec.execute(entry() as never, { stillAllowed: () => (revoked ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null) });
+    expect(res).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/odvoláno/) });
+    expect(t.frames()).toBe(before);
     t.broker.stop();
   });
 

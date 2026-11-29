@@ -23,6 +23,21 @@ export interface LocalExecConfig {
    * proto ji spouštěč zapíná jen na Rithmic Test.
    */
   pendingAdd?: boolean;
+  /**
+   * Hlídat a rušit OSIŘELÁ čekající přikoupení (pozice zavřená, přikoupení dál pracuje), i když nová přikoupení
+   * přijímat nejde — po pádu nebo přechodu z režimu, který je dovoloval (oponentura 29. 11., fáze 2 A–E P2-3).
+   */
+  pendingAddWatch?: boolean;
+  /**
+   * Účet relace není ten, pro který je služba nainstalovaná (nebo není jednoznačný): ŽÁDNÝ zápis — ani zavření,
+   * ani automatika (zavřít by se mohl cizí účet; Codex 29. 11., A–E P1-1). Zavřít jde v platformě brokera.
+   */
+  accountProblem?: () => string | null;
+  /**
+   * Stálá služba: při nouzovém zastavení / skončeném oprávnění a po pádu (incident z minula) jeden pokus o zrušení
+   * vlastních čekajících vstupů (ne ochranných noh); selhání = blokující incident (Codex 29. 11., A–E P1-3).
+   */
+  cancelPendingOnStop?: boolean;
   /** Dělení jednoho vstupu s víc kusy (zmenšit ochranu → zavřít 1 ks). Zapíná jen spouštěč (zatím Rithmic Test). */
   entrySplit?: boolean;
   /** Výměna jedné nohy za pár SL+TP u víc kusů (zrušit → zadat pár). Pozdní dílčí vyplnění rušené nohy nejde
@@ -570,6 +585,8 @@ export class LocalExec {
   private consentWatchAt = 0;
   /** ID vstupu, pro který právě běží zkouška nanečisto (jen synchronní úsek `execute`, nikdy přes `await`). */
   private replaceDryRun: string | null = null;
+  /** Generace zastavení předaná z výměny vstupu do vnitřního vstupu (čte se synchronně při jeho přijetí). */
+  private inheritedEpoch: number | undefined = undefined;
   private markerChecked = false;
   private setReplaceMarker(value: { symbol: string; at: number; resize?: { entryId: string; exitTag: string; expectNet: number } } | null): boolean {
     try { this.config.replaceMarker?.write(value); return true; } catch { return false; }
@@ -619,6 +636,7 @@ export class LocalExec {
   }
 
   private consentEndedReported = false;
+  private readonly stopCancelTried = new Set<string>();
   /** Souhlas se skutečným účtem skončil a vlastní vstupy dál čekají: ohlásit (jednou), nic nerušit — rozhoduje člověk. */
   private watchConsent(): void {
     if (!this.config.liveTrading) return;
@@ -626,11 +644,26 @@ export class LocalExec {
     // souhlas ověřuje vždy znovu a bez mezipaměti.
     if (this.now() - this.consentWatchAt < 2_000) return;
     this.consentWatchAt = this.now();
-    if (this.consentProblem() === null) { this.consentEndedReported = false; return; }
+    const stopReason = this.consentProblem() ?? (this.config.cancelPendingOnStop && this.sticky !== null ? 'incident z předchozího běhu služby' : null);
+    if (stopReason === null) { this.consentEndedReported = false; return; }
     const accountId = this.broker.accountIds()[0];
     const legIds = new Set(accountId === undefined ? [] : this.broker.listBrackets(accountId).flatMap((bracket) => bracket.legs.map((leg) => leg.orderId)));
     const waiting = [...this.orders.values()].filter((order) => !TERMINAL.has(order.status) && isEntryTag(order) && !legIds.has(order.brokerOrderId));
     if (waiting.length === 0) { this.consentEndedReported = false; return; }
+    if (this.config.cancelPendingOnStop && this.automation && this.connected && accountId !== undefined && (this.config.accountProblem?.() ?? null) === null) {
+      // Stálá služba: jeden pokus o zrušení každého vlastního čekajícího vstupu (nic se neopakuje).
+      for (const order of waiting) {
+        if (order.filledQuantity > 0 || this.stopCancelTried.has(order.brokerOrderId)) continue;
+        this.stopCancelTried.add(order.brokerOrderId);
+        void this.broker.cancelOrder(accountId, order.brokerOrderId).catch((error) => {
+          const message = `čekající vstup ${order.brokerOrderId} se po zastavení (${stopReason}) nepodařilo zrušit (${error instanceof Error ? error.message : String(error)}) — zruš ho ručně, jinak se může vyplnit`;
+          this.incidents.push({ kind: 'stop-cancel-failed', message, at: this.now() });
+          if (this.incidents.length > 30) this.incidents.shift();
+          if (this.blocked === null) this.blocked = `stop-cancel-failed: ${message}`.slice(0, 240);
+          this.changed();
+        });
+      }
+    }
     if (this.consentEndedReported) return;
     this.consentEndedReported = true;
     this.incidents.push({ kind: 'consent-ended-entries-working', message: `souhlas se skutečným účtem skončil a čeká ${waiting.length} vstup(ů) — zruš je, jinak se mohou vyplnit`, at: this.now() });
@@ -701,7 +734,8 @@ export class LocalExec {
   private watchPendingAdds(): void {
     const accountId = this.broker.accountIds()[0];
     // Samočinný zápis jen když ho spouštěč výslovně povolil (až po potvrzení účtu obsluhou; v režimu jen pro čtení nikdy).
-    if (accountId === undefined || !this.connected || !this.automation || this.config.pendingAdd !== true) return;
+    if (accountId === undefined || !this.connected || !this.automation || (this.config.pendingAdd !== true && this.config.pendingAddWatch !== true)) return;
+    if ((this.config.accountProblem?.() ?? null) !== null) return; // cizí / nejasný účet: žádná automatika
     for (const order of this.orders.values()) {
       if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.addCancelTried.has(order.brokerOrderId)) continue;
       if ((this.positions.get(order.symbol)?.netQuantity ?? 0) !== 0) { this.addFlatSince.delete(order.brokerOrderId); continue; }
@@ -1175,14 +1209,18 @@ export class LocalExec {
   }
 
   /** Vykoná příkaz z appky. Nikdy nic neopakuje; `sent` říká, zda zápis mohl odejít. */
-  async execute(raw: LocalExecCommand): Promise<LocalExecResult> {
+  /**
+   * `context.stillAllowed` (volitelné) = ověří, že klient smí pořád zapisovat (např. spárované zařízení nebylo mezitím
+   * odvoláno); volá se v poslední kontrole těsně před zápisem vstupu (Codex 29. 11., A–E P1-8).
+   */
+  async execute(raw: LocalExecCommand, context?: { stillAllowed?: () => string | null }): Promise<LocalExecResult> {
     // Zápisy do SL/TP (posun, přidání, výměna) se počítají po celou dobu běhu: dělení vstupu nesmí začít,
     // dokud některý z nich nemá známý výsledek (opožděná změna by ochraně vrátila původní množství).
     const op = (raw as unknown as { op?: unknown } | null)?.op;
     const legOp = op === 'move' || op === 'move-legs' || op === 'protect' || op === 'protect-pair';
     if (legOp) this.legOpsInFlight += 1;
     try {
-      const result = await this.executeInner(raw);
+      const result = await this.executeInner(raw, context);
       // Zápis do SL/TP s neznámým výsledkem: dokud ho obsluha nepotvrdí, dělení vstupu neprojde.
       if (legOp && 'sent' in result && result.sent === 'unknown') this.legWriteUnknown = true;
       return result;
@@ -1194,7 +1232,7 @@ export class LocalExec {
   private legWriteUnknown = false;
   private legOpsInFlight = 0;
   private lastLegOpAt = 0;
-  private async executeInner(raw: LocalExecCommand): Promise<LocalExecResult> {
+  private async executeInner(raw: LocalExecCommand, context?: { stillAllowed?: () => string | null }): Promise<LocalExecResult> {
     const refuse = (message: string): never => {
       throw new BrokerRequestNotSentError(message);
     };
@@ -1209,11 +1247,18 @@ export class LocalExec {
       if (live) {
         if (!this.config.liveTrading) refuse('místní služba je povolená jen pro testovací prostředí');
         consentProblem = this.consentProblem();
-        // Odebrání z pozice (`reduceOnly`) riziko jen snižuje — nové vstupy stojí, odebrat jde (fáze 2 v3.1, B; INV-BRAKE-02).
-        if (consentProblem !== null && ((command.op === 'entry' && command.reduceOnly !== true) || command.op === 'replace-entry')) refuse(`obchodování na skutečném účtu je vypnuté: ${consentProblem}`);
+        // Odebrání (`reduceOnly`) tu jde stejnou cestou jako dřív (Codex 29. 11.: výjimka měnila starý režim) — snížit
+        // riziko jde vždy Zavřít a správou SL/TP.
+        if (consentProblem !== null && (command.op === 'entry' || command.op === 'replace-entry')) refuse(`obchodování na skutečném účtu je vypnuté: ${consentProblem}`);
       }
       const accountId = this.broker.accountIds()[0];
       if (accountId === undefined) return refuse('adaptér nemá účet (není připojený)');
+      // Jiný než nainstalovaný účet: žádný zápis, ani zavření (zasáhl by cizí účet). Potvrzení incidentu jde.
+      if (command.op !== 'ack') {
+        let accountGuard: string | null = null;
+        try { accountGuard = this.config.accountProblem?.() ?? null; } catch (error) { accountGuard = `účet nejde ověřit (${error instanceof Error ? error.message : String(error)})`; }
+        if (accountGuard !== null) refuse(`${accountGuard} — z appky teď nic neodesílám, pozici zavři v platformě brokera`);
+      }
       switch (command.op) {
         case 'ack': {
           // Další čekající nejistota se ukáže před trvalou blokací z minula (ta se ukáže, až nic jiného nečeká).
@@ -1271,7 +1316,7 @@ export class LocalExec {
           // Odebrání z pozice (ne vstup): tržní příkaz PROTI pozici bez SL/TP, který ji jen zmenší — viz `quickMarketProblem`.
           const reduceOnly = command.reduceOnly === true;
           // Generace nouzového zastavení při přijetí (porovná se těsně před zápisem).
-          const acceptedEpoch = live ? this.liveEpoch() : undefined;
+          const acceptedEpoch = live ? (this.inheritedEpoch ?? this.liveEpoch()) : undefined;
           const tag = reduceOnly ? `${CUT_TAG}${clientId}` : `ui-${clientId}`;
           // Idempotence i přes restart služby: značku nesmí nést žádný dnešní příkaz (kniha po
           // výchozím stavu zná i dokončené).
@@ -1417,7 +1462,8 @@ export class LocalExec {
           const adding = net !== 0;
           const hasLegs = stopPrice !== undefined || targetPrice !== undefined;
           const addProblem = (ownTag: string | null): string | null => (multi
-            ? this.freeAddProblem(accountId, symbol, side, hasLegs, ownTag)
+            // Víc vstupů nesmí obejít vypnuté přikoupení bez SL/TP (Codex 29. 11., A–E P1-7).
+            ? (!hasLegs && this.config.bareAdd !== true ? 'přikoupit bez SL/TP jde jen se zapnutým přikoupením bez ochrany — přidej SL/TP' : this.freeAddProblem(accountId, symbol, side, hasLegs, ownTag))
             : this.scaleInProblem(accountId, symbol, side, stopPrice, targetPrice, ownTag, orderType, bareRun));
           if (adding && !bareRun) {
             if (orderType === 'Stop' && !multi) return refuse('přikoupení jde Marketem nebo Limitem');
@@ -1462,7 +1508,8 @@ export class LocalExec {
           // uložení záměru — incident nebo zastavení vzniklé v té době nesmí vstup pustit; Codex 29. 11., v3 P1-5).
           // Odebrání z pozice riziko jen snižuje: projde i zastavením a pozdním incidentem.
           const consentNow = (): string | null => {
-            if (reduceOnly) return null;
+            const client = context?.stillAllowed?.() ?? null;
+            if (client !== null) return client;
             const problem = live ? this.consentProblem() : null;
             if (problem !== null) return `obchodování na skutečném účtu je vypnuté: ${problem}`;
             if (live && acceptedEpoch !== undefined && this.liveEpoch() !== acceptedEpoch) return 'nouzové zastavení se od přijetí příkazu změnilo — vstup neodešel, zadej ho znovu';
@@ -1531,13 +1578,16 @@ export class LocalExec {
           };
           // Stav brzdy se pamatuje hned na začátku (ještě před prvním čekáním).
           const brake = this.flattenCount.get(order.symbol) ?? 0;
+          // Generace nouzového zastavení při přijetí výměny: celou výměnou se nese (zastavení zap/vyp během rušení
+          // starého vstupu nový vstup nepustí — Codex 29. 11., A–E P1-2).
+          const replaceEpoch = live ? this.liveEpoch() : undefined;
           // 1) Zkouška nanečisto: nový vstup musí projít VŠEMI kontrolami dřív, než se starý zruší. Běží celá
           //    synchronně (bez čekání), takže příznak neuvidí žádný jiný příkaz.
           const link = order.tag.startsWith(ADD_TAG);
           this.replaceDryRun = orderId;
           this.replaceLink = link;
           let dry: Promise<LocalExecResult>;
-          try { dry = this.execute(next as unknown as LocalExecCommand); } finally { this.replaceDryRun = null; this.replaceLink = null; }
+          try { dry = this.execute(next as unknown as LocalExecCommand, context); } finally { this.replaceDryRun = null; this.replaceLink = null; }
           const check = await dry;
           if (!check.ok) return check;
           // 2) Zrušit starý vstup a počkat na potvrzení stavem. Pozice neexistuje, takže se nic neodkrývá.
@@ -1562,9 +1612,11 @@ export class LocalExec {
           if ((this.flattenCount.get(order.symbol) ?? 0) !== brake) return { ok: false, sent: false, error: 'mezitím proběhlo Zavřít pozici — původní vstup je zrušený a nový jsem nezadal' };
           // 3) Nový vstup běžnou cestou (všechny kontroly znovu, proti čerstvé ceně). Když neprojde, žádný vstup nečeká.
           // (Kontroly vstupu včetně vazby běží synchronně při zavolání — příznak stačí držet do návratu příslibu.)
+          if (live && this.liveEpoch() !== replaceEpoch) return { ok: false, sent: false, error: 'nouzové zastavení se během výměny změnilo — původní vstup je zrušený a nový jsem nezadal' };
           this.replaceLink = link;
+          this.inheritedEpoch = replaceEpoch;
           let placing: Promise<LocalExecResult>;
-          try { placing = this.execute(next as unknown as LocalExecCommand); } finally { this.replaceLink = null; }
+          try { placing = this.execute(next as unknown as LocalExecCommand, context); } finally { this.replaceLink = null; this.inheritedEpoch = undefined; }
           const placed = await placing;
           if (placed.ok) return { ok: true, result: { ...(placed.result as Record<string, unknown>), replaced: orderId } };
           const failed = placed as { ok: false; sent: false | 'unknown'; error?: string };
@@ -1967,6 +2019,9 @@ export class LocalExec {
               // Přes trh by se vyplnil jinde, než kde graf ukazuje vstup i ochranu.
               return refuse('nová cena Limitu je přes trh — vyplnil by se hned za jinou cenu; zruš ho a použij Market');
             }
+            // Těsně před zápisem znovu (zastavení mohl mezitím zapnout jiný proces — CLI).
+            const lateMove = live ? this.consentProblem() : null;
+            if (lateMove !== null || this.blocked !== null) return refuse(lateMove !== null ? `obchodování na skutečném účtu je vypnuté: ${lateMove} — čekající vstup jde jen zrušit` : `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked}) — čekající vstup jde jen zrušit`);
             this.lastLegWriteAt.set(order.symbol, this.now());
             await this.broker.modifyOrder(accountId, orderId, { quantity: order.quantity, orderType: stopEntry ? 'Stop' : 'Limit', ...(stopEntry ? { stopPrice: price } : { limitPrice: price }) });
             // Úspěch až podle stavu: nová cena je v knize A (u vstupu s ochranou) příkaz ochranu dál nese. Zachování

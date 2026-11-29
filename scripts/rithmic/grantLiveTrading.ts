@@ -9,6 +9,7 @@
  *   npx tsx scripts/rithmic/grantLiveTrading.ts --revoke
  */
 import { createInterface } from 'node:readline';
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { existsSync, lstatSync, realpathSync } from 'node:fs';
@@ -34,7 +35,9 @@ if (process.argv.includes('--revoke')) {
   if (LOCAL !== FILE) rmSync(LOCAL, { force: true });
   if (existsSync(FILE)) { console.error(`Souhlas se NEPODAŘILO smazat (${FILE}).`); process.exit(1); }
   console.log(`${had ? 'Souhlas zrušen' : 'Žádný platný souhlas nebyl'} (${FILE}). Služba spuštěná se souhlasem (lucid.sh obchod) nový vstup nepustí do 10 s (zavření a správa ochrany fungují dál).`);
-  console.log('POZOR: stále připravený obchod (launchd služba, --always-trading) souhlas nepoužívá — zastavíš ho: npx tsx scripts/rithmic/haltTrading.ts on');
+  // Stálý obchod (launchd) souhlas nepoužívá: odvolání tedy zapne i nouzové zastavení (návrh B) a ověří ho u služby.
+  const halt = spawnSync(process.execPath, ['--import', 'tsx', join(HERE, 'haltTrading.ts'), 'on'], { stdio: 'inherit' });
+  if (halt.status !== 0) { console.error('Nouzové zastavení stálého obchodu se nepotvrdilo (viz výše) — zkontroluj: npx tsx scripts/rithmic/haltTrading.ts on'); process.exit(halt.status ?? 1); }
   process.exit(0);
 }
 {

@@ -60,16 +60,17 @@ export function parseTradingConfig(raw: unknown, expected: { system: string; use
   if (c.requireStop !== undefined && typeof c.requireStop !== 'boolean') return { ok: false, problem: 'konfigurace obchodu: requireStop musí být true/false' };
   const requireStop = c.requireStop !== false;
   const rawFeatures = c.features === undefined ? {} : c.features;
-  if (!rawFeatures || typeof rawFeatures !== 'object') return { ok: false, problem: 'konfigurace obchodu: features musí být objekt' };
+  if (!rawFeatures || typeof rawFeatures !== 'object' || Array.isArray(rawFeatures)) return { ok: false, problem: 'konfigurace obchodu: features musí být objekt' };
   const features: TradingFeatures = { ...NO_FEATURES };
   for (const [key, value] of Object.entries(rawFeatures as Record<string, unknown>)) {
-    if (!(key in NO_FEATURES)) return { ok: false, problem: `konfigurace obchodu: neznámá funkce „${key}“` };
+    if (!Object.prototype.hasOwnProperty.call(NO_FEATURES, key)) return { ok: false, problem: `konfigurace obchodu: neznámá funkce „${key}“` };
     if (typeof value !== 'boolean') return { ok: false, problem: `konfigurace obchodu: funkce „${key}“ musí být true/false` };
     features[key as keyof TradingFeatures] = value;
   }
   // Přikoupení bez SL/TP jen když SL není povinný (jinak by obcházelo povinný SL).
   if (features.bareAdd && requireStop) features.bareAdd = false;
-  if (!text(c.installedCommit, 64) || !/^[0-9a-f]{7,64}$/.test(c.installedCommit)) return { ok: false, problem: 'konfigurace obchodu nemá nainstalovaný commit — spusť instalátor služby' };
+  // Plný identifikátor commitu (40 nebo 64 znaků) — prefix by připustil jiný commit se stejným začátkem.
+  if (!text(c.installedCommit, 64) || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(c.installedCommit)) return { ok: false, problem: 'konfigurace obchodu nemá platný nainstalovaný commit — spusť instalátor služby' };
   return { ok: true, config: { version: 1, system: c.system, user: c.user, account: c.account, maxQuantity: max, requireStop, features, installedCommit: c.installedCommit } };
 }
 
@@ -95,7 +96,7 @@ export function tradingProblem(input: { config: TradingConfigResult; halt: strin
 export function installedCodeProblem(input: { head: string | null; dirty: string | null; installedCommit: string | null }): string | null {
   if (!input.installedCommit) return null; // bez platné konfigurace hlásí problém už konfigurace
   if (input.head === null) return 'nejde ověřit verzi kódu služby (git) — nové vstupy stojí';
-  if (!input.head.startsWith(input.installedCommit) && !input.installedCommit.startsWith(input.head)) {
+  if (input.head !== input.installedCommit) {
     return `kód služby se změnil bez instalace (běží ${input.head.slice(0, 8)}, nainstalováno ${input.installedCommit.slice(0, 8)}) — spusť instalátor`;
   }
   if (input.dirty === null) return 'nejde ověřit, že kód služby je beze změn (git) — nové vstupy stojí';

@@ -33,7 +33,7 @@ import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFro
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
 import { installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
-import { nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
+import { effectiveHalt, nextHaltRecord, nodeReadFile, readTradingHalt, withHaltLock, writeTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
@@ -55,6 +55,28 @@ const READ_ONLY = process.argv.includes('--read-only');
 const readHoldFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'read-manual-start-required');
 /** Spuštěno launchd úlohou čtení (install-rithmic-read.sh nastaví proměnnou) — ruční `lucid.sh cteni` ne. */
 const READ_JOB = READ_ONLY && process.env.RITHMIC_READ_JOB === '1';
+/**
+ * Stálá obchodní služba pod launchd (install-rithmic-service.sh nastaví proměnnou; fáze 2 v3.1, F). Politika obnovy:
+ * odmítnuté přihlášení, zastavený adaptér (vynucené odhlášení, vyčerpané okno) a 3 nepovedené starty v řadě = trvalá
+ * blokace do ruční instalace (kód 0, launchd nerestartuje); jinak kód 1 a launchd za 30 s zkusí znovu. Automatika
+ * čerpá jen rezervu čtení (300/400 dotazů týdně, 12/20 přihlášení za hodinu) — zbytek zůstává ručnímu zavírání.
+ */
+const SERVICE_JOB = process.argv.includes('--always-trading') && process.env.RITHMIC_SERVICE_JOB === '1';
+const serviceHoldFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'service-manual-start-required');
+const serviceFailFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'service-start-failures.json');
+const SERVICE_FAILS_BEFORE_HOLD = 3;
+/** Ruční blokace úlohy (soubor); zapsat chybou nesmí shodit konec. */
+function holdJob(file: string, reason: string): void {
+  try { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, `${new Date().toISOString()} ${reason.slice(0, 300)}`, { mode: 0o600 }); } catch { /* bez značky — přesto končit */ }
+}
+/** Počet nepovedených startů stálé služby v řadě (trvalý; nečitelný = práh, tj. blokace — bezpečná strana). */
+function serviceFailures(): number {
+  try { const n = (JSON.parse(readFileSync(serviceFailFile, 'utf8')) as { count?: unknown }).count; return Number.isSafeInteger(n) && (n as number) >= 0 ? n as number : SERVICE_FAILS_BEFORE_HOLD; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? 0 : SERVICE_FAILS_BEFORE_HOLD; }
+}
+function setServiceFailures(count: number): void {
+  try { mkdirSync(dirname(serviceFailFile), { recursive: true }); writeFileSync(serviceFailFile, JSON.stringify({ count, at: Date.now() }), { mode: 0o600 }); } catch { /* bez záznamu */ }
+}
 /** Příkazy, které u brokera nic nezapisují (pro posouzení „příkaz před chvílí odešel“ při ukončení). */
 /** Zápis konce běhu při chybě v `main()` (nastaví se, jakmile existuje záznam běhu). */
 let finishRunOnFailure: ((message: string) => void) | null = null;
@@ -252,6 +274,13 @@ async function main(): Promise<void> {
   { const lockFd = lock.fd; process.on('exit', () => { try { releaseServiceLock(nodeLockFs, lockFile, lockFd, process.pid); } catch { /* zavře se s procesem */ } }); }
   // Čtení jako launchd úloha (install-rithmic-read.sh, KeepAlive jen po chybě): nespouštět se, když lucid.sh
   // drží místo pro obchodní službu, ani po odmítnutém přihlášení, dokud to člověk ručně neodblokuje.
+  if (SERVICE_JOB) {
+    try {
+      const reason = readFileSync(serviceHoldFile, 'utf8').trim();
+      console.log(`[služba] čeká na ruční spuštění (${reason}) — znovu: scripts/rithmic/install-rithmic-service.sh`);
+      process.exit(0);
+    } catch { /* bez blokace */ }
+  }
   if (READ_JOB) {
     const lucidMark = join(stateDir, 'read-paused-by-lucid');
     try {
@@ -283,7 +312,7 @@ async function main(): Promise<void> {
     if (!ALWAYS || !tradingConfig?.ok) return null;
     const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
     const git = (args: string[]): string | null => { try { return execFileSync('/usr/bin/git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 10_000 }); } catch { return null; } };
-    return installedCodeProblem({ head: git(['rev-parse', 'HEAD'])?.trim() ?? null, dirty: git(['status', '--porcelain', '--untracked-files=no']), installedCommit: tradingConfig.config.installedCommit });
+    return installedCodeProblem({ head: git(['rev-parse', 'HEAD'])?.trim() ?? null, dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal']), installedCommit: tradingConfig.config.installedCommit });
   })();
   if (codeProblem) console.error(`[obchod] ${codeProblem} — nové vstupy stojí`);
   const runFile = join(stateDir, `run-${instanceKey}.json`);
@@ -423,9 +452,9 @@ async function main(): Promise<void> {
     try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
     // Čtení (běží pořád) má nižší strop — zbytek týdne patří obchodu a zavírání.
-    const spent = spendRmsQuery(stored, Date.now(), READ_ONLY ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP);
+    const spent = spendRmsQuery(stored, Date.now(), READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP);
     if (!spent.allowed) {
-      if (!budgetWarned) console.error(`[limity] Týdenní strop ${READ_ONLY ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP} dotazů na účty a limity u Rithmicu je vyčerpán (nebo jeho záznam ${budgetFile} nejde přečíst) — limity se už nečtou a služba se po výpadku sama nepřihlásí; nové vstupy odmítne, až limity zestárnou.`);
+      if (!budgetWarned) console.error(`[limity] Týdenní strop ${READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP} dotazů na účty a limity u Rithmicu je vyčerpán (nebo jeho záznam ${budgetFile} nejde přečíst) — limity se už nečtou a služba se po výpadku sama nepřihlásí; nové vstupy odmítne, až limity zestárnou.`);
       budgetWarned = true;
       return false;
     }
@@ -447,7 +476,7 @@ async function main(): Promise<void> {
     recentLogins = Array.isArray(stored) && stored.every((at) => Number.isFinite(at)) ? (stored as number[]).filter((at) => at <= Date.now()) : Array.from({ length: RMS_LOGINS_PER_HOUR_CAP }, () => Date.now());
   } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') recentLogins = Array.from({ length: RMS_LOGINS_PER_HOUR_CAP }, () => Date.now()); }
   const loginAllowed = (): boolean => {
-    const loginCap = READ_ONLY ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;
+    const loginCap = READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;
     const hourly = rmsLoginAllowed(recentLogins, Date.now(), loginCap);
     recentLogins = hourly.recent;
     try { writeFileSync(`${loginWindowFile}.tmp`, JSON.stringify(recentLogins), { mode: 0o600 }); renameSync(`${loginWindowFile}.tmp`, loginWindowFile); }
@@ -922,6 +951,8 @@ async function main(): Promise<void> {
   const consentFile = join(results, 'live-trading-consent.json');
   const readConsent = (): unknown => { try { return JSON.parse(readFileSync(consentFile, 'utf8')); } catch { return null; } };
   const accountNames = (): string[] => entries.filter((entry) => entry.system === SYSTEM).map((entry) => entry.accountId);
+  /** Účty AKTUÁLNÍ relace (registr je kumulativní — po změně relace by v něm zůstal starý účet; Codex 29. 11.). */
+  const sessionAccounts = (): string[] => broker.accountIds().map((id) => broker.accountName(id) ?? `?${id}`);
   const consentProblem = (): string | null => liveTradingConsentProblem(readConsent(), { system: SYSTEM, user: creds.user, accounts: accountNames(), now: Date.now() });
   // Souhlas platný při startu určuje strop a povinnost SL; jiný souhlas (nové vydání) chce restart služby.
   // Stále připravený obchod: strop z konfigurace; neplatná konfigurace = 1 (vstupy stejně stojí — `problem`).
@@ -929,7 +960,8 @@ async function main(): Promise<void> {
   const manualCap = ALWAYS ? alwaysCap : typeof startConsent?.maxQuantity === 'number' ? startConsent.maxQuantity : 2_147_483_647;
   const features = tradingConfig?.ok ? tradingConfig.config.features : NO_FEATURES;
   const alwaysRequireStop = tradingConfig?.ok ? tradingConfig.config.requireStop : true;
-  const haltNow = (): HaltState => readTradingHalt(haltFile, nodeReadFile);
+  let haltMaxSeen = 0;
+  const haltNow = (): HaltState => { const next = effectiveHalt(readTradingHalt(haltFile, nodeReadFile), haltMaxSeen); haltMaxSeen = next.maxSeen; return next.state; };
   let rms: Awaited<ReturnType<typeof broker.readQuantityLimits>> = null;
   let rmsAt = 0;
   let rmsEpoch: number | undefined;
@@ -981,6 +1013,18 @@ async function main(): Promise<void> {
     // Jen pro zavírání: hlídač čekajících přikoupení musí běžet dál — po zavření pozice zruší zapomenuté přikoupení,
     // které by jinak otevřelo nový obchod. Nové vstupy tu odmítá souhlas (`problem` níže), takže nic dalšího nepovolí.
     ...(CLOSE_ONLY ? { pendingAdd: true } : {}),
+    // Hlídač osiřelých přikoupení na skutečném účtu vždy (i když nová přikoupení konfigurace nepovoluje).
+    ...(LIVE_TRADING ? { pendingAddWatch: true } : {}),
+    // Stálá služba: jiný než nainstalovaný účet = žádný zápis (ani zavření); zastavení a pád = pokus o zrušení čekajících vstupů.
+    ...(ALWAYS ? {
+      cancelPendingOnStop: true,
+      accountProblem: () => {
+        if (!tradingConfig?.ok) return null; // bez konfigurace stojí vstupy; zavřít jde (účet nejde ověřit vůči ničemu)
+        const names = sessionAccounts();
+        if (names.length !== 1) return `přihlášení má ${names.length} účtů, služba je nainstalovaná pro ${tradingConfig.config.account}`;
+        return names[0] === tradingConfig.config.account ? null : `přihlášení vidí účet ${names[0]}, služba je nainstalovaná pro ${tradingConfig.config.account}`;
+      },
+    } : {}),
     ...(IS_TEST_SYSTEM ? { bareAdd: true } : {}),
     // Víc čekajících vstupů a vstupy s libovolnými SL/TP (Filip 26. 11. 2026): na testu vždy; na skutečném účtu jen
     // v obchodním režimu a jen když je spouštěč výslovně zapne (`--multi-entry`) — proti brokerovi zatím neověřeno.
@@ -996,11 +1040,15 @@ async function main(): Promise<void> {
     ...(ALWAYS ? { liveTrading: {
       requireStop: alwaysRequireStop,
       // Nouzové zastavení ∪ neplatná konfigurace ∪ jiný než jediný nainstalovaný účet (kontrola při každém vstupu).
-      problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }) ?? codeProblem; },
+      problem: () => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts() }) ?? codeProblem; },
       epoch: () => haltNow().generation,
     } } : LIVE_TRADING ? { liveTrading: {
       requireStop: startConsent?.requireStop !== false,
+      // Jedna brzda pro oba režimy: nouzové zastavení platí i pro obchod se souhlasem (lucid.sh obchod/obnovit).
+      epoch: () => haltNow().generation,
       problem: () => {
+        const halt = haltNow();
+        if (halt.halted) return halt.reason;
         if (CLOSE_ONLY) return 'služba běží jen pro zavírání a správu ochrany (--close-only)';
         // Jedno čtení souboru: ověření i porovnání se souhlasem ze startu nad stejným obsahem.
         const current = readConsent();
@@ -1055,7 +1103,7 @@ async function main(): Promise<void> {
   if (ALWAYS) {
     // Stále připravený obchod: žádná věta ani souhlas. Problém (účet, konfigurace, zastavení) nové vstupy jen zastaví —
     // služba běží dál (čtení, zavírání, správa ochrany), nekončí a launchd ji nerestartuje ve smyčce.
-    const problem = (() => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: accountNames() }) ?? codeProblem; })();
+    const problem = (() => { const halt = haltNow(); return tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts() }) ?? codeProblem; })();
     setInterval(() => exec?.checkConsent(), 10_000).unref();
     const cfg = tradingConfig?.ok ? tradingConfig.config : null;
     console.log(problem
@@ -1180,7 +1228,8 @@ async function main(): Promise<void> {
     // `beforeRead`: první kontrola před čerstvým snímkem — nenulová hodnota ze STARÉHO snímku ji nezastaví (jinak by
     // předání nikdy nenačetlo snímek, který by návrat na nulu doložil; Codex 28. 11., 5. kolo, P2-1). Po snímku
     // i při potvrzení předání platí úplné posouzení jako při ukončení.
-    const mayHandOff = (beforeRead = false) => access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
+    // Stálá služba: předání v1 (vázané na souhlas) zakázané, dokud nebude verze 2 vázaná na běh (část G).
+    const mayHandOff = (beforeRead = false) => !ALWAYS && access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
       && !uncertainWrite && grantUnchanged() && restartBudgetAvailable() && exec?.canRestart(CONTRACT)
       // Stejné posouzení jako při ukončení: neznámá pozice kdekoli na účtu ani čerstvě odeslaný zápis (Codex 28. 11., 2. kolo, P1-4).
       && !broker.accountIds().some((account) => (broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0)
@@ -1189,7 +1238,7 @@ async function main(): Promise<void> {
     const now = Date.now();
     // Identita hned (systém, režim, kontrakt) se svíčkami od startu; historie dorazí druhou zprávou, až bude.
     const liveBars = (at: number, after: number) => [...candles.finished(CONTRACT), ...(candles.current(CONTRACT, at) ? [candles.current(CONTRACT, at)!] : [])].filter((bar) => bar.time > after);
-    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingHalt: haltNow() } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY && !ALWAYS ? { maintenancePid: process.pid } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: instanceKey } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
     if (alertWatch) send(socket, { type: 'alerts', ...alertWatch.status() });
@@ -1300,10 +1349,11 @@ async function main(): Promise<void> {
           // Nouzové zastavení (stále připravený obchod): ZAPNOUT jde odkudkoli (i telefon s jakýmkoli rozsahem — snižuje
           // riziko), VYPNOUT jen na Macu. Zápis trvanlivý s novou generací; odpověď nese stav, jak ho služba přečte.
           if (rawCommand.op === 'trading-halt') {
-            if (!ALWAYS) throw new Error('nouzové zastavení patří ke stále připravenému obchodu (--always-trading)');
-            const on = rawCommand.on === true;
+            if (!LIVE_TRADING || IS_TEST_SYSTEM) throw new Error('nouzové zastavení patří ke skutečnému účtu');
+            if (typeof rawCommand.on !== 'boolean') throw new Error('nouzové zastavení: on musí být true nebo false');
+            const on = rawCommand.on;
             if (!on && !access.local) throw new Error('obchod jde znovu povolit jen na Macu, kde služba běží');
-            writeTradingHalt(haltFile, nextHaltRecord(haltNow(), on, access.label, Date.now()));
+            withHaltLock(haltFile, () => writeTradingHalt(haltFile, nextHaltRecord(haltNow(), on, access.label, Date.now())));
             exec!.checkConsent();
             const state = haltNow();
             console.log(`[obchod] nouzové zastavení ${state.halted ? 'ZAPNUTO' : 'vypnuto'} (${access.label}, generace ${state.generation})`);
@@ -1355,7 +1405,7 @@ async function main(): Promise<void> {
                 }
               }
             } else {
-              result = await exec!.execute(message.command);
+              result = await exec!.execute(message.command, { stillAllowed: () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null) });
             }
             if ((!result!.ok && result!.sent === 'unknown') || (result!.ok && rawCommand.op === 'flatten' && (result!.result as { status?: string } | null)?.status === 'indeterminate')) uncertainWrite = true;
             if (result!.ok && access.local && rawCommand.op === 'ack') uncertainWrite = false;
@@ -1374,7 +1424,9 @@ async function main(): Promise<void> {
   server.on('connection', (socket, req) => {
     const origin = typeof req.headers.origin === 'string' ? req.headers.origin.replace(/\/$/, '') : '';
     const scope: DeviceScope = IS_TEST_SYSTEM || TRADE_ORIGINS.has(origin) ? 'full' : 'read';
-    serveClient(socket, { scope, local: true, label: scope === 'full' ? 'tento Mac' : `tento Mac (${origin || 'bez původu'}, jen čtení)` });
+    // `local` (potvrzení incidentu, správa zařízení, vypnutí zastavení, předání) jen pro původy appky — ostatní místní
+    // původy jen čtou (oponentura 29. 11., A–E P2-1).
+    serveClient(socket, { scope, local: scope === 'full', label: scope === 'full' ? 'tento Mac' : `tento Mac (${origin || 'bez původu'}, jen čtení)` });
   });
 
   // ── Spárovaná zařízení (telefon) ────────────────────────────────────────────────────────────────────────────
@@ -1436,6 +1488,17 @@ async function main(): Promise<void> {
   // Čtení (launchd): zastavený adaptér (např. vyčerpaný rozpočet přihlášení za výpadku sítě) nesmí tiše běžet
   // bez cen — skončit chybou, launchd za 30 s zkusí znovu; trvalé okno přihlášení drží strop.
   if (READ_JOB) setInterval(() => { if (broker.isHalted?.()) { console.error('[čtení] adaptér je zastavený — končím, launchd zkusí znovu'); stop(1); } }, 15_000).unref();
+  // Stálá obchodní služba: zastavený adaptér (vynucené odhlášení, vyčerpané okno, nejistý stav) se úmyslně nepřihlašuje
+  // znovu — restart by to obešel. Blokace do ruční instalace a konec (kód 0); riziko při konci zapíše `stop()` (incident).
+  if (SERVICE_JOB) {
+    setServiceFailures(0); // start se povedl
+    setInterval(() => {
+      if (!broker.isHalted?.()) return;
+      console.error('[služba] adaptér účtu je zastavený — končím a čekám na ruční spuštění (install-rithmic-service.sh)');
+      holdJob(serviceHoldFile, 'adaptér účtu se zastavil (vynucené odhlášení, vyčerpané přihlášení nebo nejistý stav)');
+      stop(0);
+    }, 15_000).unref();
+  }
 
 }
 
@@ -1451,6 +1514,16 @@ main().catch((error) => {
   if (READ_JOB && loginRejected) {
     try { mkdirSync(dirname(readHoldFile), { recursive: true }); writeFileSync(readHoldFile, `${new Date().toISOString()} ${message.slice(0, 300)}`, { mode: 0o600 }); } catch { /* bez značky by launchd zkoušel dál — přesto končit */ }
     process.exit(0);
+  }
+  if (SERVICE_JOB) {
+    // Odmítnuté přihlášení hned; jiná chyba až po N startech v řadě (síť a okno přihlášení se mezi tím můžou spravit).
+    const failures = serviceFailures() + 1;
+    setServiceFailures(failures);
+    if (loginRejected || failures >= SERVICE_FAILS_BEFORE_HOLD) {
+      holdJob(serviceHoldFile, loginRejected ? message : `${failures} nepovedené starty v řadě: ${message}`);
+      console.error('[služba] dál se sama nespouští — po kontrole: scripts/rithmic/install-rithmic-service.sh');
+      process.exit(0);
+    }
   }
   process.exit(1);
 });

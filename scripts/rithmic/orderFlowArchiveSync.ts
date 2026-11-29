@@ -94,6 +94,12 @@ say(`dny ${days[0] ?? '—'} … ${days[days.length - 1] ?? '—'} (${days.lengt
 const domain = `gui/${process.getuid?.() ?? 501}`;
 const launchctl = (...args: string[]) => spawnSync('/bin/launchctl', args, { encoding: 'utf8' });
 const readJob = config.readJob && existsSync(config.readJob.plist) ? config.readJob : null;
+/**
+ * Stálá obchodní služba (install-rithmic-service.sh, fáze 2 v3.1): sync ji NIKDY nezastavuje ani nenahrazuje
+ * a dokud je nainstalovaná, historii z Rithmicu nestahuje vůbec (ani v mezeře po pádu nebo při předání — zámek
+ * by mohl připadnout stahovači a služba by čekala). Order flow za dobu běhu nahrává služba sama.
+ */
+const tradingServiceInstalled = existsSync(join(userInfo().homedir, 'Library', 'LaunchAgents', 'com.alphatrade.rithmic-service.plist'));
 /** PID úlohy čtení, nebo null (neběží / není načtená). */
 const readJobPid = (): number | null => {
   if (!readJob) return null;
@@ -113,7 +119,7 @@ const lucidMarkFile = join(BASE, 'read-paused-by-lucid');
  * (bez značky) ani zablokované po odmítnutém přihlášení se nevrací.
  */
 const restoreRead = (why: string) => {
-  if (!readJob || DRY || readJobPid() !== null || serviceRunning() !== null || lucidPause() !== null) return;
+  if (!readJob || tradingServiceInstalled || DRY || readJobPid() !== null || serviceRunning() !== null || lucidPause() !== null) return;
   if (!existsSync(lucidMarkFile) || existsSync(join(BASE, 'read-manual-start-required'))) return;
   rmSync(lucidMarkFile, { force: true });
   // Načtená, ale stojící úloha (skončila kódem 0) by bootstrap odmítla — nejdřív odpojit.
@@ -139,6 +145,7 @@ const backfill = (until: number | null) => {
 };
 const service = serviceRunning();
 if (missing.length === 0) say('historie: všechny dny okna jsou stažené');
+else if (tradingServiceInstalled) say(`historie: chybí ${missing.join(', ')} — je nainstalovaná stálá obchodní služba, historii nestahuji (order flow nahrává služba)`);
 else if (service === null) backfill(null);
 else if (readJob && service === readJobPid()) {
   const deadline = historyPauseDeadline(Date.now());

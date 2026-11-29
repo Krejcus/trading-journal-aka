@@ -426,3 +426,19 @@ instalace přeinstaluje zabalený sync. `lucid.sh` bez obnovy čtení; `obnovit`
 koncem seance s otevřenou pozicí (pravidla Lucidu NEOVĚŘENO), po restartu s pozicí ve starém kontraktu: cesta přes R|Trader.
 
 **Pořadí stavby:** A+B+C (brány jádra) → D → E → F+G+H (launchd, předání, staré cesty) → I. Nasazení až celé A–H.
+
+#### Části A–H — stav po recenzi A–E (29. 11.)
+Critic A–E: OPRAVIT (1× P1, 5× P2). Codex A–E: BLOKUJE (8× P1). Opraveno:
+- jedna brzda pro oba režimy (zastavení platí i pro `lucid.sh obchod`); ovládání zastavení na každém skutečném účtu; `on` jen přesné boolean;
+- `local` (potvrzení, zařízení, vypnutí zastavení, předání) jen pro původy appky; předání v1 ve stálé službě zakázané (do části G);
+- jiný než nainstalovaný účet (aktuální relace, ne kumulativní registr) = žádný zápis, ani zavření, ani automatika;
+- výměna vstupu nese generaci zastavení celou cestou; posun čekajícího vstupu se ověřuje těsně před zápisem;
+- stálá služba: při zastavení a po pádu jeden pokus o zrušení vlastních čekajících vstupů, selhání = blokující incident;
+- zastavení: `lstat` (odkaz ani nečitelná složka nejsou „jede“), zápisy pod kernelovým zámkem, generace max(předchozí+1, čas), smazaný soubor po zápisu = zastaveno (paměť generace v procesu); CLI potvrzuje jen u služby téže instance;
+- víc vstupů nesmí obejít vypnuté přikoupení bez SL/TP; odvolaný telefon se ověřuje i v poslední kontrole před zápisem;
+- hlídač osiřelých přikoupení na skutečném účtu vždy; párování jen s výslovným rozsahem (server);
+- E: plný commit a přesná shoda, kontrola i nesledovaných souborů; konfigurace odmítá pole a zděděná jména funkcí;
+- `grantLiveTrading --revoke` zapne i zastavení stálého obchodu a ověří ho;
+- QA stránka ovládá až po kladném hello Rithmic Test.
+- **Vědomě:** odebrání z pozice (`reduceOnly`) při zastavení/souhlasu jde jako dřív (odmítnuto) — riziko jde snížit Zavřít a SL/TP.
+- **Zbývá:** G (předání v2), I (provoz), zobrazení zastavení a tlačítko v appce (web), rotace sdíleného tokenu skutečného účtu.

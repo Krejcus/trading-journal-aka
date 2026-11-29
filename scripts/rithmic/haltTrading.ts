@@ -14,7 +14,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canonicalServiceDir } from '../../services/rithmic/serviceCheckout';
-import { nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt } from '../../services/rithmic/tradingHalt';
+import { nextHaltRecord, nodeReadFile, readTradingHalt, withHaltLock, writeTradingHalt } from '../../services/rithmic/tradingHalt';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const mode = process.argv[2];
@@ -28,8 +28,9 @@ if (!user) { console.error('Neznám uživatele Rithmicu — zadej --user (nebo l
 const instanceKey = Buffer.from(JSON.stringify([system, user])).toString('base64url');
 const file = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', `trading-halt-${instanceKey}.json`);
 
-const record = nextHaltRecord(readTradingHalt(file, nodeReadFile), mode === 'on', 'terminál', Date.now());
-try { writeTradingHalt(file, record); } catch (error) { console.error(`Zastavení se NEPODAŘILO zapsat (${(error as Error).message}).`); process.exit(1); }
+let record;
+try { record = withHaltLock(file, () => { const next = nextHaltRecord(readTradingHalt(file, nodeReadFile), mode === 'on', 'terminál', Date.now()); writeTradingHalt(file, next); return next; }); }
+catch (error) { console.error(`Zastavení se NEPODAŘILO zapsat (${(error as Error).message}).`); process.exit(1); }
 const written = readTradingHalt(file, nodeReadFile);
 if (written.generation !== record.generation || written.halted !== (mode === 'on')) { console.error('Zápis se nepotvrdil čtením zpět.'); process.exit(1); }
 console.log(`${mode === 'on' ? 'Nouzové zastavení ZAPNUTO' : 'Obchod znovu povolen'} (generace ${record.generation}, ${file}).`);
@@ -37,7 +38,7 @@ console.log(`${mode === 'on' ? 'Nouzové zastavení ZAPNUTO' : 'Obchod znovu pov
 // Potvrzení od běžící služby.
 const port = system === 'Rithmic Test' ? 3321 : 3311;
 let token = '';
-try { token = readFileSync(join(results, 'dev-token'), 'utf8').trim(); } catch { /* bez klíče jen zápis */ }
+try { token = readFileSync(join(results, system === 'Rithmic Test' ? 'dev-token-rithmic-test' : 'dev-token'), 'utf8').trim(); } catch { /* bez klíče jen zápis */ }
 const confirmed = await new Promise<boolean>((resolve) => {
   if (!token) return resolve(false);
   const ws = new WebSocket(`ws://127.0.0.1:${port}/?token=${encodeURIComponent(token)}`, { origin: 'http://localhost:3000' });
@@ -45,8 +46,9 @@ const confirmed = await new Promise<boolean>((resolve) => {
   ws.on('error', () => { clearTimeout(timer); resolve(false); });
   ws.on('message', (raw) => {
     try {
-      const message = JSON.parse(String(raw)) as { type?: string; tradingHalt?: { halted: boolean; generation: number } };
-      if (message.type === 'hello') { clearTimeout(timer); ws.terminate(); resolve(message.tradingHalt?.generation === record.generation && message.tradingHalt.halted === (mode === 'on')); }
+      const message = JSON.parse(String(raw)) as { type?: string; tradingHalt?: { halted: boolean; generation: number }; tradingHaltInstance?: string };
+      // Potvrzení jen od služby TÉTO instance (systém + uživatel) a s generací právě zapsaného záznamu.
+      if (message.type === 'hello') { clearTimeout(timer); ws.terminate(); resolve(message.tradingHaltInstance === instanceKey && message.tradingHalt?.generation === record.generation && message.tradingHalt.halted === (mode === 'on')); }
     } catch { /* jiná zpráva */ }
   });
 });

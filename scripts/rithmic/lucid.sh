@@ -21,6 +21,12 @@ ACCOUNT_HOME="$(dscl . -read "/Users/$(id -un)" NFSHomeDirectory 2>/dev/null | a
 CANONICAL="${ACCOUNT_HOME:-/nonexistent}/alphatrade-worktrees/rithmic"
 [ ! -L "$CANONICAL" ] && [ "$(pwd -P)" = "$(cd "$CANONICAL" 2>/dev/null && pwd -P)" ] || { echo "lucid.sh jde spustit jen z $CANONICAL (tam je stav ochrany a souhlas), ne z $(pwd -P). Pozici jde zavřít v platformě brokera (R|Trader / Lucid)." >&2; exit 2; }
 
+# Stálá obchodní služba (launchd, fáze 2 v3.1) drží účet: lucid.sh na skutečném účtu nespouštět (soupeřily by o zámek
+# a model se souhlasem by šel vedle stálého obchodu). Nouzové zastavení: npx tsx scripts/rithmic/haltTrading.ts on.
+if [ -f "$ACCOUNT_HOME/Library/LaunchAgents/com.alphatrade.rithmic-service.plist" ]; then
+  echo "Běží stálá obchodní služba (launchd) — lucid.sh na skutečném účtu nespouštím. Zastavit obchod: npx tsx scripts/rithmic/haltTrading.ts on · odinstalovat: scripts/rithmic/install-rithmic-service.sh --uninstall" >&2
+  exit 2
+fi
 ENV_FILE="scripts/rithmic/results/lucid.env"
 [ -f "$ENV_FILE" ] || { echo "Chybí $ENV_FILE (LUCID_USER, LUCID_ACCOUNT, TAILSCALE_LOGIN)." >&2; exit 2; }
 source "$ENV_FILE"

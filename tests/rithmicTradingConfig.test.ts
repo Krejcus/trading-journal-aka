@@ -1,12 +1,12 @@
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { installedCodeProblem, parseTradingConfig, tradingProblem } from '../services/rithmic/tradingConfig';
-import { nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt } from '../services/rithmic/tradingHalt';
+import { effectiveHalt, nextHaltRecord, nodeReadFile, readTradingHalt, writeTradingHalt } from '../services/rithmic/tradingHalt';
 
 const who = { system: 'LucidTrading', user: 'LT-u' };
-const good = { version: 1, system: 'LucidTrading', user: 'LT-u', account: 'LFE-1', maxQuantity: 3, installedCommit: 'abc1234' };
+const good = { version: 1, system: 'LucidTrading', user: 'LT-u', account: 'LFE-1', maxQuantity: 3, installedCommit: 'abc1234000000000000000000000000000000000' };
 
 describe('konfigurace stále připraveného obchodu (místo souhlasu)', () => {
   it('platná: výchozí SL povinný, všechny neověřené funkce vypnuté', () => {
@@ -21,6 +21,9 @@ describe('konfigurace stále připraveného obchodu (místo souhlasu)', () => {
     expect(parseTradingConfig({ ...good, maxQuantity: 'rms' }, who)).toMatchObject({ ok: true, config: { maxQuantity: 'rms' } });
     expect(parseTradingConfig({ ...good, features: { turbo: true } }, who)).toMatchObject({ ok: false, problem: expect.stringMatching(/neznámá funkce/) });
     expect(parseTradingConfig({ ...good, features: { multiEntry: 'ano' } }, who)).toMatchObject({ ok: false });
+    expect(parseTradingConfig({ ...good, features: [] }, who)).toMatchObject({ ok: false }); // pole není objekt funkcí
+    expect(parseTradingConfig({ ...good, features: { toString: true } }, who)).toMatchObject({ ok: false }); // zděděná jména ne
+    expect(parseTradingConfig({ ...good, installedCommit: 'abc1234' }, who)).toMatchObject({ ok: false, problem: expect.stringMatching(/commit/) }); // jen plný
     expect(parseTradingConfig({ ...good, requireStop: 'ne' }, who)).toMatchObject({ ok: false });
     expect(parseTradingConfig({ ...good, installedCommit: undefined }, who)).toMatchObject({ ok: false, problem: expect.stringMatching(/commit/) });
   });
@@ -51,6 +54,11 @@ describe('nouzové zastavení (soubor, fail-closed, generace)', () => {
     writeTradingHalt(file, nextHaltRecord(readTradingHalt(file, nodeReadFile), false, 'mac', 2));
     expect(readTradingHalt(file, nodeReadFile)).toEqual({ halted: false, generation: 2, reason: null });
   });
+  it('symbolický odkaz místo souboru (i na neexistující cíl) = ZASTAVENO', () => {
+    const { d, file } = dir();
+    symlinkSync(join(d, 'nikde.json'), file);
+    expect(readTradingHalt(file, nodeReadFile)).toMatchObject({ halted: true });
+  });
   it('poškozený, prázdný, neznámý tvar, nečitelný soubor i chybějící složka = ZASTAVENO', () => {
     const { d, file } = dir();
     for (const content of ['', '{', '{"version":2,"halted":false,"generation":1}', '{"version":1,"halted":"ne","generation":1}', '{"version":1,"halted":false,"generation":0}']) {
@@ -64,18 +72,34 @@ describe('nouzové zastavení (soubor, fail-closed, generace)', () => {
     expect(readTradingHalt(join(d, 'chybí', 'trading-halt-x.json'), nodeReadFile)).toMatchObject({ halted: true, reason: expect.stringMatching(/chybí složka/) });
   });
   it('generace roste i po poškozeném stavu', () => {
-    expect(nextHaltRecord({ halted: true, generation: -1, reason: 'x' }, false, 'mac', 5).generation).toBe(1);
+    // max(předchozí + 1, čas): po poškození se nevrací na 1 a nesrazí se se starší pamatovanou hodnotou
+    expect(nextHaltRecord({ halted: true, generation: -1, reason: 'x' }, false, 'mac', 5_000).generation).toBe(5_000);
     expect(nextHaltRecord({ halted: false, generation: 7, reason: null }, true, 'cli', 5).generation).toBe(8);
+    expect(nextHaltRecord({ halted: false, generation: 9_000, reason: null }, true, 'cli', 5_000).generation).toBe(9_001);
   });
 });
 
 describe('jen nainstalovaná verze kódu (E)', () => {
   it('stejný commit a čistý strom = smí; jiný commit, neuložené změny nebo neověřitelné = nové vstupy stojí', () => {
-    expect(installedCodeProblem({ head: 'abc1234def', dirty: '', installedCommit: 'abc1234' })).toBeNull();
-    expect(installedCodeProblem({ head: 'fff0000aaa', dirty: '', installedCommit: 'abc1234' })).toMatch(/změnil bez instalace/);
-    expect(installedCodeProblem({ head: 'abc1234def', dirty: ' M package-lock.json\n M x.ts\n', installedCommit: 'abc1234' })).toMatch(/neuložené změny \(2 souborů\)/);
-    expect(installedCodeProblem({ head: null, dirty: '', installedCommit: 'abc1234' })).toMatch(/nejde ověřit verzi/);
-    expect(installedCodeProblem({ head: 'abc1234def', dirty: null, installedCommit: 'abc1234' })).toMatch(/nejde ověřit, že kód/);
+    const C = 'abc1234000000000000000000000000000000000';
+    expect(installedCodeProblem({ head: C, dirty: '', installedCommit: C })).toBeNull();
+    expect(installedCodeProblem({ head: C.slice(0, 7), dirty: '', installedCommit: C })).toMatch(/změnil bez instalace/); // prefix nestačí
+    expect(installedCodeProblem({ head: 'f'.repeat(40), dirty: '', installedCommit: C })).toMatch(/změnil bez instalace/);
+    expect(installedCodeProblem({ head: C, dirty: ' M package-lock.json\n?? novy.ts\n', installedCommit: C })).toMatch(/neuložené změny \(2 souborů\)/);
+    expect(installedCodeProblem({ head: null, dirty: '', installedCommit: C })).toMatch(/nejde ověřit verzi/);
+    expect(installedCodeProblem({ head: C, dirty: null, installedCommit: C })).toMatch(/nejde ověřit, že kód/);
     expect(installedCodeProblem({ head: 'x', dirty: 'y', installedCommit: null })).toBeNull();
+  });
+});
+
+describe('smazaný soubor zastavení po zápisu = zastaveno (paměť generace)', () => {
+  it('ENOENT po generaci > 0 = zastaveno; výslovné vypnutí s novější generací jede', () => {
+    const running = { halted: false, generation: 0, reason: null };
+    expect(effectiveHalt(running, 0)).toEqual({ state: running, maxSeen: 0 });
+    const on = { halted: true, generation: 4, reason: 'x' };
+    const seen = effectiveHalt(on, 0).maxSeen;
+    expect(seen).toBe(4);
+    expect(effectiveHalt(running, seen).state).toMatchObject({ halted: true, reason: expect.stringMatching(/zmizel/) });
+    expect(effectiveHalt({ halted: false, generation: 5, reason: null }, seen)).toEqual({ state: { halted: false, generation: 5, reason: null }, maxSeen: 5 });
   });
 });

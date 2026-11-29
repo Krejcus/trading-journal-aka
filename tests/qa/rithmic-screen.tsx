@@ -53,7 +53,8 @@ function App() {
   const rejection = state?.rejections.at(-1);
 
   // Jen Rithmic Test: jiný systém (skutečný účet) = žádný graf ani lístek, nic se nepošle.
-  if (!SERVER || (trading.system && trading.system !== 'Rithmic Test')) {
+  // Ovládání až po kladném hello od Rithmic Test (do té doby nic — ani prázdný systém).
+  if (!SERVER || trading.system !== 'Rithmic Test') {
     return <div style={{ height: '100dvh', display: 'grid', placeItems: 'center', font: '14px system-ui', color: '#fca5a5', background: '#0b0f16' }}>Tahle stránka je jen pro Rithmic Test na tomto Macu{trading.system ? ` — služba hlásí „${trading.system}“` : ''}. Nic se neodesílá.</div>;
   }
   return (
