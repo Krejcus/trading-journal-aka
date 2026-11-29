@@ -1237,12 +1237,15 @@ async function main(): Promise<void> {
     let publishedHalt = haltKey();
     let publishedClose = closeNow();
     setInterval(() => {
-      const halt = haltKey();
-      const close = closeNow();
-      if (halt === publishedHalt && close === publishedClose) return;
-      publishedHalt = halt;
-      publishedClose = close;
-      broadcast({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
+      // Jen zobrazení: chyba tady nesmí shodit službu (critic 29. 11., P3).
+      try {
+        const halt = haltKey();
+        const close = closeNow();
+        if (halt === publishedHalt && close === publishedClose) return;
+        publishedHalt = halt;
+        publishedClose = close;
+        broadcast({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
+      } catch (error) { console.error(`[obchod] rozeslání stavu zastavení selhalo: ${error instanceof Error ? error.message : String(error)}`); }
     }, 2_000).unref();
   }
   if (ALWAYS) {
