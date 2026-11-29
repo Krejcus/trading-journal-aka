@@ -899,6 +899,52 @@ describe('místní služba: skutečný účet je vypnutý, dokud ho nezapne plat
     t.broker.stop();
   });
 
+  it('stálá služba: zrušení po zastavení se uzná jen podle konečného stavu; nepotvrzené = blokující incident (Codex 3. kolo P1-2)', async () => {
+    let problem: string | null = null;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: true, positionSettleMs: 20, moveConfirmMs: 120 } });
+    t.exec.enableAutomation();
+    const placed = await t.run(entry());
+    await flush();
+    t.server.controls.cancelStuck = true; // požadavek přijat, stav se nezmění
+    problem = 'nouzové zastavení obchodu';
+    t.exec.checkConsent();
+    await sleep(300);
+    expect(t.exec.state().blocked).toMatch(/^stop-cancel-failed/);
+    // jeden pokus na příkaz: další kontrola už nic neposílá
+    const frames = t.server.received.filter((r) => r.templateId === 316).length;
+    t.exec.checkConsent();
+    await sleep(50);
+    expect(t.server.received.filter((r) => r.templateId === 316).length).toBe(frames);
+    expect((placed as { ok: boolean }).ok).toBe(true);
+    t.broker.stop();
+  });
+
+  it('stálá služba: potvrzené zrušení po zastavení = jen informace, vstupy neblokuje', async () => {
+    let problem: string | null = null;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: true, positionSettleMs: 20, moveConfirmMs: 300 } });
+    t.exec.enableAutomation();
+    await t.run(entry());
+    await flush();
+    problem = 'nouzové zastavení obchodu';
+    t.exec.checkConsent();
+    await sleep(200);
+    expect(t.exec.state().incidents.some((incident) => incident.kind === 'stop-cancelled')).toBe(true);
+    expect(t.exec.state().blocked).toBeNull();
+    t.broker.stop();
+  });
+
+  it('generace zastavení se čte spolu se stavem: změna mezi přijetím a zápisem vstup zastaví (Codex 3. kolo P1-3)', async () => {
+    let generation = 1;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => null, requireStop: true, epoch: () => generation, snapshot: () => ({ problem: null, epoch: generation }) }, positionSettleMs: 20 } });
+    const original = t.broker.placeBracket.bind(t.broker);
+    // zastavení zap + vyp během ukládání záměru (stav zase „jede“, generace jiná)
+    t.broker.placeBracket = (async (request: Parameters<typeof original>[0]) => { generation = 3; return original(request); }) as typeof original;
+    const before = t.frames();
+    expect(await t.run(entry())).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/změnilo/) });
+    expect(t.frames()).toBe(before);
+    t.broker.stop();
+  });
+
   it('víc vstupů nesmí obejít vypnuté přikoupení bez SL/TP', async () => {
     const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, multiEntry: true, bareAdd: false } });
     const first = await t.run(entry());

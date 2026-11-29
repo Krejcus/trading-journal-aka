@@ -16,7 +16,7 @@
  */
 import { acquireServiceLock, currentBootId, nodeLockFs, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import { gzipSync } from 'node:zlib';
@@ -54,6 +54,12 @@ const lockFile = join(STATE_DIR, `service-${Buffer.from(JSON.stringify([SYSTEM, 
   if (!lock.ok) { console.error(`Služba (nebo jiné stahování) pro ${SYSTEM} běží (${lock.heldBy === 'unknown' ? 'neznámý proces' : `proces ${lock.heldBy.pid}`}) — nestahuji. Nejdřív ji zastav.`); process.exit(2); }
   const lockFd = lock.fd;
   process.on('exit', () => { try { releaseServiceLock(nodeLockFs, lockFile, lockFd, process.pid); } catch { /* zavře se s procesem */ } });
+  // Stálá obchodní služba nainstalovaná (i když zrovna neběží — mezera po pádu nebo při předání): historii nestahovat.
+  // Kontrola AŽ po zámku a PŘED přihlášením — sync ji četl jen při startu (Codex 29. 11., 3. kolo, P2).
+  if (!TEST && existsSync(join(userInfo().homedir, 'Library', 'LaunchAgents', 'com.alphatrade.rithmic-service.plist'))) {
+    console.error('Stálá obchodní služba je nainstalovaná — historii z Rithmicu nestahuji (order flow nahrává služba sama).');
+    process.exit(2);
+  }
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => { console.log(`\nPřerušeno (${signal}) — hotové dny zůstávají, příště se pokračuje.`); process.exit(130); });
 }
 

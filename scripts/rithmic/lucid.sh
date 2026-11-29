@@ -23,9 +23,15 @@ CANONICAL="${ACCOUNT_HOME:-/nonexistent}/alphatrade-worktrees/rithmic"
 
 # Stálá obchodní služba (launchd, fáze 2 v3.1) drží účet: lucid.sh na skutečném účtu nespouštět (soupeřily by o zámek
 # a model se souhlasem by šel vedle stálého obchodu). Nouzové zastavení: npx tsx scripts/rithmic/haltTrading.ts on.
+# Výjimka: `zavirani`, když stálá služba prokazatelně NEBĚŽÍ (blokace po pádu / odmítnutém přihlášení) — nouzová
+# cesta k zavření z appky. Výlučnost dál drží kernelový zámek účtu (běžící služba = lucid.sh se nespustí).
 if [ -f "$ACCOUNT_HOME/Library/LaunchAgents/com.alphatrade.rithmic-service.plist" ]; then
-  echo "Běží stálá obchodní služba (launchd) — lucid.sh na skutečném účtu nespouštím. Zastavit obchod: npx tsx scripts/rithmic/haltTrading.ts on · odinstalovat: scripts/rithmic/install-rithmic-service.sh --uninstall" >&2
-  exit 2
+  SERVICE_PID="$(launchctl list com.alphatrade.rithmic-service 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')"
+  if [ "${1:-}" != "zavirani" ] || [ -n "$SERVICE_PID" ]; then
+    echo "Stálá obchodní služba (launchd) je nainstalovaná${SERVICE_PID:+ a běží (PID $SERVICE_PID)} — lucid.sh na skutečném účtu nespouštím. Zastavit obchod: npx tsx scripts/rithmic/haltTrading.ts on · když služba stojí, jde jen: scripts/rithmic/lucid.sh zavirani · odinstalovat: scripts/rithmic/install-rithmic-service.sh --uninstall" >&2
+    exit 2
+  fi
+  echo "Stálá služba neběží — spouštím jen zavírání a správu SL/TP (zámek účtu hlídá, že nepoběží obě)."
 fi
 ENV_FILE="scripts/rithmic/results/lucid.env"
 [ -f "$ENV_FILE" ] || { echo "Chybí $ENV_FILE (LUCID_USER, LUCID_ACCOUNT, TAILSCALE_LOGIN)." >&2; exit 2; }

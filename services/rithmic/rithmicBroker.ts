@@ -150,6 +150,8 @@ export interface RithmicBrokerConfig {
    * spojení se do stropu nepočítají — ty se zkoušejí dál bez omezení.
    */
   maxReconnectFailures?: number;
+  /** Odmítnuté přihlášení (šablona 10) při obnově = zastavit hned, bez dalších pokusů. */
+  haltOnLoginRejected?: boolean;
   /** Trvalý záznam vstupů s ochranou a operací zavírání. Bez něj jen v paměti (testy). */
   protectionStore?: ProtectionStore;
   /** Do kdy po vyplnění vstupu musí pracovat všechny požadované nohy (výchozí 3 s). */
@@ -725,6 +727,13 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
             incident('reconnect-failed', `spojení se nedaří obnovit (${transportFailures}×): ${(error as Error).message}`);
           }
           scheduleReconnect();
+          return;
+        }
+        // Výslovně odmítnuté přihlášení (identita, oprávnění): žádný další pokus — opakované přihlašování může účet
+        // zamknout a launchd by ho po restartu zkoušel dál (Codex 29. 11., 3. kolo, P1-6).
+        if (config.haltOnLoginRejected && error instanceof RithmicRequestError && error.outcome === 'rejected' && error.templateId === 10) {
+          incident('state-undetermined', `Rithmic odmítl přihlášení při obnově spojení (${(error as Error).message}) — adaptér je zastavený, je nutné ruční spuštění`);
+          halt();
           return;
         }
         // Logické selhání (odmítnuté přihlášení, žádný účet, výchozí stav nejde složit nebo vyložit)

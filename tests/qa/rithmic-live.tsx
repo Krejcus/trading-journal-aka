@@ -75,7 +75,8 @@ function App() {
     if (!SERVER) { say('Stránka jde otevřít jen na tomto Macu a jen proti Rithmic Test.', 'bad'); return undefined; }
     const socket = new WebSocket(SERVER);
     socketRef.current = socket;
-    socket.onopen = () => { setLink('open'); say('Připojeno. Příkazy jdou na Rithmic Test (simulované peníze). První vysoká svíčka je jen pomocná kvůli měřítku.'); };
+    // Text o simulovaných penězích až po potvrzení systému službou (hello), ne při otevření spojení.
+    socket.onopen = () => { setLink('open'); say('Připojeno — čekám, až služba potvrdí Rithmic Test.'); };
     socket.onclose = () => { setLink('closed'); say(TOKEN ? 'Místní proces není dostupný (nebo neplatný token). Spusť scripts/rithmic/devTradeServer.ts a obnov stránku.' : 'Chybí přístupový token — otevři stránku odkazem s #token=…', 'bad'); };
     socket.onmessage = (event) => {
       const message = JSON.parse(String(event.data));
@@ -83,6 +84,7 @@ function App() {
         // Pojistka navíc: jiný systém než Rithmic Test = hned odpojit, nic neposílat.
         if ((message as Hello).system !== 'Rithmic Test') { socket.close(); say(`Tahle stránka je jen pro Rithmic Test — služba hlásí „${(message as Hello).system}“. Odpojeno, nic se neodeslalo.`, 'bad'); return; }
         helloRef.current = message as Hello;
+        say('Připojeno. Příkazy jdou na Rithmic Test (simulované peníze). První vysoká svíčka je jen pomocná kvůli měřítku.');
         setHello(message as Hello);
         const startPrice = (message as Hello).price;
         if (typeof startPrice === 'number') { priceRef.current = startPrice; setPrice(startPrice); }

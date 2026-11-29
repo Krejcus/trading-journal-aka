@@ -14,7 +14,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canonicalServiceDir } from '../../services/rithmic/serviceCheckout';
-import { nextHaltRecord, nodeReadFile, readTradingHalt, withHaltLock, writeTradingHalt } from '../../services/rithmic/tradingHalt';
+import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt } from '../../services/rithmic/tradingHalt';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const mode = process.argv[2];
@@ -28,10 +28,15 @@ if (!user) { console.error('Neznám uživatele Rithmicu — zadej --user (nebo l
 const instanceKey = Buffer.from(JSON.stringify([system, user])).toString('base64url');
 const file = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', `trading-halt-${instanceKey}.json`);
 
+// Stálá služba (konfigurace nainstalovaná): chybějící záznam = zastaveno, stejně jako ve službě.
+const requireRecord = (() => { try { readFileSync(join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', `trading-${instanceKey}.json`)); return true; } catch { return false; } })();
+const before = readTradingHalt(file, nodeReadFile, { requireRecord });
+console.log(`Teď: ${before.halted ? `ZASTAVENO${before.reason ? ` (${before.reason})` : ''}` : 'obchod povolen'} · generace ${before.generation}`);
 let record;
-try { record = withHaltLock(file, () => { const next = nextHaltRecord(readTradingHalt(file, nodeReadFile), mode === 'on', 'terminál', Date.now()); writeTradingHalt(file, next); return next; }); }
+// Vypnout jen tu generaci, kterou jsem právě ukázal (novější „on“ mezitím = odmítnout).
+try { record = changeTradingHalt(file, { on: mode === 'on', ...(mode === 'off' ? { expectGeneration: before.generation } : {}), by: 'terminál', now: Date.now(), requireRecord }); }
 catch (error) { console.error(`Zastavení se NEPODAŘILO zapsat (${(error as Error).message}).`); process.exit(1); }
-const written = readTradingHalt(file, nodeReadFile);
+const written = readTradingHalt(file, nodeReadFile, { requireRecord });
 if (written.generation !== record.generation || written.halted !== (mode === 'on')) { console.error('Zápis se nepotvrdil čtením zpět.'); process.exit(1); }
 console.log(`${mode === 'on' ? 'Nouzové zastavení ZAPNUTO' : 'Obchod znovu povolen'} (generace ${record.generation}, ${file}).`);
 
@@ -48,7 +53,7 @@ const confirmed = await new Promise<boolean>((resolve) => {
     try {
       const message = JSON.parse(String(raw)) as { type?: string; tradingHalt?: { halted: boolean; generation: number }; tradingHaltInstance?: string };
       // Potvrzení jen od služby TÉTO instance (systém + uživatel) a s generací právě zapsaného záznamu.
-      if (message.type === 'hello') { clearTimeout(timer); ws.terminate(); resolve(message.tradingHaltInstance === instanceKey && message.tradingHalt?.generation === record.generation && message.tradingHalt.halted === (mode === 'on')); }
+      if (message.type === 'hello') { clearTimeout(timer); ws.terminate(); resolve(message.tradingHaltInstance === haltInstanceTag(instanceKey) && message.tradingHalt?.generation === record.generation && message.tradingHalt.halted === (mode === 'on')); }
     } catch { /* jiná zpráva */ }
   });
 });

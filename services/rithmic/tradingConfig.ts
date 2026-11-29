@@ -103,3 +103,83 @@ export function installedCodeProblem(input: { head: string | null; dirty: string
   if (input.dirty.trim() !== '') return `kód služby má neuložené změny (${input.dirty.trim().split('\n').length} souborů) — obchod jen s nainstalovanou verzí`;
   return null;
 }
+
+/**
+ * Identita nainstalovaného účtu NEZÁVISLE na platnosti celé konfigurace (Codex 29. 11., 3. kolo, P1-1): poškozená
+ * konfigurace (třeba jen `installedCommit`) nesmí vypnout kontrolu cílového účtu — `Flatten` a automatika by jinak
+ * zasáhly první účet relace. Zdroje: pole `account` konfigurace a `LUCID_ACCOUNT` z lucid.env. Žádný, nebo dva
+ * různé = žádný zápis k brokerovi (kromě potvrzení incidentu).
+ */
+export function installedAccountOf(raw: unknown, envAccount: string | null): { account: string } | { problem: string } {
+  const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).account : undefined;
+  const fromConfig = text(value) ? value : null;
+  const fromEnv = envAccount && envAccount.length <= 120 ? envAccount : null;
+  if (!fromConfig && !fromEnv) return { problem: 'nainstalovaný účet nejde zjistit (konfigurace ani lucid.env)' };
+  if (fromConfig && fromEnv && fromConfig !== fromEnv) return { problem: `konfigurace služby (${fromConfig}) a lucid.env (${fromEnv}) uvádějí jiný účet — spusť instalátor` };
+  return { account: (fromConfig ?? fromEnv) as string };
+}
+
+/** Smí služba na tento účet relace cokoli zapsat (i zavřít)? Jen přesně jeden účet relace = nainstalovaný. */
+export function accountWriteProblem(installed: { account: string } | { problem: string }, sessionAccounts: readonly string[]): string | null {
+  if ('problem' in installed) return installed.problem;
+  if (sessionAccounts.length !== 1) return `přihlášení má ${sessionAccounts.length} účtů, služba je nainstalovaná pro ${installed.account}`;
+  return sessionAccounts[0] === installed.account ? null : `přihlášení vidí účet ${sessionAccounts[0]}, služba je nainstalovaná pro ${installed.account}`;
+}
+
+export interface InstallOptions { maxQuantity?: string; sl?: string; features?: string }
+export type InstallPlan = { ok: true; config: TradingConfig; changes: string[]; riskChanged: boolean } | { ok: false; problem: string };
+
+/**
+ * Cílová konfigurace instalace: převezme OVĚŘENOU předchozí konfiguraci a změní jen výslovně zadané volby (Codex
+ * 29. 11., 3. kolo, P2: opětovné spuštění bez parametrů dřív přepsalo strop 1 na výchozí 3). Celá cílová konfigurace
+ * se ověří stejným validátorem jako ve službě — ještě PŘED předáním běžící služby. `riskChanged` = první instalace,
+ * neplatná předchozí, nebo změna účtu, stropu, SL či funkcí (instalátor pak chce potvrzení člověkem).
+ */
+export function planInstallConfig(input: { previousRaw: unknown; system: string; user: string; account: string; commit: string; options: InstallOptions }): InstallPlan {
+  const previous = input.previousRaw === null || input.previousRaw === undefined ? null : parseTradingConfig(input.previousRaw, { system: input.system, user: input.user });
+  const base = previous?.ok ? previous.config : null;
+  let maxQuantity: number | 'rms' = base?.maxQuantity ?? 3;
+  if (input.options.maxQuantity !== undefined) {
+    const value = input.options.maxQuantity;
+    if (value === 'rms') maxQuantity = 'rms';
+    else if (/^\d{1,4}$/.test(value) && Number(value) >= 1 && Number(value) <= 1_000) maxQuantity = Number(value);
+    else return { ok: false, problem: '--max-quantity: číslo 1–1000 nebo rms' };
+  }
+  let requireStop = base?.requireStop ?? true;
+  if (input.options.sl !== undefined) {
+    if (input.options.sl !== 'povinny' && input.options.sl !== 'nepovinny') return { ok: false, problem: '--sl: povinny nebo nepovinny' };
+    requireStop = input.options.sl === 'povinny';
+  }
+  let features: Record<string, boolean> = { ...(base?.features ?? NO_FEATURES) };
+  if (input.options.features !== undefined) {
+    // Výslovný seznam nahradí celý stav funkcí; `none` = všechny vypnout.
+    features = { ...NO_FEATURES };
+    for (const name of input.options.features === 'none' ? [] : input.options.features.split(',').filter(Boolean)) {
+      if (!Object.prototype.hasOwnProperty.call(NO_FEATURES, name)) return { ok: false, problem: `neznámá funkce „${name}“ (známé: ${Object.keys(NO_FEATURES).join(', ')}, nebo none)` };
+      features[name] = true;
+    }
+  }
+  const raw = { version: 1, system: input.system, user: input.user, account: input.account, maxQuantity, requireStop, features, installedCommit: input.commit };
+  const parsed = parseTradingConfig(raw, { system: input.system, user: input.user });
+  if (parsed.ok === false) return { ok: false, problem: parsed.problem };
+  const config = parsed.config;
+  if (features.bareAdd && !config.features.bareAdd) return { ok: false, problem: 'bareAdd jde jen s --sl nepovinny' };
+  const changes: string[] = [];
+  if (!previous) changes.push('první instalace');
+  else if (!base) changes.push('předchozí konfigurace je neplatná — počítám od výchozích hodnot');
+  const fmtMax = (value: number | 'rms') => (value === 'rms' ? 'podle RMS' : `${value} ks`);
+  const fmtFeatures = (value: TradingFeatures) => Object.entries(value).filter(([, on]) => on).map(([name]) => name).join(', ') || 'žádné';
+  if (base && base.account !== config.account) changes.push(`účet ${base.account} → ${config.account}`);
+  if (base && base.maxQuantity !== config.maxQuantity) changes.push(`strop ${fmtMax(base.maxQuantity)} → ${fmtMax(config.maxQuantity)}`);
+  if (base && base.requireStop !== config.requireStop) changes.push(`SL ${base.requireStop ? 'povinný' : 'nepovinný'} → ${config.requireStop ? 'povinný' : 'nepovinný'}`);
+  if (base && fmtFeatures(base.features) !== fmtFeatures(config.features)) changes.push(`funkce ${fmtFeatures(base.features)} → ${fmtFeatures(config.features)}`);
+  const riskChanged = changes.length > 0;
+  if (base && base.installedCommit !== config.installedCommit) changes.push(`kód ${base.installedCommit.slice(0, 8)} → ${config.installedCommit.slice(0, 8)}`);
+  return { ok: true, config, changes, riskChanged };
+}
+
+/** Jednořádkový souhrn pro instalátor. */
+export function describeConfig(config: TradingConfig): string {
+  const features = Object.entries(config.features).filter(([, on]) => on).map(([name]) => name).join(', ') || 'žádné';
+  return `účet ${config.account} · strop ${config.maxQuantity === 'rms' ? 'podle RMS' : `${config.maxQuantity} ks`} · SL ${config.requireStop ? 'povinný' : 'nepovinný'} · neověřené funkce: ${features} · kód ${config.installedCommit.slice(0, 8)}`;
+}

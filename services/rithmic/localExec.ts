@@ -120,7 +120,7 @@ export interface LocalExecConfig {
    * `epoch` (volitelné) = generace nouzového zastavení: vstup přijatý za jiné generace před zápisem neodejde
    * (rychlé zapnutí a vypnutí zastavení během čekání nepustí pokyn z doby před ním — fáze 2 v3.1, B).
    */
-  liveTrading?: { problem: () => string | null; requireStop: boolean; epoch?: () => number };
+  liveTrading?: { problem: () => string | null; requireStop: boolean; epoch?: () => number; snapshot?: () => { problem: string | null; epoch: number } };
   closeStore?: {
     load(account: string): { pending: LocalExecClose[]; closed: LocalExecClose[] } | null;
     save(account: string, state: { pending: LocalExecClose[]; closed: LocalExecClose[] }): void;
@@ -601,6 +601,15 @@ export class LocalExec {
   private liveEpoch(): number | undefined {
     try { return this.config.liveTrading?.epoch?.(); } catch { return -1; }
   }
+  /** Stav brzdy a jeho generace z JEDNOHO čtení (oddělená čtení by mohla spárovat starý stav s novou generací). */
+  private liveState(): { problem: string | null; epoch: number | undefined } {
+    if (!this.config.liveTrading) return { problem: null, epoch: undefined };
+    if (this.config.liveTrading.snapshot) {
+      try { return this.config.liveTrading.snapshot(); } catch (error) { return { problem: `souhlas nejde ověřit (${error instanceof Error ? error.message : String(error)})`, epoch: -1 }; }
+    }
+    const epoch = this.liveEpoch();
+    return { problem: this.consentProblem(), epoch };
+  }
   private consentProblem(): string | null {
     if (!this.config.liveTrading) return null;
     try { return this.config.liveTrading.problem(); } catch (error) { return `souhlas nejde ověřit (${error instanceof Error ? error.message : String(error)})`; }
@@ -636,7 +645,8 @@ export class LocalExec {
   }
 
   private consentEndedReported = false;
-  private readonly stopCancelTried = new Set<string>();
+  /** Samočinné pokusy o zrušení (zastavení i osiřelé přikoupení) — jeden na příkaz za proces, společná evidence. */
+  private readonly autoCancelTried = new Set<string>();
   /** Souhlas se skutečným účtem skončil a vlastní vstupy dál čekají: ohlásit (jednou), nic nerušit — rozhoduje člověk. */
   private watchConsent(): void {
     if (!this.config.liveTrading) return;
@@ -651,23 +661,61 @@ export class LocalExec {
     const waiting = [...this.orders.values()].filter((order) => !TERMINAL.has(order.status) && isEntryTag(order) && !legIds.has(order.brokerOrderId));
     if (waiting.length === 0) { this.consentEndedReported = false; return; }
     if (this.config.cancelPendingOnStop && this.automation && this.connected && accountId !== undefined && (this.config.accountProblem?.() ?? null) === null) {
-      // Stálá služba: jeden pokus o zrušení každého vlastního čekajícího vstupu (nic se neopakuje).
+      // Stálá služba: jeden pokus o zrušení každého vlastního čekajícího vstupu (nic se neopakuje; evidence pokusů je
+      // společná s hlídačem přikoupení). Úspěch až podle konečného stavu v knize — přijetí požadavku ani výsledek
+      // adaptéru (při vypršení `undefined`, `filled` bere jako konečný) nestačí (Codex 29. 11., 3. kolo, P1-2).
       for (const order of waiting) {
-        if (order.filledQuantity > 0 || this.stopCancelTried.has(order.brokerOrderId)) continue;
-        this.stopCancelTried.add(order.brokerOrderId);
-        void this.broker.cancelOrder(accountId, order.brokerOrderId).catch((error) => {
-          const message = `čekající vstup ${order.brokerOrderId} se po zastavení (${stopReason}) nepodařilo zrušit (${error instanceof Error ? error.message : String(error)}) — zruš ho ručně, jinak se může vyplnit`;
-          this.incidents.push({ kind: 'stop-cancel-failed', message, at: this.now() });
-          if (this.incidents.length > 30) this.incidents.shift();
-          if (this.blocked === null) this.blocked = `stop-cancel-failed: ${message}`.slice(0, 240);
-          this.changed();
+        if (this.autoCancelTried.has(order.brokerOrderId)) continue;
+        this.autoCancelTried.add(order.brokerOrderId);
+        if (order.filledQuantity > 0) {
+          // Částečně vyplněný vstup se samočinně neruší: zachování SL/TP vyplněné části po zrušení zbytku není u Rithmicu
+          // ověřené (stejně jako C12). Blokující incident — zbytek zruš ručně (Zrušit v appce jde i při zastavení).
+          this.blockWith('stop-partial-entry', `vstup ${order.brokerOrderId} je po zastavení (${stopReason}) vyplněný ${order.filledQuantity} z ${order.quantity} ks a zbytek dál pracuje — zbytek zruš ručně a zkontroluj SL/TP`);
+          continue;
+        }
+        void this.cancelAndConfirm(accountId, order).then((outcome) => {
+          if (outcome === 'canceled') {
+            this.incidents.push({ kind: 'stop-cancelled', message: `čekající vstup ${order.brokerOrderId} jsem po zastavení (${stopReason}) zrušil`, at: this.now() });
+            if (this.incidents.length > 30) this.incidents.shift();
+            this.changed();
+            return;
+          }
+          this.blockWith('stop-cancel-failed', `čekající vstup ${order.brokerOrderId} se po zastavení (${stopReason}) nepodařilo zrušit (${outcome}) — zkontroluj pozici a příkaz zruš ručně, jinak se může vyplnit`);
         });
       }
     }
     if (this.consentEndedReported) return;
     this.consentEndedReported = true;
-    this.incidents.push({ kind: 'consent-ended-entries-working', message: `souhlas se skutečným účtem skončil a čeká ${waiting.length} vstup(ů) — zruš je, jinak se mohou vyplnit`, at: this.now() });
+    this.incidents.push({ kind: 'consent-ended-entries-working', message: `obchod na skutečném účtu stojí (${stopReason}) a čeká ${waiting.length} vstup(ů) — zruš je, jinak se mohou vyplnit`, at: this.now() });
     if (this.incidents.length > 20) this.incidents.shift();
+  }
+
+  /** Blokující incident (nový se nepřepíše přes jiný nepotvrzený — čeká ve frontě karet). */
+  private blockWith(kind: string, message: string): void {
+    this.incidents.push({ kind, message, at: this.now() });
+    if (this.incidents.length > 30) this.incidents.shift();
+    const text = `${kind}: ${message}`.slice(0, 240);
+    if (this.blocked === null) this.blocked = text; else this.pendingBlocks.push({ text, symbol: '' });
+    this.changed();
+  }
+  /**
+   * Jeden samočinný pokus o zrušení vlastního příkazu; výsledek jen podle konečného stavu v knize.
+   * 'canceled' = zrušen bez dalšího vyplnění; jinak popis, proč to doložit nejde.
+   */
+  private cancelAndConfirm(accountId: number, order: BrokerOrder): Promise<string> {
+    const filledBefore = order.filledQuantity;
+    return this.broker.cancelOrder(accountId, order.brokerOrderId).then(async () => {
+      const deadline = this.now() + (this.config.moveConfirmMs ?? 1_500);
+      for (;;) {
+        const current = this.orders.get(order.brokerOrderId);
+        if (current && TERMINAL.has(current.status)) {
+          if (current.status === 'canceled' && current.filledQuantity === filledBefore) return 'canceled';
+          return current.filledQuantity > filledBefore ? `mezitím se vyplnilo ${current.filledQuantity - filledBefore} ks` : `skončil stavem ${current.status}`;
+        }
+        if (this.now() >= deadline) return 'zrušení není potvrzené stavem';
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }, (error: unknown) => (error instanceof Error ? error.message : String(error)));
   }
 
   /** Pravidelná kontrola souhlasu (volá server): vypršení se musí ohlásit i na klidném účtu. */
@@ -704,7 +752,6 @@ export class LocalExec {
   private clearResizeMarker(exitTag: string): void {
     try { if (this.config.replaceMarker?.read()?.resize?.exitTag === exitTag) this.setReplaceMarker(null); } catch { /* značka zůstane → ohlásí se při startu */ }
   }
-  private readonly addCancelTried = new Set<string>();
   private readonly addFlatSince = new Map<string, number>();
   private addTimer: ReturnType<typeof setTimeout> | null = null;
   private automation = false;
@@ -737,7 +784,7 @@ export class LocalExec {
     if (accountId === undefined || !this.connected || !this.automation || (this.config.pendingAdd !== true && this.config.pendingAddWatch !== true)) return;
     if ((this.config.accountProblem?.() ?? null) !== null) return; // cizí / nejasný účet: žádná automatika
     for (const order of this.orders.values()) {
-      if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.addCancelTried.has(order.brokerOrderId)) continue;
+      if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.autoCancelTried.has(order.brokerOrderId)) continue;
       if ((this.positions.get(order.symbol)?.netQuantity ?? 0) !== 0) { this.addFlatSince.delete(order.brokerOrderId); continue; }
       if (this.broker.executionNet(accountId, order.symbol) !== 0) {
         // Kniha říká nula, potvrzená vyplnění ještě ne: zkusit znovu vlastním časovačem (na klidném účtu jiná událost
@@ -745,43 +792,24 @@ export class LocalExec {
         const since = this.addFlatSince.get(order.brokerOrderId) ?? this.now();
         this.addFlatSince.set(order.brokerOrderId, since);
         if (this.now() - since >= 5_000) {
-          this.addCancelTried.add(order.brokerOrderId);
-          const message = `pozice na ${order.symbol} vypadá zavřená, ale potvrzená vyplnění to nedokládají — čekající přikoupení ${order.brokerOrderId} dál pracuje; ověř stav a zruš ho ručně`;
-          this.incidents.push({ kind: 'pending-add-unresolved', message, at: this.now() });
-          if (this.incidents.length > 30) this.incidents.shift();
-          this.blocked = `pending-add-unresolved: ${message}`.slice(0, 240);
-          this.changed();
+          this.autoCancelTried.add(order.brokerOrderId);
+          this.blockWith('pending-add-unresolved', `pozice na ${order.symbol} vypadá zavřená, ale potvrzená vyplnění to nedokládají — čekající přikoupení ${order.brokerOrderId} dál pracuje; ověř stav a zruš ho ručně`);
         } else if (!this.addTimer) {
           this.addTimer = setTimeout(() => { this.addTimer = null; this.watchPendingAdds(); }, 500);
           (this.addTimer as { unref?: () => void }).unref?.();
         }
         continue;
       }
-      this.addCancelTried.add(order.brokerOrderId);
-      const report = (detail: string): void => {
-        const message = `pozice na ${order.symbol} je zavřená, ale čekající přikoupení ${order.brokerOrderId} se nepodařilo zrušit (${detail}) — zruš ho ručně, jinak může otevřít novou pozici`;
-        this.incidents.push({ kind: 'pending-add-cancel-failed', message, at: this.now() });
-        if (this.incidents.length > 30) this.incidents.shift();
-        this.blocked = `pending-add-cancel-failed: ${message}`.slice(0, 240);
-        this.changed();
-      };
-      void this.broker.cancelOrder(accountId, order.brokerOrderId).then(async () => {
-        // Přijetí požadavku není zrušení: úspěch až podle stavu příkazu.
-        const deadline = this.now() + (this.config.moveConfirmMs ?? 1_500);
-        for (;;) {
-          const current = this.orders.get(order.brokerOrderId);
-          if (current && TERMINAL.has(current.status)) {
-            if (current.status === 'canceled' && current.filledQuantity === 0) {
-              this.incidents.push({ kind: 'pending-add-cancelled', message: `pozice na ${order.symbol} se zavřela — čekající přikoupení jsem zrušil`, at: this.now() });
-              if (this.incidents.length > 30) this.incidents.shift();
-              this.changed();
-            } else report('přikoupení se mezitím vyplnilo — zkontroluj pozici a její SL/TP');
-            return;
-          }
-          if (this.now() >= deadline) { report('zrušení není potvrzené'); return; }
-          await new Promise((resolve) => setTimeout(resolve, 20));
+      this.autoCancelTried.add(order.brokerOrderId);
+      void this.cancelAndConfirm(accountId, order).then((outcome) => {
+        if (outcome === 'canceled' && (this.orders.get(order.brokerOrderId)?.filledQuantity ?? 0) === 0) {
+          this.incidents.push({ kind: 'pending-add-cancelled', message: `pozice na ${order.symbol} se zavřela — čekající přikoupení jsem zrušil`, at: this.now() });
+          if (this.incidents.length > 30) this.incidents.shift();
+          this.changed();
+          return;
         }
-      }, (error: unknown) => report(error instanceof Error ? error.message : String(error)));
+        this.blockWith('pending-add-cancel-failed', `pozice na ${order.symbol} je zavřená, ale čekající přikoupení ${order.brokerOrderId} se nepodařilo zrušit (${outcome === 'canceled' ? 'přikoupení se mezitím vyplnilo — zkontroluj pozici a její SL/TP' : outcome}) — zruš ho ručně, jinak může otevřít novou pozici`);
+      });
     }
   }
 
@@ -1244,13 +1272,26 @@ export class LocalExec {
       // (pro adaptér demo) běží i účty propek.
       const live = this.isLive();
       let consentProblem: string | null = null;
+      // Generace nouzového zastavení při přijetí — čtená SPOLU se stavem (Codex 29. 11., 3. kolo, P1-3); výměna vstupu
+      // předá svou generaci (`inheritedEpoch`). Porovná se těsně před každým zápisem vstupu i posunu vstupu.
+      let acceptedEpoch: number | undefined;
       if (live) {
         if (!this.config.liveTrading) refuse('místní služba je povolená jen pro testovací prostředí');
-        consentProblem = this.consentProblem();
+        const accepted = this.liveState();
+        consentProblem = accepted.problem;
+        acceptedEpoch = this.inheritedEpoch ?? accepted.epoch;
         // Odebrání (`reduceOnly`) tu jde stejnou cestou jako dřív (Codex 29. 11.: výjimka měnila starý režim) — snížit
         // riziko jde vždy Zavřít a správou SL/TP.
         if (consentProblem !== null && (command.op === 'entry' || command.op === 'replace-entry')) refuse(`obchodování na skutečném účtu je vypnuté: ${consentProblem}`);
       }
+      /** Pozdní kontrola před zápisem rizikového příkazu: stav brzdy teď a stejná generace jako při přijetí. */
+      const liveLate = (): string | null => {
+        if (!live) return null;
+        const now = this.liveState();
+        if (now.problem !== null) return `obchodování na skutečném účtu je vypnuté: ${now.problem}`;
+        if (acceptedEpoch !== undefined && now.epoch !== acceptedEpoch) return 'nouzové zastavení se od přijetí příkazu změnilo — příkaz neodešel, zadej ho znovu';
+        return null;
+      };
       const accountId = this.broker.accountIds()[0];
       if (accountId === undefined) return refuse('adaptér nemá účet (není připojený)');
       // Jiný než nainstalovaný účet: žádný zápis, ani zavření (zasáhl by cizí účet). Potvrzení incidentu jde.
@@ -1275,8 +1316,8 @@ export class LocalExec {
           }
           this.legsUncertain.clear();
           // Nejistota, jejíž karta ještě čeká (i ta právě ukázaná), platí dál až do jejího potvrzení.
-          if (next) this.legsUncertain.add(next.symbol);
-          for (const pending of this.pendingBlocks) this.legsUncertain.add(pending.symbol);
+          if (next?.symbol) this.legsUncertain.add(next.symbol);
+          for (const pending of this.pendingBlocks) if (pending.symbol) this.legsUncertain.add(pending.symbol);
           this.legWriteUnknown = false;
           // Značku smí potvrzení smazat jen tehdy, když žádná výměna ani dělení ochrany v TOMTO běhu právě neběží — jinak
           // patří jí a pád by o ni připravil (Codex 28. 11., 3. kolo, P1-4). `pendingResize` ze startovní značky ne:
@@ -1315,8 +1356,6 @@ export class LocalExec {
           if (command.reduceOnly !== undefined && command.reduceOnly !== true) refuse('reduceOnly smí být jen true (nebo chybět)');
           // Odebrání z pozice (ne vstup): tržní příkaz PROTI pozici bez SL/TP, který ji jen zmenší — viz `quickMarketProblem`.
           const reduceOnly = command.reduceOnly === true;
-          // Generace nouzového zastavení při přijetí (porovná se těsně před zápisem).
-          const acceptedEpoch = live ? (this.inheritedEpoch ?? this.liveEpoch()) : undefined;
           const tag = reduceOnly ? `${CUT_TAG}${clientId}` : `ui-${clientId}`;
           // Idempotence i přes restart služby: značku nesmí nést žádný dnešní příkaz (kniha po
           // výchozím stavu zná i dokončené).
@@ -1510,9 +1549,8 @@ export class LocalExec {
           const consentNow = (): string | null => {
             const client = context?.stillAllowed?.() ?? null;
             if (client !== null) return client;
-            const problem = live ? this.consentProblem() : null;
-            if (problem !== null) return `obchodování na skutečném účtu je vypnuté: ${problem}`;
-            if (live && acceptedEpoch !== undefined && this.liveEpoch() !== acceptedEpoch) return 'nouzové zastavení se od přijetí příkazu změnilo — vstup neodešel, zadej ho znovu';
+            const late = liveLate();
+            if (late !== null) return late;
             return this.blocked !== null ? `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})` : null;
           };
           if (stopTicks === undefined && targetTicks === undefined) {
@@ -1580,7 +1618,7 @@ export class LocalExec {
           const brake = this.flattenCount.get(order.symbol) ?? 0;
           // Generace nouzového zastavení při přijetí výměny: celou výměnou se nese (zastavení zap/vyp během rušení
           // starého vstupu nový vstup nepustí — Codex 29. 11., A–E P1-2).
-          const replaceEpoch = live ? this.liveEpoch() : undefined;
+          const replaceEpoch = acceptedEpoch;
           // 1) Zkouška nanečisto: nový vstup musí projít VŠEMI kontrolami dřív, než se starý zruší. Běží celá
           //    synchronně (bez čekání), takže příznak neuvidí žádný jiný příkaz.
           const link = order.tag.startsWith(ADD_TAG);
@@ -1612,7 +1650,7 @@ export class LocalExec {
           if ((this.flattenCount.get(order.symbol) ?? 0) !== brake) return { ok: false, sent: false, error: 'mezitím proběhlo Zavřít pozici — původní vstup je zrušený a nový jsem nezadal' };
           // 3) Nový vstup běžnou cestou (všechny kontroly znovu, proti čerstvé ceně). Když neprojde, žádný vstup nečeká.
           // (Kontroly vstupu včetně vazby běží synchronně při zavolání — příznak stačí držet do návratu příslibu.)
-          if (live && this.liveEpoch() !== replaceEpoch) return { ok: false, sent: false, error: 'nouzové zastavení se během výměny změnilo — původní vstup je zrušený a nový jsem nezadal' };
+          if (liveLate() !== null) return { ok: false, sent: false, error: 'nouzové zastavení se během výměny změnilo — původní vstup je zrušený a nový jsem nezadal' };
           this.replaceLink = link;
           this.inheritedEpoch = replaceEpoch;
           let placing: Promise<LocalExecResult>;
@@ -2020,8 +2058,8 @@ export class LocalExec {
               return refuse('nová cena Limitu je přes trh — vyplnil by se hned za jinou cenu; zruš ho a použij Market');
             }
             // Těsně před zápisem znovu (zastavení mohl mezitím zapnout jiný proces — CLI).
-            const lateMove = live ? this.consentProblem() : null;
-            if (lateMove !== null || this.blocked !== null) return refuse(lateMove !== null ? `obchodování na skutečném účtu je vypnuté: ${lateMove} — čekající vstup jde jen zrušit` : `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked}) — čekající vstup jde jen zrušit`);
+            const lateMove = liveLate();
+            if (lateMove !== null || this.blocked !== null) return refuse(lateMove !== null ? `${lateMove} — čekající vstup jde jen zrušit` : `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked}) — čekající vstup jde jen zrušit`);
             this.lastLegWriteAt.set(order.symbol, this.now());
             await this.broker.modifyOrder(accountId, orderId, { quantity: order.quantity, orderType: stopEntry ? 'Stop' : 'Limit', ...(stopEntry ? { stopPrice: price } : { limitPrice: price }) });
             // Úspěch až podle stavu: nová cena je v knize A (u vstupu s ochranou) příkaz ochranu dál nese. Zachování
@@ -2055,6 +2093,9 @@ export class LocalExec {
               quantity: order.quantity, orderType: order.orderType, ...(order.orderType === 'Stop' ? { stopPrice: price } : { limitPrice: price }),
             });
           } else if (order.orderType === 'Limit' && order.tag?.startsWith('ui-')) {
+            // Holý vlastní Limit: stejná pozdní kontrola jako u ostatních posunů vstupu (Codex 29. 11., 3. kolo, P1-3).
+            const lateBare = liveLate();
+            if (lateBare !== null || this.blocked !== null) return refuse(lateBare !== null ? `${lateBare} — čekající vstup jde jen zrušit` : `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked}) — čekající vstup jde jen zrušit`);
             this.lastLegWriteAt.set(order.symbol, this.now());
             await this.broker.modifyOrder(accountId, orderId, { quantity: order.quantity, orderType: 'Limit', limitPrice: price });
           } else {

@@ -33,7 +33,9 @@ if [ "${1:-}" = "--uninstall" ]; then
   exit 0
 fi
 
-MAXQ=3; SL=povinny; FEATURES=""
+# Volby se mění jen výslovně: bez nich platí ověřená předchozí konfigurace (první instalace: strop 3, SL povinný,
+# neověřené funkce vypnuté). --features none = všechny vypnout.
+MAXQ=""; SL=""; FEATURES=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --max-quantity) MAXQ="${2:-}"; shift 2 ;;
@@ -42,14 +44,13 @@ while [ $# -gt 0 ]; do
     *) die "Neznámá volba $1" ;;
   esac
 done
-[[ "$MAXQ" =~ '^([1-9][0-9]{0,2}|1000|rms)$' ]] || die "--max-quantity: číslo 1–1000 nebo rms."
-[ "$SL" = povinny ] || [ "$SL" = nepovinny ] || die "--sl: povinny nebo nepovinny."
-[[ "$FEATURES" =~ '^[a-zA-Z,]*$' ]] || die "--features: názvy oddělené čárkou."
+# Instalace nastavuje riziko a schvaluje kód, se kterým se obchoduje → spouští ji člověk v terminálu (critic 29. 11., P2-5).
+[ -t 0 ] && [ -t 1 ] || die "Instalátor spouští člověk v terminálu (nastavuje strop, SL a verzi kódu pro skutečný účet)."
 
-# Jen z kanonického checkoutu, čistý strom, známý commit.
+# Jen z kanonického checkoutu, čistý strom (stejné pravidlo jako služba: i nesledované soubory), známý commit.
 REPO="$(cd "${0:A:h}/../.." && pwd -P)"
 [ ! -L "$CANONICAL" ] && [ "$REPO" = "$(cd "$CANONICAL" 2>/dev/null && pwd -P)" ] || die "Instalátor jde spustit jen z $CANONICAL (tady $REPO)."
-[ -z "$(git -C "$REPO" status --porcelain --untracked-files=no)" ] || die "Checkout služby má neuložené změny — služba by s nimi neobchodovala."
+[ -z "$(git -C "$REPO" --no-optional-locks status --porcelain --untracked-files=normal)" ] || die "Checkout služby má neuložené nebo nesledované soubory — služba by s nimi neobchodovala."
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
 ENV_FILE="$REPO/scripts/rithmic/results/lucid.env"
 [ -f "$ENV_FILE" ] || die "Chybí $ENV_FILE."
@@ -63,37 +64,90 @@ NODE="$(command -v node)"; [ -x "$NODE" ] || die "Nenašel jsem node."
 for v in "$LUCID_USER" "$LUCID_ACCOUNT" "$TAILSCALE_LOGIN" "$REPO" "$NODE"; do
   [[ "$v" =~ '^[A-Za-z0-9@._/ +-]+$' ]] || die "Neočekávaný znak v hodnotě pro plist: $v"
 done
-
-# Běží něco jiného? lucid.sh nebo už běžící stálá služba → nic neměnit (předání přijde v části G).
-{ pgrep -f "devTradeServer.ts.*--live-trading" || pgrep -f "devTradeServer.ts.*--close-only"; } >/dev/null && die "Běží lucid.sh (obchod/zavírání) — ukonči ho, až nebudeš v pozici."
-# Běžící stálá služba: řízené předání (část G) — jen bez pozice a čekajících příkazů, s doloženým čistým koncem.
-# Odmítnutí nebo nejasný výsledek = nic se nemění, stará služba běží dál.
-if launchctl list "$LABEL" >/dev/null 2>&1 && [ -n "$(launchctl list "$LABEL" | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" ]; then
-  "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" || die "Předání neprošlo — běžící služba zůstává (zkus to, až nebudeš v pozici)."
-fi
+HELPER=("$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceInstall.ts")
 
 mkdir -p "$STATE" "$LOGDIR" "$(dirname "$PLIST")"
 KEY="$("$NODE" -e 'process.stdout.write(Buffer.from(JSON.stringify(["LucidTrading", process.argv[1]])).toString("base64url"))' "$LUCID_USER")"
-# Konfigurace obchodu (trvanlivý zápis; služba ji ověří a při chybě nové vstupy zastaví).
-"$NODE" -e '
-const fs = require("fs"); const path = require("path");
-const [file, user, account, maxq, sl, features, commit] = process.argv.slice(1);
-const f = { pendingAdd: false, multiPairSwap: false, entrySplit: false, multiEntry: false, bareAdd: false };
-for (const name of features.split(",").filter(Boolean)) { if (!(name in f)) { console.error("neznámá funkce " + name); process.exit(2); } f[name] = true; }
-const config = { version: 1, system: "LucidTrading", user, account, maxQuantity: maxq === "rms" ? "rms" : Number(maxq), requireStop: sl !== "nepovinny", features: f, installedCommit: commit };
-const tmp = file + ".tmp"; const fd = fs.openSync(tmp, "w", 0o600); fs.writeSync(fd, JSON.stringify(config)); fs.fsyncSync(fd); fs.closeSync(fd);
-fs.renameSync(tmp, file); const dir = fs.openSync(path.dirname(file), "r"); fs.fsyncSync(dir); fs.closeSync(dir);
-' "$STATE/trading-$KEY.json" "$LUCID_USER" "$LUCID_ACCOUNT" "$MAXQ" "$SL" "$FEATURES" "$COMMIT" || die "Konfiguraci nejde zapsat."
+HOLD="$STATE/service-manual-start-required"
+SYNC_LABEL=com.alphatrade.orderflow-sync
+SYNC_PLIST="$ACCOUNT_HOME/Library/LaunchAgents/$SYNC_LABEL.plist"
+READ_PLIST="$ACCOUNT_HOME/Library/LaunchAgents/$READ_LABEL.plist"
 
-# Starý souhlas (model se souhlasem) se nepoužívá — přejmenovat, ať nikoho nemate.
+# Jedna instalace najednou (Codex 29. 11., 3. kolo, P1-7).
+INSTALL_LOCK="$STATE/install-rithmic-service.lock.d"
+mkdir "$INSTALL_LOCK" 2>/dev/null || die "Jiná instalace služby právě běží ($INSTALL_LOCK) — po jejím konci (nebo po kontrole, že neběží) složku smaž."
+HOLD_BACKUP=""; HOLD_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0
+cleanup() {
+  # Neúspěch: vrátit blokaci do stavu před instalací (naše značka „instalace“ nesmí službu zablokovat navždy)
+  # a vrátit odstavené čtení a doplňování archivu.
+  if [ "$DONE" != 1 ]; then
+    if [ "$HOLD_OURS" = 1 ]; then
+      if [ -n "$HOLD_BACKUP" ]; then print -r -- "$HOLD_BACKUP" > "$HOLD"; else rm -f "$HOLD"; fi
+    fi
+    [ "$READ_STOPPED" != 1 ] || [ ! -f "$READ_PLIST" ] || launchctl bootstrap "$DOMAIN" "$READ_PLIST" 2>/dev/null || true
+    [ "$SYNC_STOPPED" != 1 ] || [ ! -f "$SYNC_PLIST" ] || launchctl bootstrap "$DOMAIN" "$SYNC_PLIST" 2>/dev/null || true
+  fi
+  rmdir "$INSTALL_LOCK" 2>/dev/null || true
+}
+trap cleanup EXIT
+
+# 1) Cílová konfigurace a její ověření PŘED čímkoli, co se dotkne běžící služby.
+NEXT="$STATE/trading-$KEY.json.next"
+PLAN_RC=0
+"${HELPER[@]}" plan --key "$KEY" --user "$LUCID_USER" --account "$LUCID_ACCOUNT" --commit "$COMMIT" \
+  --max-quantity "$MAXQ" --sl "$SL" --features "$FEATURES" --out "$NEXT" || PLAN_RC=$?
+[ "$PLAN_RC" = 0 ] || [ "$PLAN_RC" = 10 ] || die "Konfigurace neprošla — služba zůstává beze změny."
+if [ "$PLAN_RC" = 10 ]; then
+  read -r "ANS?Mění se riziko skutečného účtu (viz změny výše). Napiš ano pro pokračování: "
+  [ "$ANS" = ano ] || die "Nepotvrzeno — služba zůstává beze změny."
+fi
+
+# 2) Běží lucid.sh (obchod / zavírání / čtení ručně)? Nic neměnit.
+{ pgrep -f "devTradeServer.ts.*--live-trading" || pgrep -f "devTradeServer.ts.*--close-only"; } >/dev/null && die "Běží lucid.sh (obchod/zavírání) — ukonči ho, až nebudeš v pozici."
+
+# 3) Značka „probíhá instalace“: restartující se úloha se nepřihlásí (služba ji čte hned po zámku, před přihlášením).
+if [ -f "$HOLD" ]; then HOLD_BACKUP="$(cat "$HOLD")"; fi
+print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh)" > "$HOLD"; HOLD_OURS=1
+
+# 4) Čtení a doplňování archivu (jen čtou) odstavit hned: držely by zámek účtu a v mezeře by ho mohly vzít.
+#    Při neúspěchu instalace se vrátí (cleanup). Plist čtení se maže až po úspěchu.
+launchctl list "$SYNC_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$SYNC_LABEL" 2>/dev/null || true; SYNC_STOPPED=1; }
+launchctl list "$READ_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$READ_LABEL" 2>/dev/null || true; READ_STOPPED=1; }
+for _ in {1..30}; do launchctl list "$READ_LABEL" >/dev/null 2>&1 || break; sleep 1; done
+for _ in {1..30}; do pgrep -f "orderFlowBackfill|orderflow-sync" >/dev/null || break; sleep 1; done
+
+# 5) Kdo drží účet? Zámek volný = nic neběží a díky značce ani nenaběhne. Drží ho launchd služba = řízené předání.
+#    Drží ho jiný proces = nic neměnit.
+OLD_RUN="$("${HELPER[@]}" run --key "$KEY" | awk '{print $1}')"
+LOCK_RC=0; HOLDER="$("${HELPER[@]}" lock --key "$KEY")" || LOCK_RC=$?
+if [ "$LOCK_RC" = 3 ]; then
+  JOB_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')"
+  [ -n "$JOB_PID" ] && [ "$HOLDER" = "$JOB_PID" ] || die "Účet drží proces ${HOLDER:-?}, ne stálá služba (${JOB_PID:-neběží}) — nic neměním. Ověř: ps -p ${HOLDER:-0} -o command"
+  HANDOFF_RC=0
+  "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" || HANDOFF_RC=$?
+  if [ "$HANDOFF_RC" = 1 ]; then die "Předání neprošlo — běžící služba zůstává (zkus to, až nebudeš v pozici)."; fi
+  if [ "$HANDOFF_RC" != 0 ]; then
+    # Služba už mohla skončit: neříkat, že běží. Nová verze naběhne tak jako tak (s incidentem je bezpečnější než žádná).
+    echo "POZOR: předání skončilo nejistě — stará služba už nemusí běžet. Instaluji novou; po startu zkontroluj účet a incident." >&2
+  fi
+elif [ "$LOCK_RC" != 0 ]; then
+  die "Zámek účtu nejde ověřit — nic neměním."
+fi
+
+# 6) Starou službu odpojit (skončila předáním, nebo neběží) a ověřit, že zámek účtu je volný.
+launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
+for _ in {1..30}; do [ -z "$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" ] && break; sleep 1; done
+LOCK_RC=0; "${HELPER[@]}" lock --key "$KEY" >/dev/null || LOCK_RC=$?
+[ "$LOCK_RC" = 0 ] || die "Zámek účtu po odpojení úloh pořád někdo drží — nic dalšího nespouštím (ps -ef | grep devTradeServer)."
+
+# 7) Konfigurace, záznam nouzového zastavení (chybějící = zastaveno), starý souhlas pryč.
+"${HELPER[@]}" commit --from "$NEXT" --to "$STATE/trading-$KEY.json" || die "Konfiguraci nejde zapsat."
+rm -f "$NEXT"
+"${HELPER[@]}" init-halt --key "$KEY" || die "Záznam nouzového zastavení nejde založit."
 CONSENT="$REPO/scripts/rithmic/results/live-trading-consent.json"
 [ -f "$CONSENT" ] && mv "$CONSENT" "$CONSENT.ignored-$(date +%Y%m%d%H%M%S)"
-# Služba čtení se nahrazuje (tahle dodává ceny, upozornění, order flow i telefon).
-launchctl bootout "$DOMAIN/$READ_LABEL" 2>/dev/null || true
-rm -f "$ACCOUNT_HOME/Library/LaunchAgents/$READ_LABEL.plist"
-for _ in {1..30}; do launchctl list "$READ_LABEL" >/dev/null 2>&1 || break; sleep 1; done
-# Ruční spuštění ruší blokace po odmítnutém přihlášení / opakovaných pádech.
-rm -f "$STATE/service-manual-start-required" "$STATE/service-start-failures.json" "$STATE/read-manual-start-required"
+# Ruční spuštění ruší blokace po odmítnutém přihlášení / opakovaných pádech (i naši značku instalace).
+rm -f "$STATE/service-start-failures.json" "$STATE/read-manual-start-required"
 
 cat > "$PLIST" <<PLIST_EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -118,7 +172,7 @@ cat > "$PLIST" <<PLIST_EOF
     <key>RITHMIC_SERVICE_JOB</key><string>1</string>
   </dict>
   <key>RunAtLoad</key><true/>
-  <!-- Znovu jen po chybě; blokace (odmítnuté přihlášení, zastavený adaptér, 3 pády v řadě) končí kódem 0. -->
+  <!-- Znovu jen po chybě; blokace (odmítnuté přihlášení, vynucené odhlášení, 3 pády za hodinu / 5 za den) končí kódem 0. -->
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ThrottleInterval</key><integer>30</integer>
   <key>StandardOutPath</key><string>$LOGDIR/service.log</string>
@@ -127,12 +181,19 @@ cat > "$PLIST" <<PLIST_EOF
 </dict></plist>
 PLIST_EOF
 
-launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true
-launchctl bootstrap "$DOMAIN" "$PLIST"
-# Doplňování archivu přeinstalovat z téhož checkoutu: nová verze stálou službu nezastavuje a historii při ní nestahuje.
-if [ -x "$REPO/scripts/rithmic/install-orderflow-sync.sh" ]; then
-  "$REPO/scripts/rithmic/install-orderflow-sync.sh" >/dev/null 2>&1 && echo "Doplňování archivu přeinstalováno." || echo "VAROVÁNÍ: doplňování archivu se nepřeinstalovalo — spusť scripts/rithmic/install-orderflow-sync.sh ručně."
+rm -f "$HOLD" "$READ_PLIST"; DONE=1
+launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchd úlohu nepřijal — služba NEBĚŽÍ (zkontroluj $PLIST)."
+# 8) Úspěch až po ověření nástupce: PID z launchd, nový běh `running`, drží zámek účtu.
+if ! "${HELPER[@]}" verify --key "$KEY" --label "$LABEL" --old-run "${OLD_RUN:-none}"; then
+  echo "POZOR: nová služba se neověřila — podívej se do $LOGDIR/service.log. Pozici jde zavřít v R|Trader." >&2
+  exit 1
 fi
-echo "Nainstalováno: $LABEL (commit ${COMMIT:0:8}, účet $LUCID_ACCOUNT, strop $MAXQ, SL $SL${FEATURES:+, funkce $FEATURES})."
+# 9) Doplňování archivu z téhož checkoutu (nová verze stálou službu nezastavuje a historii při ní nestahuje).
+#    Nepovede-li se, zůstane vypnuté (bezpečná strana: nic nestahuje) a vypíše se to.
+if [ -x "$REPO/scripts/rithmic/install-orderflow-sync.sh" ]; then
+  "$REPO/scripts/rithmic/install-orderflow-sync.sh" >/dev/null 2>&1 && echo "Doplňování archivu přeinstalováno." || echo "VAROVÁNÍ: doplňování archivu je vypnuté — spusť scripts/rithmic/install-orderflow-sync.sh ručně."
+fi
+echo "Nainstalováno: $LABEL (commit ${COMMIT:0:8})."
 echo "Log: $LOGDIR/service.log · nouzové zastavení: npx tsx scripts/rithmic/haltTrading.ts on"
-echo "Spárovaná zařízení s plným rozsahem obchodují taky: npx tsx scripts/rithmic/pairDevice.ts --port 3311 --list"
+echo "Spárovaná zařízení (rozsah full obchoduje taky):"
+"$NODE" --import "$LOADER" "$REPO/scripts/rithmic/pairDevice.ts" --port 3311 --list 2>&1 | sed 's/^/  /' || echo "  (seznam nejde načíst — npx tsx scripts/rithmic/pairDevice.ts --port 3311 --list)"
