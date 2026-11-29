@@ -107,10 +107,10 @@ describe('oponentura A–E (29. 11.)', () => {
     expect(server).toContain("if (typeof rawCommand.on !== 'boolean') throw new Error('nouzové zastavení: on musí být true nebo false');");
     expect(server).toContain('withHaltLock(haltFile, () => writeTradingHalt(haltFile, nextHaltRecord(haltNow(), on, access.label, Date.now())));');
   });
-  it('správa (potvrzení, zařízení, vypnutí zastavení, předání) jen pro původy appky; předání v1 ve stálé službě zakázané', () => {
+  it('správa (potvrzení, zařízení, vypnutí zastavení, předání) jen pro původy appky', () => {
     expect(server).toContain("serveClient(socket, { scope, local: scope === 'full',");
-    expect(server).toContain('const mayHandOff = (beforeRead = false) => !ALWAYS && access.local && LIVE_TRADING');
-    expect(server).toContain('...(access.local && LIVE_TRADING && !CLOSE_ONLY && !ALWAYS ? { maintenancePid: process.pid } : {})');
+    // Předání ve stálé službě je od části G povolené, ale vázané na běh (viz „řízené předání v2“).
+    expect(server).toContain('const mayHandOff = (beforeRead = false) => access.local && LIVE_TRADING');
   });
   it('osiřelá přikoupení se hlídají na skutečném účtu vždy; smazaný soubor zastavení = zastaveno', () => {
     expect(server).toContain('...(LIVE_TRADING ? { pendingAddWatch: true } : {}),');
@@ -124,5 +124,25 @@ describe('Codex A–E (29. 11.)', () => {
     expect(server).toContain('accountProblem: () => {');
     expect(server).toContain("result = await exec!.execute(message.command, { stillAllowed: () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null) });");
     expect(server).toContain("dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'])");
+  });
+});
+
+describe('řízené předání v2 (fáze 2 v3.1, G)', () => {
+  const client = readFileSync('scripts/rithmic/serviceHandoff.ts', 'utf8');
+  const installer = readFileSync('scripts/rithmic/install-rithmic-service.sh', 'utf8');
+  it('služba: vazba na běh (runId + PID), ne na souhlas; chybějící hodnoty neprojdou; rezerva přihlášení i pro ceny a historii', () => {
+    expect(server).toContain("const bound = ALWAYS ? typeof wantedRun === 'string' && wantedRun === runId : typeof grantedAt === 'number' && grantedAt === startConsent?.grantedAt;");
+    expect(server).toContain('if (!checkingRestart && pid === process.pid && bound && mayHandOff(true)) {');
+    expect(server).toContain('maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {})');
+    expect(server).toContain('const plantsFree = plantLogins.filter((at) => now - at < 3_600_000).length + 2 <= PLANT_LOGINS_PER_HOUR;');
+  });
+  it('klient: úspěch jen s výslovným accepted, koncem procesu a záznamem běhu ended-clean téhož runId', () => {
+    expect(client).toContain("if (message.accepted === true && state === 'commit') return finish({ pid, runId });");
+    expect(client).toContain("ws.on('close', () => finish(state === 'commit' ? 'spojení skončilo bez výslovného potvrzení předání' : 'spojení skončilo'));");
+    expect(client).toContain("record.lastRun?.runId !== outcome.runId || record.lastRun.state !== 'ended-clean'");
+    expect(client).toContain("if (message.alwaysTrading !== true || message.maintenanceVersion !== 2");
+  });
+  it('instalátor: běžící služba jen přes předání; neúspěch = nic se nemění', () => {
+    expect(installer).toContain('"$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" || die "Předání neprošlo');
   });
 });

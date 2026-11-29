@@ -1200,8 +1200,10 @@ async function main(): Promise<void> {
       const stored = JSON.parse(readFileSync(budgetFile, 'utf8'));
       const logins = JSON.parse(readFileSync(loginWindowFile, 'utf8'));
       const login = spendRmsQuery(stored, now);
+      // Nástupce se musí přihlásit i ke cenám a historii (dvě přihlášení ve vlastním okně) — Codex 29. 11., v3 P1-7.
+      const plantsFree = plantLogins.filter((at) => now - at < 3_600_000).length + 2 <= PLANT_LOGINS_PER_HOUR;
       return Array.isArray(logins) && logins.every(Number.isFinite) && rmsLoginAllowed(logins, now).allowed
-        && login.allowed && spendRmsQuery(login.state, now).allowed;
+        && login.allowed && spendRmsQuery(login.state, now).allowed && plantsFree;
     } catch { return false; }
   }
   const serveClient = (socket: WebSocket, access: ClientAccess): void => {
@@ -1228,8 +1230,9 @@ async function main(): Promise<void> {
     // `beforeRead`: první kontrola před čerstvým snímkem — nenulová hodnota ze STARÉHO snímku ji nezastaví (jinak by
     // předání nikdy nenačetlo snímek, který by návrat na nulu doložil; Codex 28. 11., 5. kolo, P2-1). Po snímku
     // i při potvrzení předání platí úplné posouzení jako při ukončení.
-    // Stálá služba: předání v1 (vázané na souhlas) zakázané, dokud nebude verze 2 vázaná na běh (část G).
-    const mayHandOff = (beforeRead = false) => !ALWAYS && access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
+    // Předání: v režimu se souhlasem vázané na souhlas, ve stálé službě (verze 2, část G) na identitu běhu (`runId`)
+    // a PID — `grantUnchanged()` tam vrací true, vazbu nese `runId` v žádosti.
+    const mayHandOff = (beforeRead = false) => access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
       && !uncertainWrite && grantUnchanged() && restartBudgetAvailable() && exec?.canRestart(CONTRACT)
       // Stejné posouzení jako při ukončení: neznámá pozice kdekoli na účtu ani čerstvě odeslaný zápis (Codex 28. 11., 2. kolo, P1-4).
       && !broker.accountIds().some((account) => (broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0)
@@ -1238,7 +1241,7 @@ async function main(): Promise<void> {
     const now = Date.now();
     // Identita hned (systém, režim, kontrakt) se svíčkami od startu; historie dorazí druhou zprávou, až bude.
     const liveBars = (at: number, after: number) => [...candles.finished(CONTRACT), ...(candles.current(CONTRACT, at) ? [candles.current(CONTRACT, at)!] : [])].filter((bar) => bar.time > after);
-    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY && !ALWAYS ? { maintenancePid: process.pid } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: instanceKey } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: instanceKey } : {}), account: broker.accountName(broker.accountIds()[0]), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
     if (alertWatch) send(socket, { type: 'alerts', ...alertWatch.status() });
@@ -1258,7 +1261,7 @@ async function main(): Promise<void> {
         const receivedAt = performance.now();
         let id: unknown = null;
         try {
-          const message = JSON.parse(String(raw)) as { id?: unknown; command?: LocalExecCommand; metric?: unknown; maintenanceCommit?: boolean; maintenanceRestart?: { pid?: number; grantedAt?: number } };
+          const message = JSON.parse(String(raw)) as { id?: unknown; command?: LocalExecCommand; metric?: unknown; maintenanceCommit?: boolean; maintenanceRestart?: { pid?: number; grantedAt?: number; runId?: string } };
           id = message.id ?? null;
           if (message.maintenanceCommit === true) {
             const candidate = prepared;
@@ -1270,9 +1273,11 @@ async function main(): Promise<void> {
             return;
           }
           if (message.maintenanceRestart) {
-            const { pid, grantedAt } = message.maintenanceRestart;
+            const { pid, grantedAt, runId: wantedRun } = message.maintenanceRestart;
             let accepted = false;
-            if (!checkingRestart && pid === process.pid && grantedAt === startConsent?.grantedAt && mayHandOff(true)) {
+            // Vazba: ve stálé službě na tento běh (runId + PID), jinak na souhlas. Chybějící hodnoty nikdy neprojdou.
+            const bound = ALWAYS ? typeof wantedRun === 'string' && wantedRun === runId : typeof grantedAt === 'number' && grantedAt === startConsent?.grantedAt;
+            if (!checkingRestart && pid === process.pid && bound && mayHandOff(true)) {
               checkingRestart = true;
               const epoch = commandEpoch;
               const routeEpoch = broker.routeEpoch?.(broker.accountIds()[0]);

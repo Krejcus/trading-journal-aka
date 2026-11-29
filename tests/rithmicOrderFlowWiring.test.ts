@@ -209,7 +209,7 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
     const body = server.slice(hand, hand + 700);
     expect(body).toContain('(broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0');
     expect(body).toContain('(lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)');
-    expect(server).toContain('grantedAt === startConsent?.grantedAt && mayHandOff(true)) {');
+    expect(server).toContain('if (!checkingRestart && pid === process.pid && bound && mayHandOff(true)) {');
   });
   it('ukončení posuzuje riziko celého účtu bez vlastní blokace z minula; čerstvý zápis měřený na drátě', () => {
     expect(server).toContain("exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })");

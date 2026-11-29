@@ -11,7 +11,7 @@
 #   obchoduje jen s touto verzí (jiný commit / neuložené změny = nové vstupy stojí).
 # - Strop výchozí 3 kusy (jako lucid.sh); „rms“ = jen limity propky, jen výslovně. SL výchozí povinný.
 # - Nouzové zastavení: npx tsx scripts/rithmic/haltTrading.ts on (nebo tlačítko v appce); vypnout jen na Macu.
-# - Aktualizace běžící služby: zatím jen ručně mimo pozici (--uninstall a znovu); řízené předání přijde (část G).
+# - Aktualizace běžící služby: řízené předání (serviceHandoff.ts) — jen bez pozice; jinak nic nemění.
 # Návrh: docs/reviews/rithmic-service-no-terminal-design-20261128.md („Fáze 2 v3.1“).
 set -euo pipefail
 
@@ -66,8 +66,10 @@ done
 
 # Běží něco jiného? lucid.sh nebo už běžící stálá služba → nic neměnit (předání přijde v části G).
 { pgrep -f "devTradeServer.ts.*--live-trading" || pgrep -f "devTradeServer.ts.*--close-only"; } >/dev/null && die "Běží lucid.sh (obchod/zavírání) — ukonči ho, až nebudeš v pozici."
+# Běžící stálá služba: řízené předání (část G) — jen bez pozice a čekajících příkazů, s doloženým čistým koncem.
+# Odmítnutí nebo nejasný výsledek = nic se nemění, stará služba běží dál.
 if launchctl list "$LABEL" >/dev/null 2>&1 && [ -n "$(launchctl list "$LABEL" | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')" ]; then
-  die "Stálá služba už běží. Aktualizace zatím jen mimo pozici: scripts/rithmic/install-rithmic-service.sh --uninstall a znovu."
+  "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" || die "Předání neprošlo — běžící služba zůstává (zkus to, až nebudeš v pozici)."
 fi
 
 mkdir -p "$STATE" "$LOGDIR" "$(dirname "$PLIST")"
