@@ -32,7 +32,13 @@ const BEAT_TIMEOUT_MS = 4_000;
 
 interface Bar { time: number; open: number; high: number; low: number; close: number; volume?: number }
 type Limits = import('../services/rithmic/rithmicQuantityLimits').RithmicQuantityLimits;
-interface Hello { account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
+/** Nouzové zastavení stálého obchodu, jak ho hlásí služba (jen zobrazení — rozhoduje vždy služba). */
+export interface RithmicTradingHalt { halted: boolean; generation: number; reason: string | null }
+const parseHalt = (raw: unknown): RithmicTradingHalt | null => {
+  const value = raw as Partial<RithmicTradingHalt> | null;
+  return value && typeof value.halted === 'boolean' && typeof value.generation === 'number' ? { halted: value.halted, generation: value.generation, reason: typeof value.reason === 'string' ? value.reason : null } : null;
+};
+interface Hello { alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
@@ -184,6 +190,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   /** Služba zařízení odmítla (nespárované / odvolané) — obrazovka nabídne nové spárování. */
   const [authFailed, setAuthFailed] = useState<string | null>(null);
   const [hello, setHello] = useState<Hello | null>(null);
+  const [tradingHalt, setTradingHalt] = useState<RithmicTradingHalt | null>(null);
+  const [tradingBlocked, setTradingBlocked] = useState<string | null>(null);
   const [state, setState] = useState<LocalExecState | null>(null);
   const [price, setPrice] = useState<number | null>(null);
   const [link, setLink] = useState<RithmicLocalLinkState>(url ? 'connecting' : 'off');
@@ -367,6 +375,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             setFeedLive(info.feed === true && info.price !== null);
             setHello(info);
             setLimits(info.limits ?? null);
+            setTradingHalt(parseHalt(info.tradingHalt));
+            setTradingBlocked(typeof info.tradingBlocked === 'string' ? info.tradingBlocked : null);
             const bars = info.bars.map(candle);
             // Graf potřebuje aspoň jednu svíčku; testovací trh často stojí.
             if (!bars.length && typeof info.price === 'number') bars.push({ time: Math.floor(Date.now() / 60_000) * 60, open: info.price, high: info.price, low: info.price, close: info.price, volume: 0 });
@@ -417,6 +427,11 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             // Křížení ze služby: rovnou posluchačům (ne přes stav — dvě křížení v jednom okamžiku by se slila).
             const fired = parseRithmicAlertFired(message);
             if (fired) for (const listener of [...alertFiredListeners.current]) { try { listener(fired); } catch { /* karta nesmí shodit spojení */ } }
+          } else if (message.type === 'trading-halt') {
+            setTradingHalt(parseHalt(message.tradingHalt));
+            if ('tradingBlocked' in message) setTradingBlocked(typeof message.tradingBlocked === 'string' ? message.tradingBlocked : null);
+          } else if (message.type === 'trading-blocked') {
+            setTradingBlocked(typeof message.tradingBlocked === 'string' ? message.tradingBlocked : null);
           } else if (message.type === 'limits') {
             setLimits(message.limits as Limits | null);
           } else if (message.type === 'beat') {
@@ -505,7 +520,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     : 'V pozici jde jen přikoupit Marketem do pozice se SL i TP (stejné SL/TP).';
   const NOT_READY = 'Spojení s Rithmicem není připravené — nic se neodeslalo.';
   const inPosition = Boolean(state?.positions.some((item) => item.symbol === hello?.symbol));
-  const entryBlockedReason = uncertain.some(item => !item.confirmed) ? 'Nejdřív ověř výsledek předchozího příkazu.' : readOnly ? 'Účet je připojený jen pro čtení — příkazy jsou vypnuté.' : hello?.closeOnly ? 'Účet je v režimu jen pro zavírání.' : !maxContracts ? 'Limit RMS není dostupný nebo je nulový.' : entryReady ? (inPosition && !scaleInRef.current?.canAdd ? scaleInRef.current?.reason ?? IN_POSITION : null)
+  // Zastavení / blokace stálého obchodu: jen zobrazení důvodu — vstup odmítne služba sama.
+  const entryBlockedReason = tradingHalt?.halted ? 'Obchod je nouzově zastavený — nové vstupy nejdou (zavřít a SL/TP jdou).' : tradingBlocked ? `Nové vstupy stojí: ${tradingBlocked}` : uncertain.some(item => !item.confirmed) ? 'Nejdřív ověř výsledek předchozího příkazu.' : readOnly ? 'Účet je připojený jen pro čtení — příkazy jsou vypnuté.' : hello?.closeOnly ? 'Účet je v režimu jen pro zavírání.' : !maxContracts ? 'Limit RMS není dostupný nebo je nulový.' : entryReady ? (inPosition && !scaleInRef.current?.canAdd ? scaleInRef.current?.reason ?? IN_POSITION : null)
     : link !== 'open' ? 'Místní proces Rithmicu není připojený.'
     : !state?.connected ? 'Rithmic je odpojený.'
     : silent ? 'Místní proces neodpovídá — jde jen zavřít pozici.'
@@ -521,6 +537,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     setInFlight((count) => count + 1);
     return sent.finally(() => setInFlight((count) => Math.max(0, count - 1)));
   }, []);
+  /**
+   * Nouzové zastavení (stálý obchod): ZAPNOUT odkudkoli, VYPNOUT jen na Macu a jen viděnou generaci (služba to ověří).
+   * Není to obchodní příkaz: nejde do deníku ani mezi nejisté příkazy. Výsledek = stav, jak ho služba přečte.
+   */
+  const changeTradingHalt = useCallback(async (on: boolean): Promise<{ ok: boolean; error?: string }> => {
+    const generation = tradingHalt?.generation;
+    const reply = await (connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation }) }) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
+    const next = parseHalt((reply.result as { tradingHalt?: unknown } | undefined)?.tradingHalt);
+    if (next) setTradingHalt(next);
+    return reply.ok ? { ok: true } : { ok: false, error: reply.error ?? 'Služba požadavek nepřijala.' };
+  }, [tradingHalt?.generation]);
   const alertFiredListeners = useRef(new Set<(fired: RithmicAlertFired) => void>());
   /** Odběr křížení ohlášených službou (jen zobrazení). Vrací odhlášení. */
   const onAlertFired = useCallback((listener: (fired: RithmicAlertFired) => void): (() => void) => {
@@ -995,6 +1022,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const liveFills = useMemo(() => liveChartFills(marks && marks.fills.length ? { fills: marks.fills, open: marks.open, symbol, past: pastMarks.map((item) => item.fills) } : null), [marksKey, symbol]); // eslint-disable-line react-hooks/exhaustive-deps
   return {
     alertWatch, sendAlertCommand, onAlertFired,
+    /** Stálý obchod (služba pod launchd): stav zastavení, důvod blokace vstupů, zda nejde ani zavřít. Jen zobrazení. */
+    alwaysTrading: hello?.alwaysTrading === true, tradingHalt, tradingBlocked, closeBlocked: typeof hello?.closeBlocked === 'string' ? hello.closeBlocked : null, changeTradingHalt,
     liveFills,
     legsRemovable,
     reducible, reduceOne,

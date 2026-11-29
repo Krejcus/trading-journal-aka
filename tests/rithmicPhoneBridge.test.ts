@@ -120,6 +120,16 @@ describe('karty stavů telefonu', () => {
     expect(rithmicPhoneCards(calm)).toEqual([]);
   });
 
+  it('stálý obchod: zastavení, blokace vstupů a nemožnost zavřít mají vlastní kartu (bez tlačítka povolit)', () => {
+    expect(rithmicPhoneCards({ ...calm, tradingHalt: { halted: false, generation: 5, reason: null } })).toEqual([]);
+    const halted = rithmicPhoneCards({ ...calm, tradingHalt: { halted: true, generation: 7, reason: 'obchod je nouzově zastavený' }, tradingBlocked: 'jiný důvod' });
+    expect(halted).toHaveLength(1);
+    expect(halted[0]).toMatchObject({ id: 'halt:7', tone: 'red' });
+    expect(halted[0].action).toBeUndefined();
+    expect(rithmicPhoneCards({ ...calm, tradingBlocked: 'kód služby se změnil' })[0]).toMatchObject({ tone: 'amber', title: 'Nové vstupy stojí' });
+    expect(rithmicPhoneCards({ ...calm, closeBlocked: 'přihlášení vidí účet B' })[0]).toMatchObject({ tone: 'red', title: 'Z appky nejde ani zavřít' });
+  });
+
   it('spojení: odpojeno, připojuji, Rithmic odpojen, služba mlčí', () => {
     expect(rithmicPhoneCards({ ...calm, link: 'closed' })[0]).toMatchObject({ id: 'link', tone: 'red' });
     expect(rithmicPhoneCards({ ...calm, helloFresh: false })[0]).toMatchObject({ id: 'hello', tone: 'amber' });

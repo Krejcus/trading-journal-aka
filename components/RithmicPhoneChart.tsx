@@ -237,7 +237,8 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
   const cards = useMemo(() => rithmicPhoneCards({
     link: shownLink, helloFresh: trading.helloFresh || grace, rithmicConnected: Boolean(state?.connected) || grace, silent: trading.silent && !grace, readOnly: trading.readOnly, blocked,
     uncertain: trading.uncertain, closeNote, ackNote, rejection: rejection ? { at: rejection.at, reason: rejection.reason } : null, sessionWarning, foreignOrders: trading.workingOrders,
-  }), [shownLink, grace, trading.helloFresh, state?.connected, trading.silent, trading.readOnly, blocked, trading.uncertain, closeNote, ackNote, rejection?.at, rejection?.reason, sessionWarning, trading.workingOrders]); // eslint-disable-line react-hooks/exhaustive-deps
+    tradingHalt: trading.tradingHalt, tradingBlocked: trading.tradingBlocked, closeBlocked: trading.closeBlocked,
+  }), [shownLink, grace, trading.helloFresh, state?.connected, trading.silent, trading.readOnly, blocked, trading.uncertain, closeNote, ackNote, rejection?.at, rejection?.reason, sessionWarning, trading.workingOrders, trading.tradingHalt, trading.tradingBlocked, trading.closeBlocked]); // eslint-disable-line react-hooks/exhaustive-deps
   const onCardAction = useCallback((card: RithmicPhoneCard) => {
     if (card.action?.kind === 'ack') void confirmIncident();
     else if (card.action?.kind === 'verified') dismissUncertain();

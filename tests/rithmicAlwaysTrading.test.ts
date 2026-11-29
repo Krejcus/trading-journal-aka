@@ -231,3 +231,18 @@ describe('instalátor: plist se opravdu vyrobí (critic 6. kolo)', () => {
     expect(readFileSync(join(dir, 'svc.plist.new'), 'utf8')).toContain('<string>--always-trading</string>');
   });
 });
+
+describe('zastavení v appce (web)', () => {
+  const hook = readFileSync('hooks/useRithmicLocalTrading.ts', 'utf8');
+  const desk = readFileSync('components/RithmicLiveChart.tsx', 'utf8');
+  it('hook: stav z hello i ze zpráv, vypnutí nese viděnou generaci, požadavek mimo deník příkazů', () => {
+    expect(hook).toContain("setTradingHalt(parseHalt(info.tradingHalt));");
+    expect(hook).toContain("} else if (message.type === 'trading-halt') {");
+    expect(hook).toContain("connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation }) })");
+    expect(hook).toContain("const entryBlockedReason = tradingHalt?.halted ?");
+  });
+  it('PC: zastavit jedním klikem, povolit dvěma; jen skutečný účet stálé služby, ne jen pro čtení', () => {
+    expect(desk).toContain("const haltControl = trading.liveAccount && trading.alwaysTrading && !trading.readOnly && link === 'open';");
+    expect(desk).toContain("onClick={() => { if (!tradingHalt?.halted) runHalt(true); else if (resumeArmed) runHalt(false); else setResumeArmed(true); }}");
+  });
+});
