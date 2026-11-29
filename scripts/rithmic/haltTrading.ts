@@ -9,12 +9,12 @@
  * (neběží / jiná verze) — při běhu ho převezme při další kontrole (do 10 s) a vždy těsně před každým vstupem.
  * Zavřít pozici a SL/TP jdou i při zastavení. Uživatel se bere z lucid.env kanonického checkoutu, není-li zadán.
  */
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canonicalServiceDir } from '../../services/rithmic/serviceCheckout';
-import { envAssignments, envValue } from '../../services/rithmic/tradingConfig';
+import { envValue } from '../../services/rithmic/tradingConfig';
 import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt } from '../../services/rithmic/tradingHalt';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -22,10 +22,23 @@ const mode = process.argv[2];
 if (mode !== 'on' && mode !== 'off') { console.error('Použití: haltTrading.ts on|off [--system S --user U]'); process.exit(2); }
 const home = userInfo().homedir;
 const results = join(canonicalServiceDir(home), 'results');
-const envUser = (() => { try { return ((content: string) => (envAssignments(content, 'LUCID_USER') > 1 ? undefined : envValue(content, 'LUCID_USER') ?? undefined))(readFileSync(join(results, 'lucid.env'), 'utf8')); } catch { return undefined; } })();
+const envUser = (() => { try { return envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_USER') ?? undefined; } catch { return undefined; } })();
 const system = arg('system') ?? 'LucidTrading';
 const user = arg('user') ?? envUser;
-if (!user) { console.error('Neznám uživatele Rithmicu — zadej --user (nebo lucid.env v kanonickém checkoutu).'); process.exit(2); }
+if (!user && mode === 'on') {
+  // Uživatel nejde určit (chybí nebo je neplatný lucid.env): ZASTAVIT nesmí selhat → zastavit všechny nainstalované
+  // instance (každá konfigurace `trading-<instance>.json`). Codex 29. 11., 7. kolo, P2.
+  const stateDir = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
+  const keys = readdirSync(stateDir).map((name) => /^trading-([A-Za-z0-9_-]+)\.json$/.exec(name)?.[1]).filter((key): key is string => Boolean(key) && !key!.startsWith('halt-'));
+  if (keys.length === 0) { console.error('Neznám uživatele Rithmicu a žádná služba není nainstalovaná — není co zastavit.'); process.exit(2); }
+  let failed = 0;
+  for (const key of keys) {
+    try { changeTradingHalt(join(stateDir, `trading-halt-${key}.json`), { on: true, by: 'terminál (všechny instance)', now: Date.now(), requireRecord: true }); console.log(`Nouzové zastavení ZAPNUTO pro instanci ${haltInstanceTag(key)}.`); }
+    catch (error) { failed += 1; console.error(`Instance ${haltInstanceTag(key)}: zastavení se NEPODAŘILO zapsat (${(error as Error).message}).`); }
+  }
+  process.exit(failed ? 1 : 3); // 3 = zapsáno, potvrzení od služby bez znalosti instance nečekám
+}
+if (!user) { console.error('Neznám uživatele Rithmicu — zadej --user (nebo oprav lucid.env v kanonickém checkoutu).'); process.exit(2); }
 const instanceKey = Buffer.from(JSON.stringify([system, user])).toString('base64url');
 const file = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', `trading-halt-${instanceKey}.json`);
 

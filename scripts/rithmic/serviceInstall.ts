@@ -4,6 +4,7 @@
  *   serviceInstall.ts plan   --key K --user U --account A --commit C [--max-quantity N|rms] [--sl …] [--features …] --out F
  *       Cílová konfigurace z ověřené předchozí + výslovné volby; ověří ji validátorem služby. Kód 0 = beze změny rizika,
  *       10 = změna rizika (instalátor chce potvrzení), 2 = neplatné.
+ *   serviceInstall.ts env-check --file F             lucid.env v přísném tvaru (stejná čtečka jako služba)
  *   serviceInstall.ts commit --from F --to G         trvanlivé přesunutí konfigurace na místo
  *   serviceInstall.ts lock   --key K                 kernelový zámek služby: 0 = volný, 3 = drží ho proces (vypíše PID)
  *   serviceInstall.ts run    --key K                 runId a stav posledního běhu (pro ověření nástupce)
@@ -18,7 +19,7 @@ import { dirname, join } from 'node:path';
 import { kernelLockPath, nodeLockFs, parseLock } from '../../services/rithmic/serviceLock';
 import { parseRunRecord } from '../../services/rithmic/serviceState';
 import { nextHaltRecord, nodeReadFile, readTradingHalt, withHaltLock, writeTradingHalt } from '../../services/rithmic/tradingHalt';
-import { describeConfig, planInstallConfig } from '../../services/rithmic/tradingConfig';
+import { describeConfig, parseLucidEnv, planInstallConfig } from '../../services/rithmic/tradingConfig';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const need = (name: string): string => { const value = arg(name); if (!value) { console.error(`chybí --${name}`); process.exit(2); } return value; };
@@ -65,6 +66,9 @@ if (command === 'plan') {
   console.log(`Konfigurace: ${describeConfig(plan.config)}`);
   for (const change of plan.changes) console.log(`  změna: ${change}`);
   process.exit(plan.riskChanged ? 10 : 0);
+} else if (command === 'env-check') {
+  const parsed = parseLucidEnv(readFileSync(need('file'), 'utf8'));
+  if (parsed.ok === false) { console.error(parsed.problem); process.exit(2); }
 } else if (command === 'commit') {
   const from = need('from');
   durableWrite(need('to'), readFileSync(from, 'utf8'));

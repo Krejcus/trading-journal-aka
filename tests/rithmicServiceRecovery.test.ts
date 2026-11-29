@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { spendRmsQuery, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, rmsBudgetWeek } from '../services/rithmic/rmsQueryBudget';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../services/rithmic/serviceRecovery';
-import { accountWriteProblem, envAssignments, envValue, installedAccountOf, planInstallConfig } from '../services/rithmic/tradingConfig';
+import { accountWriteProblem, envValue, installedAccountOf, parseLucidEnv, planInstallConfig } from '../services/rithmic/tradingConfig';
 import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt, withHaltLock } from '../services/rithmic/tradingHalt';
 
 const H = 3_600_000;
@@ -158,19 +158,21 @@ describe('lucid.env jako zsh source (Codex 4. kolo P1-2)', () => {
     expect(envValue('export LUCID_USER=jan\n', 'LUCID_USER')).toBe('jan');
     expect(envValue('LUCID_USER="jan novak"\n', 'LUCID_USER')).toBe('jan novak');
     expect(envValue("LUCID_ACCOUNT='LT-1'\nLUCID_USER=x", 'LUCID_ACCOUNT')).toBe('LT-1');
-    expect(envValue('  LUCID_USER=jan # pozn', 'LUCID_USER')).toBe('jan');
+    expect(envValue('  LUCID_USER=jan # pozn', 'LUCID_USER')).toBeNull(); // komentář za hodnotou = nepodporovaný tvar
     expect(envValue('XLUCID_USER=jan', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=', 'LUCID_USER')).toBeNull();
     expect(envValue('LUCID_USER=a\nLUCID_USER=b', 'LUCID_USER')).toBeNull(); // dvojznačné
   });
 });
 
-describe('dvojí přiřazení v lucid.env blokuje (Codex 6. kolo P1-2, P2-1)', () => {
-  it('počítá i dvě přiřazení na jednom řádku; dvojznačný účet = žádný zápis, ani když konfigurace sedí', () => {
-    expect(envAssignments('LUCID_USER=a LUCID_USER=b', 'LUCID_USER')).toBe(2);
-    expect(envAssignments('export LUCID_ACCOUNT=A\n# LUCID_ACCOUNT_OLD=x', 'LUCID_ACCOUNT')).toBe(1);
-    expect(envValue('LUCID_USER=a LUCID_USER=b', 'LUCID_USER')).toBeNull();
+describe('přísná čtečka lucid.env (Codex 6.–7. kolo)', () => {
+  it('jen JMÉNO=hodnota; víc přiřazení, && ; $ nebo opakované jméno = neplatný soubor', () => {
+    expect(parseLucidEnv('# komentář LUCID_USER=B\nLUCID_USER=a\nexport LUCID_ACCOUNT="LT-1"\n')).toEqual({ ok: true, values: { LUCID_USER: 'a', LUCID_ACCOUNT: 'LT-1' } });
+    for (const bad of ['LUCID_USER=a LUCID_USER=b', 'LUCID_ACCOUNT=A &&LUCID_ACCOUNT=B', 'LUCID_USER=a; x=1', 'LUCID_USER=$HOME', 'LUCID_USER=`id`', 'LUCID_USER=a\nLUCID_USER=b']) {
+      expect(parseLucidEnv(bad).ok, bad).toBe(false);
+    }
+    expect(envValue('LUCID_ACCOUNT=A &&LUCID_ACCOUNT=B', 'LUCID_ACCOUNT')).toBeNull();
     const installed = installedAccountOf({ account: 'LT-A' }, { ambiguous: true });
-    expect(accountWriteProblem(installed, ['LT-A'])).toMatch(/víckrát/);
+    expect(accountWriteProblem(installed, ['LT-A'])).toMatch(/neplatný/);
   });
 });

@@ -112,7 +112,7 @@ export function installedCodeProblem(input: { head: string | null; dirty: string
  */
 export function installedAccountOf(raw: unknown, envAccount: string | null | { ambiguous: true }): { account: string } | { problem: string } {
   // Dvojí přiřazení účtu v lucid.env = nikdy „jako by nebylo“ — blokuje každý zápis (Codex 29. 11., 6. kolo, P1-2).
-  if (envAccount && typeof envAccount === 'object') return { problem: 'lucid.env přiřazuje LUCID_ACCOUNT víckrát — nech jen jedno přiřazení' };
+  if (envAccount && typeof envAccount === 'object') return { problem: 'lucid.env je neplatný nebo dvojznačný (viz instalátor) — identitu účtu nejde určit' };
   const value = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).account : undefined;
   const fromConfig = text(value) ? value : null;
   const fromEnv = typeof envAccount === 'string' && envAccount.length <= 120 ? envAccount : null;
@@ -187,20 +187,28 @@ export function describeConfig(config: TradingConfig): string {
 }
 
 /**
- * Hodnota z lucid.env tak, jak ji načte zsh `source`: `NAME=hodnota`, `NAME="…"`, `NAME='…'`, i s `export`
- * (Codex 29. 11., 4. kolo, P1-2: čtečka bez `export` skončila dřív, než se služby zeptala, a instalátor to vyložil
- * jako možná dokončené předání). null = není.
+ * Přísná čtečka lucid.env (Codex 29. 11., 4.–7. kolo): povolený je JEN tvar, u kterého zsh `source` a tahle čtečka dají
+ * stejný výsledek — prázdný řádek, komentář `#…`, nebo `[export ]JMÉNO=hodnota` s hodnotou z bezpečných znaků (volitelně
+ * v uvozovkách). Cokoli jiného (víc přiřazení, `&&`, `;`, `$`, zpětné uvozovky, opakované jméno) = celý soubor neplatný
+ * → identita nejde určit → žádný zápis k brokerovi; instalátor odmítne pokračovat.
  */
-export function envValue(content: string, name: string): string | null {
-  const pattern = `^[ \\t]*(?:export[ \\t]+)?${name}=(?:"([^"\\n]*)"|'([^'\\n]*)'|([^\\s#]*))`;
-  // Víc přiřazení (i na jednom řádku) = dvojznačné: volající to musí zjistit `envAssignments` a blokovat.
-  if (envAssignments(content, name) > 1) return null;
-  const match = new RegExp(pattern, 'm').exec(content);
-  const value = match ? (match[1] ?? match[2] ?? match[3] ?? '') : '';
-  return value ? value : null;
+export type LucidEnv = { ok: true; values: Record<string, string> } | { ok: false; problem: string };
+export function parseLucidEnv(content: string): LucidEnv {
+  const values: Record<string, string> = {};
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i].trim();
+    if (line === '' || line.startsWith('#')) continue;
+    const match = /^(?:export[ \t]+)?([A-Z_][A-Z0-9_]*)=(?:"([A-Za-z0-9@._+\-/ ]*)"|'([A-Za-z0-9@._+\-/ ]*)'|([A-Za-z0-9@._+\-/]*))$/.exec(line);
+    if (!match) return { ok: false, problem: `lucid.env: řádek ${i + 1} má nepodporovaný tvar (jen JMÉNO=hodnota, bez víc příkazů na řádku)` };
+    if (Object.prototype.hasOwnProperty.call(values, match[1])) return { ok: false, problem: `lucid.env: ${match[1]} je přiřazený víckrát` };
+    values[match[1]] = match[2] ?? match[3] ?? match[4] ?? '';
+  }
+  return { ok: true, values };
 }
 
-/** Počet přiřazení proměnné kdekoli v souboru (i víc na jednom řádku: `A=1 A=2`) — víc než 1 = dvojznačné. */
-export function envAssignments(content: string, name: string): number {
-  return (content.match(new RegExp(`(?:^|[\\s;])(?:export[ \\t]+)?${name}=`, 'gm')) ?? []).length;
+/** Hodnota z lucid.env (přísně); neplatný soubor nebo prázdná hodnota = null. */
+export function envValue(content: string, name: string): string | null {
+  const parsed = parseLucidEnv(content);
+  return parsed.ok && parsed.values[name] ? parsed.values[name] : null;
 }

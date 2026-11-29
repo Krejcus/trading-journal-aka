@@ -32,7 +32,7 @@ import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
-import { accountWriteProblem, envAssignments, envValue, installedAccountOf, installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
+import { accountWriteProblem, envValue, installedAccountOf, parseLucidEnv, installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
 import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
@@ -1053,7 +1053,7 @@ async function main(): Promise<void> {
     let envAccount: string | null | { ambiguous: true } = null;
     try {
       const content = readFileSync(join(results, 'lucid.env'), 'utf8');
-      envAccount = envAssignments(content, 'LUCID_ACCOUNT') > 1 ? { ambiguous: true } : envValue(content, 'LUCID_ACCOUNT');
+      envAccount = parseLucidEnv(content).ok ? envValue(content, 'LUCID_ACCOUNT') : { ambiguous: true };
     } catch { envAccount = null; }
     return installedAccountOf(raw, envAccount);
   })() : null;

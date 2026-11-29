@@ -54,9 +54,9 @@ REPO="$(cd "${0:A:h}/../.." && pwd -P)"
 COMMIT="$(git -C "$REPO" rev-parse HEAD)"
 ENV_FILE="$REPO/scripts/rithmic/results/lucid.env"
 [ -f "$ENV_FILE" ] || die "Chybí $ENV_FILE."
-for NAME in LUCID_USER LUCID_ACCOUNT TAILSCALE_LOGIN; do
-  [ "$(grep -cE "^[[:space:]]*(export[[:space:]]+)?$NAME=" "$ENV_FILE" || true)" -le 1 ] || die "V $ENV_FILE je $NAME přiřazený víckrát — nech jen jedno přiřazení."
-done
+# Stejná přísná čtečka jako služba a terminál: cokoli, kde by se `source` a čtečka mohly rozejít, = konec.
+[ -f "$REPO/node_modules/tsx/dist/loader.mjs" ] || die "Chybí tsx (npm ci v checkoutu služby)."
+"$(command -v node)" --import "$REPO/node_modules/tsx/dist/loader.mjs" "$REPO/scripts/rithmic/serviceInstall.ts" env-check --file "$ENV_FILE" || die "lucid.env nejde použít (viz výše)."
 source "$ENV_FILE"
 [ -n "${LUCID_USER:-}" ] && [ -n "${LUCID_ACCOUNT:-}" ] && [ -n "${TAILSCALE_LOGIN:-}" ] || die "V $ENV_FILE chybí LUCID_USER, LUCID_ACCOUNT nebo TAILSCALE_LOGIN."
 LOADER="$REPO/node_modules/tsx/dist/loader.mjs"
@@ -77,6 +77,8 @@ job_query() {
   if [ "$rc" = 0 ]; then
     JQ_STATE=loaded
     JQ_PID="$(print -r -- "$out" | sed -n 's/^	pid = \([0-9][0-9]*\)$/\1/p' | head -1 || true)"
+    # Běžící úloha bez přečteného PID = nevím, kdo běží → konec (Codex 29. 11., 7. kolo).
+    if [ -z "$JQ_PID" ] && print -r -- "$out" | grep -q "^	state = running"; then die "launchd hlásí běžící $1, ale PID nejde přečíst — nic neměním."; fi
     return 0
   fi
   if [ "$rc" = 113 ] || print -r -- "$out" | grep -q "Could not find service"; then JQ_STATE=absent; return 0; fi
@@ -114,7 +116,10 @@ cleanup() {
   if [ "$DONE" != 1 ]; then
     [ "${SYNC_PARKED_OURS:-0}" != 1 ] || [ ! -f "$SYNC_PARKED" ] || [ -f "$SYNC_PLIST" ] || mv "$SYNC_PARKED" "$SYNC_PLIST" 2>/dev/null || true
     # Starou službu jsme odpojili a instalace selhala: radši ji vrátit (s incidentem je bezpečnější než žádná).
-    [ "$SERVICE_BOOTED_OUT" != 1 ] || [ ! -f "$PLIST" ] || launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || true
+    if [ "$SERVICE_BOOTED_OUT" = 1 ]; then
+      if [ -f "$PLIST" ] && launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null; then echo "Stará služba vrácena do launchd — zkontroluj log, jestli naběhla." >&2
+      else echo "POZOR: stálá služba byla odpojena a NEPODAŘILO se ji vrátit — služba NEBĚŽÍ. Pozici zavři v R|Trader nebo lucid.sh zavirani." >&2; fi
+    fi
     [ "$READ_STOPPED" != 1 ] || [ ! -f "$READ_PLIST" ] || launchctl bootstrap "$DOMAIN" "$READ_PLIST" 2>/dev/null || true
     [ "$SYNC_STOPPED" != 1 ] || [ ! -f "$SYNC_PLIST" ] || launchctl bootstrap "$DOMAIN" "$SYNC_PLIST" 2>/dev/null || true
   fi
@@ -139,7 +144,8 @@ fi
 # 3) Značka „probíhá instalace“ (vlastní soubor, ne blokace služby): restartující se úloha se nepřihlásí — služba ji čte
 #    hned po zámku, před přihlášením.
 # Atomicky (dočasný soubor + přejmenování): prázdná značka po výpadku proudu by jinak blokovala navždy.
-print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$, boot $BOOT)" > "$MARK.tmp" && mv "$MARK.tmp" "$MARK"; MARK_OURS=1
+{ print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$, boot $BOOT)" > "$MARK.tmp" && mv "$MARK.tmp" "$MARK"; } || die "Značku instalace nejde zapsat — nic neměním."
+MARK_OURS=1
 
 # 4) Čtení a doplňování archivu (jen čtou) odstavit hned: držely by zámek účtu a v mezeře by ho mohly vzít.
 #    Při neúspěchu instalace se vrátí (cleanup). Plist čtení se maže až po úspěchu.
