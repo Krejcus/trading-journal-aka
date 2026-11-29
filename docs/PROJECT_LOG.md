@@ -288,7 +288,10 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-11-29 — Claude: fáze 2 v3.1 — stále připravený obchod bez terminálu (postaveno, NENASAZENO)
+### 2026-11-29 — Claude: fáze 2 v3.1 — stále připravený obchod bez terminálu (NAINSTALOVÁNO 21:08, 544ca1df)
+- **21:08 Filip nainstaloval** `com.alphatrade.rithmic-service` na 544ca1df: služba drží zámek účtu, běh `running`,
+  „obchod připravený · strop 3 ks · SL povinný“, zastavení vypnuto, služba čtení odinstalovaná. Kanonický checkout
+  NEPOSOUVAT bez nové instalace (služba by zastavila nové vstupy). První ostrý obchod na Lucidu zatím neproběhl.
 - **Rozhodnutí Filipa 29. 11.:** žádný souhlas, věta ani Touch ID — účet je pořád připravený, příkaz odejde jen
   kliknutím v appce. Souhlas nahrazuje konfigurace od instalátoru (`trading-<instance>.json`: účet, strop výchozí 3,
   povinný SL, neověřené funkce vypnuté, nainstalovaný commit) a nouzové zastavení (`haltTrading.ts on|off`).
