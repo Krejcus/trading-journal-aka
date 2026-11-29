@@ -467,4 +467,15 @@ Critic: OPRAVIT (0× P1, 5× P2). Codex 3. kolo: BLOKUJE (7× P1, 8× P2). Oprav
 
 **Critic 4. kolo (OPRAVIT, 2× P2) — opraveno:** instalátor u už nainstalované služby se smazaným záznamem zastavení založí ZASTAVENO; stálá služba před prvním přihlášením cen a historie ověří (bez utracení), že projde přihlášení k účtu, jinak kód 1 bez přihlášení. Navíc: nejisté předání se živou starou službou = nic neodpojit; neúspěšná instalace po odpojení vrátí starou službu; instalátor vypíše stav obchodu z logu.
 
+**Codex 4. kolo (BLOKUJE, 5× P1, 9× P2 na `3629675d`) — opraveno:**
+- instalátor: volný zámek instance + živá launchd služba = jiná instance → nic neodpojit; z předání pokračují jen kódy 0 a 4 (cokoli jiného, i chyba klienta před dotazem = nic se neukončilo); uživatel pro předání ze shellu (`--user`), lucid.env se čte jako zsh `source` (i `export`); kód 4 se živou starou službou = nic neodpojit;
+- paměťové zastavení (selhaný zápis `on`) má vlastní novější generaci — staré `off` ho nezruší; chybějící záznam u už nainstalované služby = ZASTAVENO (`ed7154f2`);
+- vazba na účet (lucid.env) ve VŠECH režimech na skutečném účtu, i `lucid.sh zavirani` a obchod se souhlasem — po obnově spojení s jiným účtem nic nezapisovat;
+- pozdní vyplnění samočinně zrušeného příkazu = blokující incident; u víc kusů navíc autoritativní čtení po zrušení;
+- nejasný stav přikoupení nespotřebuje pokus o zrušení; všechny blokace jdou jednou cestou (nová karta nepřepíše nepotvrzenou);
+- vynucené odhlášení během startu se zapíše jako blokace hned;
+- značka instalace je oddělený soubor (blokaci služby instalátor nemaže); návrat ke staré službě až do přijetí nástupce; starý plist archivu se odloží a vrátí jen při neúspěchu;
+- předání přijme otisk i starší tvar identity (c7201588); po potvrzení je nedoložený výsledek vždy kód 4;
+- důvod blokace zahrnuje rozpor identity účtu (zavření pak nejde).
+
 **Zbývá (mimo tento verdikt):** tlačítko a stav zastavení v appce (web, telefon); rotace sdíleného tokenu skutečného účtu; část I (provoz); částečně vyplněný vstup při zastavení ověřit u Rithmicu (zrušení zbytku vs. SL/TP vyplněné části); nulový seznam účtů dál shodí start adaptéru (počítá se jako drahý neúspěch); stálý režim nejde na Rithmic Test → první ostré ověření na Lucidu.

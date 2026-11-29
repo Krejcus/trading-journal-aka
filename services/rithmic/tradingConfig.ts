@@ -183,3 +183,14 @@ export function describeConfig(config: TradingConfig): string {
   const features = Object.entries(config.features).filter(([, on]) => on).map(([name]) => name).join(', ') || 'žádné';
   return `účet ${config.account} · strop ${config.maxQuantity === 'rms' ? 'podle RMS' : `${config.maxQuantity} ks`} · SL ${config.requireStop ? 'povinný' : 'nepovinný'} · neověřené funkce: ${features} · kód ${config.installedCommit.slice(0, 8)}`;
 }
+
+/**
+ * Hodnota z lucid.env tak, jak ji načte zsh `source`: `NAME=hodnota`, `NAME="…"`, `NAME='…'`, i s `export`
+ * (Codex 29. 11., 4. kolo, P1-2: čtečka bez `export` skončila dřív, než se služby zeptala, a instalátor to vyložil
+ * jako možná dokončené předání). null = není.
+ */
+export function envValue(content: string, name: string): string | null {
+  const match = new RegExp(`^[ \\t]*(?:export[ \\t]+)?${name}=(?:"([^"\\n]*)"|'([^'\\n]*)'|([^\\s#]*))`, 'm').exec(content);
+  const value = match ? (match[1] ?? match[2] ?? match[3] ?? '') : '';
+  return value ? value : null;
+}

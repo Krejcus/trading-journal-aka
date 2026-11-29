@@ -76,14 +76,15 @@ READ_PLIST="$ACCOUNT_HOME/Library/LaunchAgents/$READ_LABEL.plist"
 # Jedna instalace najednou (Codex 29. 11., 3. kolo, P1-7).
 INSTALL_LOCK="$STATE/install-rithmic-service.lock.d"
 mkdir "$INSTALL_LOCK" 2>/dev/null || die "Jiná instalace služby právě běží ($INSTALL_LOCK) — po jejím konci (nebo po kontrole, že neběží) složku smaž."
-HOLD_BACKUP=""; HOLD_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0; SERVICE_BOOTED_OUT=0
+MARK="$STATE/service-install-in-progress"
+SYNC_PARKED="$STATE/orderflow-sync.plist.parked-by-installer"
+MARK_OURS=0; DONE=0; SYNC_STOPPED=0; READ_STOPPED=0; SERVICE_BOOTED_OUT=0
 cleanup() {
-  # Neúspěch: vrátit blokaci do stavu před instalací (naše značka „instalace“ nesmí službu zablokovat navždy)
-  # a vrátit odstavené čtení a doplňování archivu.
+  # Vlastní značka instalace pryč vždy (blokaci služby `service-manual-start-required` neúspěch NEMĚNÍ — mohla vzniknout
+  # během instalace). Při neúspěchu vrátit odstavené čtení, doplňování archivu a starou službu.
+  [ "$MARK_OURS" != 1 ] || rm -f "$MARK"
   if [ "$DONE" != 1 ]; then
-    if [ "$HOLD_OURS" = 1 ]; then
-      if [ -n "$HOLD_BACKUP" ]; then print -r -- "$HOLD_BACKUP" > "$HOLD"; else rm -f "$HOLD"; fi
-    fi
+    [ ! -f "$SYNC_PARKED" ] || [ -f "$SYNC_PLIST" ] || mv "$SYNC_PARKED" "$SYNC_PLIST" 2>/dev/null || true
     # Starou službu jsme odpojili a instalace selhala: radši ji vrátit (s incidentem je bezpečnější než žádná).
     [ "$SERVICE_BOOTED_OUT" != 1 ] || [ ! -f "$PLIST" ] || launchctl bootstrap "$DOMAIN" "$PLIST" 2>/dev/null || true
     [ "$READ_STOPPED" != 1 ] || [ ! -f "$READ_PLIST" ] || launchctl bootstrap "$DOMAIN" "$READ_PLIST" 2>/dev/null || true
@@ -107,13 +108,15 @@ fi
 # 2) Běží lucid.sh (obchod / zavírání / čtení ručně)? Nic neměnit.
 { pgrep -f "devTradeServer.ts.*--live-trading" || pgrep -f "devTradeServer.ts.*--close-only"; } >/dev/null && die "Běží lucid.sh (obchod/zavírání) — ukonči ho, až nebudeš v pozici."
 
-# 3) Značka „probíhá instalace“: restartující se úloha se nepřihlásí (služba ji čte hned po zámku, před přihlášením).
-if [ -f "$HOLD" ]; then HOLD_BACKUP="$(cat "$HOLD")"; fi
-print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh)" > "$HOLD"; HOLD_OURS=1
+# 3) Značka „probíhá instalace“ (vlastní soubor, ne blokace služby): restartující se úloha se nepřihlásí — služba ji čte
+#    hned po zámku, před přihlášením.
+print -r -- "$(date -u +%Y-%m-%dT%H:%M:%SZ) probíhá instalace (install-rithmic-service.sh, PID $$)" > "$MARK"; MARK_OURS=1
 
 # 4) Čtení a doplňování archivu (jen čtou) odstavit hned: držely by zámek účtu a v mezeře by ho mohly vzít.
 #    Při neúspěchu instalace se vrátí (cleanup). Plist čtení se maže až po úspěchu.
 launchctl list "$SYNC_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$SYNC_LABEL" 2>/dev/null || true; SYNC_STOPPED=1; }
+# Starý plist archivu odložit: po přihlášení k Macu by jinak RunAtLoad pustil starou verzi (Codex 29. 11., 4. kolo, P2).
+[ ! -f "$SYNC_PLIST" ] || mv "$SYNC_PLIST" "$SYNC_PARKED"
 launchctl list "$READ_LABEL" >/dev/null 2>&1 && { launchctl bootout "$DOMAIN/$READ_LABEL" 2>/dev/null || true; READ_STOPPED=1; }
 for _ in {1..30}; do launchctl list "$READ_LABEL" >/dev/null 2>&1 || break; sleep 1; done
 for _ in {1..30}; do pgrep -f "orderFlowBackfill|orderflow-sync" >/dev/null || break; sleep 1; done
@@ -126,8 +129,9 @@ if [ "$LOCK_RC" = 3 ]; then
   JOB_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')"
   [ -n "$JOB_PID" ] && [ "$HOLDER" = "$JOB_PID" ] || die "Účet drží proces ${HOLDER:-?}, ne stálá služba (${JOB_PID:-neběží}) — nic neměním. Ověř: ps -p ${HOLDER:-0} -o command"
   HANDOFF_RC=0
-  "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" || HANDOFF_RC=$?
-  if [ "$HANDOFF_RC" = 1 ]; then die "Předání neprošlo — běžící služba zůstává (zkus to, až nebudeš v pozici)."; fi
+  "$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" --user "$LUCID_USER" || HANDOFF_RC=$?
+  # Jen 0 (čistý konec) a 4 (nejistý, služba skončila) pokračují. Cokoli jiného (1, 2, pád klienta) = nic se neukončilo.
+  if [ "$HANDOFF_RC" != 0 ] && [ "$HANDOFF_RC" != 4 ]; then die "Předání neprošlo (kód $HANDOFF_RC) — běžící služba zůstává (zkus to, až nebudeš v pozici)."; fi
   if [ "$HANDOFF_RC" != 0 ] && kill -0 "$JOB_PID" 2>/dev/null; then
     die "Předání skončilo nejistě a stará služba (PID $JOB_PID) pořád běží — nic neodpojuji. Zkontroluj účet a zkus to znovu."
   fi
@@ -137,6 +141,11 @@ if [ "$LOCK_RC" = 3 ]; then
   fi
 elif [ "$LOCK_RC" != 0 ]; then
   die "Zámek účtu nejde ověřit — nic neměním."
+else
+  # Zámek TÉTO instance je volný, ale launchd úloha běží = služba jiné instance (např. změněný LUCID_USER) s možnou
+  # pozicí. Nic neodpojovat (Codex 29. 11., 4. kolo, P1-1).
+  LIVE_PID="$(launchctl list "$LABEL" 2>/dev/null | sed -n 's/.*"PID" = \([0-9]*\);.*/\1/p')"
+  [ -z "$LIVE_PID" ] || die "Stálá služba běží (PID $LIVE_PID), ale nedrží zámek účtu $LUCID_USER — patří jiné instanci. Nic neměním; nejdřív ji ukonči mimo pozici."
 fi
 
 # 6) Starou službu odpojit (skončila předáním, nebo neběží) a ověřit, že zámek účtu je volný.
@@ -188,8 +197,10 @@ cat > "$PLIST" <<PLIST_EOF
 </dict></plist>
 PLIST_EOF
 
-rm -f "$HOLD" "$READ_PLIST"; DONE=1
+rm -f "$HOLD" "$MARK"; MARK_OURS=0
 launchctl bootstrap "$DOMAIN" "$PLIST" || die "launchd úlohu nepřijal — služba NEBĚŽÍ (zkontroluj $PLIST)."
+# Návrat ke staré službě končí až s přijatým nástupcem; čtení odchází definitivně.
+DONE=1; rm -f "$READ_PLIST"
 # 8) Úspěch až po ověření nástupce: PID z launchd, nový běh `running`, drží zámek účtu.
 if ! "${HELPER[@]}" verify --key "$KEY" --label "$LABEL" --old-run "${OLD_RUN:-none}"; then
   echo "POZOR: nová služba se neověřila — podívej se do $LOGDIR/service.log. Pozici jde zavřít v R|Trader." >&2
@@ -198,7 +209,8 @@ fi
 # 9) Doplňování archivu z téhož checkoutu (nová verze stálou službu nezastavuje a historii při ní nestahuje).
 #    Nepovede-li se, zůstane vypnuté (bezpečná strana: nic nestahuje) a vypíše se to.
 if [ -x "$REPO/scripts/rithmic/install-orderflow-sync.sh" ]; then
-  "$REPO/scripts/rithmic/install-orderflow-sync.sh" >/dev/null 2>&1 && echo "Doplňování archivu přeinstalováno." || echo "VAROVÁNÍ: doplňování archivu je vypnuté — spusť scripts/rithmic/install-orderflow-sync.sh ručně."
+  if "$REPO/scripts/rithmic/install-orderflow-sync.sh" >/dev/null 2>&1; then rm -f "$SYNC_PARKED"; echo "Doplňování archivu přeinstalováno."
+  else echo "VAROVÁNÍ: doplňování archivu je vypnuté (starý plist odložen v $SYNC_PARKED) — spusť scripts/rithmic/install-orderflow-sync.sh ručně."; fi
 fi
 echo "Nainstalováno: $LABEL (commit ${COMMIT:0:8})."
 # Stav obchodu podle služby (připravený / proč stojí) — úspěch instalace neznamená, že vstupy jdou.

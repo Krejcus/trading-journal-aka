@@ -933,6 +933,24 @@ describe('místní služba: skutečný účet je vypnutý, dokud ho nezapne plat
     t.broker.stop();
   });
 
+  it('pozdní vyplnění samočinně zrušeného vstupu = blokující incident i po ohlášeném zrušení (Codex 4. kolo P1-5)', async () => {
+    let problem: string | null = null;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: true, positionSettleMs: 20, moveConfirmMs: 300 } });
+    t.exec.enableAutomation();
+    const placed = await t.run(entry());
+    await flush();
+    const entryId = (placed as { result: { orderId: string } }).result.orderId;
+    problem = 'nouzové zastavení obchodu';
+    t.exec.checkConsent();
+    await sleep(200);
+    expect(t.exec.state().incidents.some((incident) => incident.kind === 'stop-cancelled')).toBe(true);
+    t.server.notifyLive(entryId, 5, { fill_id: 'LATE1', fill_size: 1, fill_price: 7000, total_fill_size: 1 });
+    await sleep(150);
+    expect(t.exec.state().incidents.some((incident) => incident.kind === 'auto-cancel-late-fill')).toBe(true);
+    expect(t.exec.state().blocked).not.toBeNull();
+    t.broker.stop();
+  });
+
   it('generace zastavení se čte spolu se stavem: změna mezi přijetím a zápisem vstup zastaví (Codex 3. kolo P1-3)', async () => {
     let generation = 1;
     const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => null, requireStop: true, epoch: () => generation, snapshot: () => ({ problem: null, epoch: generation }) }, positionSettleMs: 20 } });

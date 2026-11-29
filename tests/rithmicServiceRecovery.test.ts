@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { spendRmsQuery, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, rmsBudgetWeek } from '../services/rithmic/rmsQueryBudget';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../services/rithmic/serviceRecovery';
-import { accountWriteProblem, installedAccountOf, planInstallConfig } from '../services/rithmic/tradingConfig';
+import { accountWriteProblem, envValue, installedAccountOf, planInstallConfig } from '../services/rithmic/tradingConfig';
 import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt, withHaltLock } from '../services/rithmic/tradingHalt';
 
 const H = 3_600_000;
@@ -150,5 +150,16 @@ describe('nouzové zastavení po 3. kole Codexe (P1-4, P1-5 zbytek, critic P3)',
     const key = Buffer.from(JSON.stringify(['LucidTrading', 'tajny-uzivatel'])).toString('base64url');
     expect(haltInstanceTag(key)).toMatch(/^[0-9a-f]{16}$/);
     expect(haltInstanceTag(key)).not.toContain(key);
+  });
+});
+
+describe('lucid.env jako zsh source (Codex 4. kolo P1-2)', () => {
+  it('s export, uvozovkami i bez nich', () => {
+    expect(envValue('export LUCID_USER=jan\n', 'LUCID_USER')).toBe('jan');
+    expect(envValue('LUCID_USER="jan novak"\n', 'LUCID_USER')).toBe('jan novak');
+    expect(envValue("LUCID_ACCOUNT='LT-1'\nLUCID_USER=x", 'LUCID_ACCOUNT')).toBe('LT-1');
+    expect(envValue('  LUCID_USER=jan # pozn', 'LUCID_USER')).toBe('jan');
+    expect(envValue('XLUCID_USER=jan', 'LUCID_USER')).toBeNull();
+    expect(envValue('LUCID_USER=', 'LUCID_USER')).toBeNull();
   });
 });

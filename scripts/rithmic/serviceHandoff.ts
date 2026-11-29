@@ -14,12 +14,13 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canonicalServiceDir } from '../../services/rithmic/serviceCheckout';
+import { envValue } from '../../services/rithmic/tradingConfig';
 import { parseRunRecord } from '../../services/rithmic/serviceState';
 import { haltInstanceTag } from '../../services/rithmic/tradingHalt';
 
 const home = userInfo().homedir;
 const results = join(canonicalServiceDir(home), 'results');
-const user = (() => { try { return /^LUCID_USER="?([^"\n]+)"?/m.exec(readFileSync(join(results, 'lucid.env'), 'utf8'))?.[1]; } catch { return undefined; } })();
+const user = process.argv.includes('--user') ? process.argv[process.argv.indexOf('--user') + 1] : (() => { try { return envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_USER') ?? undefined; } catch { return undefined; } })();
 if (!user) { console.error('Neznám uživatele Rithmicu (lucid.env).'); process.exit(2); }
 const instanceKey = Buffer.from(JSON.stringify(['LucidTrading', user])).toString('base64url');
 const runFile = join(home, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', `run-${instanceKey}.json`);
@@ -50,7 +51,8 @@ const outcome = await new Promise<Outcome>((resolve) => {
       }
       // Identita PŘED ukončením: PID z launchd, otisk instance a záznam běhu téhož běhu na disku.
       if (message.maintenancePid !== expectPid) return fail(`na portu odpovídá proces ${message.maintenancePid}, launchd hlásí ${expectPid} — nic neukončuji`);
-      if (message.tradingHaltInstance !== haltInstanceTag(instanceKey)) return fail('běžící služba patří jinému uživateli Rithmicu, než je v lucid.env — nic neukončuji');
+      // Otisk instance (od 3629675d) nebo starší tvar s klíčem instance (c7201588) — obě verze předání 2 (Codex 4. kolo, P2).
+      if (message.tradingHaltInstance !== haltInstanceTag(instanceKey) && message.tradingHaltInstance !== instanceKey) return fail('běžící služba patří jinému uživateli Rithmicu, než je v lucid.env — nic neukončuji');
       const run = diskRun();
       if (!run || run.runId !== message.maintenanceRunId || run.pid !== expectPid || run.state !== 'running') return fail('záznam běhu na disku nepatří běžící službě — nic neukončuji');
       pid = message.maintenancePid; runId = message.maintenanceRunId;
@@ -73,8 +75,7 @@ const deadline = Date.now() + 15_000;
 while (alive(outcome.pid) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
 const run = diskRun();
 if (alive(outcome.pid)) {
-  // Bez výslovného přijetí a se stále běžícím procesem v témž běhu: nic neskončilo.
-  if (!outcome.accepted && run?.runId === outcome.runId && run.state === 'running') { console.error('Předání: potvrzení se ztratilo a služba běží dál — nic se neukončilo.'); process.exit(1); }
+  // Po odeslání potvrzení zůstává nedoložený výsledek vždy nejistý (kód 4) — rozpracovaný konec nejde vyloučit.
   console.error(`Předání: proces ${outcome.pid} po potvrzení neskončil — výsledek nejistý, zkontroluj účet.`);
   process.exit(4);
 }

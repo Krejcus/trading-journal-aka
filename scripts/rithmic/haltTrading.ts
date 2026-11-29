@@ -14,6 +14,7 @@ import { userInfo } from 'node:os';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 import { canonicalServiceDir } from '../../services/rithmic/serviceCheckout';
+import { envValue } from '../../services/rithmic/tradingConfig';
 import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt } from '../../services/rithmic/tradingHalt';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
@@ -21,7 +22,7 @@ const mode = process.argv[2];
 if (mode !== 'on' && mode !== 'off') { console.error('Použití: haltTrading.ts on|off [--system S --user U]'); process.exit(2); }
 const home = userInfo().homedir;
 const results = join(canonicalServiceDir(home), 'results');
-const envUser = (() => { try { return /^LUCID_USER="?([^"\n]+)"?/m.exec(readFileSync(join(results, 'lucid.env'), 'utf8'))?.[1]; } catch { return undefined; } })();
+const envUser = (() => { try { return envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_USER') ?? undefined; } catch { return undefined; } })();
 const system = arg('system') ?? 'LucidTrading';
 const user = arg('user') ?? envUser;
 if (!user) { console.error('Neznám uživatele Rithmicu — zadej --user (nebo lucid.env v kanonickém checkoutu).'); process.exit(2); }

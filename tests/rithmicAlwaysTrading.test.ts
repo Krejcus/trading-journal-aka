@@ -20,7 +20,7 @@ describe('stále připravený obchod (--always-trading) — zapojení ve služb�
   it('kontrola vstupu = zastavení ∪ konfigurace ∪ účet; generace zastavení; problém služby jen zastaví vstupy (nekončí)', () => {
     expect(server).toContain('problem: () => alwaysSnapshot().problem,');
     expect(server).toContain('snapshot: alwaysSnapshot,');
-    expect(server).toContain('return { problem: tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts() }) ?? codeProblem, epoch: halt.generation };');
+    expect(server).toContain('return { problem: tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts() }) ?? codeProblem ?? (identity ? `${identity} — nic se neodesílá ani nezavírá` : null), epoch: halt.generation };');
     // E: jen nainstalovaná verze (git HEAD + čistý strom), zjištěno jednou při startu
     expect(server).toContain("return installedCodeProblem({ head: git(['rev-parse', 'HEAD'])?.trim() ?? null, dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal']), installedCommit: tradingConfig.config.installedCommit });");
     expect(server).toContain('epoch: () => haltNow().generation,');
@@ -34,7 +34,8 @@ describe('stále připravený obchod (--always-trading) — zapojení ve služb�
     expect(op.indexOf('changeTradingHalt(haltFile,')).toBeGreaterThan(0);
     // vypnout jen viděnou generaci; zapnout se povede vždy (při selhání zápisu aspoň v paměti)
     expect(op).toContain("if (!on && !Number.isSafeInteger(rawCommand.generation)) throw new Error(");
-    expect(op).toContain('haltForced = `nouzové zastavení z appky (zápis selhal');
+    expect(op).toContain('haltForced = { reason: `nouzové zastavení z appky (zápis selhal');
+    expect(op).toContain('if (!on && haltForced && rawCommand.generation !== haltForced.generation) throw');
     expect(server.indexOf("if (rawCommand.op === 'trading-halt') {")).toBeLessThan(server.indexOf('const denied = scopeProblem(access.scope, rawCommand.op);'));
     expect(server).toContain("message.command.op !== 'flatten' && message.command.op !== ('trading-halt' as string)");
     expect(server).toContain('...(ALWAYS ? { alwaysTrading: true, tradingBlocked: alwaysSnapshot().problem } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {})');
@@ -89,13 +90,14 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     // odmítnutí přihlášení na cenách/historii = žádný další pokus; vynucené odhlášení = blokace
     expect(server).toContain('if (loginRefusedByRithmic(error)) throw error;');
     expect(server).toContain('refusedPlants.add(plant);');
-    expect(server).toContain('requestJobHold?.(`vynucené odhlášení spojení ${plant}');
+    expect(server).toContain('jobHold(`vynucené odhlášení spojení ${plant}');
+    expect(server).toContain('if (pendingJobHold) requestJobHold(pendingJobHold);');
     expect(server).toContain('haltOnLoginRejected: true,');
     // levné opakování startu nepřihlašuje ceny a historii, když by účet stejně neprošel
     expect(server.indexOf('const block = accountLoginPrecheck();')).toBeGreaterThan(0);
     expect(server.indexOf('const block = accountLoginPrecheck();')).toBeLessThan(server.indexOf("if (!plantLoginAllowed('ticker')) throw"));
     // nečitelná blokace = blokace
-    expect(server).toContain("const reason = holdState(() => readFileSync(serviceHoldFile, 'utf8'));");
+    expect(server).toContain("const reason = holdState(() => readFileSync(serviceHoldFile, 'utf8')) ?? holdState(() => readFileSync(serviceInstallMark, 'utf8'));");
     expect(server).toContain('const loginCap = READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;');
     expect(server).toContain('READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP');
 
@@ -136,7 +138,7 @@ describe('oponentura A–E (29. 11.)', () => {
     expect(server).toContain("if (!LIVE_TRADING || IS_TEST_SYSTEM) throw new Error('nouzové zastavení patří ke skutečnému účtu');");
     expect(server).toContain('...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {})');
     expect(server).toContain("if (typeof rawCommand.on !== 'boolean') throw new Error('nouzové zastavení: on musí být true nebo false');");
-    expect(server).toContain('changeTradingHalt(haltFile, { on, ...(on ? {} : { expectGeneration: rawCommand.generation as number }), by: access.label, now: Date.now(), requireRecord: ALWAYS });');
+    expect(server).toContain('changeTradingHalt(haltFile, { on, ...(on ? {} : { expectGeneration: expect }), by: access.label, now: Date.now(), requireRecord: ALWAYS });');
     expect(consent.slice(0, 600)).toContain('snapshot: () => { const halt = haltNow(); return { problem: halt.halted ? halt.reason : consentModeProblem(), epoch: halt.generation }; },');
   });
   it('správa (potvrzení, zařízení, vypnutí zastavení, předání) jen pro původy appky', () => {
@@ -153,7 +155,8 @@ describe('oponentura A–E (29. 11.)', () => {
 describe('Codex A–E (29. 11.)', () => {
   it('stálá služba: jiný účet = žádný zápis ani automatika; zastavení a pád = pokus o zrušení čekajících vstupů; odvolaný telefon v poslední kontrole', () => {
     expect(server).toContain('cancelPendingOnStop: true,');
-    expect(server).toContain('accountProblem: () => accountWriteProblem(installedAccount!, sessionAccounts()),');
+    expect(server).toContain('...(installedAccount ? { accountProblem: () => accountWriteProblem(installedAccount, sessionAccounts()) } : {}),');
+    expect(server).toContain('const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
     expect(server).toContain('return installedAccountOf(raw, envAccount);');
     expect(server).toContain("result = await exec!.execute(message.command, { stillAllowed: () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null) });");
     expect(server).toContain("dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'])");
@@ -178,11 +181,17 @@ describe('řízené předání v2 (fáze 2 v3.1, G)', () => {
     expect(client).toContain('process.exit(4);');
     // identita před ukončením
     expect(client).toContain('if (message.maintenancePid !== expectPid) return fail(');
-    expect(client).toContain("if (message.tradingHaltInstance !== haltInstanceTag(instanceKey)) return fail(");
+    expect(client).toContain("if (message.tradingHaltInstance !== haltInstanceTag(instanceKey) && message.tradingHaltInstance !== instanceKey) return fail(");
+    expect(client).not.toContain('potvrzení se ztratilo a služba běží dál — nic se neukončilo');
     expect(client).toContain("if (message.alwaysTrading !== true || message.maintenanceVersion !== 2");
   });
   it('instalátor: běžící služba jen přes předání; neúspěch = nic se nemění', () => {
-    expect(installer).toContain('"$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" || HANDOFF_RC=$?');
-    expect(installer).toContain('if [ "$HANDOFF_RC" = 1 ]; then die "Předání neprošlo');
+    expect(installer).toContain('"$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceHandoff.ts" --expect-pid "$JOB_PID" --user "$LUCID_USER" || HANDOFF_RC=$?');
+    expect(installer).toContain('if [ "$HANDOFF_RC" != 0 ] && [ "$HANDOFF_RC" != 4 ]; then die "Předání neprošlo');
+    // volný zámek instance, ale živá launchd služba = jiná instance → nic neodpojit
+    expect(installer).toContain('[ -z "$LIVE_PID" ] || die "Stálá služba běží');
+    // vlastní značka instalace, blokaci služby instalátor při neúspěchu nemění
+    expect(installer).toContain('MARK="$STATE/service-install-in-progress"');
+    expect(installer).not.toContain('HOLD_BACKUP');
   });
 });

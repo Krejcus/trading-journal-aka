@@ -333,7 +333,7 @@ export class LocalExec {
   onIncident = (incident: RithmicIncident): void => {
     this.incidents.push({ kind: incident.kind, message: incident.message, at: incident.at });
     if (this.incidents.length > 30) this.incidents.shift();
-    if (BLOCKING.has(incident.kind)) this.blocked = `${incident.kind}: ${incident.message}`.slice(0, 240);
+    if (BLOCKING.has(incident.kind)) this.setBlocked(`${incident.kind}: ${incident.message}`.slice(0, 240), '');
     this.changed();
   };
 
@@ -365,6 +365,10 @@ export class LocalExec {
    */
   private onFill(fill: BrokerFill): void {
     if (!(fill.quantity > 0) || !Number.isFinite(fill.price)) return;
+    if (this.autoCanceled.has(fill.brokerOrderId)) {
+      this.autoCanceled.delete(fill.brokerOrderId);
+      this.blockWith('auto-cancel-late-fill', `příkaz ${fill.brokerOrderId}, který služba samočinně zrušila, se přesto vyplnil (${fill.quantity} ks) — zkontroluj pozici a její SL/TP`);
+    }
     const signed = fill.side === 'Buy' ? fill.quantity : -fill.quantity;
     // (Čas vyplnění z brány se s místními hodinami neporovnává — hodiny se liší; změřeno 17. 11.: karta pak nevznikla
     // vůbec. Chybnou kartu po obnově spojení hlídá potvrzení nulové pozice níže.)
@@ -496,7 +500,7 @@ export class LocalExec {
           if (pending) {
             const message = `služba skončila uprostřed výměny ochrany na ${pending.symbol} — pozice může být BEZ ochrany nebo s jinou, než čekáš; ověř u brokera, pak potvrď`;
             this.incidents.push({ kind: 'protect-replace-interrupted', message, at: this.now() });
-            this.blocked = `protect-replace-interrupted: ${message}`.slice(0, 240);
+            this.setBlocked(`protect-replace-interrupted: ${message}`.slice(0, 240), '');
             this.legsUncertain.add(pending.symbol);
             // Přerušené dělení vstupu: výstup se dohledá v knize a záznam ochrany se dopíše (nic se neodesílá).
             if (pending.resize) this.pendingResize.set(pending.symbol, { ...pending.resize, at: this.now() });
@@ -647,6 +651,10 @@ export class LocalExec {
   private consentEndedReported = false;
   /** Samočinné pokusy o zrušení (zastavení i osiřelé přikoupení) — jeden na příkaz za proces, společná evidence. */
   private readonly autoCancelTried = new Set<string>();
+  /** Samočinně zrušené příkazy (čas zrušení): pozdní vyplnění kteréhokoli z nich = blokující incident. */
+  private readonly autoCanceled = new Map<string, number>();
+  /** Přikoupení s ohlášeným nejasným stavem (žádný pokus o zrušení neodešel — nesmí blokovat pozdější pokus). */
+  private readonly addUnresolvedReported = new Set<string>();
   /** Souhlas se skutečným účtem skončil a vlastní vstupy dál čekají: ohlásit (jednou), nic nerušit — rozhoduje člověk. */
   private watchConsent(): void {
     if (!this.config.liveTrading) return;
@@ -690,12 +698,20 @@ export class LocalExec {
     if (this.incidents.length > 20) this.incidents.shift();
   }
 
+  /**
+   * Jediná cesta k blokaci: nová karta NIKDY nepřepíše jinou nepotvrzenou — zařadí se a ukáže po jejím potvrzení
+   * (Codex 29. 11., 4. kolo, P2: pozdější incident adaptéru dřív kartu přepsal a po potvrzení blokace zmizela).
+   */
+  private setBlocked(text: string, symbol = ''): void {
+    if (this.blocked === null) { this.blocked = text; return; }
+    if (this.blocked === text || this.pendingBlocks.some((item) => item.text === text)) return;
+    this.pendingBlocks.push({ text, symbol });
+  }
   /** Blokující incident (nový se nepřepíše přes jiný nepotvrzený — čeká ve frontě karet). */
   private blockWith(kind: string, message: string): void {
     this.incidents.push({ kind, message, at: this.now() });
     if (this.incidents.length > 30) this.incidents.shift();
-    const text = `${kind}: ${message}`.slice(0, 240);
-    if (this.blocked === null) this.blocked = text; else this.pendingBlocks.push({ text, symbol: '' });
+    this.setBlocked(`${kind}: ${message}`.slice(0, 240));
     this.changed();
   }
   /**
@@ -709,7 +725,13 @@ export class LocalExec {
       for (;;) {
         const current = this.orders.get(order.brokerOrderId);
         if (current && TERMINAL.has(current.status)) {
-          if (current.status === 'canceled' && current.filledQuantity === filledBefore) return 'canceled';
+          if (current.status === 'canceled' && current.filledQuantity === filledBefore) {
+            // Zpráva o zrušení může předběhnout exekuci (změřeno, rithmicBrokerRegression): u víc kusů autoritativní
+            // čtení, a každé pozdější vyplnění tohoto příkazu = blokující incident (Codex 29. 11., 4. kolo, P1-5).
+            if (order.quantity > 1) { const problem = await this.canceledUnfilled(accountId, order.brokerOrderId); if (problem) return problem; }
+            this.autoCanceled.set(order.brokerOrderId, this.now());
+            return 'canceled';
+          }
           return current.filledQuantity > filledBefore ? `mezitím se vyplnilo ${current.filledQuantity - filledBefore} ks` : `skončil stavem ${current.status}`;
         }
         if (this.now() >= deadline) return 'zrušení není potvrzené stavem';
@@ -760,7 +782,9 @@ export class LocalExec {
   canRestart(symbol: string, options?: { ignoreBlockedKind?: string }): boolean {
     const state = this.state();
     // `ignoreBlockedKind`: jen pro posouzení ukončení — nepotvrzený incident z minula sám o sobě není riziko účtu.
-    const blocked = state.blocked !== null && !(options?.ignoreBlockedKind && state.blocked.startsWith(`${options.ignoreBlockedKind}:`));
+    const ignored = (text: string) => Boolean(options?.ignoreBlockedKind && text.startsWith(`${options.ignoreBlockedKind}:`));
+    // I karty čekající ve frontě (nová blokace nepřepíše nepotvrzenou — zařadí se).
+    const blocked = (state.blocked !== null && !ignored(state.blocked)) || this.pendingBlocks.some((item) => !ignored(item.text));
     return this.connected && state.connected && !state.halted && state.accountId !== null && !blocked
       && !state.positions.length && !state.orders.length && !state.brackets.length
       && !this.reserved.size && !this.legsUncertain.size && !this.legsMoving.size
@@ -784,7 +808,7 @@ export class LocalExec {
     if (accountId === undefined || !this.connected || !this.automation || (this.config.pendingAdd !== true && this.config.pendingAddWatch !== true)) return;
     if ((this.config.accountProblem?.() ?? null) !== null) return; // cizí / nejasný účet: žádná automatika
     for (const order of this.orders.values()) {
-      if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.autoCancelTried.has(order.brokerOrderId)) continue;
+      if (TERMINAL.has(order.status) || !order.tag?.startsWith(ADD_TAG) || this.autoCancelTried.has(order.brokerOrderId) || this.addUnresolvedReported.has(order.brokerOrderId)) continue;
       if ((this.positions.get(order.symbol)?.netQuantity ?? 0) !== 0) { this.addFlatSince.delete(order.brokerOrderId); continue; }
       if (this.broker.executionNet(accountId, order.symbol) !== 0) {
         // Kniha říká nula, potvrzená vyplnění ještě ne: zkusit znovu vlastním časovačem (na klidném účtu jiná událost
@@ -792,7 +816,7 @@ export class LocalExec {
         const since = this.addFlatSince.get(order.brokerOrderId) ?? this.now();
         this.addFlatSince.set(order.brokerOrderId, since);
         if (this.now() - since >= 5_000) {
-          this.autoCancelTried.add(order.brokerOrderId);
+          this.addUnresolvedReported.add(order.brokerOrderId);
           this.blockWith('pending-add-unresolved', `pozice na ${order.symbol} vypadá zavřená, ale potvrzená vyplnění to nedokládají — čekající přikoupení ${order.brokerOrderId} dál pracuje; ověř stav a zruš ho ručně`);
         } else if (!this.addTimer) {
           this.addTimer = setTimeout(() => { this.addTimer = null; this.watchPendingAdds(); }, 500);
@@ -844,7 +868,7 @@ export class LocalExec {
       const message = `ochranný příkaz ${id} (${order.symbol}) ${what} — nic neměním, zruš ho nebo zavři pozici ručně`;
       this.incidents.push({ kind: 'protective-order-mismatch', message, at: this.now() });
       if (this.incidents.length > 30) this.incidents.shift();
-      this.blocked = `protective-order-mismatch: ${message}`.slice(0, 240);
+      this.setBlocked(`protective-order-mismatch: ${message}`.slice(0, 240), '');
     }
     // Součet ochran vstupů proti pozici: každá ochrana se hlídá sama za sebe, ale když pozici zmenší něco
     // zvenčí, obě zůstanou „chráněno" a po spuštění by pozici obrátily. Nic se samo neruší — jen blokace.
@@ -876,7 +900,7 @@ export class LocalExec {
         const message = `SL/TP na ${symbol} mají dohromady víc kusů než pozice (${Math.abs(net)}) — po spuštění by pozici obrátily; nic neměním, zavři pozici nebo příkazy zruš`;
         this.incidents.push({ kind: 'protection-exceeds-position', message, at: this.now() });
         if (this.incidents.length > 30) this.incidents.shift();
-        this.blocked = `protection-exceeds-position: ${message}`.slice(0, 240);
+        this.setBlocked(`protection-exceeds-position: ${message}`.slice(0, 240), '');
       }
     }
     if (recheckIn !== null && !this.protectiveTimer) {
@@ -1536,7 +1560,7 @@ export class LocalExec {
                 const message = `vstup ${clientId} má neznámý výsledek — ověř u brokera, co čeká, a potvrď`;
                 this.incidents.push({ kind: 'entry-uncertain', message, at: this.now() });
                 if (this.incidents.length > 30) this.incidents.shift();
-                this.blocked = `entry-uncertain: ${message}`.slice(0, 240);
+                this.setBlocked(`entry-uncertain: ${message}`.slice(0, 240), '');
                 this.changed();
               }
             }
@@ -1715,7 +1739,7 @@ export class LocalExec {
               // Výsledek není znám: na burze může pracovat pár, o kterém služba neví → další ochrana až po potvrzení.
               const message = `výsledek zadání páru SL+TP není znám (${error instanceof Error ? error.message : String(error)}) — ověř u brokera, jakou ochranu pozice má`;
               this.incidents.push({ kind: 'protect-pair-uncertain', message, at: this.now() });
-              this.blocked = `protect-pair-uncertain: ${message}`.slice(0, 240);
+              this.setBlocked(`protect-pair-uncertain: ${message}`.slice(0, 240), '');
               this.legsUncertain.add(symbol);
               this.changed();
               return { ok: false, sent: 'unknown', error: message };
@@ -1852,7 +1876,7 @@ export class LocalExec {
               // Od zrušení původní ochrany je každý nedokončený krok stav, který musí vidět a potvrdit člověk.
               this.incidents.push({ kind: kindOf, message, at: this.now() });
               if (this.incidents.length > 30) this.incidents.shift();
-              this.blocked = `${kindOf}: ${message}`.slice(0, 240);
+              this.setBlocked(`${kindOf}: ${message}`.slice(0, 240), '');
               this.legsUncertain.add(symbol);
               this.changed();
               return { ok: false, sent: 'unknown', error: message };
@@ -2016,11 +2040,11 @@ export class LocalExec {
                   await new Promise((resolve) => setTimeout(resolve, 20));
                 }
                 this.legsUncertain.add(order.symbol);
-                this.blocked = `move-leg-uncertain: posun nohy ${orderId} není potvrzený`.slice(0, 240);
+                this.setBlocked(`move-leg-uncertain: posun nohy ${orderId} není potvrzený`.slice(0, 240), order.symbol);
                 this.changed();
                 return { ok: false, sent: 'unknown', error: 'posun nohy není potvrzený — ověř ceny SL/TP u brokera a potvrď incident' };
               } catch (error) {
-                if (!(error instanceof BrokerRequestNotSentError)) { this.legsUncertain.add(order.symbol); this.blocked = `move-leg-uncertain: posun nohy ${orderId} skončil nejistě`.slice(0, 240); this.changed(); }
+                if (!(error instanceof BrokerRequestNotSentError)) { this.legsUncertain.add(order.symbol); this.setBlocked(`move-leg-uncertain: posun nohy ${orderId} skončil nejistě`.slice(0, 240), order.symbol); this.changed(); }
                 throw error;
               } finally { this.legsMoving.delete(order.symbol); }
             }
@@ -2070,7 +2094,7 @@ export class LocalExec {
               if (current && (stopEntry ? current.stopPrice : current.limitPrice) === price) {
                 if (!bracketed) break;
                 if (current.brokerOrderType?.startsWith('BRACKET:') && this.broker.listBrackets(accountId).some((bracket) => bracket.entryId === orderId)) break;
-                this.blocked = `bracket-lost-after-move: vstup ${orderId} po posunu nenese ochranu — zkontroluj a případně ho zruš`.slice(0, 240);
+                this.setBlocked(`bracket-lost-after-move: vstup ${orderId} po posunu nenese ochranu — zkontroluj a případně ho zruš`.slice(0, 240), '');
                 this.changed();
                 return { ok: false, sent: 'unknown', error: 'vstup po posunu nenese SL/TP — nové vstupy stojí, zkontroluj příkaz u brokera' };
               }
@@ -2155,7 +2179,7 @@ export class LocalExec {
             // Nejistý výsledek zastaví další změny noh i přikoupení, dokud ho obsluha nepotvrdí.
             if (sent === 'unknown') {
               this.legsUncertain.add(symbol);
-              this.blocked = `move-legs-uncertain: ${why}`.slice(0, 240);
+              this.setBlocked(`move-legs-uncertain: ${why}`.slice(0, 240), symbol);
               this.changed();
             }
             return { ok: false, sent, error: `${moved.length ? `posunuto: ${moved.join(', ')}; ` : ''}${why} — zbytek neodesílám, zkontroluj ceny SL/TP` };
@@ -2352,7 +2376,7 @@ export class LocalExec {
             const fail = (kindOf: string, message: string): LocalExecResult => {
               this.incidents.push({ kind: kindOf, message, at: this.now() });
               if (this.incidents.length > 30) this.incidents.shift();
-              this.blocked = `${kindOf}: ${message}`.slice(0, 240);
+              this.setBlocked(`${kindOf}: ${message}`.slice(0, 240), '');
               this.legsUncertain.add(symbol);
               this.changed();
               return { ok: false, sent: 'unknown', error: message };
@@ -2483,7 +2507,7 @@ export class LocalExec {
                 this.legsUncertain.add(symbol);
                 if (exit?.status === 'filled') {
                   const message = 'Výstup se vyplnil, ale zrušení sesterského SL nebo ochrana zbytku pozice nejsou potvrzené. Ověř pozici a příkazy u brokera.';
-                  this.blocked = message;
+                  this.setBlocked(message, '');
                   this.incidents.push({ kind: 'reduce-protection-uncertain', at: this.now(), message });
                   this.changed();
                   return { ok: false, sent: 'unknown', error: message };
