@@ -1201,7 +1201,8 @@ export class LocalExec {
       if (live) {
         if (!this.config.liveTrading) refuse('místní služba je povolená jen pro testovací prostředí');
         consentProblem = this.consentProblem();
-        if (consentProblem !== null && (command.op === 'entry' || command.op === 'replace-entry')) refuse(`obchodování na skutečném účtu je vypnuté: ${consentProblem}`);
+        // Odebrání z pozice (`reduceOnly`) riziko jen snižuje — nové vstupy stojí, odebrat jde (fáze 2 v3.1, B; INV-BRAKE-02).
+        if (consentProblem !== null && ((command.op === 'entry' && command.reduceOnly !== true) || command.op === 'replace-entry')) refuse(`obchodování na skutečném účtu je vypnuté: ${consentProblem}`);
       }
       const accountId = this.broker.accountIds()[0];
       if (accountId === undefined) return refuse('adaptér nemá účet (není připojený)');
@@ -1447,8 +1448,15 @@ export class LocalExec {
             throw error;
           });
           const request = { tag, accountId, symbol, side, quantity, orderType, ...(orderType === 'Limit' ? { limitPrice } : {}), ...(orderType === 'Stop' ? { stopPrice: command.triggerPrice as number } : {}) };
-          // Souhlas se skutečným účtem se ověřuje znovu těsně před zápisem (mezitím mohl vypršet nebo být odvolán).
-          const consentNow = (): string | null => { const problem = live ? this.consentProblem() : null; return problem === null ? null : `obchodování na skutečném účtu je vypnuté: ${problem}`; };
+          // Souhlas / nouzové zastavení i blokující incident se ověřují znovu těsně před zápisem (mezitím se čekalo na
+          // uložení záměru — incident nebo zastavení vzniklé v té době nesmí vstup pustit; Codex 29. 11., v3 P1-5).
+          // Odebrání z pozice riziko jen snižuje: projde i zastavením a pozdním incidentem.
+          const consentNow = (): string | null => {
+            if (reduceOnly) return null;
+            const problem = live ? this.consentProblem() : null;
+            if (problem !== null) return `obchodování na skutečném účtu je vypnuté: ${problem}`;
+            return this.blocked !== null ? `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})` : null;
+          };
           if (stopTicks === undefined && targetTicks === undefined) {
             const late = consentNow();
             if (late) { this.reserved.delete(tag); return refuse(late); }
@@ -1477,6 +1485,8 @@ export class LocalExec {
           return { ok: true, result: { orderId: ack.entryBrokerOrderId, stopTicks, targetTicks } };
         }
         case 'replace-entry': {
+          // Výměna vstupu = nový vstup: pod blokujícím incidentem ne (dřív to hlídala jen interní zkouška nového vstupu).
+          if (this.blocked) refuse(`nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked}) — čekající vstup jde jen zrušit`);
           const orderId = typeof command.orderId === 'string' ? command.orderId : '';
           const order = this.orders.get(orderId);
           if (!order || TERMINAL.has(order.status)) return refuse(`vstup ${orderId || '?'} už nepracuje`);
@@ -1917,9 +1927,12 @@ export class LocalExec {
             await this.broker.modifyOrder(accountId, orderId, {
               quantity: order.quantity, orderType: leg.role === 'stop' ? 'Stop' : 'Limit', ...(leg.role === 'stop' ? { stopPrice: price } : { limitPrice: price }),
             });
-          } else if (consentProblem !== null && !order.tag?.startsWith(PROTECT_TAG)) {
-            // Bez platného souhlasu se čekající vstup nesmí přitáhnout k trhu (vyplnění by byl nový obchod). Zrušit jde vždy.
-            return refuse(`obchodování na skutečném účtu je vypnuté: ${consentProblem} — čekající vstup jde jen zrušit`);
+          } else if ((consentProblem !== null || this.blocked !== null) && !order.tag?.startsWith(PROTECT_TAG)) {
+            // Bez platného souhlasu (nebo při zastavení) ani pod blokujícím incidentem se čekající vstup nesmí přitáhnout
+            // k trhu — vyplnění by byl nový obchod (Codex 29. 11., v3 P1-5: přímý `move` dřív prošel). Zrušit jde vždy.
+            return refuse(consentProblem !== null
+              ? `obchodování na skutečném účtu je vypnuté: ${consentProblem} — čekající vstup jde jen zrušit`
+              : `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked}) — čekající vstup jde jen zrušit`);
           } else if (order.tag?.startsWith('ui-') && (order.limitPrice !== undefined || order.stopPrice !== undefined)
             && (this.broker.listBrackets(accountId).some((bracket) => bracket.entryId === orderId) || order.orderType === 'Stop')) {
             // Čekající vlastní vstup s ochranou (Limit i Stop) a vlastní holý Stop: mění se jen jeho cena.

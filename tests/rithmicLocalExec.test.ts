@@ -835,6 +835,41 @@ describe('místní služba: skutečný účet je vypnutý, dokud ho nezapne plat
     t.broker.stop();
   });
 
+  it('pod blokujícím incidentem: čekající vstup nejde posunout ani vyměnit (jen zrušit), pozdní incident před odesláním vstup nepustí', async () => {
+    const t = await setup({ config: { positionSettleMs: 20 } });
+    const placed = await t.run(entry());
+    expect(placed.ok).toBe(true);
+    await flush();
+    const entryId = (placed as { result: { orderId: string } }).result.orderId;
+    t.exec.onIncident({ kind: 'bracket-legs-missing', message: 'chybí SL', at: Date.now() });
+    const frames = t.frames();
+    expect(await t.run({ op: 'move', orderId: entryId, price: 6992 })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/zastavené.*jen zrušit/) });
+    expect(await t.run({ op: 'replace-entry', clientId: 'rx1', orderId: entryId, price: 6992 })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/zastavené/) });
+    expect(t.frames()).toBe(frames);
+    expect((await t.run({ op: 'cancel', orderId: entryId })).ok).toBe(true);
+    await t.run({ op: 'ack' });
+    // Incident vznikne během čekání na uložení záměru: pozdní kontrola těsně před zápisem vstup nepustí (0 nových rámců).
+    const original = t.broker.placeBracket.bind(t.broker);
+    t.broker.placeBracket = (async (request: Parameters<typeof original>[0]) => {
+      t.exec.onIncident({ kind: 'unknown-order-in-snapshot', message: 'cizí příkaz', at: Date.now() });
+      return original(request);
+    }) as typeof original;
+    const before = t.frames();
+    expect(await t.run(entry({ limitPrice: 6988 }))).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/zastavené/) });
+    expect(t.frames()).toBe(before);
+    t.broker.stop();
+  });
+
+  it('nouzové zastavení (problém skutečného účtu): nové vstupy ne, odebrání z pozice (reduceOnly) projde přijetím', async () => {
+    let problem: string | null = null;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, positionSettleMs: 20, maxQuantity: 10, maxPosition: 10 } });
+    problem = 'nouzové zastavení obchodu';
+    const res = await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, side: 'Sell', stopPrice: undefined, targetPrice: undefined, reduceOnly: true }));
+    expect((res as { error?: string }).error ?? '').not.toMatch(/vypnuté: nouzové zastavení/);
+    expect(await t.run(entry())).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/vypnuté: nouzové zastavení/) });
+    t.broker.stop();
+  });
+
   it('Rithmic Paper Trading (pro adaptér demo) je skutečný účet: bez souhlasu nic, s vypršelým souhlasem žádný vstup', async () => {
     const paper = { systemName: 'Rithmic Paper Trading', allowedSystems: ['Rithmic Paper Trading'] };
     const none = await setup({ config: paper });
