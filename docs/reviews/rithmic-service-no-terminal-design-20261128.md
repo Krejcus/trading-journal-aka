@@ -370,3 +370,59 @@ nebo skript. Opatření: pravidlo v AGENTS.md (agenti nikdy neposílají příka
 
 **Dotčená pravidla:** INV-DEFAULT-01 (změna výchozího stavu — rozhodnutí Filipa), INV-DEFAULT-03 (incident přežije restart),
 INV-RECON-02, INV-OUTBOX-01, INV-UI-01/02, INV-BRAKE-02/03 (zavřít vždy), INV-TRAD-09 (okna přihlášení), INV-WORKER-01 (zámek).
+
+### Fáze 2 v3.1 — po oponentuře a Codexu (29. 11.)
+Critic: OPRAVIT PŘED STAVBOU (4× P1, 10× P2). Codex: BLOKUJE (7× P1). Rozhodnutí Filipa (bez souhlasu, služba stále) oba
+respektují; doplňuje se, co souhlas dělal navíc a kdo teď může poslat příkaz. **Stavba po částech A–I, každá s testy chování
+(ne jen regexy nad zdrojákem), critic + Codex na diff.**
+
+**A. Konfigurace obchodu místo souhlasu** (`services/rithmic/tradingConfig.ts`, soubor `trading-<instanceKey>.json` v Application
+Support, zapisuje JEN instalátor; argv se pro skutečný účet ignoruje):
+`{version, system, user, account, maxQuantity: číslo | "rms" (jen výslovně), requireStop (výchozí true), features: {pendingAdd,
+multiPairSwap, entrySplit, multiEntry, bareAdd} (výchozí vše false), installedCommit}`. Chybí/neplatná → obchod se nespustí,
+služba drží blokaci (ne pád a restart). `problem()` = nouzové zastavení ∪ jiný než 1 účet ∪ účet ≠ `account` (po startu i po
+každém obnovení spojení) ∪ neplatná konfigurace. Číselný strop omezuje příkaz i výslednou pozici včetně rezervací; RMS musí
+být čerstvé pro účet a produkt. `multiManage` zůstává (správa existujících částí).
+
+**B. Nouzové zastavení** (`trading-halt-<instanceKey>.json` v Application Support, ne v checkoutu): jen ENOENT = obchod;
+nečitelný/prázdný/poškozený soubor, EACCES, EIO, chybějící složka = ZASTAVENO. Zápis atomicky a trvanlivě s generací;
+rozpracovaný vstup ze starší generace neodejde (kontrola při přijetí i těsně před odesláním). Zapnout jde z appky (PC i
+telefon, každý rozsah), z CLI `haltTrading.ts on`; vypnout jen na Macu. CLI čeká na potvrzení služby (stav `tradingHalt`
+v hello/state), jinak nenulový kód. Zastavení blokuje nové vstupy, přikoupení, posun čekajícího vstupu a výměnu vstupu;
+NEblokuje zavření, `reduceOnly`, rušení vlastních příkazů a správu ochrany. Čekající vlastní vstupy: jeden pokus o zrušení,
+při selhání incident. Pojmenování `tradingHalt` (ne `halted` — to je zastavený adaptér). `grantLiveTrading --revoke` zapne halt.
+
+**C. Blokace pokrývá všechny cesty ke zvýšení rizika** (`localExec.ts`): incident (`blocked`), halt i `problem()` se ověřují při
+přijetí i v pozdní kontrole těsně před zápisem u: nový vstup, přikoupení, **posun čekajícího vstupu** (`move` vstupu ≠ posun
+nohy), `replace-entry` a nové části výměny. Po pádu (incident z minula) vlastní čekající vstupy z minulého běhu: jeden pokus
+o zrušení, při selhání incident.
+
+**D. Kdo může poslat příkaz** (vědomé riziko + levná opatření): QA stránky (`tests/qa/rithmic-*`) jen na port Rithmic Test
+a ovládání až po `hello.system === 'Rithmic Test'`; služba na skutečném systému přijímá zápisové příkazy jen z původu produkce
+a `:3000` (4185/5273 jen čtení); token zvlášť pro každý systém; `pairDevice` výchozí Rithmic Test a rozsah `read`, plný rozsah
+na skutečném systému jen z TTY; neznámý rozsah při párování odmítnout. Telefon s rozsahem `full` obchoduje stále — vědomě,
+seznam zařízení vypsat při instalaci. Agentní pravidlo v AGENTS.md.
+
+**E. Jen nainstalovaná verze**: instalátor zapíše `installedCommit`; služba na skutečném účtu ověří `git rev-parse HEAD ==
+installedCommit` a čistý `git status --porcelain` (vč. lockfile). Jinak obchod nespustí (blokace + incident „kód se změnil bez
+instalace“), bez restartu ve smyčce.
+
+**F. launchd a obnova**: `com.alphatrade.rithmic-service` nahradí `rithmic-read`. Jednotná politika startu i obnovy: odmítnuté
+přihlášení a vynucené odhlášení → trvalá blokace přihlašování instance do ruční instalace; síť a vyčerpané okno → čekat podle
+trvalého rozpočtu; N chyb startu po přihlášení za sebou (trvalé počítadlo) → hold. Automatika smí čerpat nejvýš ~300/400
+týdenních dotazů a 12/20 přihlášení za hodinu; zbytek je rezerva pro ručně spuštěné zavírání. Víc účtů = vstupy stojí, proces
+nekončí. `starting → running` před první automatikou (krok 1). Appka a telefon ukážou „služba neběží“ (neznámo, ne flat).
+
+**G. Řízené předání v2**: verzované, vázané na `runId`, PID a spojení instalátoru (ne na souhlas); čerstvý snímek pozic
+a příkazů, nevyrovnané kontrakty, neznámý zápis, 5 s od rámce, rozpočet přihlášení (účet i ceny); druhá kontrola při Commit;
+příkaz z telefonu mezi Ready a Commit předání zruší. Instalátor ověří čistý konec běhu (záznam běhu `ended-clean` daného
+`runId`) a že nový proces drží zámek; ticho/stará verze = žádný automatický `bootout`. Ruční `--force` zapíše incident PŘED signálem.
+
+**H. Staré cesty**: sync nikdy nestahuje historii, když je obchodní plist nainstalovaný (bez `readJob` a `restoreRead`);
+instalace přeinstaluje zabalený sync. `lucid.sh` bez obnovy čtení; `obnovit` (Touch ID) a `obchod` (souhlas) se pro skutečný
+účet vyřadí (hláška „služba běží pod launchd“). Starý souhlas instalátor přejmenuje.
+
+**I. Provoz**: odolnost procesu (order flow, alerty, historie ve stejném procesu — limity, izolace chyb), upozornění před
+koncem seance s otevřenou pozicí (pravidla Lucidu NEOVĚŘENO), po restartu s pozicí ve starém kontraktu: cesta přes R|Trader.
+
+**Pořadí stavby:** A+B+C (brány jádra) → D → E → F+G+H (launchd, předání, staré cesty) → I. Nasazení až celé A–H.
