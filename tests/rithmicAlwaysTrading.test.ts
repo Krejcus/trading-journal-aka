@@ -242,6 +242,11 @@ describe('zastavení v appce (web)', () => {
     expect(hook).toContain("if (!on && typeof confirmedGeneration !== 'number') return");
     expect(hook).toContain("          setTradingHalt(null);\n          setTradingBlocked(null);");
     expect(hook).toContain("const entryBlockedReason = tradingHalt?.halted ?");
+    expect(hook).toContain("if ('closeBlocked' in message) setCloseBlocked(");
+  });
+  it('služba rozesílá změnu zastavení zvenčí a schopnost zavřít (každé 2 s jen při změně)', () => {
+    expect(server).toContain("broadcast({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close,");
+    expect(server).toContain('if (halt === publishedHalt && close === publishedClose) return;');
   });
   it('PC: zastavení má pevné místo (ostatní tlačítka nad ním), po zastavení štítek; povolení jinde, jen místní Mac, dialog s generací', () => {
     expect(desk).toContain('const haltControl = tradingHalt != null && !trading.readOnly;');

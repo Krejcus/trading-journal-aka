@@ -192,6 +192,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const [hello, setHello] = useState<Hello | null>(null);
   const [tradingHalt, setTradingHalt] = useState<RithmicTradingHalt | null>(null);
   const [tradingBlocked, setTradingBlocked] = useState<string | null>(null);
+  const [closeBlocked, setCloseBlocked] = useState<string | null>(null);
   const [state, setState] = useState<LocalExecState | null>(null);
   const [price, setPrice] = useState<number | null>(null);
   const [link, setLink] = useState<RithmicLocalLinkState>(url ? 'connecting' : 'off');
@@ -321,6 +322,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
           // Stav zastavení ze staré relace nesmí žít dál (povolení až po novém hello — critic 29. 11., P3-1).
           setTradingHalt(null);
           setTradingBlocked(null);
+          setCloseBlocked(null);
           const ui = uiTick.current;
           if (ui.timer !== null) clearTimeout(ui.timer);
           uiTick.current = { price: null, bar: null, dirty: false, timer: null };
@@ -380,6 +382,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             setLimits(info.limits ?? null);
             setTradingHalt(parseHalt(info.tradingHalt));
             setTradingBlocked(typeof info.tradingBlocked === 'string' ? info.tradingBlocked : null);
+            setCloseBlocked(typeof info.closeBlocked === 'string' ? info.closeBlocked : null);
             const bars = info.bars.map(candle);
             // Graf potřebuje aspoň jednu svíčku; testovací trh často stojí.
             if (!bars.length && typeof info.price === 'number') bars.push({ time: Math.floor(Date.now() / 60_000) * 60, open: info.price, high: info.price, low: info.price, close: info.price, volume: 0 });
@@ -433,6 +436,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
           } else if (message.type === 'trading-halt') {
             setTradingHalt(parseHalt(message.tradingHalt));
             if ('tradingBlocked' in message) setTradingBlocked(typeof message.tradingBlocked === 'string' ? message.tradingBlocked : null);
+            if ('closeBlocked' in message) setCloseBlocked(typeof message.closeBlocked === 'string' ? message.closeBlocked : null);
           } else if (message.type === 'trading-blocked') {
             setTradingBlocked(typeof message.tradingBlocked === 'string' ? message.tradingBlocked : null);
           } else if (message.type === 'limits') {
@@ -1030,7 +1034,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     /** Stálý obchod (služba pod launchd): stav zastavení, důvod blokace vstupů, zda nejde ani zavřít. Jen zobrazení. */
     alwaysTrading: hello?.alwaysTrading === true, tradingHalt, tradingBlocked,
     /** Tento klient je Mac, kde služba běží (služba posílá PID jen místním klientům) — jen tady jde obchod povolit. */
-    localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked: typeof hello?.closeBlocked === 'string' ? hello.closeBlocked : null, changeTradingHalt,
+    localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked, changeTradingHalt,
     liveFills,
     legsRemovable,
     reducible, reduceOne,

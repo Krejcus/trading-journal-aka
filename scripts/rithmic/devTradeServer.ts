@@ -1229,6 +1229,22 @@ async function main(): Promise<void> {
   // Jen kontrola, ZDA je čas číst (rozestupy a strop hlídá refreshLimits) — samotný dotaz odejde po přihlášení, po oznámení změny účtu od Rithmicu a jinak jen jako pojistka jednou za 6 hodin.
   setInterval(() => void refreshLimits(), 15_000).unref();
   if (!READ_ONLY && !LIVE_TRADING && broker.environment !== 'demo') throw new Error('Adaptér není v demo prostředí — končím');
+  // Změna zastavení zvenčí (terminál, dopsání čekajícího zastavení) a schopnost zavřít: klientům změnou stavu, ne až po
+  // přepojení (critic 29. 11., UI P3-2 / P2-5). Jen zobrazení — vstupy i zavření ověřuje služba vždy znovu.
+  if (LIVE_TRADING && !IS_TEST_SYSTEM) {
+    const haltKey = () => { const halt = haltNow(); return `${halt.halted}:${halt.generation}`; };
+    const closeNow = () => (installedAccount ? accountWriteProblem(installedAccount, sessionAccounts()) : null);
+    let publishedHalt = haltKey();
+    let publishedClose = closeNow();
+    setInterval(() => {
+      const halt = haltKey();
+      const close = closeNow();
+      if (halt === publishedHalt && close === publishedClose) return;
+      publishedHalt = halt;
+      publishedClose = close;
+      broadcast({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
+    }, 2_000).unref();
+  }
   if (ALWAYS) {
     // Stále připravený obchod: žádná věta ani souhlas. Problém (účet, konfigurace, zastavení) nové vstupy jen zastaví —
     // služba běží dál (čtení, zavírání, správa ochrany), nekončí a launchd ji nerestartuje ve smyčce.
@@ -1520,7 +1536,7 @@ async function main(): Promise<void> {
             const state = haltNow();
             console.log(`[obchod] nouzové zastavení ${state.halted ? 'ZAPNUTO' : 'vypnuto'} (${access.label}, generace ${state.generation})`);
             send(socket, { type: 'reply', id, ok: true, result: { tradingHalt: state } });
-            broadcast({ type: 'trading-halt', tradingHalt: state, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
+            broadcast({ type: 'trading-halt', tradingHalt: state, closeBlocked: installedAccount ? accountWriteProblem(installedAccount, sessionAccounts()) : null, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
             return;
           }
           const denied = scopeProblem(access.scope, rawCommand.op);
