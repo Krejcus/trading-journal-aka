@@ -294,7 +294,7 @@ describe('vstup se serverovou ochranou', () => {
 
 describe('stav ochrany (výpočet)', () => {
   const ACC = 1;
-  type Leg = { id: string; type: 'STOP_MARKET' | 'LIMIT'; quantity: number; filled: number; status: BrokerOrder['status'] };
+  type Leg = { id: string; type: 'STOP_MARKET' | 'LIMIT'; quantity: number; filled: number; status: BrokerOrder['status']; pair?: string; side?: 'Buy' | 'Sell' };
   function build(entry: { filled: number; status: BrokerOrder['status'] }, legs: Leg[], intent: { stopTicks?: number; targetTicks?: number } = { stopTicks: 40, targetTicks: 80 }) {
     const protection = new RithmicProtection(memoryProtectionStore(), () => 1_000);
     protection.addBracket({ tag: 't', accountId: ACC, symbol: 'ESZ6', side: 'Buy', quantity: 2, ...intent, entryId: 'E', createdAt: 1 });
@@ -304,8 +304,8 @@ describe('stav ochrany (výpočet)', () => {
     } as BrokerOrder);
     orders.set('E', order('E', 2, entry.filled, entry.status));
     for (const leg of legs) {
-      protection.observe(ACC, { basketId: leg.id, originalBasketId: 'E', priceType: leg.type, bracketType: 'TARGET_AND_STOP_STATIC', userTag: '' } as never);
-      orders.set(leg.id, order(leg.id, leg.quantity, leg.filled, leg.status, leg.type === 'STOP_MARKET' ? { stopPrice: 6990 } : { limitPrice: 7020 }));
+      protection.observe(ACC, { basketId: leg.id, originalBasketId: 'E', priceType: leg.type, bracketType: 'TARGET_AND_STOP_STATIC', userTag: '', linkedBasketIds: leg.pair ? `${leg.id},${leg.pair}` : '' } as never);
+      orders.set(leg.id, order(leg.id, leg.quantity, leg.filled, leg.status, { ...(leg.type === 'STOP_MARKET' ? { stopPrice: 6990 } : { limitPrice: 7020 }), ...(leg.side ? { side: leg.side } : {}) }));
     }
     const orderOf = (id: string) => orders.get(id);
     return { protection, orderOf, state: (net: number | null) => protection.bracketState(ACC, 'E', orderOf, net) };
@@ -321,30 +321,59 @@ describe('stav ochrany (výpočet)', () => {
     expect(result.detail).toMatch(/SL: 2 ks proti expozici 1/);
   });
 
-  it('vstup vyplněný po částech: noha ke každé části, ochrana = součet (naostro 30. 11.: 2 ks = 2× SL+TP po 1 ks)', () => {
+  it('vstup vyplněný po částech: pár SL+TP ke každé části, ochrana = páry + součet (naostro 30. 11.)', () => {
     const t = build({ filled: 2, status: 'filled' }, [
-      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
-      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
-      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
-      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SL1' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP1' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SL2' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP2' },
     ]);
     expect(t.state(2)).toEqual({ state: 'protected', detail: '' });
-    // jedna část SL chybí → součet menší než expozice = bez úplné ochrany
-    const short = build({ filled: 2, status: 'filled' }, [
+    // TP jedné části vyplněný a Rithmic zrušil její SL: zbývá 1 ks a jeden úplný pár = chráněno
+    const partTp = build({ filled: 2, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled', pair: 'SL1' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TP1' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SL2' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP2' },
+    ]);
+    expect(partTp.state(1)).toEqual({ state: 'protected', detail: '' });
+  });
+
+  it('víc párů: součet sedí, ale pár je rozbitý (osiřelý SL + TP jiného páru) = bez ochrany (Codex 30. 11., P1-1)', () => {
+    const t = build({ filled: 3, status: 'filled' }, [
+      { id: 'TPA', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled', pair: 'SLA' },
+      { id: 'SLA', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TPA' },
+      { id: 'TPB', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLB' },
+      { id: 'SLB', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TPB' },
+      { id: 'TPC', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLC' },
+      { id: 'SLC', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TPC' },
+    ]);
+    expect(t.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SLA pracuje bez sesterské TPA/) });
+  });
+
+  it('víc párů bez vazby na sesterskou nohu = pár nejde ověřit; jedna noha SL místo dvou = chybí', () => {
+    const noPair = build({ filled: 2, status: 'filled' }, [
       { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
       { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
       { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
-      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled' },
-    ]);
-    expect(short.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SL: 1 ks proti expozici 2/) });
-    // TP jedné části vyplněný (Rithmic zruší její SL): zbývá 1 ks expozice a 1+1 noha druhé části = chráněno
-    const partTp = build({ filled: 2, status: 'filled' }, [
-      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled' },
-      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled' },
-      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
       { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
     ]);
-    expect(partTp.state(1)).toEqual({ state: 'protected', detail: '' });
+    expect(noPair.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/pár nejde ověřit/) });
+    const short = build({ filled: 2, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SL1' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP1' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SL2' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TP2' },
+    ]);
+    expect(short.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SL: 1 ks proti expozici 2/) });
+  });
+
+  it('noha na straně vstupu (obrácená pozice / cizí zásah) = bez ochrany i při sedícím součtu (Codex 30. 11., P1-3)', () => {
+    const t = build({ filled: 2, status: 'filled' }, [
+      { id: 'TP', type: 'LIMIT', quantity: 2, filled: 0, status: 'working', side: 'Buy' },
+      { id: 'SL', type: 'STOP_MARKET', quantity: 2, filled: 0, status: 'working' },
+    ]);
+    expect(t.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/na straně vstupu/) });
   });
 
   it('nohy expozici zavřely: cizí pozice na kontraktu není „bez ochrany"; po západce už vůbec', () => {

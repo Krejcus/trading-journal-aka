@@ -62,6 +62,8 @@ const RESYNC_GAP_MS = 30_000;
  * sekundu — 8 s ticha = spojení se opustí a staví se nové hned (dřív 30 s + čekání na `close()` mrtvého socketu).
  */
 const DEAD_SOCKET_MS = 8_000;
+/** Po návratu do appky: tak dlouho se čeká, jestli ze starého spojení něco přijde (živé spojení se neshazuje — brzda). */
+const RESUME_PROBE_MS = 1_500;
 
 /**
  * Zprávy službě, které NEJSOU obchodní příkaz: potvrzení incidentu, dohledání a upozornění na cenu (klíč a seznam).
@@ -77,6 +79,10 @@ export class RithmicLocalConnection {
   private retry: ReturnType<typeof setTimeout> | null = null;
   private beat: ReturnType<typeof setInterval> | null = null;
   private lastHeartbeatAt = 0;
+  /** Místní čas přijetí POSLEDNÍ zprávy aktuálního spojení (živost spojení; nezávisí na hodinách Macu — critic P3-7). */
+  private lastSeenAt = 0;
+  /** Poslední tik hlídače (po uspání JS se první tik přeskočí, ať fronta zpráv stihne dorazit — critic P3-6). */
+  private lastTickAt = 0;
   private silent = false;
   private authenticated = false;
   private counter = 0;
@@ -120,9 +126,12 @@ export class RithmicLocalConnection {
     this.trace = { wakeAt: this.now(), cold: true, awayMs: null, hadSocket: false, attempts: 0, hellos: 0 };
     this.connect();
     this.beat = setInterval(() => {
-      if (this.socket?.readyState !== OPEN) return;
-      const age = this.now() - this.lastHeartbeatAt;
-      if (age > DEAD_SOCKET_MS) { this.abandon(this.socket); return; }
+      const tickAt = this.now();
+      const slept = this.lastTickAt !== 0 && tickAt - this.lastTickAt > 2_500;
+      this.lastTickAt = tickAt;
+      if (this.socket?.readyState !== OPEN || slept) return;
+      if (tickAt - this.lastSeenAt > DEAD_SOCKET_MS) { this.abandon(this.socket); return; }
+      const age = tickAt - this.lastHeartbeatAt;
       if (age <= this.beatTimeoutMs || this.silent) return;
       this.silent = true;
       this.options.handlers.onSilent(true);
@@ -158,9 +167,13 @@ export class RithmicLocalConnection {
     // iOS can deliver close just after visibilitychange, when kick() still sees the old socket.
     this.resumeRetryUntil = this.socket ? now + 1_000 : 0;
     this.trace = { wakeAt: now, cold: false, awayMs, hadSocket: this.socket !== null, attempts: 0, hellos: 0 };
-    // Návrat do appky se zastaralým tepem: staré spojení je nejspíš mrtvé (jiná síť) — opustit a připojit hned.
-    // Ne když čeká odpověď na příkaz (ta může ze starého spojení ještě dorazit; mrtvé spojení opustí hlídač).
-    if (this.socket && this.replies.size === 0 && now - this.lastHeartbeatAt > this.beatTimeoutMs) this.abandon(this.socket);
+    // Návrat do appky se zastaralým spojením: počkat krátce, jestli ze starého spojení něco přijde (iOS ho mohl jen
+    // pozastavit a zprávy čekají ve frontě — živé spojení se neshazuje, brzda by jinak na dobu obnovy zmizela;
+    // critic 30. 11., P2-1). Nic nepřišlo = mrtvé (jiná síť) → opustit a připojit hned. Ne když čeká odpověď na příkaz.
+    const stale = this.socket;
+    if (stale && this.replies.size === 0 && now - this.lastSeenAt > this.beatTimeoutMs) {
+      setTimeout(() => { if (this.socket === stale && this.lastSeenAt < now && this.replies.size === 0) this.abandon(stale); }, RESUME_PROBE_MS);
+    }
   }
 
   /** Odešle měření službě (ta ho jen vypíše). Selhání se ignoruje — měření nesmí nic rozbít. */
@@ -291,6 +304,7 @@ export class RithmicLocalConnection {
     mine.onopen = () => {
       if (this.socket !== mine) return;
       this.lastHeartbeatAt = this.now();
+      this.lastSeenAt = this.now();
       if (this.trace && this.trace.authAt === undefined) this.trace.openAt = this.now();
       if (!this.options.auth) {
         if (this.trace && this.trace.authAt === undefined) { this.trace.keyAt = this.now(); this.trace.authAt = this.now(); }
@@ -330,7 +344,7 @@ export class RithmicLocalConnection {
         if (message.type !== 'auth') return;
         if (message.ok === true) {
           if (this.trace && this.trace.authAt === undefined) this.trace.authAt = this.now();
-          this.authenticated = true; this.lastHeartbeatAt = this.now(); this.options.handlers.onLink('open');
+          this.authenticated = true; this.lastHeartbeatAt = this.now(); this.lastSeenAt = this.now(); this.options.handlers.onLink('open');
         }
         // `retry`: potíž je na straně služby (např. nečitelný seznam zařízení) — zkoušet dál, ne párovat znovu.
         else if (message.retry === true) mine.close();
@@ -338,7 +352,8 @@ export class RithmicLocalConnection {
         return;
       }
       const receivedAt = this.now();
-      if (receivedAt - this.lastHeartbeatAt > RESYNC_GAP_MS) { mine.close(); return; }
+      if (receivedAt - this.lastHeartbeatAt > RESYNC_GAP_MS) { this.abandon(mine); return; }
+      this.lastSeenAt = receivedAt;
       const trace = this.trace;
       if (trace && !trace.done) {
         if (message.type === 'hello') {

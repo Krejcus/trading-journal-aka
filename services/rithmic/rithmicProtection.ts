@@ -8,8 +8,9 @@
  *
  * Změřeno (Rithmic Test, 16. 11. 2026): nohy vznikají až po vyplnění vstupu, nenesou
  * `user_tag`, vazbu na rodiče (`original_basket_id`) mají až od druhé zprávy a ve snímku;
- * zrušení jedné nohy zruší i sestru. Nezměřeno: částečné vyplnění, zda vyplnění jedné nohy
- * ruší druhou. Proto tu není žádné dostavování — jen stav a hlášení (INV-OUTBOX-03).
+ * zrušení jedné nohy zruší i sestru. Změřeno naostro (Lucid, 30. 11. 2026): vstup vyplněný po částech
+ * dostane ke KAŽDÉ části vlastní pár SL+TP (Limit 4 ks = 4 páry po 1 ks; 3+2+1 = páry 3, 2, 1) a nohy
+ * nesou `linked_basket_ids` = ID obou noh páru. Nedostavuje se nic — jen stav a hlášení (INV-OUTBOX-03).
  */
 import type { BrokerOrder, OrderSide } from '../brokerPort';
 import type { RithmicOrderUpdate } from './rithmicClient';
@@ -102,6 +103,8 @@ interface LegLink {
   parentId: string;
   /** `unknown` = typ příkazu ještě nebyl znám (zpráva bez `price_type`) — nic se z toho neodvozuje. */
   role: 'stop' | 'target' | 'unknown';
+  /** Sesterská noha téhož páru SL+TP (`linked_basket_ids` od Rithmicu; ověřeno naostro 30. 11. 2026). */
+  pairId?: string;
 }
 
 const TERMINAL: ReadonlySet<string> = new Set(['filled', 'canceled', 'rejected']);
@@ -200,9 +203,13 @@ export class RithmicProtection {
     if (update.originalBasketId && update.originalBasketId !== update.basketId) {
       const known = this.legs.get(key);
       const stop = /STOP/i.test(update.priceType);
-      if (!known) this.legs.set(key, { parentId: update.originalBasketId, role: update.priceType ? (stop ? 'stop' : 'target') : 'unknown' });
-      // Typ příkazu v první zprávě s vazbou chybět může — roli opravíme, jakmile je znát.
-      else if (update.priceType) known.role = stop ? 'stop' : 'target';
+      const pairId = (update.linkedBasketIds ?? '').split(',').map((id) => id.trim()).find((id) => id && id !== update.basketId);
+      if (!known) this.legs.set(key, { parentId: update.originalBasketId, role: update.priceType ? (stop ? 'stop' : 'target') : 'unknown', ...(pairId ? { pairId } : {}) });
+      else {
+        // Typ příkazu v první zprávě s vazbou chybět může — roli opravíme, jakmile je znát.
+        if (update.priceType) known.role = stop ? 'stop' : 'target';
+        if (pairId) known.pairId = pairId;
+      }
     }
     // Zpráva nohy bez vazby (např. o zrušení) patří rodiči, kterého už známe.
     const parentId = this.legs.get(key)?.parentId;
@@ -234,7 +241,7 @@ export class RithmicProtection {
       const order = orderOf(leg.orderId);
       // Role podle knihy, když ji zná (stop má spoušť); jinak podle zprávy s vazbou.
       const role: 'stop' | 'target' | 'unknown' = order?.stopPrice !== undefined ? 'stop' : order?.limitPrice !== undefined ? 'target' : leg.role;
-      return { orderId: leg.orderId, role, order };
+      return { orderId: leg.orderId, role, order, pairId: this.legs.get(`${accountId}:${leg.orderId}`)?.pairId };
     });
     const active = legs.filter((leg) => leg.order && !TERMINAL.has(leg.order.status));
     const orphan = (why: string): { state: BracketState; detail: string } => ({ state: 'orphan-legs', detail: `${why}, ale pracuje ${active.map((l) => `${l.role} ${l.orderId}`).join(', ')}` });
@@ -278,6 +285,30 @@ export class RithmicProtection {
       if (active.some((leg) => leg.order?.status === 'working')) delete intent.releasing;
     }
     const problems: string[] = [];
+    const workingLegs = legs.filter((leg) => leg.order?.status === 'working');
+    // Noha na straně vstupu by pozici zvětšila, ne chránila (obrácená pozice, cizí zásah) — Codex 30. 11., P1-3.
+    const entrySide = intent.side;
+    const wrongSide = workingLegs.filter((leg) => leg.order!.side === entrySide);
+    if (wrongSide.length) problems.push(`noha ${wrongSide.map((l) => l.orderId).join(', ')} je na straně vstupu`);
+    // Pracující noha, jejíž roli neznáme, se do ochrany nepočítá — a nesmí ani zmizet z pohledu (critic 30. 11., P3-2).
+    const unknownRole = workingLegs.filter((leg) => leg.role === 'unknown');
+    if (unknownRole.length) problems.push(`noha ${unknownRole.map((l) => l.orderId).join(', ')} nemá známou roli`);
+    // Vstup vyplněný po částech = víc párů SL+TP. Součet nestačí (Codex 30. 11., P1-1: osiřelý SL jednoho páru + TP
+    // jiného páru dají správný součet a po vyplnění TP zůstane SL bez pozice). Každá pracující noha musí mít
+    // pracující sestru opačné role se stejným zbytkem. U jediného páru se chová jako dřív.
+    const bothRoles = intent.stopTicks !== undefined && intent.targetTicks !== undefined;
+    const multiPair = workingLegs.filter((leg) => leg.role === 'stop').length > 1 || workingLegs.filter((leg) => leg.role === 'target').length > 1;
+    if (bothRoles && multiPair) {
+      for (const leg of workingLegs) {
+        if (leg.role === 'unknown') continue;
+        const sister = leg.pairId ? legs.find((other) => other.orderId === leg.pairId) : undefined;
+        const left = (order: BrokerOrder) => order.quantity - order.filledQuantity;
+        if (!sister) problems.push(`noha ${leg.orderId}: pár nejde ověřit (chybí vazba na sesterskou nohu)`);
+        else if (sister.order?.status !== 'working') problems.push(`noha ${leg.orderId} pracuje bez sesterské ${sister.orderId} (${sister.order?.status ?? 'neznámá'})`);
+        else if (sister.role === leg.role) problems.push(`noha ${leg.orderId} a ${sister.orderId} mají stejnou roli`);
+        else if (left(sister.order) !== left(leg.order!)) problems.push(`pár ${leg.orderId}/${sister.orderId} má různé zbytky (${left(leg.order!)} a ${left(sister.order)} ks)`);
+      }
+    }
     for (const role of ['stop', 'target'] as const) {
       if ((role === 'stop' ? intent.stopTicks : intent.targetTicks) === undefined) continue;
       const name = role === 'stop' ? 'SL' : 'TP';

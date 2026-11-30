@@ -41,25 +41,39 @@ describe('spojení s místní službou Rithmicu', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('návrat do appky se zastaralým tepem: staré spojení se opustí hned a staví se nové (pozdní close starého nic nezdvojí)', () => {
+  it('návrat do appky se zastaralým spojením: když ze starého do 1,5 s nic nepřijde, opustí se a staví se nové', () => {
     const { connection, sockets } = setup();
     connection.start();
     sockets[0].open();
     connection.visibility(false);
     vi.advanceTimersByTime(7_000);
     connection.visibility(true);
-    vi.advanceTimersByTime(0);
+    vi.advanceTimersByTime(1_400);
+    expect(sockets).toHaveLength(1); // zkušební lhůta
+    vi.advanceTimersByTime(200);
     expect(sockets).toHaveLength(2);
     expect(sockets[0].closed).toBe(true);
-    sockets[0].drop(); // pozdní close mrtvého socketu
-    vi.advanceTimersByTime(0);
+    sockets[0].drop(); // pozdní close mrtvého socketu nic nezdvojí
+    vi.advanceTimersByTime(10);
     expect(sockets).toHaveLength(2);
-    sockets[1].drop();
-    vi.advanceTimersByTime(1_999);
-    expect(sockets).toHaveLength(2);
-    vi.advanceTimersByTime(1);
-    expect(sockets).toHaveLength(3);
     connection.stop();
+  });
+
+  it('návrat po 6 s, ale ze starého spojení dorazí zpráva: spojení zůstane a Zavřít jde jím (critic P2-1)', async () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    t.connection.visibility(false);
+    vi.setSystemTime(Date.now() + 6_000); // JS spal (bez tiků)
+    t.connection.visibility(true);
+    t.sockets[0].push({ type: 'beat', at: Date.now() }); // fronta ze starého spojení
+    const close = t.connection.send({ op: 'flatten' });
+    vi.advanceTimersByTime(2_000);
+    expect(t.sockets).toHaveLength(1);
+    expect(t.sockets[0].sent.filter((item) => item.command).map((item) => item.command.op)).toEqual(['flatten']);
+    t.sockets[0].push({ type: 'reply', id: 'c1', ok: true, result: { status: 'already-flat' } });
+    expect(await close).toMatchObject({ ok: true });
+    t.connection.stop();
   });
 
   it('mrtvé spojení (přepnutí sítě: bez close, bez dat): po 8 s ticha se opustí a hned se staví nové', () => {

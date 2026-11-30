@@ -288,6 +288,18 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-11-30 — Claude: první ostrý den stálé služby — opravy z provozu (NENASAZENO do odsouhlasení)
+- **Planý incident u dílčího vyplnění:** Limit 4 MNQ vyplněný 1+1+1+1 (a 3+2+1) → Rithmic založí pár SL+TP ke každé
+  části; `bracketState` chtěl přesně 1 nohu na roli → `bracket-legs-missing`, blokace vstupů (2× potvrzeno ručně, pozice
+  byla krytá). Oprava: ochrana po PÁRECH (`linked_basket_ids`) + součet proti expozici; osiřelá noha, noha na straně
+  vstupu nebo neznámé role = incident dál.
+- **Telefon na 5G:** mrtvé spojení po přepnutí sítě se zahazovalo až po 30 s → teď 8 s (místní čas přijetí), po
+  návratu do appky zkušební lhůta 1,5 s; karta „Telefon je odpojený od Macu“ ≠ „Rithmic je odpojený“.
+- **Ráno přeinstalováno** se `--max-quantity rms --sl nepovinny --features bareAdd` (rychlá lišta posílá Market bez SL).
+- **Známé otevřené (už před opravou, Codex 30. 11.):** Flatten během dílčího plnění může minout pár pozdější části;
+  obrácení pozice cizím příkazem (směr pozice vs. bracket); částečné zavření/přikoupení u vstupu s víc páry služba
+  odmítne (fail-closed), telefon ho přesto nabízí; nejistý příkaz s nezapsaným deníkem po přepojení zmizí.
+
 ### 2026-11-29 — Claude: fáze 2 v3.1 — stále připravený obchod bez terminálu (NAINSTALOVÁNO 21:08, 544ca1df)
 - **21:08 Filip nainstaloval** `com.alphatrade.rithmic-service` na 544ca1df: služba drží zámek účtu, běh `running`,
   „obchod připravený · strop 3 ks · SL povinný“, zastavení vypnuto, služba čtení odinstalovaná. Kanonický checkout
