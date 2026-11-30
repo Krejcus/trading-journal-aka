@@ -351,21 +351,38 @@ describe('stav ochrany (výpočet)', () => {
     expect(t.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SLA pracuje bez sesterské TPA/) });
   });
 
-  it('víc párů bez vazby (snímek): spárovat podle zbytků — shoda = chráněno, neshoda = pár nejde ověřit', () => {
+  it('víc párů bez vazby = pár nejde ověřit (žádné párování podle zbytků — Codex 4. kolo, P1)', () => {
     const noPair = build({ filled: 3, status: 'filled' }, [
       { id: 'TP1', type: 'LIMIT', quantity: 2, filled: 0, status: 'working' },
       { id: 'SL1', type: 'STOP_MARKET', quantity: 2, filled: 0, status: 'working' },
       { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
       { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
     ]);
-    expect(noPair.state(3)).toEqual({ state: 'protected', detail: '' });
-    const mismatch = build({ filled: 3, status: 'filled' }, [
-      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
-      { id: 'TP2', type: 'LIMIT', quantity: 2, filled: 0, status: 'working' },
-      { id: 'SL1', type: 'STOP_MARKET', quantity: 3, filled: 0, status: 'working' },
-      { id: 'SL2', type: 'STOP_MARKET', quantity: 0, filled: 0, status: 'working' },
+    expect(noPair.state(3)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/pár nejde ověřit/) });
+    // Codex 4. kolo: TP-B jmenuje SL-B, jejíž řádek chybí; SL-A bez vazby (TP-A vyplněný bez vazby) → nesmí se spárovat
+    const r4 = build({ filled: 3, status: 'filled' }, [
+      { id: 'TPA', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled' },
+      { id: 'SLA', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+      { id: 'TPB', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLB' },
+      { id: 'TPC', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLC' },
+      { id: 'SLC', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
     ]);
-    expect(mismatch.state(3)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/pár nejde ověřit/) });
+    expect(r4.state(2).state).toBe('unprotected');
+    // jen poslední dvě nohy, sestry je jmenují jen ze skončených řádků → kontrola párů běží a odhalí je
+    const tail = build({ filled: 2, status: 'filled' }, [
+      { id: 'TPA', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled', pair: 'SLA' },
+      { id: 'SLA', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SLB', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TPB' },
+      { id: 'TPB', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+    ]);
+    expect(tail.state(1)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/bez sesterské/) });
+  });
+
+  it('typ potvrzený zprávou bez vazby na vstup se zapamatuje (Codex 4. kolo, P2)', () => {
+    const protection = new RithmicProtection(memoryProtectionStore(), () => 1_000);
+    protection.observe(ACC, { basketId: 'T', originalBasketId: '', priceType: 'LIMIT', bracketType: 'TARGET_AND_STOP_STATIC', userTag: '', linkedBasketIds: '' } as never);
+    protection.observe(ACC, { basketId: 'T', originalBasketId: 'E', priceType: '', bracketType: 'TARGET_AND_STOP_STATIC', userTag: '', linkedBasketIds: 'T,S' } as never);
+    expect(protection.legOf(ACC, 'T')?.role).toBe('target');
   });
 
   it('linked_basket_ids s ID vstupu nebo v opačném pořadí sestru najde správně (critic 30. 11., P2-A)', () => {

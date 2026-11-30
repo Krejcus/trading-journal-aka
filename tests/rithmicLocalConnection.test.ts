@@ -137,6 +137,20 @@ describe('spojení s místní službou Rithmicu', () => {
     t.connection.stop();
   });
 
+  it('návrat bez známého posunu hodin: čerstvé tepy během lhůty spojení udrží (Codex 4. kolo, P2)', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    t.connection.visibility(false);
+    vi.setSystemTime(Date.now() + 6_000);
+    t.connection.visibility(true);
+    vi.advanceTimersByTime(300);
+    t.sockets[0].push({ type: 'beat', at: Date.now() });
+    vi.advanceTimersByTime(1_400);
+    expect(t.sockets).toHaveLength(1);
+    t.connection.stop();
+  });
+
   it('krátký návrat s živým tepem spojení nechá', () => {
     const t = setup();
     t.connection.start();

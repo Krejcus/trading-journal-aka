@@ -296,6 +296,10 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - **Telefon na 5G:** mrtvé spojení po přepnutí sítě se zahazovalo až po 30 s → teď 8 s (místní čas přijetí), po
   návratu do appky zkušební lhůta 1,5 s; karta „Telefon je odpojený od Macu“ ≠ „Rithmic je odpojený“.
 - **Ráno přeinstalováno** se `--max-quantity rms --sl nepovinny --features bareAdd` (rychlá lišta posílá Market bez SL).
+- **Ochrana po párech přísně:** noha bez dohledatelné sestry = „pár nejde ověřit“ (žádné párování podle zbytků). Naostro
+  mělo všech 14 noh 30. 11. vazbu i typ; kdyby řádky snímku po restartu vazbu nenesly (NEOVĚŘENO), pozice o víc párech
+  po restartu služby skončí planým incidentem (fail-closed). Telefon: dva hraniční případy časování (jediný starý tep
+  v popředí; čekající příkaz během návratu) prodlouží mrtvé spojení až o 8 s — výsledek příkazu pak „neznámý“.
 - **Známé otevřené (už před opravou, Codex 30. 11.):** Flatten během dílčího plnění může minout pár pozdější části;
   obrácení pozice cizím příkazem (směr pozice vs. bracket); částečné zavření/přikoupení u vstupu s víc páry služba
   odmítne (fail-closed), telefon ho přesto nabízí; nejistý příkaz s nezapsaným deníkem po přepojení zmizí.

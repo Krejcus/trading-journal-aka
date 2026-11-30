@@ -119,6 +119,8 @@ export class RithmicProtection {
   private flattenRecords: FlattenRecord[] = [];
   /** `účet:noha` → rodič a role. Platí pro vlastní i cizí brackety (kvůli zrušení nohy). */
   private readonly legs = new Map<string, LegLink>();
+  /** Výslovný typ příkazu z JAKÉKOLI zprávy (i bez vazby na vstup) — burza může potvrdit LIMIT dřív, než dorazí rodič (Codex 30. 11., 4. kolo). */
+  private readonly typeById = new Map<string, string>();
   private saveChain: Promise<void> = Promise.resolve();
 
   constructor(
@@ -203,11 +205,13 @@ export class RithmicProtection {
       }
     }
     const key = `${accountId}:${update.basketId}`;
+    if (update.priceType && (/STOP/i.test(update.priceType) || /^LIMIT$/i.test(update.priceType))) this.typeById.set(key, update.priceType);
     if (update.originalBasketId && update.originalBasketId !== update.basketId) {
       const known = this.legs.get(key);
-      const stop = /STOP/i.test(update.priceType);
+      const type = this.typeById.get(key) ?? '';
+      const stop = /STOP/i.test(type);
       // Role jen z výslovného typu: STOP… = SL, LIMIT = TP; cokoli jiného (i `PRICETYPE_UNSPECIFIED`) = neznámá (Codex 30. 11.).
-      const typed = stop || /^LIMIT$/i.test(update.priceType ?? '');
+      const typed = stop || /^LIMIT$/i.test(type);
       const pairIds = (update.linkedBasketIds ?? '').split(',').map((id) => id.trim()).filter((id) => id && id !== update.basketId && id !== update.originalBasketId);
       if (!known) this.legs.set(key, { parentId: update.originalBasketId, role: typed ? (stop ? 'stop' : 'target') : 'unknown', ...(pairIds.length ? { pairIds } : {}) });
       else {
@@ -306,9 +310,11 @@ export class RithmicProtection {
     const multiPair = workingLegs.filter((leg) => leg.role === 'stop').length > 1 || workingLegs.filter((leg) => leg.role === 'target').length > 1;
     // Páry se ověřují VŽDY, když je známá vazba — i u posledních dvou noh (Codex 30. 11., 2. kolo, P1: SL páru A + TP
     // páru B dají správné počty i součty). Bez vazby a s jedinou nohou na roli se chová jako dřív.
-    if (bothRoles && (multiPair || workingLegs.some((leg) => leg.pairIds?.length))) {
+    // Jakmile je vazba známá u KTERÉKOLI nohy (i skončené), nebo je víc párů, ověřují se páry — přísně: noha bez
+    // dohledatelné sestry = pár nejde ověřit (žádné párování podle zbytků — Codex 30. 11., 4. kolo, P1). Klasický
+    // jeden pár bez jakékoli vazby se hodnotí jako dřív (součet proti expozici).
+    if (bothRoles && (multiPair || legs.some((leg) => leg.pairIds?.length))) {
       const left = (order: BrokerOrder) => order.quantity - order.filledQuantity;
-      const unpaired: typeof workingLegs = [];
       for (const leg of workingLegs) {
         if (leg.role === 'unknown') continue;
         // Vazba platí oboustranně: sestra = noha z vlastní vazby, jinak noha (i skončená), která tuto jmenuje jako svou.
@@ -316,18 +322,12 @@ export class RithmicProtection {
         // je osiřelý, i když sám vazbu nenese; P2: jednostranná vazba zdravého páru není „nespárováno“).
         const own = leg.pairIds ? legs.filter((other) => leg.pairIds!.includes(other.orderId)) : [];
         const sisters = own.length ? own : legs.filter((other) => other.orderId !== leg.orderId && other.pairIds?.includes(leg.orderId));
-        if (sisters.length === 0) { unpaired.push(leg); continue; }
+        if (sisters.length === 0) { problems.push(`noha ${leg.orderId}: pár nejde ověřit (sesterská noha není známá)`); continue; }
         if (sisters.length > 1) { problems.push(`noha ${leg.orderId}: pár není jednoznačný (${sisters.map((x) => x.orderId).join(', ')})`); continue; }
         const sister = sisters[0];
         if (sister.order?.status !== 'working') problems.push(`noha ${leg.orderId} pracuje bez sesterské ${sister.orderId} (${sister.order?.status ?? 'neznámá'})`);
         else if (sister.role === leg.role) problems.push(`noha ${leg.orderId} a ${sister.orderId} mají stejnou roli`);
         else if (left(sister.order) !== left(leg.order!)) problems.push(`pár ${leg.orderId}/${sister.orderId} má různé zbytky (${left(leg.order!)} a ${left(sister.order)} ks)`);
-      }
-      // Nohy bez vazby (např. řádek snímku po restartu ji nenese — neověřeno): spárovat podle zbytků. Jen když se
-      // zbytky SL a TP bez vazby přesně shodují (stejná multimnožina), jinak pár nejde ověřit (critic 30. 11., P3-A).
-      if (unpaired.length) {
-        const sizes = (role: 'stop' | 'target') => unpaired.filter((leg) => leg.role === role).map((leg) => left(leg.order!)).sort((a, b) => a - b).join(',');
-        if (sizes('stop') !== sizes('target')) problems.push(`noha ${unpaired.map((l) => l.orderId).join(', ')}: pár nejde ověřit (chybí vazba a zbytky SL/TP se neshodují)`);
       }
     }
     for (const role of ['stop', 'target'] as const) {

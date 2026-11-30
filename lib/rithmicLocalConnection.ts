@@ -377,7 +377,9 @@ export class RithmicLocalConnection {
         const probing = receivedAt < this.probeUntil;
         const known = this.clockOffset;
         if (!probing && (known === null || lag < known)) this.clockOffset = lag;
-        if (!probing || (known !== null && lag - known <= this.beatTimeoutMs)) this.lastSeenAt = receivedAt;
+        // V lhůtě: se známým posunem relativně, bez něj aspoň absolutně (čerstvý tep nesmí být přehlédnut — Codex 4. kolo, P2).
+        const fresh = known !== null ? lag - known <= this.beatTimeoutMs : lag <= this.beatTimeoutMs;
+        if (!probing || fresh) this.lastSeenAt = receivedAt;
       } else this.lastSeenAt = receivedAt;
       const trace = this.trace;
       if (trace && !trace.done) {
