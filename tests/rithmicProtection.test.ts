@@ -395,6 +395,29 @@ describe('stav ochrany (výpočet)', () => {
     expect(short.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SL: 1 ks proti expozici 2/) });
   });
 
+  it('poslední dvě nohy z RŮZNÝCH párů = bez ochrany; ze stejného páru = chráněno (Codex 30. 11., 2. kolo, P1)', () => {
+    const mixed = build({ filled: 2, status: 'filled' }, [
+      { id: 'TPA', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled', pair: 'SLA' },
+      { id: 'SLA', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TPA' },
+      { id: 'TPB', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLB' },
+      { id: 'SLB', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TPB' },
+    ]);
+    expect(mixed.state(1)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/bez sesterské/) });
+    const same = build({ filled: 2, status: 'filled' }, [
+      { id: 'TPA', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled', pair: 'SLA' },
+      { id: 'SLA', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TPA' },
+      { id: 'TPB', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLB' },
+      { id: 'SLB', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TPB' },
+    ]);
+    expect(same.state(1)).toEqual({ state: 'protected', detail: '' });
+  });
+
+  it('noha s typem PRICETYPE_UNSPECIFIED se nepočítá jako TP (Codex 30. 11., 2. kolo, P2)', () => {
+    const protection = new RithmicProtection(memoryProtectionStore(), () => 1_000);
+    protection.observe(ACC, { basketId: 'X', originalBasketId: 'E', priceType: 'PRICETYPE_UNSPECIFIED', bracketType: 'TARGET_AND_STOP_STATIC', userTag: '', linkedBasketIds: '' } as never);
+    expect(protection.legOf(ACC, 'X')?.role).toBe('unknown');
+  });
+
   it('noha na straně vstupu (obrácená pozice / cizí zásah) = bez ochrany i při sedícím součtu (Codex 30. 11., P1-3)', () => {
     const t = build({ filled: 2, status: 'filled' }, [
       { id: 'TP', type: 'LIMIT', quantity: 2, filled: 0, status: 'working', side: 'Buy' },

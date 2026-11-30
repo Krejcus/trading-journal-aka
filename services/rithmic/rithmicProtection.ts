@@ -206,11 +206,13 @@ export class RithmicProtection {
     if (update.originalBasketId && update.originalBasketId !== update.basketId) {
       const known = this.legs.get(key);
       const stop = /STOP/i.test(update.priceType);
+      // Role jen z výslovného typu: STOP… = SL, LIMIT = TP; cokoli jiného (i `PRICETYPE_UNSPECIFIED`) = neznámá (Codex 30. 11.).
+      const typed = stop || /^LIMIT$/i.test(update.priceType ?? '');
       const pairIds = (update.linkedBasketIds ?? '').split(',').map((id) => id.trim()).filter((id) => id && id !== update.basketId && id !== update.originalBasketId);
-      if (!known) this.legs.set(key, { parentId: update.originalBasketId, role: update.priceType ? (stop ? 'stop' : 'target') : 'unknown', ...(pairIds.length ? { pairIds } : {}) });
+      if (!known) this.legs.set(key, { parentId: update.originalBasketId, role: typed ? (stop ? 'stop' : 'target') : 'unknown', ...(pairIds.length ? { pairIds } : {}) });
       else {
         // Typ příkazu v první zprávě s vazbou chybět může — roli opravíme, jakmile je znát.
-        if (update.priceType) known.role = stop ? 'stop' : 'target';
+        if (typed) known.role = stop ? 'stop' : 'target';
         if (pairIds.length) known.pairIds = pairIds;
       }
     }
@@ -301,7 +303,9 @@ export class RithmicProtection {
     // pracující sestru opačné role se stejným zbytkem. U jediného páru se chová jako dřív.
     const bothRoles = intent.stopTicks !== undefined && intent.targetTicks !== undefined;
     const multiPair = workingLegs.filter((leg) => leg.role === 'stop').length > 1 || workingLegs.filter((leg) => leg.role === 'target').length > 1;
-    if (bothRoles && multiPair) {
+    // Páry se ověřují VŽDY, když je známá vazba — i u posledních dvou noh (Codex 30. 11., 2. kolo, P1: SL páru A + TP
+    // páru B dají správné počty i součty). Bez vazby a s jedinou nohou na roli se chová jako dřív.
+    if (bothRoles && (multiPair || workingLegs.some((leg) => leg.pairIds?.length))) {
       const left = (order: BrokerOrder) => order.quantity - order.filledQuantity;
       const unpaired: typeof workingLegs = [];
       for (const leg of workingLegs) {

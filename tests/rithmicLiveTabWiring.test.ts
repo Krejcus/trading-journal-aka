@@ -152,7 +152,7 @@ describe('hook místního procesu', () => {
     expect(hook).toMatch(/const entryReady = available && feedLive && !silent && price !== null;/);
     expect(hook).toMatch(/if \(silentRef\.current && action !== 'close-position'\) return blocked\(/);
     // Konec relace hlásí jádro spojení při výpadku i při ukončení (chování hlídá tests/rithmicLocalConnection.test.ts).
-    expect(conn.match(/this\.options\.handlers\.onSessionReset\(\);/g)).toHaveLength(2);
+    expect(conn.match(/this\.options\.handlers\.onSessionReset\(\);/g)).toHaveLength(3); // stop, onclose, abandon (opuštění mrtvého spojení)
     expect(hook).toMatch(/onSessionReset: \(\) => \{/);
     // Neznámý stav není „bez pozice".
     expect(hook).toMatch(/if \(!state\) return \{ key: 'rithmic-unknown'/);

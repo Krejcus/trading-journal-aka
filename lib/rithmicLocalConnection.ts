@@ -83,6 +83,12 @@ export class RithmicLocalConnection {
   private lastSeenAt = 0;
   /** Poslední tik hlídače (po uspání JS se první tik přeskočí, ať fronta zpráv stihne dorazit — critic P3-6). */
   private lastTickAt = 0;
+  /** Předchozí tik byl přeskočen jako „po uspání“ — další se už nepřeskakuje (Codex 30. 11., 2. kolo, P2). */
+  private skippedTick = false;
+  /** Nejmenší (příjem − čas zprávy) na tomto spojení = posun hodin Macu proti telefonu; zastaralé tepy podle něj. */
+  private clockOffset: number | null = null;
+  /** Do kdy běží zkušební lhůta po návratu do appky (hlídač během ní spojení neshazuje). */
+  private probeUntil = 0;
   private silent = false;
   private authenticated = false;
   private counter = 0;
@@ -127,10 +133,13 @@ export class RithmicLocalConnection {
     this.connect();
     this.beat = setInterval(() => {
       const tickAt = this.now();
-      const slept = this.lastTickAt !== 0 && tickAt - this.lastTickAt > 2_500;
+      // Po uspání JS přeskočit JEDEN tik (fronta zpráv musí stihnout dorazit); opakovaně zpožděné tiky ne.
+      const slept = this.lastTickAt !== 0 && tickAt - this.lastTickAt > 2_500 && !this.skippedTick;
+      this.skippedTick = slept;
       this.lastTickAt = tickAt;
       if (this.socket?.readyState !== OPEN || slept) return;
-      if (tickAt - this.lastSeenAt > DEAD_SOCKET_MS) { this.abandon(this.socket); return; }
+      // Zkušební lhůta po návratu do appky rozhoduje sama (hlídač ji nepředbíhá).
+      if (tickAt - this.lastSeenAt > DEAD_SOCKET_MS && tickAt >= this.probeUntil) { this.abandon(this.socket); return; }
       const age = tickAt - this.lastHeartbeatAt;
       if (age <= this.beatTimeoutMs || this.silent) return;
       this.silent = true;
@@ -172,6 +181,7 @@ export class RithmicLocalConnection {
     // critic 30. 11., P2-1). Nic nepřišlo = mrtvé (jiná síť) → opustit a připojit hned. Ne když čeká odpověď na příkaz.
     const stale = this.socket;
     if (stale && this.replies.size === 0 && now - this.lastSeenAt > this.beatTimeoutMs) {
+      this.probeUntil = now + RESUME_PROBE_MS;
       setTimeout(() => { if (this.socket === stale && this.lastSeenAt < now && this.replies.size === 0) this.abandon(stale); }, RESUME_PROBE_MS);
     }
   }
@@ -305,6 +315,8 @@ export class RithmicLocalConnection {
       if (this.socket !== mine) return;
       this.lastHeartbeatAt = this.now();
       this.lastSeenAt = this.now();
+      this.clockOffset = null;
+      this.probeUntil = 0;
       if (this.trace && this.trace.authAt === undefined) this.trace.openAt = this.now();
       if (!this.options.auth) {
         if (this.trace && this.trace.authAt === undefined) { this.trace.keyAt = this.now(); this.trace.authAt = this.now(); }
@@ -354,7 +366,14 @@ export class RithmicLocalConnection {
       const receivedAt = this.now();
       // Mezera podle místního času přijetí (ne hodin Macu — critic 30. 11., P3-B).
       if (this.lastSeenAt !== 0 && receivedAt - this.lastSeenAt > RESYNC_GAP_MS) { this.abandon(mine); return; }
-      this.lastSeenAt = receivedAt;
+      // Živost: každá zpráva, kromě tepu/ceny, která je ZASTARALÁ — zprávy z fronty mrtvého spojení po přepnutí sítě
+      // nesmí spojení prodloužit (Codex 30. 11., 2. kolo, P2). Zastaralost se měří proti posunu hodin Macu (nejmenší
+      // příjem − čas zprávy na tomto spojení), ne proti hodinám telefonu (critic P3-7).
+      if ((message.type === 'beat' || message.type === 'tick') && typeof message.at === 'number') {
+        const lag = receivedAt - message.at;
+        if (this.clockOffset === null || lag < this.clockOffset) this.clockOffset = lag;
+        if (lag - this.clockOffset <= this.beatTimeoutMs) this.lastSeenAt = receivedAt;
+      } else this.lastSeenAt = receivedAt;
       const trace = this.trace;
       if (trace && !trace.done) {
         if (message.type === 'hello') {

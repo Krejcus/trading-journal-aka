@@ -89,6 +89,31 @@ describe('spojení s místní službou Rithmicu', () => {
     t.connection.stop();
   });
 
+  it('starý tep z fronty mrtvého spojení výpadek neprodlouží (Codex 30. 11., 2. kolo, P2)', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    t.sockets[0].push({ type: 'beat', at: Date.now() }); // čerstvý tep = posun hodin 0
+    t.connection.visibility(false);
+    const oldBeatAt = Date.now();
+    vi.setSystemTime(Date.now() + 6_000);
+    t.connection.visibility(true);
+    t.sockets[0].push({ type: 'beat', at: oldBeatAt + 500 }); // opožděný tep z doby před přepnutím
+    vi.advanceTimersByTime(1_600);
+    expect(t.sockets).toHaveLength(2); // zkušební lhůta ho nevzala jako život
+    t.connection.stop();
+  });
+
+  it('opakovaně zpožděné tiky hlídače spojení stejně opustí (Codex 30. 11., 2. kolo, P2)', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    for (let i = 0; i < 6; i += 1) { vi.setSystemTime(Date.now() + 2_000); vi.advanceTimersByTime(1_000); }
+    vi.advanceTimersByTime(10);
+    expect(t.sockets.length).toBeGreaterThanOrEqual(2);
+    t.connection.stop();
+  });
+
   it('krátký návrat s živým tepem spojení nechá', () => {
     const t = setup();
     t.connection.start();
