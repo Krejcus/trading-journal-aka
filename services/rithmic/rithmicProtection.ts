@@ -283,12 +283,14 @@ export class RithmicProtection {
       const name = role === 'stop' ? 'SL' : 'TP';
       // Jen noha potvrzená burzou (`working`); `pending` ještě ochrana není.
       const working = legs.filter((leg) => leg.role === role && leg.order?.status === 'working');
-      if (working.length !== 1) {
-        problems.push(`${name}: pracuje ${working.length} místo 1`);
+      if (working.length === 0) {
+        problems.push(`${name}: nepracuje žádná noha`);
         continue;
       }
-      // Každá role zvlášť proti expozici bracketu (ne součet noh, ne pozice účtu).
-      const remaining = working[0].order!.quantity - working[0].order!.filledQuantity;
+      // Vstup vyplněný po částech má nohu ke každé části (Rithmic je zakládá při každém dílčím vyplnění — ověřeno naostro
+      // 30. 11. 2026: Limit 4 ks = 4× SL+TP po 1 ks). Ochrana role = SOUČET zbývajících kusů jejích noh proti expozici
+      // bracketu (ne pozice účtu); dřív „přesně jedna noha“ = planý incident u každého dílčího vyplnění.
+      const remaining = working.reduce((sum, leg) => sum + leg.order!.quantity - leg.order!.filledQuantity, 0);
       // Během zmenšování ochrany smí noha mít už nové množství (druhá ho dostane vzápětí).
       // Tolerance je krátká: nedoběhne-li zmenšení do 10 s, hlásí se skutečný stav (ochrana menší než expozice).
       if (remaining !== exposure && !(intent.resizing && this.now() - intent.resizing.at < RESIZE_TOLERANCE_MS && remaining === intent.resizing.to)) problems.push(`${name}: ${remaining} ks proti expozici ${exposure}`);

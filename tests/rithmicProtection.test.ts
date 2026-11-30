@@ -122,7 +122,7 @@ describe('vstup se serverovou ochranou', () => {
     const t = await setup();
     t.server.controls.onlyTargetLeg = true;
     await openProtected(t);
-    expect(t.incidents.find((i) => i.kind === 'bracket-legs-missing')?.message).toMatch(/SL: pracuje 0 místo 1/);
+    expect(t.incidents.find((i) => i.kind === 'bracket-legs-missing')?.message).toMatch(/SL: nepracuje žádná noha/);
     t.broker.stop();
   });
 
@@ -319,6 +319,32 @@ describe('stav ochrany (výpočet)', () => {
     const result = t.state(1);
     expect(result.state).toBe('unprotected');
     expect(result.detail).toMatch(/SL: 2 ks proti expozici 1/);
+  });
+
+  it('vstup vyplněný po částech: noha ke každé části, ochrana = součet (naostro 30. 11.: 2 ks = 2× SL+TP po 1 ks)', () => {
+    const t = build({ filled: 2, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+    ]);
+    expect(t.state(2)).toEqual({ state: 'protected', detail: '' });
+    // jedna část SL chybí → součet menší než expozice = bez úplné ochrany
+    const short = build({ filled: 2, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled' },
+    ]);
+    expect(short.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SL: 1 ks proti expozici 2/) });
+    // TP jedné části vyplněný (Rithmic zruší její SL): zbývá 1 ks expozice a 1+1 noha druhé části = chráněno
+    const partTp = build({ filled: 2, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+    ]);
+    expect(partTp.state(1)).toEqual({ state: 'protected', detail: '' });
   });
 
   it('nohy expozici zavřely: cizí pozice na kontraktu není „bez ochrany"; po západce už vůbec', () => {
