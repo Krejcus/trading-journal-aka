@@ -41,17 +41,17 @@ describe('spojení s místní službou Rithmicu', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(1_000_000); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('retries once immediately if iOS delivers the old close just after resume', () => {
+  it('návrat do appky se zastaralým tepem: staré spojení se opustí hned a staví se nové (pozdní close starého nic nezdvojí)', () => {
     const { connection, sockets } = setup();
     connection.start();
     sockets[0].open();
     connection.visibility(false);
     vi.advanceTimersByTime(7_000);
     connection.visibility(true);
-    connection.kick();
-    expect(sockets).toHaveLength(1);
-    vi.advanceTimersByTime(45);
-    sockets[0].drop();
+    vi.advanceTimersByTime(0);
+    expect(sockets).toHaveLength(2);
+    expect(sockets[0].closed).toBe(true);
+    sockets[0].drop(); // pozdní close mrtvého socketu
     vi.advanceTimersByTime(0);
     expect(sockets).toHaveLength(2);
     sockets[1].drop();
@@ -60,6 +60,32 @@ describe('spojení s místní službou Rithmicu', () => {
     vi.advanceTimersByTime(1);
     expect(sockets).toHaveLength(3);
     connection.stop();
+  });
+
+  it('mrtvé spojení (přepnutí sítě: bez close, bez dat): po 8 s ticha se opustí a hned se staví nové', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    vi.advanceTimersByTime(7_000);
+    expect(t.sockets).toHaveLength(1);
+    vi.advanceTimersByTime(2_000);
+    vi.advanceTimersByTime(10);
+    expect(t.sockets).toHaveLength(2);
+    expect(t.log).toContain('reset');
+    t.connection.stop();
+  });
+
+  it('krátký návrat s živým tepem spojení nechá', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    t.connection.visibility(false);
+    vi.advanceTimersByTime(1_500);
+    t.sockets[0].push({ type: 'beat', at: Date.now() });
+    t.connection.visibility(true);
+    vi.advanceTimersByTime(0);
+    expect(t.sockets).toHaveLength(1);
+    t.connection.stop();
   });
 
   it('po uspání odmítne vstup už při kliku a stará zpráva neobnoví stav účtu', async () => {
@@ -162,12 +188,13 @@ describe('spojení s místní službou Rithmicu', () => {
     t.connection.start();
     t.sockets[0].open();
     const pending = t.connection.send({ op: 'flatten' });
-    await vi.advanceTimersByTimeAsync(15_000);
+    // Služba žije (tep chodí), jen na příkaz neodpoví.
+    for (let i = 0; i < 15; i += 1) { await vi.advanceTimersByTimeAsync(1_000); t.sockets[0].push({ type: 'beat', at: Date.now() }); }
     expect(await pending).toMatchObject({ ok: false, sent: 'unknown' });
     expect(t.uncertain).toEqual([{ id: 'c1', op: 'flatten', reason: 'místní proces neodpověděl' }]);
     t.sockets[0].push({ type: 'reply', id: 'c1', ok: true });
     expect(t.uncertain).toHaveLength(1);
-    expect(t.sockets[0].sent).toHaveLength(1);
+    expect(t.sockets[0].sent.filter((item) => item.command)).toHaveLength(1); // (tepy spustí i měření — není to příkaz)
     t.connection.stop();
   });
 

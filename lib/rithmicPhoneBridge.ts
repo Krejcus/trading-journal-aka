@@ -140,7 +140,8 @@ export interface RithmicPhoneCard {
 export function rithmicPhoneCards(input: {
   link: 'off' | 'connecting' | 'open' | 'closed';
   helloFresh: boolean;
-  rithmicConnected: boolean;
+  /** Stav spojení služby s Rithmicem; null = stav účtu po (znovu)připojení ještě nedorazil. */
+  rithmicConnected: boolean | null;
   silent: boolean;
   readOnly: boolean;
   blocked: string | null;
@@ -156,9 +157,11 @@ export function rithmicPhoneCards(input: {
   closeBlocked?: string | null;
 }): RithmicPhoneCard[] {
   const out: RithmicPhoneCard[] = [];
-  if (input.link !== 'open') out.push({ id: 'link', tone: 'red', title: 'Místní služba Rithmicu je odpojená', text: 'Stav v grafu není znám. Příkazy nejdou, dokud se spojení neobnoví.' });
+  // Odpojený TELEFON od Macu (síť, 5G, appka na pozadí) ≠ výpadek Rithmicu — karta to musí rozlišit (Filip 30. 11.).
+  if (input.link !== 'open') out.push({ id: 'link', tone: 'red', title: 'Telefon je odpojený od Macu', text: 'Připojuji se znovu… Stav v grafu teď není znám a příkazy nejdou, dokud se spojení neobnoví.' });
   else if (!input.helloFresh) out.push({ id: 'hello', tone: 'amber', title: 'Připojuji se ke službě…', text: 'Příkazy půjdou až po novém stavu účtu.' });
-  else if (!input.rithmicConnected) out.push({ id: 'rithmic', tone: 'red', title: 'Rithmic je odpojený', text: 'Služba běží, ale spojení s Rithmicem ne. Stav pozice ověř u brokera.' });
+  else if (input.rithmicConnected === null) out.push({ id: 'state', tone: 'amber', title: 'Načítám stav účtu…', text: 'Příkazy půjdou až po novém stavu účtu.' });
+  else if (!input.rithmicConnected) out.push({ id: 'rithmic', tone: 'red', title: 'Rithmic je odpojený', text: 'Služba na Macu běží, ale spojení s Rithmicem ne. Stav pozice ověř u brokera.' });
   else if (input.silent) out.push({ id: 'silent', tone: 'red', title: 'Služba neodpovídá', text: 'Cena i stav jsou staré. Nové příkazy nejdou — zavřít pozici zkusit jde.' });
   if (input.blocked) {
     out.push(input.readOnly

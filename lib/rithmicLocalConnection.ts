@@ -57,6 +57,11 @@ export interface RithmicLinkOptions {
 const OPEN = 1;
 // Longer than a command reply timeout. Resume from a full snapshot after a prolonged gap.
 const RESYNC_GAP_MS = 30_000;
+/**
+ * Mrtvé spojení (přepnutí sítě na 5G: iOS socket nezavře, jen přestanou chodit data). Služba posílá tep každou
+ * sekundu — 8 s ticha = spojení se opustí a staví se nové hned (dřív 30 s + čekání na `close()` mrtvého socketu).
+ */
+const DEAD_SOCKET_MS = 8_000;
 
 /**
  * Zprávy službě, které NEJSOU obchodní příkaz: potvrzení incidentu, dohledání a upozornění na cenu (klíč a seznam).
@@ -117,7 +122,7 @@ export class RithmicLocalConnection {
     this.beat = setInterval(() => {
       if (this.socket?.readyState !== OPEN) return;
       const age = this.now() - this.lastHeartbeatAt;
-      if (age > RESYNC_GAP_MS) { this.socket.close(); return; }
+      if (age > DEAD_SOCKET_MS) { this.abandon(this.socket); return; }
       if (age <= this.beatTimeoutMs || this.silent) return;
       this.silent = true;
       this.options.handlers.onSilent(true);
@@ -153,6 +158,9 @@ export class RithmicLocalConnection {
     // iOS can deliver close just after visibilitychange, when kick() still sees the old socket.
     this.resumeRetryUntil = this.socket ? now + 1_000 : 0;
     this.trace = { wakeAt: now, cold: false, awayMs, hadSocket: this.socket !== null, attempts: 0, hellos: 0 };
+    // Návrat do appky se zastaralým tepem: staré spojení je nejspíš mrtvé (jiná síť) — opustit a připojit hned.
+    // Ne když čeká odpověď na příkaz (ta může ze starého spojení ještě dorazit; mrtvé spojení opustí hlídač).
+    if (this.socket && this.replies.size === 0 && now - this.lastHeartbeatAt > this.beatTimeoutMs) this.abandon(this.socket);
   }
 
   /** Odešle měření službě (ta ho jen vypíše). Selhání se ignoruje — měření nesmí nic rozbít. */
@@ -176,6 +184,24 @@ export class RithmicLocalConnection {
       ...extra,
     };
     try { link.send(JSON.stringify({ metric })); } catch { /* jen měření — není to příkaz */ }
+  }
+
+  /**
+   * Opustí spojení bez čekání na jeho zavření (mrtvý socket by `close()` dokončil až po dlouhé době): stejný úklid
+   * jako při zavření a hned nový pokus. Pozdní `onclose` / zprávy starého socketu se ignorují (`this.socket !== mine`).
+   */
+  private abandon(mine: RithmicLinkSocket): void {
+    if (this.socket !== mine) return;
+    if (this.trace && this.trace.hadSocket && this.trace.closedAt === undefined) this.trace.closedAt = this.now();
+    this.socket = null;
+    this.authenticated = false;
+    this.failPending();
+    this.silent = false;
+    this.options.handlers.onSessionReset();
+    this.options.handlers.onLink('closed');
+    this.resumeRetryUntil = 0;
+    try { mine.close(); } catch { /* už zavřené */ }
+    if (!this.stopped) { if (this.retry) clearTimeout(this.retry); this.retry = setTimeout(() => this.connect(), 0); }
   }
 
   kick(): void {

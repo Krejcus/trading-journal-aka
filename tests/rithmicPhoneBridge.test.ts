@@ -120,6 +120,12 @@ describe('karty stavů telefonu', () => {
     expect(rithmicPhoneCards(calm)).toEqual([]);
   });
 
+  it('odpojený telefon od Macu ≠ výpadek Rithmicu; bez stavu účtu „načítám“, ne „Rithmic je odpojený“', () => {
+    expect(rithmicPhoneCards({ ...calm, link: 'closed' })[0]).toMatchObject({ id: 'link', title: 'Telefon je odpojený od Macu' });
+    expect(rithmicPhoneCards({ ...calm, rithmicConnected: null })[0]).toMatchObject({ id: 'state', tone: 'amber' });
+    expect(rithmicPhoneCards({ ...calm, rithmicConnected: false })[0]).toMatchObject({ id: 'rithmic', title: 'Rithmic je odpojený' });
+  });
+
   it('stálý obchod: zastavení, blokace vstupů a nemožnost zavřít mají vlastní kartu (bez tlačítka povolit)', () => {
     expect(rithmicPhoneCards({ ...calm, tradingHalt: { halted: false, generation: 5, reason: null } })).toEqual([]);
     const halted = rithmicPhoneCards({ ...calm, tradingHalt: { halted: true, generation: 7, reason: 'obchod je nouzově zastavený' }, tradingBlocked: 'jiný důvod' });
