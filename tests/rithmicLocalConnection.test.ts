@@ -114,6 +114,29 @@ describe('spojení s místní službou Rithmicu', () => {
     t.connection.stop();
   });
 
+  it('zpožděná, ale funkční linka (tepy o 5 s pozadu) se mimo návrat do appky nezahodí (Codex 3. kolo, P2)', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    t.sockets[0].push({ type: 'beat', at: Date.now() });
+    for (let i = 0; i < 12; i += 1) { vi.advanceTimersByTime(1_000); t.sockets[0].push({ type: 'beat', at: Date.now() - 5_000 }); }
+    expect(t.sockets).toHaveLength(1);
+    t.connection.stop();
+  });
+
+  it('návrat do appky: první tep na spojení bez známého posunu hodin život nedokládá (Codex 3. kolo, P2)', () => {
+    const t = setup();
+    t.connection.start();
+    t.sockets[0].open();
+    t.connection.visibility(false);
+    vi.setSystemTime(Date.now() + 6_000);
+    t.connection.visibility(true);
+    t.sockets[0].push({ type: 'beat', at: Date.now() - 5_500 }); // jediný (opožděný) tep, posun hodin neznámý
+    vi.advanceTimersByTime(1_600);
+    expect(t.sockets).toHaveLength(2);
+    t.connection.stop();
+  });
+
   it('krátký návrat s živým tepem spojení nechá', () => {
     const t = setup();
     t.connection.start();

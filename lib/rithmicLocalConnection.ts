@@ -369,10 +369,15 @@ export class RithmicLocalConnection {
       // Živost: každá zpráva, kromě tepu/ceny, která je ZASTARALÁ — zprávy z fronty mrtvého spojení po přepnutí sítě
       // nesmí spojení prodloužit (Codex 30. 11., 2. kolo, P2). Zastaralost se měří proti posunu hodin Macu (nejmenší
       // příjem − čas zprávy na tomto spojení), ne proti hodinám telefonu (critic P3-7).
+      // Filtr zastaralých tepů jen ve zkušební lhůtě po návratu do appky (jinak drží spojení každá přijatá zpráva —
+      // zpožděná, ale funkční linka se nezahazuje; Codex 30. 11., 3. kolo, P2). V lhůtě: tep bez známého posunu hodin
+      // ani zastaralý tep život nedokládá.
       if ((message.type === 'beat' || message.type === 'tick') && typeof message.at === 'number') {
         const lag = receivedAt - message.at;
-        if (this.clockOffset === null || lag < this.clockOffset) this.clockOffset = lag;
-        if (lag - this.clockOffset <= this.beatTimeoutMs) this.lastSeenAt = receivedAt;
+        const probing = receivedAt < this.probeUntil;
+        const known = this.clockOffset;
+        if (!probing && (known === null || lag < known)) this.clockOffset = lag;
+        if (!probing || (known !== null && lag - known <= this.beatTimeoutMs)) this.lastSeenAt = receivedAt;
       } else this.lastSeenAt = receivedAt;
       const trace = this.trace;
       if (trace && !trace.done) {

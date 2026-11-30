@@ -244,8 +244,9 @@ export class RithmicProtection {
     if (!intent || !entry) return { state: 'unknown', detail: 'vstup není v knize nebo k němu není záznam' };
     const legs = this.legsOf(accountId, entryId).map((leg) => {
       const order = orderOf(leg.orderId);
-      // Role podle knihy, když ji zná (stop má spoušť); jinak podle zprávy s vazbou.
-      const role: 'stop' | 'target' | 'unknown' = order?.stopPrice !== undefined ? 'stop' : order?.limitPrice !== undefined ? 'target' : leg.role;
+      // Spoušť v knize = SL; jinak role z výslovného typu příkazu. Obecná cena (`limitPrice` z `price` u neurčeného typu)
+      // TP nedokládá (Codex 30. 11., 3. kolo, P2).
+      const role: 'stop' | 'target' | 'unknown' = order?.stopPrice !== undefined ? 'stop' : leg.role;
       return { orderId: leg.orderId, role, order, pairIds: this.legs.get(`${accountId}:${leg.orderId}`)?.pairIds };
     });
     const active = legs.filter((leg) => leg.order && !TERMINAL.has(leg.order.status));
@@ -310,7 +311,11 @@ export class RithmicProtection {
       const unpaired: typeof workingLegs = [];
       for (const leg of workingLegs) {
         if (leg.role === 'unknown') continue;
-        const sisters = leg.pairIds ? legs.filter((other) => leg.pairIds!.includes(other.orderId)) : [];
+        // Vazba platí oboustranně: sestra = noha z vlastní vazby, jinak noha (i skončená), která tuto jmenuje jako svou.
+        // Na zbytky se páruje JEN bez jakéhokoli důkazu (Codex 30. 11., 3. kolo, P1: vyplněný TP-A jmenuje SL-A → SL-A
+        // je osiřelý, i když sám vazbu nenese; P2: jednostranná vazba zdravého páru není „nespárováno“).
+        const own = leg.pairIds ? legs.filter((other) => leg.pairIds!.includes(other.orderId)) : [];
+        const sisters = own.length ? own : legs.filter((other) => other.orderId !== leg.orderId && other.pairIds?.includes(leg.orderId));
         if (sisters.length === 0) { unpaired.push(leg); continue; }
         if (sisters.length > 1) { problems.push(`noha ${leg.orderId}: pár není jednoznačný (${sisters.map((x) => x.orderId).join(', ')})`); continue; }
         const sister = sisters[0];

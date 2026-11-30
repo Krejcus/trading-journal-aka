@@ -412,6 +412,26 @@ describe('stav ochrany (výpočet)', () => {
     expect(same.state(1)).toEqual({ state: 'protected', detail: '' });
   });
 
+  it('neúplná vazba: skončená noha, která jmenuje pracující, ji usvědčí z osiřelosti; jednostranná vazba zdravého páru projde (Codex 3. kolo)', () => {
+    // TP-A vyplněný jmenuje SL-A, SL-B zrušený jmenuje TP-B; SL-A a TP-B samy vazbu nenesou (snímek).
+    const evidence = build({ filled: 3, status: 'filled' }, [
+      { id: 'TPA', type: 'LIMIT', quantity: 1, filled: 1, status: 'filled', pair: 'SLA' },
+      { id: 'SLA', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SLB', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'canceled', pair: 'TPB' },
+      { id: 'TPB', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'TPC', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SLC' },
+      { id: 'SLC', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TPC' },
+    ]);
+    expect(evidence.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/bez sesterské/) });
+    const oneSided = build({ filled: 2, status: 'filled' }, [
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP1' },
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP2' },
+      { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+    ]);
+    expect(oneSided.state(2)).toEqual({ state: 'protected', detail: '' });
+  });
+
   it('noha s typem PRICETYPE_UNSPECIFIED se nepočítá jako TP (Codex 30. 11., 2. kolo, P2)', () => {
     const protection = new RithmicProtection(memoryProtectionStore(), () => 1_000);
     protection.observe(ACC, { basketId: 'X', originalBasketId: 'E', priceType: 'PRICETYPE_UNSPECIFIED', bracketType: 'TARGET_AND_STOP_STATIC', userTag: '', linkedBasketIds: '' } as never);
