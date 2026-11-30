@@ -352,7 +352,8 @@ export class RithmicLocalConnection {
         return;
       }
       const receivedAt = this.now();
-      if (receivedAt - this.lastHeartbeatAt > RESYNC_GAP_MS) { this.abandon(mine); return; }
+      // Mezera podle místního času přijetí (ne hodin Macu — critic 30. 11., P3-B).
+      if (this.lastSeenAt !== 0 && receivedAt - this.lastSeenAt > RESYNC_GAP_MS) { this.abandon(mine); return; }
       this.lastSeenAt = receivedAt;
       const trace = this.trace;
       if (trace && !trace.done) {

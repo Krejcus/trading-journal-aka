@@ -351,14 +351,41 @@ describe('stav ochrany (výpočet)', () => {
     expect(t.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/SLA pracuje bez sesterské TPA/) });
   });
 
-  it('víc párů bez vazby na sesterskou nohu = pár nejde ověřit; jedna noha SL místo dvou = chybí', () => {
-    const noPair = build({ filled: 2, status: 'filled' }, [
-      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
-      { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
+  it('víc párů bez vazby (snímek): spárovat podle zbytků — shoda = chráněno, neshoda = pár nejde ověřit', () => {
+    const noPair = build({ filled: 3, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 2, filled: 0, status: 'working' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 2, filled: 0, status: 'working' },
       { id: 'TP2', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
       { id: 'SL2', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working' },
     ]);
-    expect(noPair.state(2)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/pár nejde ověřit/) });
+    expect(noPair.state(3)).toEqual({ state: 'protected', detail: '' });
+    const mismatch = build({ filled: 3, status: 'filled' }, [
+      { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working' },
+      { id: 'TP2', type: 'LIMIT', quantity: 2, filled: 0, status: 'working' },
+      { id: 'SL1', type: 'STOP_MARKET', quantity: 3, filled: 0, status: 'working' },
+      { id: 'SL2', type: 'STOP_MARKET', quantity: 0, filled: 0, status: 'working' },
+    ]);
+    expect(mismatch.state(3)).toMatchObject({ state: 'unprotected', detail: expect.stringMatching(/pár nejde ověřit/) });
+  });
+
+  it('linked_basket_ids s ID vstupu nebo v opačném pořadí sestru najde správně (critic 30. 11., P2-A)', () => {
+    const shapes: Array<[string, string]> = [['E,SL1', 'E,TP1'], ['SL1,E', 'TP1,E']];
+    for (const [tp1, sl1] of shapes) {
+      const protection = new RithmicProtection(memoryProtectionStore(), () => 1_000);
+      protection.addBracket({ tag: 't', accountId: ACC, symbol: 'ESZ6', side: 'Buy', quantity: 2, stopTicks: 40, targetTicks: 80, entryId: 'E', createdAt: 1 });
+      const orders = new Map<string, BrokerOrder>();
+      const mk = (id: string, stop: boolean) => ({ brokerOrderId: id, accountId: ACC, symbol: 'ESZ6', side: 'Sell', orderType: 'Unsupported', quantity: 1, filledQuantity: 0, status: 'working', sourceVersion: '', ...(stop ? { stopPrice: 6990 } : { limitPrice: 7020 }) } as BrokerOrder);
+      orders.set('E', { brokerOrderId: 'E', accountId: ACC, symbol: 'ESZ6', side: 'Buy', orderType: 'Unsupported', quantity: 2, filledQuantity: 2, status: 'filled', sourceVersion: '' } as BrokerOrder);
+      const legsData: Array<[string, string, boolean]> = [['TP1', `TP1,${tp1}`, false], ['SL1', `SL1,${sl1}`, true], ['TP2', 'TP2,SL2', false], ['SL2', 'SL2,TP2', true]];
+      for (const [id, linked, stop] of legsData) {
+        protection.observe(ACC, { basketId: id, originalBasketId: 'E', priceType: stop ? 'STOP_MARKET' : 'LIMIT', bracketType: 'TARGET_AND_STOP_STATIC', userTag: '', linkedBasketIds: linked } as never);
+        orders.set(id, mk(id, stop));
+      }
+      expect(protection.bracketState(ACC, 'E', (id) => orders.get(id), 2)).toEqual({ state: 'protected', detail: '' });
+    }
+  });
+
+  it('jedna noha SL místo dvou = chybí ochrana', () => {
     const short = build({ filled: 2, status: 'filled' }, [
       { id: 'TP1', type: 'LIMIT', quantity: 1, filled: 0, status: 'working', pair: 'SL1' },
       { id: 'SL1', type: 'STOP_MARKET', quantity: 1, filled: 0, status: 'working', pair: 'TP1' },
