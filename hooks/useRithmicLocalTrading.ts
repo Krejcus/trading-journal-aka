@@ -30,6 +30,19 @@ const RECONNECT_MS = 2_000;
 const REPLY_TIMEOUT_MS = 15_000;
 /** Bez zprávy od procesu déle než tohle = data jsou stará (tep chodí každou sekundu). */
 const BEAT_TIMEOUT_MS = 4_000;
+/** Měření příkazu: po tak dlouhé době bez čáry se pošle i neúplné (čára = null). */
+const COMMAND_MEASURE_MAX_MS = 30_000;
+interface PendingCommandMeasure {
+  label: string;
+  done: (state: LocalExecState) => boolean;
+  startedAt: number;
+  claimed?: boolean;
+  replied?: boolean;
+  ok?: boolean;
+  replyMs?: number;
+  serverMs?: number;
+  lineMs?: number;
+}
 
 interface Bar { time: number; open: number; high: number; low: number; close: number; volume?: number }
 type Limits = import('../services/rithmic/rithmicQuantityLimits').RithmicQuantityLimits;
@@ -49,7 +62,7 @@ const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
 const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
 const storeView = (system: string, account: string | null): void => { try { if (account) window.localStorage.setItem(viewStorageKey(system), account); else window.localStorage.removeItem(viewStorageKey(system)); } catch { /* jen pohodlí */ } };
 interface Hello { /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
-export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown }
+export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; /** Čas příkazu ve službě (jen měření). */ serverMs?: number }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
 export interface RithmicLocalTradingOptions {
@@ -278,6 +291,20 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const symbolRef = useRef('');
   const measureRef = useRef(onMeasure);
   measureRef.current = onMeasure;
+  const pendingMeasuresRef = useRef<PendingCommandMeasure[]>([]);
+  /** Hotové měření (odpověď i stav, nebo odmítnutí / vypršení) → službě do výpisu a pryč ze seznamu. */
+  const settleMeasures = useCallback((now: number) => {
+    const keep: PendingCommandMeasure[] = [];
+    for (const item of pendingMeasuresRef.current) {
+      const expired = now - item.startedAt > COMMAND_MEASURE_MAX_MS;
+      const failed = item.replied === true && item.ok === false;
+      if (expired && item.claimed !== true) continue; // měření bez odeslaného příkazu (odmítnuto ještě v appce)
+      if ((item.replied === true && item.lineMs !== undefined) || failed || expired) {
+        connectionRef.current?.sendCommandMetric({ label: item.label, replyMs: item.replyMs ?? null, serverMs: item.serverMs ?? null, lineMs: item.lineMs ?? null, ok: item.ok === true });
+      } else keep.push(item);
+    }
+    pendingMeasuresRef.current = keep;
+  }, []);
   const feedBox = useMemo(createFeed, []);
 
   useEffect(() => {
@@ -495,6 +522,13 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             }
             stateRef.current = next;
             setState(next);
+            if (pendingMeasuresRef.current.length > 0) {
+              const at = performance.now();
+              try {
+                for (const item of pendingMeasuresRef.current) if (item.lineMs === undefined && item.done(next)) item.lineMs = at - item.startedAt;
+                settleMeasures(at);
+              } catch { /* jen měření — nikdy nesmí rozbít příjem stavu */ }
+            }
           }
         },
       },
@@ -581,8 +615,19 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     // proti pohledu i způsobilosti (§27 bod 8). Starší služba pole nezná → nepřidávat.
     const identity = helloRef.current;
     const addressed = identity?.views === true && identity.account ? { ...command, account: identity.account } : command;
-    const sent = connectionRef.current?.send(addressed as unknown as { op: string } & Record<string, unknown>)
-      ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply);
+    // Měření patří příkazu, který následuje hned po `measure` (každé volání `measure` stojí těsně před `send`).
+    const measured = [...pendingMeasuresRef.current].reverse().find((item) => item.claimed !== true && performance.now() - item.startedAt < 1_000); // nejnovější
+    if (measured) measured.claimed = true;
+    const sent = (connectionRef.current?.send(addressed as unknown as { op: string } & Record<string, unknown>)
+      ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply))
+      .then((reply) => {
+        if (measured) {
+          measured.replied = true; measured.ok = reply.ok; measured.replyMs = performance.now() - measured.startedAt;
+          measured.serverMs = typeof reply.serverMs === 'number' && Number.isFinite(reply.serverMs) ? reply.serverMs : undefined;
+          try { settleMeasures(performance.now()); } catch { /* jen měření */ }
+        }
+        return reply;
+      });
     if (command.op === 'ack') return sent;
     setInFlight((count) => count + 1);
     return sent.finally(() => setInFlight((count) => Math.max(0, count - 1)));
@@ -648,7 +693,12 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     const timer = setTimeout(() => setCommandSlow(true), 1_000);
     return () => clearTimeout(timer);
   }, [waiting]);
-  const measure = (label: string, done: (s: LocalExecState) => boolean) => measureRef.current?.(label, done);
+  // Měření příkazu (1. 12. 2026): od volání příkazu po odpověď služby a po stav, ve kterém je změna vidět (čára).
+  // Bez vlastního `onMeasure` jde výsledek službě do výpisu. Jen čísla — nic podle nich neodesílá ani nerozhoduje.
+  const measure = (label: string, done: (s: LocalExecState) => boolean) => {
+    if (measureRef.current) { measureRef.current(label, done); return; }
+    pendingMeasuresRef.current = [...pendingMeasuresRef.current.slice(-5), { label, done, startedAt: performance.now() }];
+  };
 
   const symbol = hello?.symbol ?? '';
   const pointValue = hello?.pointValue ?? 2;
@@ -956,11 +1006,13 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (typeof newPrice !== 'number') return blocked('Chybí nová cena.');
     if (kind === 'entry') {
       if (order.price !== expectPrice) return blocked(changed);
+      measure('Posun čekajícího vstupu → čára', (s) => s.orders.some((item) => item.role === 'entry' && item.status === 'working' && item.price === newPrice));
       return finish(await send({ op: 'replace-entry', clientId: newId(), orderId: order.orderId, price: newPrice }));
     }
     const planned = kind === 'stopLoss' ? order.plannedStop : order.plannedTarget;
     if (planned === undefined) return blocked(`Čekající vstup ${kind === 'stopLoss' ? 'SL' : 'TP'} nemá.`);
     if (planned !== expectPrice) return blocked(changed);
+    measure(kind === 'stopLoss' ? 'Posun SL vstupu → čára' : 'Posun TP vstupu → čára', (s) => s.orders.some((item) => item.role === 'entry' && (kind === 'stopLoss' ? item.plannedStop : item.plannedTarget) === newPrice));
     return finish(await send({ op: 'replace-entry', clientId: newId(), orderId: order.orderId, ...(kind === 'stopLoss' ? { stopPrice: newPrice } : { targetPrice: newPrice }) }));
   }, [send]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1014,6 +1066,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
       const entryLegs = legs.filter((order) => !order.tag?.startsWith('uiprot-'));
       const same = leg.tag?.startsWith('uiprot-') ? [leg] : stateRef.current?.multiEntry === true ? entryLegs.filter((order) => sameLineRef.current(order.price, leg.price)) : entryLegs;
       if (same.length > 1) {
+        measure(role === 'stop' ? 'Posun SL → čára' : 'Posun TP → čára', (s) => s.orders.filter((order) => same.some((item) => item.orderId === order.orderId)).every((order) => order.price === intent.price));
         return finish(await send({ op: 'move-legs', symbol: sym, role, price: intent.price, expect: same.map((order) => ({ orderId: order.orderId, price: order.price! })), ...(same.length < entryLegs.length ? { subset: true } : {}) }));
       }
       const single = same[0] ?? leg;
@@ -1084,7 +1137,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     reducing.current = true;
     try {
       const before = stateRef.current?.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0;
-      measureRef.current?.('Částečné zavření → pozice menší', (s) => Math.abs(s.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0) < Math.abs(before));
+      measure('Částečné zavření → pozice menší', (s) => Math.abs(s.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0) < Math.abs(before));
       const reply = await send({ op: 'reduce', clientId: newId(), symbol: sym, expectedPosition, expectedEntryId, expectedQuantity });
       if (reply.ok) return { status: 'sent', text: null };
       return reply.sent === false ? { status: 'blocked', text: reply.error ?? 'Neodesláno.' } : { status: 'unknown', text: reply.error ?? 'Výsledek není znám — ověř stav.' };

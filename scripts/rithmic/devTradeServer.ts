@@ -660,10 +660,22 @@ async function main(): Promise<void> {
   const followerNames: string[] = READ_ONLY ? [] : LIVE_TRADING && !IS_TEST_SYSTEM
     ? (startConsent && !ALWAYS ? (startConsent.accounts ?? []).filter((name) => name !== startConsent?.account) : installedOk && !installedOk.followersProblem ? installedOk.followers : [])
     : (cli('followers') ?? '').split(',').map((name) => name.trim()).filter(Boolean);
+  // Měření (1. 12. 2026, jen výpis — nic neřídí): zpoždění notifikací příkazů brána Rithmicu → Mac za posledních 60 s.
+  // Výpis každého příkazu z něj ukáže, jak dlouho šlo potvrzení zpět (po otevření US trhu bylo 0,5–0,7 s).
+  let notifyLags: Array<{ at: number; lag: number }> = [];
+  const noteNotifyLag = (update: unknown): void => {
+    const row = update as { gatewayAt?: unknown; receivedAt?: unknown; isSnapshot?: unknown } | null;
+    if (!row || row.isSnapshot === true || typeof row.gatewayAt !== 'number' || typeof row.receivedAt !== 'number') return;
+    const lag = row.receivedAt - row.gatewayAt;
+    if (!Number.isFinite(lag) || Math.abs(lag) > 600_000) return;
+    const at = Date.now();
+    notifyLags = notifyLags.filter((item) => at - item.at < 60_000).slice(-500);
+    notifyLags.push({ at, lag });
+  };
   const broker = createRithmicBroker({
     loginAllowed,
     haltOnLoginRejected: true,
-    onOrderJournal: (entry) => orderJournal.write('order', entry),
+    onOrderJournal: (entry) => { orderJournal.write('order', entry); try { noteNotifyLag(entry.update); } catch { /* jen měření */ } },
     // Odběr změn účtu: Rithmic sám pošle zprávu, když se účet změní → limity se přečtou znovu (ne dotazováním v čase).
     onAccountUpdate: (account) => {
       const name = account ?? (chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT ? chartAccountName : null);
@@ -2008,6 +2020,7 @@ async function main(): Promise<void> {
     let recent: number[] = [];
     /** Zprávy o upozorněních mají vlastní strop (12 za 10 s) — rozpočet příkazů neberou. */
     let recentAlertOps: number[] = [];
+    let metricTimes: number[] = []; // měření příkazů z appky (strop výpisu)
     let prepared: { commandEpoch: number; routeEpoch: number | undefined; until: number } | null = null;
     // `beforeRead`: první kontrola před čerstvým snímkem — nenulová hodnota ze STARÉHO snímku ji nezastaví (jinak by
     // předání nikdy nenačetlo snímek, který by návrat na nulu doložil; Codex 28. 11., 5. kolo, P2-1). Po snímku
@@ -2123,6 +2136,21 @@ async function main(): Promise<void> {
               .filter(([key, value]) => /^[A-Za-z]{1,12}$/.test(key) && (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || (key === 'stage' && (value === 'cena' || value === 'historie'))))
               .map(([key, value]) => `${key} ${typeof value === 'number' ? Math.round(value) : value}`);
             console.log(`[měření] otevření ${access.label ?? (access.local ? 'PC' : 'zařízení')}: ${parts.join(' · ')}`);
+            return;
+          }
+          // Měření příkazu z appky (čas do odpovědi a do čáry): jen výpis, nic neřídí. Bere jen krátký text a čísla.
+          const commandMetric = (message as { commandMetric?: unknown }).commandMetric;
+          if (commandMetric && typeof commandMetric === 'object' && !message.command) {
+            if (access.deviceId && !activeDevice(access.deviceId)) { socket.terminate(); return; }
+            // Strop výpisu (service.log se nerotuje): nejvýš 30 měření za minutu na spojení, zbytek se tiše zahodí.
+            const metricAt = Date.now();
+            metricTimes = metricTimes.filter((time) => metricAt - time < 60_000);
+            if (metricTimes.length >= 30) return;
+            metricTimes.push(metricAt);
+            const row = commandMetric as Record<string, unknown>;
+            const label = typeof row.label === 'string' ? row.label.replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 48) : '?';
+            const num = (value: unknown): string => (typeof value === 'number' && Number.isFinite(value) ? `${Math.round(value)} ms` : '—');
+            console.log(`[měření] příkaz ${access.label ?? (access.local ? 'PC' : 'zařízení')}: ${label} · odpověď ${num(row.replyMs)} · ve službě ${num(row.serverMs)} · čára ${num(row.lineMs)} · ${row.ok === true ? 'ok' : 'neprošel'}`);
             return;
           }
           if (!message.command || typeof message.command !== 'object') throw new Error('zpráva bez příkazu');
@@ -2338,7 +2366,20 @@ async function main(): Promise<void> {
             }
           } catch (error) { uncertainAccounts.add(target ?? '?'); throw error; }
           finally { activeCommands--; }
-          send(socket, { type: 'reply', id, ...result!, serverMs: Math.round(performance.now() - receivedAt) });
+          const serverMs = Math.round(performance.now() - receivedAt);
+          send(socket, { type: 'reply', id, ...result!, serverMs });
+          // Výpis příkazu (jen měření): čas ve službě a za 3 s zpoždění notifikací Rithmicu, které mezitím přišly.
+          try {
+            const op = typeof rawCommand.op === 'string' ? rawCommand.op.replace(/[^a-z-]/g, '').slice(0, 20) : '?';
+            const done = result!;
+            const outcome = done.ok ? 'ok' : 'sent' in done && done.sent === false ? 'neodesláno' : 'nejisté';
+            const since = Date.now() - serverMs;
+            const who = access.label ?? (access.local ? 'PC' : 'zařízení');
+            setTimeout(() => {
+              const lags = notifyLags.filter((item) => item.at >= since).map((item) => item.lag);
+              console.log(`[příkaz] ${who} ${op}: ${outcome} · ve službě ${serverMs} ms · potvrzení Rithmic → Mac ${quantiles(lags)}`);
+            }, 3_000).unref();
+          } catch { /* jen měření */ }
         } catch (error) {
           send(socket, { type: 'reply', id, ok: false, sent: false, error: error instanceof Error ? error.message : String(error) });
         }
