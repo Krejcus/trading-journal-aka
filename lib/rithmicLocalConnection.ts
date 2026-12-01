@@ -7,7 +7,7 @@
  *  - spojení se obnovuje samo, příkazy ne;
  *  - mlčení služby delší než `beatTimeoutMs` se hlásí (`onSilent`) — cena je pak stará.
  */
-export interface RithmicLinkReply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown }
+export interface RithmicLinkReply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; serverMs?: number }
 
 export interface RithmicLinkSocket {
   readyState: number;
@@ -244,6 +244,16 @@ export class RithmicLocalConnection {
     const link = this.socket;
     if (!link || !this.isOpen()) return false;
     try { link.send(JSON.stringify({ orderFlow: request })); return true; } catch { return false; }
+  }
+
+  /**
+   * Měření příkazu (Filip 1. 12. 2026: posun SL z telefonu „trvá hrozně dlouho“): čas do odpovědi služby a do stavu,
+   * kde je změna vidět. Jen výpis ve službě — není to příkaz, nečeká se na odpověď, selhání se ignoruje.
+   */
+  sendCommandMetric(metric: { label: string; replyMs: number | null; serverMs: number | null; lineMs: number | null; ok: boolean }): boolean {
+    const link = this.socket;
+    if (!link || !this.isOpen() || this.options.measure === false) return false;
+    try { link.send(JSON.stringify({ commandMetric: metric })); return true; } catch { return false; }
   }
 
   /** Odešle příkaz právě jednou. Bez spojení se neodešle; bez odpovědi je výsledek „unknown". */
