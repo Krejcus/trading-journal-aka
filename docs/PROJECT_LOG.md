@@ -288,6 +288,19 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-01 — Claude: měření času příkazů (služba + appka) — NENASAZENO
+- **Proč:** Filip v 15:40 z telefonu: posun SL a vstup „trvá hrozně dlouho“. Z deníku notifikací: Rithmic vyřídí
+  příkaz za 1–10 ms, telefon ↔ Mac ~55 ms, ale potvrzení brána Rithmicu → Mac po otevření US trhu 0,5–0,7 s
+  (jindy ~60 ms) a cena p95 až 1,5 s. Čas ťuknutí → služba se nikde nezaznamenával.
+- **Co (be29b5ae, sloučeno nad e954fefc):** služba 3 s po odpovědi vypíše `[příkaz] <zařízení> <op>: … · ve službě N ms ·
+  potvrzení Rithmic → Mac p50/p95/max` (notifikace mimo snímek od příjmu příkazu; i cizí plnění). Appka (hook)
+  pošle `commandMetric` → `[měření] příkaz …: odpověď / ve službě / čára` (měří od volání `measure()`, tedy po
+  bránách UI; „čára“ = příchod stavu, ne vykreslení; síť telefon ↔ služba = odpověď − ve službě). Odvolané zařízení
+  nic, strop 30/min na spojení. Nové měření i u move-legs z čipu, replace-entry a reduce.
+- **Oponentura:** `copier-design-critic` OK S VÝHRADAMI (nic neblokuje); výhrady 1–2 opraveny. Mimo diff k lístku:
+  když `execute` vyhodí, služba nastaví `uncertainWrite`, ale klient dostane `sent: false` (možná falešná jistota).
+- **Nasazení:** iPhone potřebuje nový build (bundl), web pushem, služba flat + reinstalace.
+
 ### 2026-12-01 — Claude: kopírka Rithmic spojená do stálé služby (fáze 2) — NENASAZENO
 - **Proč:** Filip koupil druhý Lucid účet (`LFE050-…-TEST012`) pod STEJNÝM přihlášením. Nasazená služba (8013d32b) by
   po příštím přihlášení / obnově spojení viděla 2 účty a zablokovala z appky i zavírání (`accountWriteProblem` chtěl
