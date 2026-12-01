@@ -288,6 +288,19 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-01 — Claude: služba doplňuje mezery v order flow z historie (NASAZENO 8013d32b)
+- **Proč:** Mac spal 30. 11. 16:37 – 1. 12. 06:47 → bubliny chyběly. Noční archiv při stálé službě historii nestahuje
+  (druhé přihlášení), takže mezeru dotáhne služba SVÝM spojením k historii (206 tick replay + 202 minutové svíčky).
+- **Bezpečnost (critic 3 kola, OK):** jen bez pozice, příkazů a bracketů, bez nejistého zápisu, 30 s po zápisu, ne při
+  jiném čtení historie; podmínky znovu po odpovědi. Vloží se jen minuty, jejichž objem sedí se svíčkou ±1 % (prázdná
+  minuta bez svíčky jen v zavřeném trhu); rp 7 = platné prázdné okno; utnutá odpověď se nevkládá. Trvalý strop
+  800 žádostí/den (`orderflow-gapfill-<instance>.json`) + 240/h, odmítnutí typu permission/limit = stop a vyčerpaný den
+  na disku, chyby = odstup 2→60 min, vadné minuty 3 pokusy (reset po 6 h). Jen zobrazení (INV-UI-*).
+- Minuty z historie mají v jsonl `h:1` → archiv je bere jako pokryté, ale bubliny jako PŘIBLIŽNÉ (ne exactBubbles).
+- Známé (P3, vědomě): LIVE graf přibližné bubliny neodliší od přesných; okrajové minuty (xx:59, 14:30) se svíčkou
+  často nesedí → zůstanou díra; souběh s `recentHistory` spuštěným během už běžícího okna.
+- Ověřeno naživo po přeinstalaci: noc se doplňuje ~90 min/min, okna 10/10 ověřena.
+
 ### 2026-11-30 — Claude: první ostrý den stálé služby — opravy z provozu (NENASAZENO do odsouhlasení)
 - **Planý incident u dílčího vyplnění:** Limit 4 MNQ vyplněný 1+1+1+1 (a 3+2+1) → Rithmic založí pár SL+TP ke každé
   části; `bracketState` chtěl přesně 1 nohu na roli → `bracket-legs-missing`, blokace vstupů (2× potvrzeno ručně, pozice
