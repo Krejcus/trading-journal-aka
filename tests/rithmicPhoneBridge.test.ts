@@ -99,14 +99,14 @@ describe('kotace telefonu', () => {
 
 describe('štítek režimu účtu', () => {
   const base = { system: 'Rithmic Test', readOnly: false, closeOnly: false, liveAccount: false };
-  it('test, jen čtení, jen zavírání, živý účet', () => {
+  it('test, jen čtení, jen zavírání; živý účet bez štítku (ale nikdy jako test/simulace)', () => {
     expect(rithmicPhoneModeLabel(base)).toEqual({ text: 'test', tone: 'muted' });
     expect(rithmicPhoneModeLabel({ ...base, system: 'Rithmic 01', readOnly: true, liveAccount: true })?.text).toBe('jen čtení');
     expect(rithmicPhoneModeLabel({ ...base, system: 'Rithmic 01', closeOnly: true, liveAccount: true })?.text).toBe('jen zavírání');
-    expect(rithmicPhoneModeLabel({ ...base, system: 'Rithmic 01', liveAccount: true })).toEqual({ text: 'ŽIVÝ ÚČET', tone: 'danger' });
+    expect(rithmicPhoneModeLabel({ ...base, system: 'Rithmic 01', liveAccount: true })).toBeNull();
     expect(rithmicPhoneModeLabel({ ...base, simulation: true })?.text).toBe('simulace');
-    // Simulace se nikdy netváří jako test, když služba hlásí skutečný účet.
-    expect(rithmicPhoneModeLabel({ ...base, simulation: true, liveAccount: true })?.text).toBe('ŽIVÝ ÚČET');
+    // Simulace se nikdy netváří jako test/simulace, když služba hlásí skutečný účet.
+    expect(rithmicPhoneModeLabel({ ...base, simulation: true, liveAccount: true })).toBeNull();
     expect(rithmicPhoneModeLabel({ ...base, system: null })).toBeNull();
   });
 });

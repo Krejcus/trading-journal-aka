@@ -3,7 +3,17 @@
 // nemění a nic odtud neodchází (INV-UI-*: nic zobrazovacího nesmí autorizovat příkaz).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Layers, Search } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { Check, ChevronDown, Layers, Pencil, Search, Wallet, X } from 'lucide-react';
+import FirmMark from './FirmMark';
+import { firmsInText } from '../lib/businessFirms';
+import {
+  displayLiveAccountName,
+  LIVE_ACCOUNT_ALIAS_MAX_LEN,
+  readLiveAccountAliases,
+  setLiveAccountAlias,
+  subscribeLiveAccountAliases,
+} from '../lib/liveAccountAliases';
 
 export type LiveBarAccountStatus = 'active' | 'dll-locked' | 'breached' | 'unverifiable';
 
@@ -119,6 +129,12 @@ export function rithmicAccountBarData(input: { accountName: string | null | unde
   };
 }
 
+/** Klíč prop firmy pro `FirmMark` (např. „LucidTrading“ → „LUCID“); neznámá spadne na text firmy pro monogram. */
+export function liveBarFirmKey(firm?: string | null, name?: string | null): string {
+  const matched = firmsInText(`${firm ?? ''} ${name ?? ''}`)[0];
+  return matched ?? (firm?.trim() || 'Rithmic');
+}
+
 /** Skupina, do které účet patří (jako leader nebo follower). */
 export function liveBarGroupOf(data: LiveAccountBarData, accountId: string): LiveBarGroup | null {
   return data.groups.find(item => item.leaderId === accountId || item.followers.some(f => f.accountId === accountId)) ?? null;
@@ -143,16 +159,24 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'accounts' | 'groups'>('accounts');
   const [query, setQuery] = useState('');
+  const [aliases, setAliases] = useState<Record<string, string>>(() => readLiveAccountAliases());
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
+  useEffect(() => subscribeLiveAccountAliases(setAliases), []);
   const box = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!open) { setEditingId(null); return; }
     const close = (event: MouseEvent) => { const target = event.target as Node; if (box.current && !box.current.contains(target) && !sheet.current?.contains(target)) setOpen(false); };
-    const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false); };
+    const esc = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      if (editingId !== null) setEditingId(null);
+      else setOpen(false);
+    };
     document.addEventListener('mousedown', close);
     document.addEventListener('keydown', esc);
     return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
-  }, [open]);
+  }, [open, editingId]);
 
   const accounts = useMemo(() => new Map(data.accounts.map(item => [item.id, item])), [data.accounts]);
   const selectedGroup = selection.kind === 'group' ? data.groups.find(item => item.id === selection.id) ?? null : null;
@@ -166,68 +190,139 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
   const accountDay = liveBarAccountDay(data, shownAccountId, openPnl);
   const groupDay = group ? liveBarGroupDay(data, group, openPnl) : null;
   const copying = group ? group.followers.filter(item => item.copying).length : 0;
-  const traded = accounts.get(data.tradedAccountId);
+
+  const shownDisplay = displayLiveAccountName(shownAccountId, shownAccount?.name ?? shownAccountId, aliases);
 
   const q = query.trim().toLowerCase();
   const firms = useMemo(() => {
     const map = new Map<string, LiveBarAccount[]>();
     for (const item of data.accounts) {
-      if (q && !`${item.name} ${item.firm}`.toLowerCase().includes(q)) continue;
+      if (q && !`${item.name} ${item.firm} ${aliases[item.id] ?? ''}`.toLowerCase().includes(q)) continue;
       map.set(item.firm, [...(map.get(item.firm) ?? []), item]);
     }
     return [...map.entries()];
-  }, [data.accounts, q]);
+  }, [data.accounts, q, aliases]);
 
+  const reducedMotion = useReducedMotion();
   const chip = `flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold ${isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200 bg-white/70'}`;
-  const panel = isDark ? 'border-white/10 bg-[#0d1219] text-slate-200' : 'border-slate-200 bg-white text-slate-800';
-  const muted = isDark ? 'text-slate-500' : 'text-slate-400';
-  const rowHover = isDark ? 'hover:bg-white/[0.06]' : 'hover:bg-slate-100';
-  const rowOn = 'bg-indigo-500/12 ring-1 ring-inset ring-indigo-500/40';
+  const panel = isDark ? 'border-slate-700/80 bg-[#0f141e] text-slate-100 shadow-2xl' : 'border-slate-200 bg-white text-slate-800 shadow-[0_16px_40px_-12px_rgba(15,23,42,0.18)]';
+  const muted = isDark ? 'text-slate-400' : 'text-slate-500';
+  const rowHover = isDark ? 'rounded-lg hover:bg-white/[0.04]' : 'rounded-lg hover:bg-slate-50';
+  const rowOn = isDark
+    ? 'relative rounded-lg bg-white/[0.07] before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-full before:bg-indigo-400'
+    : 'relative rounded-lg bg-slate-100/90 before:absolute before:left-0 before:top-2 before:bottom-2 before:w-[3px] before:rounded-full before:bg-indigo-500';
 
-  const roleText = (id: string) => {
+  const roleText = (id: string): string | null => {
     const g = liveBarGroupOf(data, id);
-    if (!g) return 'samostatný účet';
+    if (!g) return null;
     return g.leaderId === id ? `leader skupiny ${g.name}` : `follower ve skupině ${g.name}`;
   };
 
+  const showSearch = (tab === 'accounts' && data.accounts.length > 2) || (tab === 'groups' && data.groups.length > 2);
+  const showFirmHeaders = firms.length > 1 || data.accounts.length > 1;
+  const filteredGroups = data.groups.filter(item => !q || `${item.name} ${accounts.get(item.leaderId)?.name ?? ''}`.toLowerCase().includes(q));
+
   const menu = (
-    <div ref={sheet} role="dialog" aria-label="Výběr účtu nebo skupiny" className={compact
-      ? `native-fixed-above-tab-bar fixed inset-x-0 bottom-0 z-[901] rounded-t-2xl border-t p-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] shadow-2xl ${panel}`
-      : `absolute right-0 top-[calc(100%+6px)] z-[95] w-[420px] max-w-[calc(100vw-16px)] rounded-xl border p-2 shadow-2xl ${panel}`} data-live-bar-menu>
+    <motion.div
+      ref={sheet}
+      key={compact ? 'live-bar-mobile-menu' : 'live-bar-desktop-menu'}
+      role="dialog"
+      aria-label="Výběr účtu nebo skupiny"
+      data-live-bar-menu
+      style={compact ? undefined : { transformOrigin: 'top right' }}
+      initial={reducedMotion ? { opacity: 0 } : compact ? { y: '100%' } : { opacity: 0, y: -7, scale: 0.93 }}
+      animate={reducedMotion ? { opacity: 1 } : compact ? { y: 0, transition: { type: 'spring', stiffness: 420, damping: 34 } } : { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', stiffness: 460, damping: 26, mass: 0.75 } }}
+      exit={reducedMotion ? { opacity: 0 } : compact ? { y: '100%', transition: { duration: 0.16, ease: [0.4, 0, 1, 1] } } : { opacity: 0, y: -6, scale: 0.94, transition: { duration: 0.14, ease: [0.4, 0, 1, 1] } }}
+      className={compact
+        ? `native-fixed-above-tab-bar fixed inset-x-0 bottom-0 z-[901] rounded-t-2xl border-t p-3 pb-[calc(12px+env(safe-area-inset-bottom,0px))] shadow-2xl ${panel}`
+        : `absolute right-0 top-[calc(100%+8px)] z-[95] w-[336px] max-w-[calc(100vw-16px)] rounded-xl border p-1.5 ${panel}`}
+    >
       {compact && <div className={`mx-auto mb-2 h-1 w-10 rounded-full ${isDark ? 'bg-white/20' : 'bg-slate-300'}`} />}
-      <div className={`flex gap-1 rounded-lg p-0.5 ${isDark ? 'bg-white/[0.05]' : 'bg-slate-100'}`}>
-        {(['accounts', 'groups'] as const).map(id => <button key={id} type="button" onClick={() => { setTab(id); setQuery(''); }}
-          className={`h-8 flex-1 rounded-md text-[12px] font-extrabold ${tab === id ? isDark ? 'bg-white/10 text-white' : 'bg-white text-slate-900 shadow-sm' : muted}`}>
-          {id === 'accounts' ? `Účty ${data.accounts.length}` : `Kopírovací skupiny ${data.groups.length}`}</button>)}
+      <div className={`relative mb-2 grid grid-cols-2 rounded-xl border p-1 ${isDark ? 'border-white/8 bg-white/[0.04]' : 'border-slate-200/80 bg-slate-200/65'}`}>
+        <motion.span
+          aria-hidden="true"
+          animate={{ x: tab === 'groups' ? '100%' : '0%' }}
+          transition={reducedMotion ? { duration: 0.1 } : { type: 'spring', stiffness: 460, damping: 32, mass: 0.8 }}
+          className={`pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-[9px] ${isDark ? 'bg-white/14 shadow-[0_2px_8px_rgba(0,0,0,0.45)] ring-1 ring-white/15' : 'bg-white shadow-[0_2px_8px_rgba(15,23,42,0.08)] ring-1 ring-black/[0.04]'}`}
+        />
+        <button type="button" onClick={() => { setTab('accounts'); setQuery(''); }}
+          className={`relative z-10 flex h-7 items-center justify-center gap-1.5 px-2 text-[12px] font-bold transition-colors duration-200 ${tab === 'accounts' ? isDark ? 'text-white' : 'text-slate-900' : muted}`}>
+          <Wallet size={13} className="shrink-0" />
+          <span>Účty</span>
+          <span className={`rounded-full px-1.5 py-px text-[10px] font-extrabold leading-tight transition-colors ${tab === 'accounts' ? isDark ? 'bg-indigo-500/30 text-indigo-200' : 'bg-indigo-500/12 text-indigo-600' : isDark ? 'bg-white/10 text-slate-400' : 'bg-slate-300/60 text-slate-500'}`}>{data.accounts.length}</span>
+        </button>
+        <button type="button" onClick={() => { setTab('groups'); setQuery(''); }}
+          className={`relative z-10 flex h-7 items-center justify-center gap-1.5 px-2 text-[12px] font-bold transition-colors duration-200 ${tab === 'groups' ? isDark ? 'text-white' : 'text-slate-900' : muted}`}>
+          <Layers size={13} className="shrink-0" />
+          <span>Skupiny</span>
+          <span className={`rounded-full px-1.5 py-px text-[10px] font-extrabold leading-tight transition-colors ${tab === 'groups' ? isDark ? 'bg-indigo-500/30 text-indigo-200' : 'bg-indigo-500/12 text-indigo-600' : isDark ? 'bg-white/10 text-slate-400' : 'bg-slate-300/60 text-slate-500'}`}>{data.groups.length}</span>
+        </button>
       </div>
-      <label className={`mt-2 flex h-8 items-center gap-2 rounded-lg border px-2.5 ${isDark ? 'border-white/10 bg-white/[0.03]' : 'border-slate-200'}`}>
-        <Search size={13} className={muted} />
-        <input value={query} onChange={event => setQuery(event.target.value)} placeholder={tab === 'accounts' ? 'Hledat účet nebo propku…' : 'Hledat skupinu…'} className="w-full bg-transparent text-[12px] outline-none" />
-      </label>
-      <div className={`mt-1 overflow-y-auto pr-0.5 ${compact ? 'max-h-[60vh]' : 'max-h-[380px]'}`}>
+      {showSearch && (
+        <label className={`mb-1.5 flex h-8 items-center gap-2 rounded-lg border px-2.5 ${isDark ? 'border-white/10 bg-white/[0.03]' : 'border-slate-200'}`}>
+          <Search size={13} className={muted} />
+          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={tab === 'accounts' ? 'Hledat účet nebo propku…' : 'Hledat skupinu…'} className="w-full bg-transparent text-[12px] outline-none" />
+        </label>
+      )}
+      <div className={`overflow-y-auto overflow-x-hidden pr-0.5 ${compact ? 'max-h-[60vh]' : 'max-h-[380px]'}`}>
+        <motion.div
+          key={tab}
+          initial={reducedMotion ? false : { opacity: 0, x: tab === 'groups' ? 12 : -12 }}
+          animate={{ opacity: 1, x: 0 }}
+          transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+        >
         {tab === 'accounts' ? firms.map(([firm, list]) => <div key={firm}>
-          <div className={`flex items-center px-2 pb-1 pt-2.5 text-[10px] font-extrabold uppercase tracking-[0.08em] ${muted}`}>{firm}<span className="ml-auto">{list.length}</span></div>
+          {showFirmHeaders && <div className={`flex items-center px-2 pb-1 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.08em] ${muted}`}>{firm}<span className="ml-auto">{list.length}</span></div>}
           {list.map(item => {
             const day = liveBarAccountDay(data, item.id, openPnl);
             const dead = item.status === 'breached';
             const on = selection.kind === 'account' && selection.id === item.id;
-            return <button key={item.id} type="button" disabled={dead} onClick={() => { setSelection({ kind: 'account', id: item.id }); setOpen(false); }}
-              className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left disabled:opacity-40 ${on ? rowOn : rowHover}`} data-live-bar-account={item.id}>
-              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-indigo-500/80 text-[10px] font-black text-white">{item.firm.slice(0, 2).toUpperCase()}</span>
-              <span className="min-w-0 flex-1"><b className="block truncate text-[12.5px]">{item.name}</b>
-                <span className={`block truncate text-[11px] ${muted}`}>{dead ? 'vyřazený · do LIVE nejde' : roleText(item.id)}{item.id === data.tradedAccountId ? ' · obchoduje graf' : ''}</span></span>
-              <span className="flex flex-col items-end gap-0.5">
-                <b className={`font-mono text-[12px] ${tone(day)}`}>{usd(day)}</b>
-                {item.status && STATUS_TEXT[item.status] && <span className={`rounded px-1.5 text-[9.5px] font-extrabold ${item.status === 'dll-locked' ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{STATUS_TEXT[item.status]}</span>}
-              </span>
-            </button>;
+            const customName = aliases[item.id];
+            const role = roleText(item.id);
+            const subtitleParts = [
+              customName ? item.name : null,
+              dead ? 'vyřazený · do LIVE nejde' : role,
+            ].filter(Boolean);
+            if (editingId === item.id) {
+              return <form key={item.id} onSubmit={event => {
+                event.preventDefault();
+                setAliases(setLiveAccountAlias(item.id, draft));
+                setEditingId(null);
+              }} className={`flex w-full items-center gap-2 px-2 py-1.5 ${rowOn}`} data-live-bar-rename-form={item.id}>
+                <FirmMark firm={liveBarFirmKey(item.firm, item.name)} size={24} />
+                <input autoFocus value={draft} maxLength={LIVE_ACCOUNT_ALIAS_MAX_LEN} onChange={event => setDraft(event.target.value)}
+                  placeholder="Vlastní název (prázdné = výchozí)" aria-label="Vlastní název účtu"
+                  className={`min-w-0 flex-1 rounded-md border px-2 py-1 text-[12.5px] font-semibold outline-none ${isDark ? 'border-white/15 bg-white/[0.06] text-white placeholder:text-slate-500' : 'border-slate-300 bg-white text-slate-900 placeholder:text-slate-400'}`} />
+                <button type="submit" aria-label="Uložit název" title="Uložit název" data-live-bar-rename-save={item.id}
+                  className="grid h-7 w-7 shrink-0 place-items-center rounded-md bg-emerald-500/20 text-emerald-500 hover:bg-emerald-500/30"><Check size={14} /></button>
+                <button type="button" onClick={() => setEditingId(null)} aria-label="Zrušit přejmenování" title="Zrušit" data-live-bar-rename-cancel={item.id}
+                  className={`grid h-7 w-7 shrink-0 place-items-center rounded-md ${muted} ${rowHover}`}><X size={14} /></button>
+              </form>;
+            }
+            return <div key={item.id} className={`group flex w-full items-center gap-1 pr-1 transition-colors ${on ? rowOn : rowHover}`}>
+              <button type="button" disabled={dead} onClick={() => { setSelection({ kind: 'account', id: item.id }); setOpen(false); }}
+                className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left disabled:opacity-40" data-live-bar-account={item.id}>
+                <FirmMark firm={liveBarFirmKey(item.firm, item.name)} size={24} />
+                <span className="min-w-0 flex-1"><b className="block truncate text-[12.5px]">{customName || item.name}</b>
+                  {subtitleParts.length > 0 && <span className={`block truncate text-[11px] ${muted}`}>{subtitleParts.join(' · ')}</span>}</span>
+                <span className="flex flex-col items-end gap-0.5">
+                  <b className={`font-mono text-[12px] ${tone(day)}`}>{usd(day)}</b>
+                  {item.status && STATUS_TEXT[item.status] && <span className={`rounded px-1.5 text-[9.5px] font-extrabold ${item.status === 'dll-locked' ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{STATUS_TEXT[item.status]}</span>}
+                </span>
+              </button>
+              <button type="button" data-live-bar-rename={item.id} aria-label="Pojmenovat účet" title="Pojmenovat účet"
+                onClick={event => { event.stopPropagation(); setEditingId(item.id); setDraft(customName ?? ''); }}
+                className={`grid h-7 w-7 shrink-0 place-items-center rounded-md transition-all opacity-60 group-hover:opacity-100 ${muted} ${isDark ? 'hover:bg-white/10 hover:text-slate-200' : 'hover:bg-slate-200/70 hover:text-slate-700'}`}>
+                <Pencil size={12} />
+              </button>
+            </div>;
           })}
-        </div>) : data.groups.filter(item => !q || `${item.name} ${accounts.get(item.leaderId)?.name ?? ''}`.toLowerCase().includes(q)).map(item => {
+        </div>) : filteredGroups.length > 0 ? filteredGroups.map(item => {
           const day = liveBarGroupDay(data, item, openPnl);
           const on = selection.kind === 'group' && selection.id === item.id;
           const inPos = item.followers.filter(f => f.copying).length;
           return <button key={item.id} type="button" onClick={() => { setSelection({ kind: 'group', id: item.id }); setOpen(false); }}
-            className={`mb-1.5 block w-full rounded-lg border px-3 py-2.5 text-left ${isDark ? 'border-white/10' : 'border-slate-200'} ${on ? rowOn : rowHover}`} data-live-bar-group={item.id}>
+            className={`mb-1 block w-full rounded-lg border px-3 py-2 text-left transition-colors ${isDark ? 'border-white/10' : 'border-slate-200'} ${on ? rowOn : rowHover}`} data-live-bar-group={item.id}>
             <span className="flex items-center gap-2"><i className={`h-2 w-2 rounded-full ${STATE_DOT[item.state]}`} /><b className="text-[13px]">{item.name}</b>
               <span className={`rounded px-1.5 text-[9.5px] font-extrabold ${item.state === 'ARMED' ? 'bg-emerald-500/15 text-emerald-500' : item.state === 'DISARMED' ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{item.state}</span>
               <b className={`ml-auto font-mono text-[12.5px] ${tone(day)}`}>{usd(day)}</b></span>
@@ -241,12 +336,15 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
               })}
             </span>
           </button>;
-        })}
+        }) : (
+          <div className={`rounded-lg border border-dashed p-4 text-center ${isDark ? 'border-white/10 bg-white/[0.02]' : 'border-slate-200 bg-slate-50/70'}`}>
+            <div className="text-[12px] font-bold">Zatím žádná kopírovací skupina</div>
+            <div className={`mt-0.5 text-[11px] ${muted}`}>Obchoduje se samostatný účet.</div>
+          </div>
+        )}
+        </motion.div>
       </div>
-      <p className={`mt-1 border-t px-1.5 pt-2 text-[11px] leading-snug ${muted} ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
-        Výběr mění jen to, čí P&L lišta ukazuje. Graf obchoduje dál účet {traded?.name ?? data.tradedAccountId}.
-      </p>
-    </div>
+    </motion.div>
   );
 
   return (
@@ -282,20 +380,40 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
         <b className={`font-mono font-extrabold ${tone(groupDay)}`}>{usd(groupDay)}</b>
       </button>}
       <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} data-live-bar-picker
+        title={!selectedGroup ? (shownAccount?.name ?? shownAccountId) : undefined}
         className={`flex ${compact ? 'h-8 min-w-0 px-2 text-[12px]' : 'h-[30px] px-2.5 text-[11px]'} items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-500/50 bg-indigo-500/10 font-extrabold text-indigo-400 hover:bg-indigo-500/20`}>
         {selectedGroup ? compact ? <span className="flex min-w-0 items-center gap-1"><Layers size={12} className="shrink-0" /><span className="max-w-[72px] truncate">{selectedGroup.name}</span></span>
           : <><Layers size={12} />{selectedGroup.name}<span className="font-bold opacity-70">1 → {selectedGroup.followers.length}</span></>
-          : compact ? <span className="max-w-[96px] truncate">{shownAccount?.name ?? shownAccountId}</span>
-          : <><span className="rounded bg-indigo-500/20 px-1.5 py-px text-[10px]">{shownAccount?.firm ?? '—'}</span>{shownAccount?.name ?? shownAccountId}</>}
+          : compact ? <><FirmMark firm={liveBarFirmKey(shownAccount?.firm, shownAccount?.name)} size={16} /><span className="max-w-[110px] truncate">{shownDisplay.label}</span></>
+          : <><FirmMark firm={liveBarFirmKey(shownAccount?.firm, shownAccount?.name)} size={18} />{shownDisplay.label}</>}
         <ChevronDown size={12} className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      {open && !compact && menu}
+      <AnimatePresence>
+        {open && !compact && menu}
+      </AnimatePresence>
       {/* Telefon: list jde do body. Skleněná hlavička (backdrop-filter) jinak dělá z fixed pozici vůči sobě
           a list se otevřel nahoru mimo obrazovku. Nad celoobrazovkovým grafem (z 880). (21. 11.) */}
-      {open && compact && typeof document !== 'undefined' && createPortal(<>
-        <div className="fixed inset-0 z-[900] bg-black/45" onClick={() => setOpen(false)} aria-hidden="true" data-live-bar-backdrop />
-        {menu}
-      </>, document.body)}
+      {compact && typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {open && (
+            <>
+              <motion.div
+                key="live-bar-mobile-backdrop"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.16 }}
+                className="fixed inset-0 z-[900] bg-black/45"
+                onClick={() => setOpen(false)}
+                aria-hidden="true"
+                data-live-bar-backdrop
+              />
+              {menu}
+            </>
+          )}
+        </AnimatePresence>,
+        document.body,
+      )}
     </div>
   );
 };

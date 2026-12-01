@@ -2077,6 +2077,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
         aria-pressed={favoritesVisible && favoriteTools.length > 0}
         disabled={!favoriteTools.length}
       ><Star size={19} strokeWidth={1.5} fill={favoritesVisible && favoriteTools.length ? 'currentColor' : 'none'} /></button>
+      <div data-rithmic-halt-rail-slot className="contents" />
     </aside>
     {/* Buňka na pravém boku lišty: sbalí ji (lišta odjede, buňka sjede k okraji)
         a zase rozbalí; plovoucí oblíbené zůstávají. */}

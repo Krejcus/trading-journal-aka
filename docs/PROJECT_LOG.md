@@ -288,6 +288,13 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-01 — Antigravity: LIVE horní lišta, účty a tlačítko zastavení (web NASAZEN)
+- **Tlačítko zastavení (`Zastavit obchod`):** přesunuto jako kompaktní `34×34` ikona `Ban` nativně dovnitř levé nástrojové lišty pod hvězdičku (`CandleKitTradeChart.tsx` slot + `RithmicLiveChart.tsx`), takže se zasouvá s lištou. Při čekání nebo pádu grafu zůstává záložní portál na `document.body` (`INV-UI-02`), stav „Obchod zastavený“ + „Povolit obchod…“ sedí odděleně vpravo dole (`INV-UI-01`, `critic P2-1`, `P2-4`).
+- **Štítky účtu:** odstraněn štítek `SKUTEČNÝ ÚČET` (PC) i `ŽIVÝ ÚČET` (mobil — živý účet se dál nikdy netváří jako simulace/test); chybové a omezující stavy (`odpojeno`, `jen čtení`, `jen zavírání`, …) zůstávají.
+- **Výběr účtu (`LiveAccountBar.tsx`):** loga propfirem přes `FirmMark`, chytré zkracování broker ID (`LFE025 · TEST001`) a vlastní přezdívky sdílené mezi zařízeními přes `user_chart_profiles.accountAliases` (`lib/liveAccountAliases.ts`, `chartProfile.ts`, `chartProfileSync.ts`, bez DB migrace; skutečné ID zůstává v tooltipu i v podtitulku řádku).
+- **Vzhled B1 (Minimal + Spring Pop):** užší popover (`336 px`), pružinové otevírání/zavírání a plynulý přepínač `Účty / Skupiny` přes `framer-motion`; odstraněna spodní věta i texty „samostatný účet · obchoduje graf“.
+- **Ověření:** `npm run typecheck` čistý, `npm test` (437 passed / 1 skipped souborů, 4475 passed / 1 todo testů), `npm run build` čistý, vizuálně ověřeno na localhostu.
+
 ### 2026-12-01 — Claude: služba doplňuje mezery v order flow z historie (NASAZENO 8013d32b)
 - **Proč:** Mac spal 30. 11. 16:37 – 1. 12. 06:47 → bubliny chyběly. Noční archiv při stálé službě historii nestahuje
   (druhé přihlášení), takže mezeru dotáhne služba SVÝM spojením k historii (206 tick replay + 202 minutové svíčky).

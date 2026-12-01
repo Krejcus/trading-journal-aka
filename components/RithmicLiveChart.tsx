@@ -4,6 +4,7 @@
 // Dashboard zůstávají vidět i tady (INV-UI-02). Sdílený zámek příkazů desku se sem nepředává.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Ban } from 'lucide-react';
 import LiveTradingScreenSlot from './LiveTradingScreenSlot';
 import type { LiveTradingCopierState, LiveTradingTab } from './LiveTradingScreen';
 import { RITHMIC_SOLO_ACCOUNT, useRithmicLocalTrading } from '../hooks/useRithmicLocalTrading';
@@ -53,7 +54,7 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   const { link, state, symbol } = trading;
   const instrumentIssue = rithmicScreenInstrumentIssue({ symbol, tickSize: trading.tickSize, pointValue: trading.pointValue });
   const usable = trading.available && !instrumentIssue;
-  const linkNote = link !== 'open' ? 'odpojeno' : !trading.helloFresh ? 'připojuji' : !state?.connected ? 'Rithmic odpojen' : trading.silent ? 'neodpovídá' : trading.readOnly ? 'jen čtení' : trading.closeOnly ? 'jen zavírání' : trading.liveAccount ? 'SKUTEČNÝ ÚČET' : null;
+  const linkNote = link !== 'open' ? 'odpojeno' : !trading.helloFresh ? 'připojuji' : !state?.connected ? 'Rithmic odpojen' : trading.silent ? 'neodpovídá' : trading.readOnly ? 'jen čtení' : trading.closeOnly ? 'jen zavírání' : null;
   const systemLabel = simulationUrl && !trading.liveAccount ? 'Lokální simulace · LOCAL-SIM' : [trading.system ?? 'Rithmic', trading.accountName].filter(Boolean).join(' · ');
   const limitsLabel = trading.limits && trading.helloFresh ? `Max. kontraktů · long ${trading.limits.buy} · short ${trading.limits.sell} · příkaz ${trading.limits.order}` : trading.readOnly ? 'Jen čtení — limity se nečtou' : 'Čekám na limity účtu a produktu';
   const lastClose = state?.closes?.filter(item => item.symbol === symbol).at(-1);
@@ -124,20 +125,54 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
     void new Promise<void>((resolve) => { window.setTimeout(resolve, 50); }).then(() => changeTradingHalt(false, shown.generation)).then(result => setHaltNote(result.ok ? null : { at: Date.now(), text: result.error ?? 'Neodesláno.', unknown: result.unknown === true })).finally(() => setHaltBusy(false));
   }, [changeTradingHalt, haltBusy, tradingHalt]); // eslint-disable-line react-hooks/exhaustive-deps
   const resumeOffered = haltControl && tradingHalt?.halted === true && trading.localAdmin && trading.helloFresh && link === 'open';
-  // Pevné místo zastavení vlevo dole; ostatní tlačítka se skládají nad něj (nikdy mu nevezmou místo — critic P2-4).
-  const haltSlot = haltControl ? createPortal(
-    <div className="fixed bottom-4 left-[76px] z-[310] flex items-center gap-2">
-      {tradingHalt?.halted
-        ? <span data-rithmic-halt-state title={tradingHalt.reason ?? undefined} className="rounded-lg border border-rose-500/60 bg-rose-500/15 px-3 py-1.5 text-[12px] font-extrabold text-rose-400">Obchod zastavený</span>
-        : <button type="button" data-rithmic-halt disabled={haltBusy || link !== 'open'} onClick={stopTrading}
-            title="Nouzově zastavit nové vstupy na skutečném účtu"
-            className="rounded-lg border border-rose-500/40 bg-black/30 px-3 py-1.5 text-[12px] font-extrabold text-rose-400 hover:bg-rose-500/15 disabled:opacity-50">{haltBusy ? '…' : 'Zastavit obchod'}</button>}
-      {resumeOffered && <button type="button" data-rithmic-resume disabled={haltBusy} onClick={resumeTrading}
-        title="Znovu povolit nové vstupy (jen na tomto Macu; potvrzení v dialogu)"
-        className="ml-6 rounded-lg border border-white/15 bg-black/20 px-2.5 py-1 text-[11px] font-bold text-slate-400 hover:text-emerald-400">Povolit obchod…</button>}
-    </div>, document.body) : null;
-  const stackBase = haltControl ? 1 : 0;
-  const stackClass = (index: number) => ['bottom-4', 'bottom-14', 'bottom-24', 'bottom-[136px]'][Math.min(3, stackBase + index)];
+  // Připojit tlačítko zastavení přímo do levé nástrojové lišty grafu (aby se s ní zasouvalo);
+  // při čekání nebo pádu grafu zůstane jako záložní portál na document.body (INV-UI-02).
+  const [railSlot, setRailSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!haltControl || !open) { setRailSlot(null); return; }
+    const sync = () => {
+      const next = document.querySelector<HTMLElement>('[data-rithmic-halt-rail-slot]');
+      setRailSlot(prev => (prev === next ? prev : next));
+    };
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.body, { childList: true, subtree: true });
+    return () => observer.disconnect();
+  }, [haltControl, open, crashed]);
+  const haltButtonEl = tradingHalt?.halted
+    ? <span data-rithmic-halt-state role="status" aria-label="Obchod zastavený" title={tradingHalt.reason ? `Obchod zastavený: ${tradingHalt.reason}` : 'Obchod zastavený'}
+        className="flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border border-rose-500 bg-rose-500 text-white shadow-sm"><Ban className="h-4 w-4" /></span>
+    : <button type="button" data-rithmic-halt aria-label="Zastavit obchod" disabled={haltBusy || link !== 'open'} onClick={stopTrading}
+        title="Zastavit obchod (nouzově zablokovat nové vstupy na skutečném účtu)"
+        className={`flex h-[34px] w-[34px] shrink-0 items-center justify-center rounded-lg border transition-colors disabled:opacity-50 ${
+          isDark
+            ? 'border-rose-500/45 bg-rose-500/15 text-rose-400 hover:bg-rose-500/25'
+            : 'border-rose-400/60 bg-rose-50 text-rose-600 hover:bg-rose-100'
+        }`}>{haltBusy ? <span className="text-[11px] font-extrabold">…</span> : <Ban className="h-4 w-4" />}</button>;
+  // Pevné místo zastavení ve spodní části levé lišty nástrojů; stav + „Povolit…“ sedí odděleně vpravo dole (critic P2-1, P2-4).
+  const haltSlot = haltControl ? (
+    <>
+      {railSlot && !crashed
+        ? createPortal(haltButtonEl, railSlot)
+        : createPortal(<div className="fixed bottom-[78px] left-[13px] z-[310] flex items-center justify-center">{haltButtonEl}</div>, document.body)}
+      {tradingHalt?.halted && createPortal(
+        <div className="fixed bottom-[3px] right-[124px] z-[310] flex items-center gap-2">
+          <span title={tradingHalt.reason ?? undefined} className={`rounded-md border px-2 py-0.5 text-[11px] font-extrabold ${
+            isDark ? 'border-rose-500/60 bg-rose-500/20 text-rose-300' : 'border-rose-500/50 bg-rose-100 text-rose-700'
+          }`}>Obchod zastavený</span>
+          {resumeOffered && <button type="button" data-rithmic-resume disabled={haltBusy} onClick={resumeTrading}
+            title="Znovu povolit nové vstupy (jen na tomto Macu; potvrzení v dialogu)"
+            className={`rounded-md border px-2 py-0.5 text-[11px] font-bold transition-colors disabled:opacity-50 ${
+              isDark
+                ? 'border-white/15 bg-black/40 text-slate-300 hover:text-emerald-400'
+                : 'border-slate-300 bg-white text-slate-600 hover:text-emerald-600'
+            }`}>Povolit obchod…</button>}
+        </div>,
+        document.body,
+      )}
+    </>
+  ) : null;
+  const stackClass = (index: number) => ['bottom-12', 'bottom-24', 'bottom-[136px]'][Math.min(2, index)];
   const downSince = useRef(0);
   const wasOpen = useRef(false);
   if (link === 'open') wasOpen.current = true;

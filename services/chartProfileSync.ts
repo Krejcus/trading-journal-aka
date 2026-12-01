@@ -1,5 +1,6 @@
 import { supabase } from './supabase';
 import { chartProfileEditedAt, setChartAppearanceUserId, stampChartProfileEdit } from './chartAppearanceScope';
+import { LIVE_ACCOUNT_ALIASES_CHANGE_EVENT } from '../lib/liveAccountAliases';
 import {
   applyChartProfile,
   CHART_PROFILE_MAX_CHARS,
@@ -178,14 +179,23 @@ export function startChartProfileSync(): () => void {
     else void pull();
   };
   const onFocus = () => { void pull(); };
+  let aliasDebounce: number | null = null;
+  const onAliasesChange = (event: Event) => {
+    if ((event as CustomEvent<{ local?: boolean }>).detail?.local !== true) return;
+    if (aliasDebounce !== null) window.clearTimeout(aliasDebounce);
+    aliasDebounce = window.setTimeout(() => { aliasDebounce = null; pushIfChanged(); }, 800);
+  };
   document.addEventListener('visibilitychange', onVisibility);
   window.addEventListener('focus', onFocus);
+  window.addEventListener(LIVE_ACCOUNT_ALIASES_CHANGE_EVENT, onAliasesChange);
   return () => {
     end();
     subscription.unsubscribe();
+    if (aliasDebounce !== null) window.clearTimeout(aliasDebounce);
     window.clearInterval(pushTimer);
     window.clearInterval(pullTimer);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onFocus);
+    window.removeEventListener(LIVE_ACCOUNT_ALIASES_CHANGE_EVENT, onAliasesChange);
   };
 }

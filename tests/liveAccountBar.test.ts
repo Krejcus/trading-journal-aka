@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { liveBarAccountDay, liveBarGroupDay, liveBarGroupOf, liveBarOpenPnl, liveLimitLinePrices, rithmicAccountBarData, type LiveAccountBarData } from '../components/LiveAccountBar';
+import { liveBarAccountDay, liveBarFirmKey, liveBarGroupDay, liveBarGroupOf, liveBarOpenPnl, liveLimitLinePrices, rithmicAccountBarData, type LiveAccountBarData } from '../components/LiveAccountBar';
 
 const data: LiveAccountBarData = {
   tradedAccountId: 'L',
@@ -86,5 +86,12 @@ describe('skutečný účet Rithmicu v liště', () => {
     const out = liveLimitLinePrices({ side: 'long', quantity: 1, averagePrice: 25000, pointValue: 2, tickSize: 0.25, realizedToday: null, dailyLossLimit: 1000, maxLossLeft: 1000 });
     expect(out.dll).toBeNull();
     expect(out.mll?.price).toBe(24500);
+  });
+
+  it('klíč prop firmy pro logo v liště i dropdownu', () => {
+    expect(liveBarFirmKey('LucidTrading', 'LFE025-7UG73SJ2-TEST001')).toBe('LUCID');
+    expect(liveBarFirmKey('Tradeify', 'TDFY-1')).toBe('TRADEIFY');
+    expect(liveBarFirmKey('Apex', 'APEX-1')).toBe('APEX');
+    expect(liveBarFirmKey('Rithmic', 'ACC-1')).toBe('Rithmic');
   });
 });

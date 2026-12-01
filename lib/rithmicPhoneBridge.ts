@@ -16,12 +16,12 @@ import type { LiveExtraOrders } from './liveExtraOrderLines';
 import type { LiveManageOrderCallback } from './liveExtraManage';
 export interface RithmicCloseResult { status: 'sent' | 'blocked' | 'unknown'; text: string | null }
 
-/** Štítek režimu účtu v hlavičce telefonu. Pořadí: nejdřív omezení příkazů, pak skutečný účet, pak test. */
+/** Štítek režimu účtu v hlavičce telefonu. Pořadí: omezení příkazů; živý účet bez štítku (ale nikdy se netváří jako simulace/test). */
 export interface RithmicPhoneModeLabel { text: string; tone: 'muted' | 'warn' | 'danger' }
 export function rithmicPhoneModeLabel(input: { system: string | null; readOnly: boolean; closeOnly: boolean; liveAccount: boolean; simulation?: boolean }): RithmicPhoneModeLabel | null {
   if (input.readOnly) return { text: 'jen čtení', tone: 'warn' };
   if (input.closeOnly) return { text: 'jen zavírání', tone: 'warn' };
-  if (input.liveAccount) return { text: 'ŽIVÝ ÚČET', tone: 'danger' };
+  if (input.liveAccount) return null;
   if (input.simulation) return { text: 'simulace', tone: 'muted' };
   if (input.system === 'Rithmic Test') return { text: 'test', tone: 'muted' };
   return null;

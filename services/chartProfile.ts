@@ -12,6 +12,12 @@ import {
 } from './detailIndicators';
 
 import { applyChartView, parseChartView, readChartView, type ChartView } from '../lib/chartView';
+import {
+  applyLiveAccountAliases,
+  hasStoredLiveAccountAliases,
+  parseLiveAccountAliases,
+  readLiveAccountAliases,
+} from '../lib/liveAccountAliases';
 
 /**
  * Profil grafu uživatele na serveru (`user_chart_profiles`): které indikátory
@@ -34,6 +40,8 @@ export interface ChartProfile {
   drawingStyleDefaults?: unknown;
   /** Rozložení a timeframy grafů; chybí u profilu ze starší verze appky. */
   view?: ChartView;
+  /** Sdílené přezdívky LIVE účtů (jen zobrazení). */
+  accountAliases?: Record<string, string>;
 }
 
 /** Profil z tohoto prohlížeče. Vlastník vzhledu musí být už známý. */
@@ -46,6 +54,7 @@ export function currentChartProfile(): ChartProfile {
     chartSettings: inheritGlobalAppearance('chartSettings') ?? null,
     drawingStyleDefaults: inheritGlobalAppearance('drawingStyleDefaults') ?? null,
     ...(view ? { view } : {}),
+    ...(hasStoredLiveAccountAliases() ? { accountAliases: readLiveAccountAliases() } : {}),
   };
 }
 
@@ -58,6 +67,7 @@ export function parseChartProfile(value: unknown): ChartProfile | null {
   if (!isRecord(indicators) || !['fvg', 'levels', 'structure'].every(key => typeof indicators[key] === 'boolean')) return null;
   if (!isRecord(value.indicatorStyle)) return null;
   if (value.chartSettings !== null && !isRecord(value.chartSettings)) return null;
+  const aliases = parseLiveAccountAliases(value.accountAliases);
   return {
     version: CHART_PROFILE_VERSION,
     indicators: { fvg: indicators.fvg as boolean, levels: indicators.levels as boolean, structure: indicators.structure as boolean },
@@ -66,6 +76,7 @@ export function parseChartProfile(value: unknown): ChartProfile | null {
     chartSettings: value.chartSettings ?? null,
     ...(isRecord(value.drawingStyleDefaults) ? { drawingStyleDefaults: value.drawingStyleDefaults } : {}),
     ...(parseChartView(value.view) ? { view: parseChartView(value.view)! } : {}),
+    ...(aliases ? { accountAliases: aliases } : {}),
   };
 }
 
@@ -75,6 +86,7 @@ export function hasLocalChartCustomization(): boolean {
   if (!user) return false;
   try {
     return readChartView() !== null
+      || hasStoredLiveAccountAliases()
       || hasLatestIndicatorSettings()
       || hasSavedTradeChartIndicators()
       || window.localStorage.getItem(chartAppearanceUserStorageKey('chartSettings', user)) != null
@@ -101,6 +113,7 @@ export function applyChartProfile(profile: ChartProfile): void {
   if (profile.drawingStyleDefaults) writeGlobalChartAppearance('drawingStyleDefaults', profile.drawingStyleDefaults);
   writeTradeChartIndicators(profile.indicators);
   if (profile.view) applyChartView(profile.view);
+  if (profile.accountAliases) applyLiveAccountAliases(profile.accountAliases);
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(CHART_PROFILE_APPLIED_EVENT));
 }
 

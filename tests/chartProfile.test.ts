@@ -73,4 +73,30 @@ describe('profil grafu', () => {
     freshProfile.applyChartProfile(parseChartProfile(uploaded)!);
     expect(freshProfile.currentChartProfile()).toEqual(uploaded);
   });
+
+  it('sdílené přezdívky LIVE účtů projdou profilem i po smazání poslední přezdívky', async () => {
+    const scope = await import('../services/chartAppearanceScope');
+    const { currentChartProfile, applyChartProfile, hasLocalChartCustomization, parseChartProfile } = await import('../services/chartProfile');
+    const { setLiveAccountAlias, readLiveAccountAliases } = await import('../lib/liveAccountAliases');
+    scope.setChartAppearanceUserId(USER);
+    setLiveAccountAlias('LFE025-7UG73SJ2-TEST001', 'Eval #1');
+    expect(hasLocalChartCustomization()).toBe(true);
+    const uploaded = JSON.parse(JSON.stringify(currentChartProfile()));
+    expect(uploaded.accountAliases).toEqual({ 'LFE025-7UG73SJ2-TEST001': 'Eval #1' });
+
+    // Nové zařízení převezme přezdívku ze serveru.
+    vi.resetModules();
+    vi.stubGlobal('window', { localStorage: memoryStorage(), dispatchEvent: () => true, addEventListener: () => {}, removeEventListener: () => {} });
+    const fresh = await import('../services/chartAppearanceScope');
+    const freshProfile = await import('../services/chartProfile');
+    const freshAliases = await import('../lib/liveAccountAliases');
+    fresh.setChartAppearanceUserId(USER);
+    freshProfile.applyChartProfile(parseChartProfile(uploaded)!);
+    expect(freshAliases.readLiveAccountAliases()).toEqual({ 'LFE025-7UG73SJ2-TEST001': 'Eval #1' });
+
+    // Smazání poslední přezdívky pošle prázdnou mapu `{}` (nezůstane viset starý název).
+    freshAliases.setLiveAccountAlias('LFE025-7UG73SJ2-TEST001', '');
+    expect(freshAliases.readLiveAccountAliases()).toEqual({});
+    expect(freshProfile.currentChartProfile().accountAliases).toEqual({});
+  });
 });
