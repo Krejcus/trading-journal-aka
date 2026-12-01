@@ -41,7 +41,8 @@ import { LocalExec, type LocalExecCommand, type LocalExecResult } from '../../se
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
-import { historyToOrderFlow, nextGapWindow } from '../../services/rithmic/orderFlowGapFill';
+import { historyToOrderFlow, nextGapWindow, verifiedMinutes } from '../../services/rithmic/orderFlowGapFill';
+import { historyPauseDeadline } from '../../services/rithmic/cmeBreak';
 import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, writeFileDurable, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../../services/rithmic/serviceRecovery';
 
@@ -1031,53 +1032,91 @@ async function main(): Promise<void> {
   void recentHistory(); // Warm the shared display cache after the live feed is subscribed.
   // Doplnění mezer v order flow z historie obchodů (Filip 1. 12. 2026: Mac 14 h spal se zavřeným víkem, bubliny
   // chyběly). Noční archiv při stálé službě historii nestahuje (druhé přihlášení), takže si mezeru dotáhne služba
-  // SVÝM spojením k historii. JEN ZOBRAZENÍ. Ohleduplně k obchodu: jedno malé okno (≤ 10 min, ≤ 10 000 obchodů)
-  // za 3 s, nikdy při běžícím příkazu ani do 30 s od zápisu k brokerovi, strop 240 žádostí za hodinu, chyba = pauza.
+  // SVÝM spojením k historii. JEN ZOBRAZENÍ. Ohleduplně k obchodu (critic 1. 12.): jen bez pozice a pracujících
+  // příkazů, po plném startu, bez nejistého zápisu, nikdy při běžícím příkazu ani do 30 s od zápisu — a podmínky
+  // znovu po odpovědi, než se cokoli vloží. Jedno okno (≤ 10 min, ≤ 10 000 obchodů) za 3 s; minuty se vloží jen
+  // ověřené proti minutovým svíčkám. Trvalý denní strop, fatální chyba = konec do restartu, chyby = rostoucí odstup.
   if (orderFlow) {
     const GAP_LOOKBACK_S = 24 * 3_600;
     const GAP_MAX_ROWS = 10_000;
     const GAP_REQUESTS_PER_HOUR = 240;
+    const GAP_REQUESTS_PER_DAY = 800;
+    const gapBudgetFile = join(dirname(budgetFile), `orderflow-gapfill-${instanceKey}.json`);
     const windowMinutes = new Map<string, number>();
-    const skipMinutes = new Set<string>();
+    const failedMinutes = new Map<string, number>();
     const requestTimes: number[] = [];
     let gapBusy = false;
+    let gapStopped: string | null = null;
     let gapPausedUntil = 0;
+    let gapErrors = 0;
     let gapFilled = 0;
     let gapReportedAt = 0;
+    let gapTurn = 0;
+    const tradingIdle = (): boolean => {
+      if (!acceptingWrites || uncertainWrite || activeCommands > 0 || !broker.isConnected()) return false;
+      if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return false;
+      const state = exec?.state();
+      return Boolean(state && state.positions.length === 0 && state.orders.length === 0 && state.brackets.length === 0);
+    };
+    /** Trvalý denní rozpočet žádostí (2 na okno). Nečitelný záznam = vyčerpáno. */
+    const spendGapRequests = (count: number): boolean => {
+      const day = new Date().toISOString().slice(0, 10);
+      let used = 0;
+      try { const stored = JSON.parse(readFileSync(gapBudgetFile, 'utf8')) as { day?: unknown; count?: unknown }; if (stored.day === day && Number.isSafeInteger(stored.count)) used = stored.count as number; }
+      catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return false; }
+      if (used + count > GAP_REQUESTS_PER_DAY) return false;
+      try { writeFileSync(`${gapBudgetFile}.tmp`, JSON.stringify({ day, count: used + count }), { mode: 0o600 }); renameSync(`${gapBudgetFile}.tmp`, gapBudgetFile); } catch { return false; }
+      return true;
+    };
+    const fail = (message: string): void => {
+      if (/permission|limit|denied|exceed|too many|forced/i.test(message)) { gapStopped = message; console.log(`[order flow] doplňování mezer ZASTAVENO do restartu (${message})`); return; }
+      gapErrors += 1;
+      const pause = Math.min(60, 2 ** gapErrors) * 60_000;
+      gapPausedUntil = Date.now() + pause;
+      console.log(`[order flow] doplnění mezery z historie selhalo (${message}) — další pokus za ${Math.round(pause / 60_000)} min`);
+    };
     setInterval(() => {
       const flow = orderFlow;
       const at = Date.now();
-      if (!flow || gapBusy || at < gapPausedUntil || !historyOk || forcedOut || activeCommands > 0) return;
-      if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return;
+      if (!flow || gapBusy || gapStopped || at < gapPausedUntil || !historyOk || forcedOut || !tradingIdle()) return;
       while (requestTimes.length && at - requestTimes[0] > 3_600_000) requestTimes.shift();
-      if (requestTimes.length >= GAP_REQUESTS_PER_HOUR) return;
+      if (requestTimes.length + 2 > GAP_REQUESTS_PER_HOUR) return;
       const cap = flow.capability();
       if (!cap) return;
-      const toMinute = Math.floor(at / 60_000) * 60 - 180; // poslední 3 minuty dořeší živá data
+      const toMinute = Math.floor(at / 60_000) * 60 - 300; // posledních 5 min nechat historii doběhnout
       const fromMinute = toMinute - GAP_LOOKBACK_S;
-      for (const [source, symbol] of Object.entries(cap.sources)) {
-        const missing = flow.uncoveredMinutes(symbol, fromMinute, toMinute).filter((minute) => !skipMinutes.has(`${symbol}:${minute}`));
+      const entries = Object.entries(cap.sources);
+      for (let i = 0; i < entries.length; i += 1) {
+        const [source, symbol] = entries[(gapTurn + i) % entries.length];
+        // Bez živého odběru by se mezera nikdy neuzavřela (živá data by ji nepokryla) — nedoplňovat.
+        if (flow.liveSince(symbol) === null) continue;
+        const missing = flow.uncoveredMinutes(symbol, fromMinute, toMinute).filter((minute) => (failedMinutes.get(`${symbol}:${minute}`) ?? 0) < 3);
         const window = nextGapWindow(missing, windowMinutes.get(symbol) ?? 10);
         if (!window) continue;
+        if (!spendGapRequests(2)) { gapPausedUntil = at + 3_600_000; return; }
+        gapTurn = (gapTurn + i + 1) % entries.length;
         gapBusy = true;
-        requestTimes.push(at);
-        void ticker.tickBarReplay({ symbol, exchange: 'CME', fromSec: window[0], toSec: window[1], maxCount: GAP_MAX_ROWS, timeoutMs: 30_000 }).then((result) => {
+        requestTimes.push(at, at);
+        void (async () => {
+          const result = await ticker.tickBarReplay({ symbol, exchange: 'CME', fromSec: window[0], toSec: window[1], maxCount: GAP_MAX_ROWS, timeoutMs: 30_000 });
           const span = (window[1] - window[0]) / 60;
-          if (result.rows.length >= GAP_MAX_ROWS) {
-            // Okno je na jednu žádost moc husté: zmenšit; jedinou minutu nad strop přeskočit (zůstane neúplná).
-            if (span <= 1) skipMinutes.add(`${symbol}:${window[0]}`);
-            windowMinutes.set(symbol, Math.max(1, Math.floor(span / 2)));
-            return;
-          }
+          if (result.rows.length >= GAP_MAX_ROWS - 100) { windowMinutes.set(symbol, Math.max(1, Math.floor(span / 2))); if (span <= 1) failedMinutes.set(`${symbol}:${window[0]}`, 3); return; }
+          // Odpověď bez koncové zprávy (ticho) může být zkrácená — nevkládat.
+          if (result.terminal === null) { fail('odpověď historie bez konce'); return; }
+          const bars = await ticker.timeBarReplay({ symbol, exchange: 'CME', barType: 'MINUTE_BAR', period: 1, fromSec: window[0], toSec: window[1], timeoutMs: 30_000 });
+          // Mezitím se mohlo začít obchodovat: nic nevkládat, zkusí se později.
+          if (!tradingIdle() || orderFlow !== flow) return;
           const rows = result.rows.filter((row) => row.sec >= window[0] && row.sec < window[1]);
           const built = historyToOrderFlow(rows, { tickSize: cap.tickSize, floor: cap.floors[source] ?? 5, fromSec: window[0], toSec: window[1] });
-          gapFilled += flow.importHistory(symbol, built.minutes, built.trades);
+          const good = verifiedMinutes(built.minutes, bars.map((bar) => ({ time: bar.time, volume: bar.volume })), (minute) => historyPauseDeadline(minute * 1_000, 0) !== null);
+          const goodSet = new Set(good.map((m) => m.minute));
+          for (const { minute } of built.minutes) if (!goodSet.has(minute)) failedMinutes.set(`${symbol}:${minute}`, (failedMinutes.get(`${symbol}:${minute}`) ?? 0) + 1);
+          if (failedMinutes.size > 50_000) failedMinutes.clear();
+          gapFilled += flow.importHistory(symbol, good, built.trades.filter((row) => goodSet.has(Math.floor(row[1] / 60_000) * 60)));
+          gapErrors = 0;
           windowMinutes.set(symbol, Math.min(10, (windowMinutes.get(symbol) ?? 10) + 1));
-          if (Date.now() - gapReportedAt > 60_000) { gapReportedAt = Date.now(); console.log(`[order flow] doplněno z historie ${gapFilled} minut (poslední okno ${source} ${new Date(window[0] * 1_000).toLocaleString('cs-CZ')}, ${rows.length} obchodů)`); }
-        }).catch((error) => {
-          gapPausedUntil = Date.now() + 120_000;
-          console.log(`[order flow] doplnění mezery z historie selhalo (${error instanceof Error ? error.message : String(error)}) — zkusím za 2 min`);
-        }).finally(() => { gapBusy = false; });
+          if (Date.now() - gapReportedAt > 60_000) { gapReportedAt = Date.now(); console.log(`[order flow] doplněno z historie ${gapFilled} minut (poslední okno ${source} ${new Date(window[0] * 1_000).toLocaleString('cs-CZ')}: ${good.length}/${built.minutes.length} minut ověřeno)`); }
+        })().catch((error) => fail(error instanceof Error ? error.message : String(error))).finally(() => { gapBusy = false; });
         return; // jedno okno na otočku
       }
     }, 3_000).unref();

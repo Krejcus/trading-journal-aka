@@ -188,6 +188,8 @@ export interface OrderFlowFromService {
   minutes: Map<number, OrderFlowCells>;
   /** Minuty, ve kterých ceny tekly celou dobu. */
   covered: Set<number>;
+  /** Z toho minuty doplněné službou z historie obchodů: objem úplný, bubliny jen přibližné (ne `exactBubbles`). */
+  approx: Set<number>;
   /** Přesné bubliny: [id, čas ms, strana, velikost, dílčích, lo, hi, průměr]. */
   trades: Array<[string, number, 1 | -1, number, number, number, number, number]>;
 }
@@ -196,22 +198,24 @@ export interface OrderFlowFromService {
 export function parseServiceOrderFlow(texts: readonly string[]): OrderFlowFromService {
   const minutes = new Map<number, OrderFlowCells>();
   const covered = new Set<number>();
+  const approx = new Set<number>();
   const trades = new Map<string, OrderFlowFromService['trades'][number]>();
   for (const text of texts) {
     for (const line of text.split('\n')) {
       if (!line) continue;
-      let row: { m?: unknown; v?: unknown; c?: unknown; t?: unknown };
+      let row: { m?: unknown; v?: unknown; c?: unknown; t?: unknown; h?: unknown };
       try { row = JSON.parse(line); } catch { continue; }
       if (typeof row.m === 'number' && Array.isArray(row.c) && row.c.length % 4 === 0 && row.c.every((x) => typeof x === 'number')) {
         minutes.set(row.m, row.c as number[]);
         if (row.v === 1) covered.add(row.m); else covered.delete(row.m);
+        if (row.h === 1) approx.add(row.m); else approx.delete(row.m);
       } else if (Array.isArray(row.t) && row.t.length === 8 && typeof row.t[0] === 'string' && typeof row.t[1] === 'number' && (row.t[2] === 1 || row.t[2] === -1)) {
         const t = row.t as OrderFlowFromService['trades'][number];
         trades.set(`${t[0]}@${t[1]}`, t);
       }
     }
   }
-  return { minutes, covered, trades: [...trades.values()].sort((a, b) => a[1] - b[1]) };
+  return { minutes, covered, approx, trades: [...trades.values()].sort((a, b) => a[1] - b[1]) };
 }
 
 // ── Sloučení do dne ───────────────────────────────────────────────────────────
@@ -249,7 +253,7 @@ export function buildOrderFlowDay(input: {
   // Minuta služby platí za úplnou, jen když to o sobě tvrdí A (je-li historie) objem sedí s historií.
   // Změřeno 28. 11.: uspaný Mac na baterii nechal službu označit minuty spánku jako pokryté s nulou obchodů.
   const liveCovered = service ? [...service.covered].filter((m) => {
-    if (!inSession(m)) return false;
+    if (!inSession(m) || service.approx?.has(m)) return false; // z historie = přibližné bubliny, ne přesné
     if (!fromRaw) return true;
     const liveVolume = cellsVolume(service.minutes.get(m) ?? []);
     const rawVolume = cellsVolume(fromRaw.minutes.get(m) ?? []);
@@ -264,13 +268,17 @@ export function buildOrderFlowDay(input: {
     if (fromRaw) for (const [m, c] of fromRaw.minutes) minutes.set(m, c);
     if (service) for (const [m, c] of service.minutes) if (inSession(m) && service.covered.has(m)) minutes.set(m, c);
   }
-  const coverage: Array<[number, number]> = rawComplete ? [[start * 1_000, end * 1_000]] : exactBubbles.map(([a, b]) => [a, b]);
+  // Pokrytí objemu: přesné minuty + minuty služby doplněné z historie (objem ověřený proti svíčce).
+  const approxCovered = service ? [...service.approx ?? []].filter((m) => inSession(m) && service.covered.has(m)) : [];
+  const coverage: Array<[number, number]> = rawComplete ? [[start * 1_000, end * 1_000]] : minuteSpans([...liveCovered, ...approxCovered]);
 
   // Bubliny: přesné ze služby uvnitř jejích úseků, jinde přibližné z historie.
   const trades: OrderFlowArchiveTrade[] = [];
   if (service) {
     for (const t of service.trades) {
-      if (t[3] < floor || !inSpans(t[1], exactBubbles)) continue;
+      if (t[3] < floor) continue;
+      // Přesné uvnitř živých úseků; přibližné ze služby (z historie, id „h…“) jen bez syrové historie.
+      if (!inSpans(t[1], exactBubbles) && !(t[0].startsWith('h') && !fromRaw)) continue;
       trades.push([t[0], t[1], t[1], t[2], t[3], t[4], t[5], t[6], t[7]]);
     }
   }

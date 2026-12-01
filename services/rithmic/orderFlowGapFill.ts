@@ -45,11 +45,33 @@ export function historyToOrderFlow(rows: readonly HistoryTradeRow[], options: { 
     raw.usecs[i] = row.usecs;
     raw.priceTicks[i] = Math.round(row.price / options.tickSize);
     raw.size[i] = row.volume;
-    raw.side[i] = row.bidVolume > 0 ? 1 : row.askVolume > 0 ? -1 : 0;
+    // Stejné přísné pravidlo jako archiv (orderFlowBackfill): obě strany zároveň = bez strany (critic 1. 12., P3-1).
+    raw.side[i] = row.bidVolume > 0 && row.askVolume === 0 ? 1 : row.askVolume > 0 && row.bidVolume === 0 ? -1 : 0;
   }
   const built = orderFlowFromRaw(raw, { floor: options.floor });
   const minutes: Array<{ minute: number; cells: OrderFlowCells }> = [];
   for (let minute = options.fromSec; minute < options.toSec; minute += 60) minutes.push({ minute, cells: built.minutes.get(minute) ?? [] });
   const trades: OrderFlowTradeRow[] = built.trades.map(([id, start, , side, size, fills, lo, hi, avg]) => [id, start, side, size, fills, lo, hi, avg]);
   return { minutes, trades };
+}
+
+const cellsVolume = (cells: OrderFlowCells): number => { let sum = 0; for (let i = 0; i < cells.length; i += 4) sum += cells[i + 1] + cells[i + 2] + cells[i + 3]; return sum; };
+
+/**
+ * Jen minuty, jejichž objem z obchodů sedí s minutovou svíčkou historie (±1 %, aspoň 1 ks) — zkrácená odpověď,
+ * vyřazené řádky ani zpožděná historie se tak neuloží jako „úplné“ (critic 1. 12., P2-1). Minuta bez svíčky a bez
+ * obchodu platí jen v ZAVŘENÉM trhu (`closed`); v otevřeném trhu zůstane nepokrytá a zkusí se později.
+ */
+export function verifiedMinutes(
+  minutes: ReadonlyArray<{ minute: number; cells: OrderFlowCells }>,
+  bars: ReadonlyArray<{ time: number; volume: number }>,
+  closed: (minute: number) => boolean,
+): Array<{ minute: number; cells: OrderFlowCells }> {
+  const candle = new Map(bars.map((bar) => [bar.time, bar.volume]));
+  return minutes.filter(({ minute, cells }) => {
+    const flow = cellsVolume(cells);
+    const volume = candle.get(minute);
+    if (volume === undefined) return flow === 0 && closed(minute);
+    return Math.abs(flow - volume) <= Math.max(1, volume * 0.01);
+  });
 }

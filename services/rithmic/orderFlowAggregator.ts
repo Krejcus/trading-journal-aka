@@ -20,6 +20,8 @@ export interface OrderFlowMinuteRecord {
   cells: OrderFlowCells;
   /** Ceny tekly po celou minutu (jinak je minuta neúplná a profil to musí přiznat). */
   covered: boolean;
+  /** Minuta doplněná z historie obchodů: objem úplný (ověřený proti svíčce), bubliny jen PŘIBLIŽNÉ. */
+  history?: boolean;
 }
 
 export interface OrderFlowAggregatorOptions {
@@ -305,7 +307,7 @@ export class OrderFlowAggregator {
       state.finished.set(minute, Int32Array.from(cells));
       state.covered.add(minute);
       state.finishedDirty.push(minute);
-      state.persistMinutes.push({ minute, cells: Array.from(cells), covered: true });
+      state.persistMinutes.push({ minute, cells: Array.from(cells), covered: true, history: true });
       done += 1;
     }
     const added = trades.filter((row) => fresh.has(minuteOf(row[1])) && row[3] >= this.tradeFloor(symbol));

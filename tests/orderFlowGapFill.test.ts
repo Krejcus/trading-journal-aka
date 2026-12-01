@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { OrderFlowAggregator } from '../services/rithmic/orderFlowAggregator';
-import { historyToOrderFlow, nextGapWindow, type HistoryTradeRow } from '../services/rithmic/orderFlowGapFill';
+import { historyToOrderFlow, nextGapWindow, verifiedMinutes, type HistoryTradeRow } from '../services/rithmic/orderFlowGapFill';
+import { parseServiceOrderFlow } from '../services/orderFlowArchive';
 
 const T0 = 1_796_000_000 - (1_796_000_000 % 60); // celá minuta
 
@@ -51,12 +52,46 @@ describe('doplnění mezer v order flow z historie (1. 12. 2026)', () => {
     expect(persisted.trades.map((row) => row[0])).toEqual(['hB']);
   });
 
-  it('služba: ohleduplně k obchodu — ne při běžícím příkazu, ne do 30 s od zápisu, strop žádostí, chyba = pauza', () => {
+  it('ověření proti minutovým svíčkám: jen sedící objem; prázdná minuta bez svíčky jen v zavřeném trhu', () => {
+    const minutes = [
+      { minute: T0, cells: [400, 3, 4, 0] },        // 7 ks, svíčka 7 → ano
+      { minute: T0 + 60, cells: [400, 3, 0, 0] },   // 3 ks, svíčka 9 → zkrácená odpověď, ne
+      { minute: T0 + 120, cells: [] },              // bez svíčky, zavřeno → ano
+      { minute: T0 + 180, cells: [] },              // bez svíčky, otevřeno → ne (historie možná zpožděná)
+      { minute: T0 + 240, cells: [400, 1, 0, 0] },  // obchod bez svíčky → ne
+    ];
+    const bars = [{ time: T0, volume: 7 }, { time: T0 + 60, volume: 9 }];
+    const good = verifiedMinutes(minutes, bars, (m) => m === T0 + 120);
+    expect(good.map((m) => m.minute)).toEqual([T0, T0 + 120]);
+  });
+
+  it('obě strany v jednom řádku historie = bez strany (přísné pravidlo archivu)', () => {
+    const out = historyToOrderFlow([{ sec: T0 + 1, usecs: 0, price: 100, volume: 2, bidVolume: 1, askVolume: 1 }], { tickSize: 0.25, floor: 5, fromSec: T0, toSec: T0 + 60 });
+    expect(out.minutes[0].cells).toEqual([400, 0, 0, 2]);
+  });
+
+  it('archiv: minuty z historie (h:1) jsou přibližné — pokryté, ale ne „přesné bubliny“', () => {
+    const text = [
+      JSON.stringify({ m: T0, v: 1, c: [400, 1, 0, 0] }),
+      JSON.stringify({ m: T0 + 60, v: 1, c: [400, 5, 0, 0], h: 1 }),
+    ].join('\n');
+    const parsed = parseServiceOrderFlow([text]);
+    expect(parsed.approx.has(T0 + 60)).toBe(true);
+    expect(parsed.approx.has(T0)).toBe(false);
+  });
+
+  it('služba: jen bez pozice a příkazů, ověřená a úplná odpověď, podmínky znovu po odpovědi, trvalý strop, fatální chyba = konec', () => {
     const server = readFileSync('scripts/rithmic/devTradeServer.ts', 'utf8');
-    expect(server).toContain('if (!flow || gapBusy || at < gapPausedUntil || !historyOk || forcedOut || activeCommands > 0) return;');
-    expect(server).toContain('if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return;');
-    expect(server).toContain('if (requestTimes.length >= GAP_REQUESTS_PER_HOUR) return;');
-    expect(server).toContain('gapPausedUntil = Date.now() + 120_000;');
+    expect(server).toContain('if (!acceptingWrites || uncertainWrite || activeCommands > 0 || !broker.isConnected()) return false;');
+    expect(server).toContain('if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return false;');
+    expect(server).toContain('state.positions.length === 0 && state.orders.length === 0 && state.brackets.length === 0');
+    expect(server).toContain('if (!flow || gapBusy || gapStopped || at < gapPausedUntil || !historyOk || forcedOut || !tradingIdle()) return;');
+    expect(server).toContain("if (result.terminal === null) { fail('odpověď historie bez konce'); return; }");
+    expect(server).toContain('if (!tradingIdle() || orderFlow !== flow) return;');
+    expect(server).toContain('const good = verifiedMinutes(built.minutes,');
+    expect(server).toContain('if (!spendGapRequests(2)) { gapPausedUntil = at + 3_600_000; return; }');
+    expect(server).toContain('if (flow.liveSince(symbol) === null) continue;');
+    expect(server).toContain("if (/permission|limit|denied|exceed|too many|forced/i.test(message)) { gapStopped = message;");
     expect(readFileSync('services/rithmic/orderFlowFeed.ts', 'utf8')).toContain("guard('doplnění mezery', () => { done = aggregator.importHistory(symbol, minutes, trades, now()); });");
   });
 });

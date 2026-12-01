@@ -57,6 +57,8 @@ export interface OrderFlowFeed {
   pumpSnapshots(): void;
   advance(): void;
   metricsLine(): string;
+  /** Od kdy kontrakt živě teče (ms), nebo null — bez živého odběru se mezera nedoplňuje (nikdy by se neuzavřela). */
+  liveSince(symbol: string): number | null;
   /** Nepokryté minuty [od, do) v sekundách (mezera k doplnění z historie). */
   uncoveredMinutes(symbol: string, fromMinute: number, toMinute: number): number[];
   /** Doplnění mezery z historie obchodů (jen nepokryté minuty); vrací počet doplněných minut. */
@@ -187,7 +189,7 @@ export function createOrderFlowFeed(options: OrderFlowFeedOptions): OrderFlowFee
     };
     for (const symbol of sourceOf.keys()) {
       const { minutes, trades } = aggregator.takePersist(symbol);
-      for (const record of minutes) line(symbol, record.minute, JSON.stringify({ m: record.minute, v: record.covered ? 1 : 0, c: record.cells }));
+      for (const record of minutes) line(symbol, record.minute, JSON.stringify({ m: record.minute, v: record.covered ? 1 : 0, c: record.cells, ...(record.history ? { h: 1 } : {}) }));
       for (const row of trades) line(symbol, Math.floor(row[1] / 1_000), JSON.stringify({ t: row }));
     }
     // Jeden zápis na soubor a otočku, ne jeden na řádek.
@@ -478,6 +480,10 @@ export function createOrderFlowFeed(options: OrderFlowFeedOptions): OrderFlowFee
       } catch (error) {
         return `[order flow] výpis selhal (${error instanceof Error ? error.message : String(error)})`;
       }
+    },
+    liveSince(symbol) {
+      if (disabled) return null;
+      try { return aggregator.liveSince(symbol); } catch { return null; }
     },
     uncoveredMinutes(symbol, fromMinute, toMinute) {
       if (disabled) return [];
