@@ -41,6 +41,7 @@ import { LocalExec, type LocalExecCommand, type LocalExecResult } from '../../se
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
+import { historyToOrderFlow, nextGapWindow } from '../../services/rithmic/orderFlowGapFill';
 import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, writeFileDurable, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../../services/rithmic/serviceRecovery';
 
@@ -1028,6 +1029,59 @@ async function main(): Promise<void> {
   // I první minuta po startu procesu je z ticků neúplná.
   scheduleBarRepair(barRepairWindow(feedStartedAt, Date.now()));
   void recentHistory(); // Warm the shared display cache after the live feed is subscribed.
+  // Doplnění mezer v order flow z historie obchodů (Filip 1. 12. 2026: Mac 14 h spal se zavřeným víkem, bubliny
+  // chyběly). Noční archiv při stálé službě historii nestahuje (druhé přihlášení), takže si mezeru dotáhne služba
+  // SVÝM spojením k historii. JEN ZOBRAZENÍ. Ohleduplně k obchodu: jedno malé okno (≤ 10 min, ≤ 10 000 obchodů)
+  // za 3 s, nikdy při běžícím příkazu ani do 30 s od zápisu k brokerovi, strop 240 žádostí za hodinu, chyba = pauza.
+  if (orderFlow) {
+    const GAP_LOOKBACK_S = 24 * 3_600;
+    const GAP_MAX_ROWS = 10_000;
+    const GAP_REQUESTS_PER_HOUR = 240;
+    const windowMinutes = new Map<string, number>();
+    const skipMinutes = new Set<string>();
+    const requestTimes: number[] = [];
+    let gapBusy = false;
+    let gapPausedUntil = 0;
+    let gapFilled = 0;
+    let gapReportedAt = 0;
+    setInterval(() => {
+      const flow = orderFlow;
+      const at = Date.now();
+      if (!flow || gapBusy || at < gapPausedUntil || !historyOk || forcedOut || activeCommands > 0) return;
+      if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return;
+      while (requestTimes.length && at - requestTimes[0] > 3_600_000) requestTimes.shift();
+      if (requestTimes.length >= GAP_REQUESTS_PER_HOUR) return;
+      const cap = flow.capability();
+      if (!cap) return;
+      const toMinute = Math.floor(at / 60_000) * 60 - 180; // poslední 3 minuty dořeší živá data
+      const fromMinute = toMinute - GAP_LOOKBACK_S;
+      for (const [source, symbol] of Object.entries(cap.sources)) {
+        const missing = flow.uncoveredMinutes(symbol, fromMinute, toMinute).filter((minute) => !skipMinutes.has(`${symbol}:${minute}`));
+        const window = nextGapWindow(missing, windowMinutes.get(symbol) ?? 10);
+        if (!window) continue;
+        gapBusy = true;
+        requestTimes.push(at);
+        void ticker.tickBarReplay({ symbol, exchange: 'CME', fromSec: window[0], toSec: window[1], maxCount: GAP_MAX_ROWS, timeoutMs: 30_000 }).then((result) => {
+          const span = (window[1] - window[0]) / 60;
+          if (result.rows.length >= GAP_MAX_ROWS) {
+            // Okno je na jednu žádost moc husté: zmenšit; jedinou minutu nad strop přeskočit (zůstane neúplná).
+            if (span <= 1) skipMinutes.add(`${symbol}:${window[0]}`);
+            windowMinutes.set(symbol, Math.max(1, Math.floor(span / 2)));
+            return;
+          }
+          const rows = result.rows.filter((row) => row.sec >= window[0] && row.sec < window[1]);
+          const built = historyToOrderFlow(rows, { tickSize: cap.tickSize, floor: cap.floors[source] ?? 5, fromSec: window[0], toSec: window[1] });
+          gapFilled += flow.importHistory(symbol, built.minutes, built.trades);
+          windowMinutes.set(symbol, Math.min(10, (windowMinutes.get(symbol) ?? 10) + 1));
+          if (Date.now() - gapReportedAt > 60_000) { gapReportedAt = Date.now(); console.log(`[order flow] doplněno z historie ${gapFilled} minut (poslední okno ${source} ${new Date(window[0] * 1_000).toLocaleString('cs-CZ')}, ${rows.length} obchodů)`); }
+        }).catch((error) => {
+          gapPausedUntil = Date.now() + 120_000;
+          console.log(`[order flow] doplnění mezery z historie selhalo (${error instanceof Error ? error.message : String(error)}) — zkusím za 2 min`);
+        }).finally(() => { gapBusy = false; });
+        return; // jedno okno na otočku
+      }
+    }, 3_000).unref();
+  }
 
   // Značka rozdělané výměny ochrany — zvlášť pro každý systém (jako záznam ochrany).
   const replaceMarkerFile = join(results, `protect-replace-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);

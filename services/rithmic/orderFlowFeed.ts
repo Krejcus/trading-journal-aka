@@ -57,6 +57,10 @@ export interface OrderFlowFeed {
   pumpSnapshots(): void;
   advance(): void;
   metricsLine(): string;
+  /** Nepokryté minuty [od, do) v sekundách (mezera k doplnění z historie). */
+  uncoveredMinutes(symbol: string, fromMinute: number, toMinute: number): number[];
+  /** Doplnění mezery z historie obchodů (jen nepokryté minuty); vrací počet doplněných minut. */
+  importHistory(symbol: string, minutes: ReadonlyArray<{ minute: number; cells: OrderFlowCells }>, trades: readonly OrderFlowTradeRow[]): number;
   stop(): void;
 }
 
@@ -474,6 +478,16 @@ export function createOrderFlowFeed(options: OrderFlowFeedOptions): OrderFlowFee
       } catch (error) {
         return `[order flow] výpis selhal (${error instanceof Error ? error.message : String(error)})`;
       }
+    },
+    uncoveredMinutes(symbol, fromMinute, toMinute) {
+      if (disabled) return [];
+      try { return aggregator.uncoveredMinutes(symbol, fromMinute, toMinute); } catch { return []; }
+    },
+    importHistory(symbol, minutes, trades) {
+      let done = 0;
+      // Chyba tady vrstvu jen vypne (jako každý jiný krok order flow) — ceny a příkazy běží dál.
+      guard('doplnění mezery', () => { done = aggregator.importHistory(symbol, minutes, trades, now()); });
+      return done;
     },
     stop() { for (const timer of timers) clearInterval(timer); clients.clear(); requestLog.clear(); limitNotified.clear(); },
   };

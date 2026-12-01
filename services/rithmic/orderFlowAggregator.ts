@@ -277,6 +277,45 @@ export class OrderFlowAggregator {
     return out;
   }
 
+  /** Minuty [od, do) v sekundách, které nejsou pokryté celé (mezera po výpadku nebo uspání Macu). */
+  uncoveredMinutes(symbol: string, fromMinute: number, toMinute: number): number[] {
+    const state = this.symbols.get(symbol);
+    if (!state) return [];
+    const out: number[] = [];
+    for (let minute = fromMinute; minute < toMinute; minute += 60) if (!state.covered.has(minute) && state.formingMinute !== minute) out.push(minute);
+    return out;
+  }
+
+  /**
+   * Doplnění mezery z historie obchodů (úplný objem minuty). Jen minuty, které NEJSOU pokryté a nejsou rozdělané:
+   * pokryté (živé) se nikdy nepřepisují. Částečně zapsaná minuta (služba naběhla uprostřed) dostane úplné buňky
+   * z historie, ale její živé (přesné) bubliny zůstanou a přibližné z historie se do ní nepřidají.
+   * Vrací počet doplněných minut. Nic z toho nejde do cen pro příkazy (INV-UI-04).
+   */
+  importHistory(symbol: string, minutes: ReadonlyArray<{ minute: number; cells: OrderFlowCells }>, trades: readonly OrderFlowTradeRow[], now: number): number {
+    const state = this.symbols.get(symbol);
+    if (!state) return 0;
+    const cutoffMinute = minuteOf(now - this.keepMs);
+    const fresh = new Set<number>();
+    let done = 0;
+    for (const { minute, cells } of minutes) {
+      if (!Number.isInteger(minute) || minute < cutoffMinute || cells.length % 4 !== 0) continue;
+      if (state.covered.has(minute) || state.formingMinute === minute) continue;
+      if (!state.finished.has(minute)) fresh.add(minute);
+      state.finished.set(minute, Int32Array.from(cells));
+      state.covered.add(minute);
+      state.finishedDirty.push(minute);
+      state.persistMinutes.push({ minute, cells: Array.from(cells), covered: true });
+      done += 1;
+    }
+    const added = trades.filter((row) => fresh.has(minuteOf(row[1])) && row[3] >= this.tradeFloor(symbol));
+    if (added.length) {
+      state.trades = [...state.trades, ...added].sort((a, b) => a[1] - b[1]).slice(-this.maxTrades);
+      for (const row of added) { state.dirtyTrades.set(row[0], row); state.persistTrades.push(row); }
+    }
+    return done;
+  }
+
   /** Od kdy teď ceny tečou bez přerušení (ms), nebo null při výpadku. */
   liveSince(symbol: string): number | null { return this.symbols.get(symbol)?.feedOpenSince ?? null; }
 
