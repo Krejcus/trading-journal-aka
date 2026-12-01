@@ -86,12 +86,15 @@ describe('doplnění mezer v order flow z historie (1. 12. 2026)', () => {
     expect(server).toContain('if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return false;');
     expect(server).toContain('state.positions.length === 0 && state.orders.length === 0 && state.brackets.length === 0');
     expect(server).toContain('if (!flow || gapBusy || gapStopped || at < gapPausedUntil || !historyOk || forcedOut || !tradingIdle()) return;');
-    expect(server).toContain("if (result.terminal === null) { fail('odpověď historie bez konce'); return; }");
+    expect(server).toContain("if (result.terminal === null && result.rows.length > 0) { markFailed(symbol, window); fail('odpověď historie bez konce', false); return; }");
+    expect(server).toContain('if (historyLoading || pendingRepair) return;');
+    expect(server).toContain("error instanceof RithmicRequestError && error.outcome === 'rejected'");
+    expect(server).toContain('gapStopped = message; exhaustGapBudget();');
     expect(server).toContain('if (!tradingIdle() || orderFlow !== flow) return;');
     expect(server).toContain('const good = verifiedMinutes(built.minutes,');
     expect(server).toContain('if (!spendGapRequests(2)) { gapPausedUntil = at + 3_600_000; return; }');
     expect(server).toContain('if (flow.liveSince(symbol) === null) continue;');
-    expect(server).toContain("if (/permission|limit|denied|exceed|too many|forced/i.test(message)) { gapStopped = message;");
+    expect(server).toContain("if (rejected && /permission|limit|denied|exceed|too many|forced/i.test(message)) { gapStopped = message;");
     expect(readFileSync('services/rithmic/orderFlowFeed.ts', 'utf8')).toContain("guard('doplnění mezery', () => { done = aggregator.importHistory(symbol, minutes, trades, now()); });");
   });
 });

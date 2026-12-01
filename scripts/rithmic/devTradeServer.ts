@@ -1068,8 +1068,18 @@ async function main(): Promise<void> {
       try { writeFileSync(`${gapBudgetFile}.tmp`, JSON.stringify({ day, count: used + count }), { mode: 0o600 }); renameSync(`${gapBudgetFile}.tmp`, gapBudgetFile); } catch { return false; }
       return true;
     };
-    const fail = (message: string): void => {
-      if (/permission|limit|denied|exceed|too many|forced/i.test(message)) { gapStopped = message; console.log(`[order flow] doplňování mezer ZASTAVENO do restartu (${message})`); return; }
+    /** Po fatálním odmítnutí vyčerpat dnešní rozpočet i na disku — restart pod launchd to nezkusí znovu (critic P3-2). */
+    const exhaustGapBudget = (): void => {
+      try { writeFileSync(`${gapBudgetFile}.tmp`, JSON.stringify({ day: new Date().toISOString().slice(0, 10), count: GAP_REQUESTS_PER_DAY }), { mode: 0o600 }); renameSync(`${gapBudgetFile}.tmp`, gapBudgetFile); } catch { /* stop v paměti platí i tak */ }
+    };
+    /** Neúspěšné okno: minuty dostanou pokus navíc, aby jedno vadné okno v čele neblokovalo novější (critic P2). */
+    const markFailed = (symbol: string, window: readonly [number, number]): void => {
+      for (let minute = window[0]; minute < window[1]; minute += 60) failedMinutes.set(`${symbol}:${minute}`, (failedMinutes.get(`${symbol}:${minute}`) ?? 0) + 1);
+    };
+    let failedClearedAt = Date.now();
+    const fail = (message: string, rejected: boolean): void => {
+      // Fatální jen skutečné odmítnutí Rithmicu (ne vypršení, jehož text nese diagnostiku polí).
+      if (rejected && /permission|limit|denied|exceed|too many|forced/i.test(message)) { gapStopped = message; exhaustGapBudget(); console.log(`[order flow] doplňování mezer ZASTAVENO do restartu (${message})`); return; }
       gapErrors += 1;
       const pause = Math.min(60, 2 ** gapErrors) * 60_000;
       gapPausedUntil = Date.now() + pause;
@@ -1079,6 +1089,10 @@ async function main(): Promise<void> {
       const flow = orderFlow;
       const at = Date.now();
       if (!flow || gapBusy || gapStopped || at < gapPausedUntil || !historyOk || forcedOut || !tradingIdle()) return;
+      // Nepřekrývat se s ostatním čtením historie (svíčky, oprava po obnově) — critic P3-1.
+      if (historyLoading || pendingRepair) return;
+      // Vadné minuty po 6 h zkusit znovu (vypršení bývá přechodné).
+      if (at - failedClearedAt > 6 * 3_600_000) { failedMinutes.clear(); failedClearedAt = at; }
       while (requestTimes.length && at - requestTimes[0] > 3_600_000) requestTimes.shift();
       if (requestTimes.length + 2 > GAP_REQUESTS_PER_HOUR) return;
       const cap = flow.capability();
@@ -1101,8 +1115,9 @@ async function main(): Promise<void> {
           const result = await ticker.tickBarReplay({ symbol, exchange: 'CME', fromSec: window[0], toSec: window[1], maxCount: GAP_MAX_ROWS, timeoutMs: 30_000 });
           const span = (window[1] - window[0]) / 60;
           if (result.rows.length >= GAP_MAX_ROWS - 100) { windowMinutes.set(symbol, Math.max(1, Math.floor(span / 2))); if (span <= 1) failedMinutes.set(`${symbol}:${window[0]}`, 3); return; }
-          // Odpověď bez koncové zprávy (ticho) může být zkrácená — nevkládat.
-          if (result.terminal === null) { fail('odpověď historie bez konce'); return; }
+          // Bez koncové zprávy: s řádky = utnuto tichem (může být zkrácené) → nevkládat; bez řádků = rp 7 „žádná data“
+          // (platná prázdná odpověď, typicky zavřený trh) → pokračovat, prázdné minuty ověří svíčky + `closed` (critic P2).
+          if (result.terminal === null && result.rows.length > 0) { markFailed(symbol, window); fail('odpověď historie bez konce', false); return; }
           const bars = await ticker.timeBarReplay({ symbol, exchange: 'CME', barType: 'MINUTE_BAR', period: 1, fromSec: window[0], toSec: window[1], timeoutMs: 30_000 });
           // Mezitím se mohlo začít obchodovat: nic nevkládat, zkusí se později.
           if (!tradingIdle() || orderFlow !== flow) return;
@@ -1116,7 +1131,7 @@ async function main(): Promise<void> {
           gapErrors = 0;
           windowMinutes.set(symbol, Math.min(10, (windowMinutes.get(symbol) ?? 10) + 1));
           if (Date.now() - gapReportedAt > 60_000) { gapReportedAt = Date.now(); console.log(`[order flow] doplněno z historie ${gapFilled} minut (poslední okno ${source} ${new Date(window[0] * 1_000).toLocaleString('cs-CZ')}: ${good.length}/${built.minutes.length} minut ověřeno)`); }
-        })().catch((error) => fail(error instanceof Error ? error.message : String(error))).finally(() => { gapBusy = false; });
+        })().catch((error) => { markFailed(symbol, window); fail(error instanceof Error ? error.message : String(error), error instanceof RithmicRequestError && error.outcome === 'rejected'); }).finally(() => { gapBusy = false; });
         return; // jedno okno na otočku
       }
     }, 3_000).unref();
