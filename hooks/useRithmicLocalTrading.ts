@@ -39,7 +39,16 @@ const parseHalt = (raw: unknown): RithmicTradingHalt | null => {
   const value = raw as Partial<RithmicTradingHalt> | null;
   return value && typeof value.halted === 'boolean' && typeof value.generation === 'number' ? { halted: value.halted, generation: value.generation, reason: typeof value.reason === 'string' ? value.reason : null } : null;
 };
-interface Hello { maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
+/** Účet přihlášení, jak ho posílá služba (§26/§27, jen zobrazení v liště). */
+export interface RithmicServiceAccountInfo { name: string; closedPnl: number | null; problem: string | null }
+const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isArray(raw) ? raw : [])
+  .filter((item): item is { name: string; closedPnl?: unknown; problem?: unknown } => !!item && typeof (item as { name?: unknown }).name === 'string')
+  .map((item) => ({ name: item.name, closedPnl: typeof item.closedPnl === 'number' && Number.isFinite(item.closedPnl) ? item.closedPnl : null, problem: typeof item.problem === 'string' ? item.problem : null }));
+/** Účet, který si obsluha vybrala v liště (po zařízení a systému) — jen zobrazení; služba pohled ověří a příkaz znovu. */
+const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
+const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
+const storeView = (system: string, account: string | null): void => { try { if (account) window.localStorage.setItem(viewStorageKey(system), account); else window.localStorage.removeItem(viewStorageKey(system)); } catch { /* jen pohodlí */ } };
+interface Hello { /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
@@ -191,6 +200,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   /** Služba zařízení odmítla (nespárované / odvolané) — obrazovka nabídne nové spárování. */
   const [authFailed, setAuthFailed] = useState<string | null>(null);
   const [hello, setHello] = useState<Hello | null>(null);
+  const helloRef = useRef<Hello | null>(null);
+  /** Účty přihlášení ze služby (lišta LIVE). */
+  const [serviceAccounts, setServiceAccounts] = useState<RithmicServiceAccountInfo[]>([]);
   const [tradingHalt, setTradingHalt] = useState<RithmicTradingHalt | null>(null);
   const [tradingBlocked, setTradingBlocked] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState<string | null>(null);
@@ -366,7 +378,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             identity = info;
             symbolRef.current = info.symbol;
             const scope = JSON.stringify([info.system, info.account, info.symbol]);
+            // Svíčky a order flow patří trhu, ne účtu: přepnutí účtu pohledu je nepřekreslí (§27 bod 8).
+            const marketScope = JSON.stringify([info.system, info.symbol]);
+            helloRef.current = info;
+            setServiceAccounts(parseAccounts(info.accounts));
+            // Vybraný účet z minula: služba ho ukáže, jen když ho obsluhuje (jinak zůstane výchozí účet).
+            const wanted = info.views === true ? readStoredView(info.system) : null;
+            if (wanted && wanted !== info.account && parseAccounts(info.accounts).some((item) => item.name === wanted)) connectionRef.current?.sendView(wanted);
             if (scope !== sessionScope) {
+              // Jiný účet (nebo systém/kontrakt): stav předchozího se nesmí ukazovat ani na chvíli pod novou identitou —
+              // vlastní stav pošle služba hned za `hello` (critic 2. kolo, P3-2).
+              if (sessionScope !== '') { stateRef.current = null; setState(null); }
               sessionScope = scope;
               recoveryGeneration++;
               journal = null;
@@ -393,15 +415,18 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             setTradingBlocked(typeof info.tradingBlocked === 'string' ? info.tradingBlocked : null);
             setCloseBlocked(typeof info.closeBlocked === 'string' ? info.closeBlocked : null);
             const bars = info.bars.map(candle);
-            // Graf potřebuje aspoň jednu svíčku; testovací trh často stojí.
-            if (!bars.length && typeof info.price === 'number') bars.push({ time: Math.floor(Date.now() / 60_000) * 60, open: info.price, high: info.price, low: info.price, close: info.price, volume: 0 });
             // Stejný zdroj → spojit se stávajícími svíčkami (po návratu do appky graf nepřeskočí); jiný → nahradit.
-            const sameSource = candleScopeRef.current === scope;
-            candleScopeRef.current = scope;
-            setCandles((current) => mergeSeedCandles(current, bars, sameSource));
+            const sameSource = candleScopeRef.current === marketScope;
+            candleScopeRef.current = marketScope;
+            // Přepnutí účtu posílá identitu bez svíček: graf zůstává, žádná umělá svíčka (critic 2. kolo, P3-3).
+            if (!(sameSource && !bars.length)) {
+              // Graf potřebuje aspoň jednu svíčku; testovací trh často stojí.
+              if (!bars.length && typeof info.price === 'number') bars.push({ time: Math.floor(Date.now() / 60_000) * 60, open: info.price, high: info.price, low: info.price, close: info.price, volume: 0 });
+              setCandles((current) => mergeSeedCandles(current, bars, sameSource));
+            }
             if (typeof info.price === 'number') { priceRef.current = info.price; setPrice(info.price); feedBox.push(info.price, bars.at(-1) ?? null); }
             // Order flow (jen zobrazení): co služba umí. Druhé `hello` (s historií) odběr nechává běžet.
-            if (orderFlowHelloScope !== scope) { orderFlowHelloScope = scope; orderFlow?.hello((message as { orderFlow?: unknown }).orderFlow); }
+            if (orderFlowHelloScope !== marketScope) { orderFlowHelloScope = marketScope; orderFlow?.hello((message as { orderFlow?: unknown }).orderFlow); }
           } else if (message.type === 'of-ready') {
             // Služba po startu přidala zdroj (NQ): nové schopnosti, odběr se přihlásí znovu.
             orderFlow?.hello((message as { orderFlow?: unknown }).orderFlow);
@@ -457,6 +482,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               const closed = (message.pnl as { closed?: unknown } | null)?.closed;
               setClosedPnl(typeof closed === 'number' && Number.isFinite(closed) ? closed : null);
             }
+          } else if (message.type === 'accounts') {
+            setServiceAccounts(parseAccounts(message.accounts));
           } else if (message.type === 'copier') {
             const status = message.status as CopierStatus | undefined;
             if (status && typeof status === 'object' && typeof status.seq === 'number' && typeof status.startedAt === 'number') acceptCopier(status);
@@ -550,7 +577,11 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   // musí ukázat brzdu (Flatten na nic nečeká). Jen pro nabídku brzdy — nic se podle toho neposílá.
   const [inFlight, setInFlight] = useState(0);
   const send = useCallback((command: LocalExecCommand): Promise<Reply> => {
-    const sent = connectionRef.current?.send(command as unknown as { op: string } & Record<string, unknown>)
+    // Služba s pohledy (všechny účty přihlášení): příkaz nese účet, jehož stav appka právě ukazuje — služba ho ověří
+    // proti pohledu i způsobilosti (§27 bod 8). Starší služba pole nezná → nepřidávat.
+    const identity = helloRef.current;
+    const addressed = identity?.views === true && identity.account ? { ...command, account: identity.account } : command;
+    const sent = connectionRef.current?.send(addressed as unknown as { op: string } & Record<string, unknown>)
       ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply);
     if (command.op === 'ack') return sent;
     setInFlight((count) => count + 1);
@@ -580,6 +611,23 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (reply.ok && status && typeof status === 'object' && typeof status.seq === 'number' && typeof status.startedAt === 'number') acceptCopier(status);
     return reply.ok ? { ok: true, result } : { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
   }, [acceptCopier]);
+  /**
+   * Výběr účtu v liště (§27 bod 8): jen pohled — služba pošle identitu a stav vybraného účtu. Příkazy pak nesou tento
+   * účet; dokud nová identita nedorazí, nesou předchozí (služba je odmítne, nic neodejde na jiný účet).
+   */
+  const selectAccount = useCallback((account: string): boolean => {
+    const identity = helloRef.current;
+    if (!identity?.views || !identity.system) return false;
+    storeView(identity.system, account);
+    if (identity.account === account) return true;
+    return connectionRef.current?.sendView(account) ?? false;
+  }, []);
+  /** „Načíst účty“ (jen Mac): služba zkontroluje seznam účtů u Rithmicu a při změně se přihlásí znovu. */
+  const refreshAccounts = useCallback(async (): Promise<{ ok: boolean; changed?: boolean; error?: string }> => {
+    const reply = await (connectionRef.current?.send({ op: 'refresh-accounts' }) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
+    if (!reply.ok) return { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
+    return { ok: true, changed: (reply.result as { changed?: unknown } | undefined)?.changed === true };
+  }, []);
   const alertFiredListeners = useRef(new Set<(fired: RithmicAlertFired) => void>());
   /** Odběr křížení ohlášených službou (jen zobrazení). Vrací odhlášení. */
   const onAlertFired = useCallback((listener: (fired: RithmicAlertFired) => void): (() => void) => {
@@ -1059,6 +1107,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     /** Tento klient je Mac, kde služba běží (služba posílá PID jen místním klientům) — jen tady jde obchod povolit. */
     localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked, changeTradingHalt,
     copier, sendCopier,
+    /** Účty přihlášení a výběr účtu pohledu (§26/§27). `accountViews` = služba umí víc účtů. */
+    serviceAccounts, accountViews: hello?.views === true, defaultAccount: hello?.defaultAccount ?? null, selectAccount, refreshAccounts,
     liveFills,
     legsRemovable,
     reducible, reduceOne,

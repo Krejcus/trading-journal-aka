@@ -24,7 +24,7 @@ import { RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, R
 import { liveConsentAccounts, liveConsentPhrase, liveTradingConsentProblem, type LiveTradingConsent } from '../../services/rithmic/liveTradingConsent';
 import WebSocket, { WebSocketServer } from 'ws';
 import { RITHMIC_ACCOUNT_ID_BASE, RithmicAccountRegistry, type RithmicAccountRegistryEntry } from '../../services/rithmic/rithmicAccountRegistry';
-import { createRithmicBroker } from '../../services/rithmic/rithmicBroker';
+import { createRithmicBroker, type RithmicIncident } from '../../services/rithmic/rithmicBroker';
 import { RithmicCopier, copierInstallProblem, type CopierAccountPort, type CopierGroupConfig } from '../../services/rithmic/copier/rithmicCopier';
 import { fileCopierStore } from '../../services/rithmic/copier/copierFileStore';
 import { cmeDailyHaltWindow, tradovateSessionEndAt } from '../../services/copierArmSession';
@@ -40,7 +40,7 @@ import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTr
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
-import { LocalExec, type LocalExecCommand, type LocalExecResult } from '../../services/rithmic/localExec';
+import { LocalExec, type LocalExecCommand, type LocalExecResult, type LocalExecRoute } from '../../services/rithmic/localExec';
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
@@ -530,22 +530,30 @@ async function main(): Promise<void> {
   // s vlastní instancí LocalExec (vlastní kniha, ochrana, značka výměny). Bez followerů kopírka neběží.
   const followerExecs = new Map<string, LocalExec>();
   let copier: RithmicCopier | null = null;
+  let copierKick: (() => void) | null = null;
+  /** Rozběhnuté samostatné příkazy po účtech (brána ARM, §26 bod 6). */
+  const soloActive = new Map<string, number>();
   /** Číslo účtu grafu (leader kopírky); bez kopírky první účet přihlášení. */
   // Pevně daný účet grafu, který přihlášení nevidí → neznámý (-1), nikdy jiný účet pod jeho jménem (Codex).
   const chartId = (): number => (exec ? exec.ownAccountId() ?? (exec.pinned() ? -1 : broker.accountIds()[0]) : broker.accountIds()[0]) as number;
   let budgetWarned = false;
-  let accountSignalAt: number | null = null;
-  let accountSignals = 0;
+  let accountSignalCount = 0;
+  /** Háček pro nové účty přihlášení (nastaví se po vytvoření instancí; do té doby nic). */
+  let onAccountsHook: ((names: readonly string[]) => void) | null = null;
   // Mimo worktree: služba spuštěná z jiného checkoutu musí počítat do TÉHOŽ rozpočtu.
+  /** Oznámení změny účtu od Rithmicu po účtech (čas posledního) — limity čte jen účet, kterého se týká (§27 bod 10). */
+  const accountSignals = new Map<string, number>();
   const budgetFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-' + Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url') + '.json');
   /** Zapíše jeden dotaz do trvalého rozpočtu; false = strop vyčerpán nebo stav nejde uložit (pak se nečte). */
-  const spendBudget = (): boolean => {
+  const spendBudget = (reserve = 0): boolean => {
     let stored: unknown = undefined;
     try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
-    // Čtení (běží pořád) má nižší strop — zbytek týdne patří obchodu a zavírání.
-    const spent = spendRmsQuery(stored, Date.now(), READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP);
+    // Čtení (běží pořád) má nižší strop — zbytek týdne patří obchodu a zavírání. `reserve` = čtení ostatních účtů
+    // a „Načíst účty“ nechají rezervu pro přihlášení a výchozí účet (§27 bod 10).
+    const spent = spendRmsQuery(stored, Date.now(), (READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP) - reserve);
     if (!spent.allowed) {
+      if (reserve > 0) return false;
       if (!budgetWarned) console.error(`[limity] Týdenní strop ${READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP} dotazů na účty a limity u Rithmicu je vyčerpán (nebo jeho záznam ${budgetFile} nejde přečíst) — limity se už nečtou a služba se po výpadku sama nepřihlásí; nové vstupy odmítne, až limity zestárnou.`);
       budgetWarned = true;
       return false;
@@ -634,6 +642,11 @@ async function main(): Promise<void> {
   })() : null;
   if (installedAccount && 'problem' in installedAccount) console.error(`[obchod] ${installedAccount.problem} — z appky se nic neodesílá (ani zavření)`);
   const installedOk = installedAccount && !('problem' in installedAccount) ? installedAccount : null;
+  /** Všechny účty přihlášení obchodovatelné samostatně (§26/§27) — jen stálá služba s platnou instalací `allAccounts`. */
+  const ALL_ACCOUNTS = ALWAYS && LIVE_TRADING && !IS_TEST_SYSTEM && !READ_ONLY && installedOk?.allAccounts === true;
+  if (ALL_ACCOUNTS) {
+    try { if (envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_FOLLOWERS')) console.log('[účty] POZOR: lucid.env má LUCID_FOLLOWERS, ale služba obchoduje všechny účty přihlášení — řádek nic neurčuje, odeber ho (další instalace by ho odmítla)'); } catch { /* jen upozornění */ }
+  }
   // Účet grafu = leader kopírky. Skutečný účet: stálá služba (a zavírání) = nainstalovaný účet; obchod se souhlasem =
   // účet souhlasu. Rithmic Test: `--account`. Pevné jméno = instance po obnově spojení nepřeskočí na jiný účet.
   // Neověřená identita na skutečném účtu = zástupné jméno, které žádný účet nemá: instance NIKDY nespadne na „první
@@ -652,7 +665,14 @@ async function main(): Promise<void> {
     haltOnLoginRejected: true,
     onOrderJournal: (entry) => orderJournal.write('order', entry),
     // Odběr změn účtu: Rithmic sám pošle zprávu, když se účet změní → limity se přečtou znovu (ne dotazováním v čase).
-    onAccountUpdate: () => { accountSignalAt = Date.now(); accountSignals += 1; console.log(`[účet] Rithmic oznámil změnu účtu (${accountSignals}×) — limity přečtu znovu`); },
+    onAccountUpdate: (account) => {
+      const name = account ?? (chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT ? chartAccountName : null);
+      if (name) accountSignals.set(name, Date.now());
+      accountSignalCount += 1;
+      console.log(`[účet] Rithmic oznámil změnu účtu${name ? ` ${name}` : ''} (${accountSignalCount}×)${name && name === chartAccountName ? ' — limity přečtu znovu' : ''}`);
+    },
+    // §27 bod 1: instance účtu, který přihlášení vidí poprvé, vznikne TEĎ (před výchozím stavem a incidenty).
+    onAccounts: (names) => onAccountsHook?.(names),
     url: gatewayUrl, credentials: creds, socketFactory, registry,
     ...(chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT ? { preferAccount: chartAccountName } : {}),
     // Každý systém má vlastní záznam ochrany (záznamy z testu nesmí platit pro skutečný účet a naopak).
@@ -665,6 +685,7 @@ async function main(): Promise<void> {
       // Incident jednoho účtu jen jeho instanci; incident celého přihlášení (bez účtu) všem (oponentura N2).
       const all = [exec, ...followerExecs.values()].filter((item): item is LocalExec => item !== null);
       const owner = incident.accountId === undefined ? undefined : all.find((item) => item.ownAccountId() === incident.accountId);
+      if (incident.accountId === undefined) { globalIncidents.push(incident); if (globalIncidents.length > 30) globalIncidents.shift(); }
       if (owner) owner.onIncident(incident);
       else for (const item of all) item.onIncident(incident);
     },
@@ -759,7 +780,11 @@ async function main(): Promise<void> {
   let draining = false;
   let activeCommands = 0;
   let commandEpoch = 0;
-  let uncertainWrite = false;
+  /**
+   * Nejistý výsledek zápisu po účtech (§27, critic P3-5): potvrzení na účtu B nesmaže nejistotu účtu A. Prázdné = nic.
+   * Klíč '?' = účet nejde určit.
+   */
+  const uncertainAccounts = new Set<string>();
   let checkingRestart = false;
   type Bar = { time: number; open: number; high: number; low: number; close: number; volume: number };
   /**
@@ -858,6 +883,31 @@ async function main(): Promise<void> {
     const text = JSON.stringify(message);
     for (const socket of clients) if (socket.readyState === WebSocket.OPEN) socket.send(text);
   };
+  /**
+   * Účet pohledu spojení (§26 bod 8, §27 bod 8): `declared` = klient poslal `{view}` a pak MUSÍ posílat `account`
+   * u každého příkazu (rovný pohledu). Bez `{view}` (starý klient, iPhone bez nového bundlu) = výchozí účet a jen jeho stav.
+   */
+  const views = new WeakMap<WebSocket, { account: string; declared: boolean }>();
+  const viewName = (socket: WebSocket): string | null => views.get(socket)?.account ?? defaultName();
+  /** Zpráva pro každé spojení podle jeho účtu pohledu (stav, P&L, limity, blokace). */
+  const broadcastByView = (make: (account: string | null) => unknown | null): void => {
+    for (const socket of clients) {
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      const message = make(viewName(socket));
+      if (message !== null) socket.send(JSON.stringify(message));
+    }
+  };
+  const publishedLimits = new WeakMap<WebSocket, string>();
+  function publishLimits() {
+    for (const socket of clients) {
+      if (socket.readyState !== WebSocket.OPEN) continue;
+      const next = limitsFor(viewName(socket));
+      const key = JSON.stringify(next);
+      if (publishedLimits.get(socket) === key) continue;
+      publishedLimits.set(socket, key);
+      socket.send(JSON.stringify({ type: 'limits', limits: next }));
+    }
+  }
   // ── Upozornění na cenu (jen oznámení; nic odsud nesahá na příkazy — INV-UI-01) ──────────────────────────────
   // Zkušební systém má smyšlený trh: tam se nehlídá, aby do telefonu nechodila oznámení z cen, které neexistují.
   const alertFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'price-alerts.json');
@@ -1130,7 +1180,7 @@ async function main(): Promise<void> {
     let gapReportedAt = 0;
     let gapTurn = 0;
     const tradingIdle = (): boolean => {
-      if (!acceptingWrites || uncertainWrite || activeCommands > 0 || !broker.isConnected()) return false;
+      if (!acceptingWrites || uncertainAccounts.size > 0 || activeCommands > 0 || !broker.isConnected()) return false;
       if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return false;
       const state = exec?.state();
       return Boolean(state && state.positions.length === 0 && state.orders.length === 0 && state.brackets.length === 0);
@@ -1250,45 +1300,81 @@ async function main(): Promise<void> {
     // Čekající zastavení: zastaveno vždy; generace -1 = žádné „off“ ho nevypne (vypnout jde až po zápisu na disk).
     return haltForced ? { halted: true, generation: -1, reason: haltForced.reason } : next.state;
   };
-  let rms: Awaited<ReturnType<typeof broker.readQuantityLimits>> = null;
-  let rmsAt = 0;
-  let rmsEpoch: number | undefined;
-  let loadingLimits = false;
-  // Čtení limitů se počítá do tvrdého limitu dotazů Rithmicu (viz services/rithmic/rmsQueryBudget.ts) — žádné čtení ve smyčce.
-  let limitsAttemptAt: number | null = null;
-  let limitsAttemptOk = false;
-  let limitsAttemptEpoch: number | undefined;
-  const effectiveLimits = () => broker.isConnected() && broker.routeEpoch?.(chartId()) === rmsEpoch && Date.now() - rmsAt < RMS_LIMITS_MAX_AGE_MS ? rms : null;
-  let publishedLimits: ReturnType<typeof effectiveLimits> = null;
-  function publishLimits() {
-    const next = effectiveLimits();
-    if (next?.buy === publishedLimits?.buy && next?.sell === publishedLimits?.sell && next?.order === publishedLimits?.order) return;
-    publishedLimits = next;
-    broadcast({ type: 'limits', limits: next });
+  /**
+   * Limity RMS po účtech (§27 bod 3, 10). Výchozí účet jako dřív (po přihlášení, po oznámení změny SVÉHO účtu, jinak
+   * jednou za 6 h). Ostatní účty jen když se čtou — někdo se na ně dívá nebo jsou ve skupině kopírky —, bez oznámení
+   * změny (jen 6 h a nové přihlášení) a s rezervou v týdenním stropu pro přihlášení a výchozí účet. Každé čtení stojí
+   * dotaz z tvrdého limitu Rithmicu (services/rithmic/rmsQueryBudget.ts) — žádné čtení ve smyčce.
+   */
+  interface LimitsSlot {
+    rms: Awaited<ReturnType<typeof broker.readQuantityLimits>>; rmsAt: number; rmsEpoch: number | undefined; loading: boolean;
+    attemptAt: number | null; attemptOk: boolean; attemptEpoch: number | undefined; wantedAt: number; status: string | null;
   }
+  const limitSlots = new Map<string, LimitsSlot>();
+  const slotOf = (name: string): LimitsSlot => {
+    let slot = limitSlots.get(name);
+    if (!slot) { slot = { rms: null, rmsAt: 0, rmsEpoch: undefined, loading: false, attemptAt: null, attemptOk: false, attemptEpoch: undefined, wantedAt: 0, status: null }; limitSlots.set(name, slot); }
+    return slot;
+  };
+  const idOfName = (name: string | null | undefined): number | undefined => (name ? broker.accountIds().find((id) => broker.accountName(id) === name) : undefined);
+  /** Jméno výchozího účtu (účet grafu po startu); null = přihlášení ho nevidí. */
+  const defaultName = (): string | null => { const id = chartId(); return id === undefined || id < 0 ? null : broker.accountName(id) ?? null; };
+  const limitsFor = (name: string | null | undefined) => {
+    if (!name) return null;
+    const slot = limitSlots.get(name);
+    const id = idOfName(name);
+    return slot && id !== undefined && broker.isConnected() && broker.routeEpoch?.(id) === slot.rmsEpoch && Date.now() - slot.rmsAt < RMS_LIMITS_MAX_AGE_MS ? slot.rms : null;
+  };
+  const effectiveLimits = () => limitsFor(defaultName());
+  /** Účet se čte (pohled, příkaz, kopírka): limity se načtou do 15 s a pak se drží čerstvé. */
+  const wantLimits = (name: string): void => { slotOf(name).wantedAt = Date.now(); };
+  // Stav účtu u RMS (§27 bod 4): hodnotu u Lucidu jsme NEMĚŘILI (critic 2. kolo, P3-8) — blokovat podle ní by mohlo
+  // zastavit všechny účty. Zatím jen log při změně (`[limity] … stav účtu`); vynucení až po prvním měření. Zablokovaný
+  // účet odmítne broker (RMS).
+  const LIMITS_WANTED_MS = 15 * 60_000;
+  /** Rezerva týdenního stropu, kterou čtení ostatních účtů nesmí vzít (přihlášení, výchozí účet, „Načíst účty“). */
+  const OTHER_ACCOUNTS_RESERVE = 60;
   async function refreshLimits() {
     // Jen čtení: limity pro příkazy nejsou potřeba a každé čtení stojí dotaz z týdenního rozpočtu.
-    if (READ_ONLY || loadingLimits || !broker.isConnected()) return;
-    const epochNow = broker.routeEpoch?.(chartId());
-    if (!rmsLimitsReadDue({ now: Date.now(), lastAttemptAt: limitsAttemptAt, lastOk: limitsAttemptOk, epochChanged: epochNow !== limitsAttemptEpoch, signalAt: accountSignalAt })) return;
-    const account = chartId();
+    if (READ_ONLY || !broker.isConnected()) return;
     const product = typeof ref?.raw.product_code === 'string' ? ref.raw.product_code : CONTRACT.match(/^([A-Z0-9]+)[FGHJKMNQUVXZ]\d{1,2}$/)?.[1];
-    // -1 = pevně daný účet grafu přihlášení nevidí → nic nečíst (žádný dotaz z rozpočtu, critic S4).
-    if (account === undefined || account < 0 || !product) return;
+    if (!product) return;
+    const first = defaultName();
+    // Členové skupiny, kterou kopírka řídí (kopie potřebují čerstvé limity); ostatní jen když se čtou (critic P3-9).
+    const fan = copier?.fanoutLeader() ?? null;
+    const fanGroup = fan ? copier!.status().groups.find((group) => group.id === fan.groupId) ?? null : null;
+    const groupMembers = new Set(fanGroup ? [fanGroup.leader, ...fanGroup.followers.filter((follower) => follower.enabled).map((follower) => follower.account)] : []);
+    const names = ALL_ACCOUNTS
+      ? accountNames().filter((name) => name === first || groupMembers.has(name) || Date.now() - (limitSlots.get(name)?.wantedAt ?? 0) < LIMITS_WANTED_MS)
+      : first ? [first] : [];
+    for (const name of names) await refreshLimitsOf(name, name === first, product);
+  }
+  async function refreshLimitsOf(name: string, isDefault: boolean, product: string) {
+    const slot = slotOf(name);
+    // -1/undefined = účet přihlášení nevidí → nic nečíst (žádný dotaz z rozpočtu, critic S4).
+    const account = idOfName(name);
+    if (slot.loading || account === undefined) return;
+    const epochNow = broker.routeEpoch?.(account);
+    // Oznámení změny účtu jen u výchozího účtu a jen jeho vlastní (§27 bod 10); ostatní účty 6 h a nové přihlášení.
+    if (!rmsLimitsReadDue({ now: Date.now(), lastAttemptAt: slot.attemptAt, lastOk: slot.attemptOk, epochChanged: epochNow !== slot.attemptEpoch, signalAt: isDefault ? accountSignals.get(name) ?? null : null })) return;
     // Pokus se zapíše PŘED dotazem: i neúspěch a pád uprostřed se počítají (do rozpočtu i do rozestupu).
-    limitsAttemptAt = Date.now();
-    limitsAttemptOk = false;
-    limitsAttemptEpoch = epochNow;
-    if (!spendBudget()) return;
-    loadingLimits = true;
-    const epoch = epochNow;
+    slot.attemptAt = Date.now();
+    slot.attemptOk = false;
+    slot.attemptEpoch = epochNow;
+    if (!spendBudget(isDefault ? 0 : OTHER_ACCOUNTS_RESERVE)) return;
+    slot.loading = true;
     try {
       const limits = await broker.readQuantityLimits(account, product);
-      rms = limits && { buy: Math.min(manualCap, limits.buy), sell: Math.min(manualCap, limits.sell), order: Math.min(manualCap, limits.order) };
-      rmsEpoch = epoch;
-      rmsAt = Date.now();
-      limitsAttemptOk = limits !== null;
-    } catch { /* poslední známé limity doběhnou do stáří; další pokus nejdřív za 5 min */ } finally { loadingLimits = false; }
+      slot.rms = limits && { buy: Math.min(manualCap, limits.buy), sell: Math.min(manualCap, limits.sell), order: Math.min(manualCap, limits.order) };
+      if (limits) {
+        const status = limits.accountStatus ?? null;
+        if (status !== slot.status) console.log(`[limity] ${name}: stav účtu u Rithmicu „${status ?? 'neuveden'}“`);
+        slot.status = status;
+      }
+      slot.rmsEpoch = epochNow;
+      slot.rmsAt = Date.now();
+      slot.attemptOk = limits !== null;
+    } catch { /* poslední známé limity doběhnou do stáří; další pokus nejdřív za 5 min */ } finally { slot.loading = false; }
     publishLimits();
   }
   /** Obchod se souhlasem (lucid.sh): proč teď nepustit nový vstup na `account` (bez zastavení — to se čte zvlášť). */
@@ -1310,6 +1396,20 @@ async function main(): Promise<void> {
     const identity = installedAccount ? accountWriteProblem(installedAccount, sessionAccounts(), account) : null;
     return { problem: tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts(), ...(account !== undefined ? { target: account } : {}) }) ?? codeProblem ?? (identity ? `${identity} — nic se neodesílá ani nezavírá` : null), epoch: halt.generation };
   };
+  /** Pohled na výchozí účet = dosavadní chování (bez cíle); jiný účet = jeho cíl (§27 bod 8). Jen zobrazení. */
+  const targetOf = (name: string | null | undefined): string | undefined => (name && name !== defaultName() ? name : undefined);
+  const tradingBlockedFor = (name: string | null | undefined): string | null => alwaysSnapshot(targetOf(name)).problem;
+  const closeBlockedFor = (name: string | null | undefined): string | null => (installedAccount ? accountWriteProblem(installedAccount, sessionAccounts(), targetOf(name)) : null);
+  /** Účty přihlášení pro lištu LIVE (jen zobrazení): bez „všech účtů“ jen výchozí účet. */
+  const accountsList = (): Array<{ name: string; closedPnl: number | null; problem: string | null }> => {
+    const first = defaultName();
+    const names = ALL_ACCOUNTS ? accountNames().filter((name) => execFor(name) !== null) : first ? [first] : [];
+    return names.map((name) => {
+      const id = name === first ? chartId() : idOfName(name);
+      const pnl = id === undefined || id < 0 ? null : broker.accountClosedPnl?.(id) ?? null;
+      return { name, closedPnl: typeof pnl?.closedPnl === 'number' ? pnl.closedPnl : null, problem: closeBlockedFor(name) };
+    });
+  };
   // Značka rozdělané výměny ochrany ZVLÁŠŤ pro každý účet (oponentura N3); účet grafu si nechává původní soubor.
   const markerFor = (account: string | undefined, follower: boolean): string => follower && account !== undefined
     ? join(results, `protect-replace-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}-${Buffer.from(account).toString('base64url')}.json`)
@@ -1320,10 +1420,19 @@ async function main(): Promise<void> {
     broker, symbols: { [CONTRACT]: { tickSize } }, maxQuantity: manualCap,
     // Limity RMS se čtou jen pro účet grafu (každé čtení stojí dotaz z tvrdého limitu Rithmicu). Follower je bez nich:
     // limit RMS hlídá broker sám (odmítnutý vstup = follower obchod vynechá) — oponentura N12.
-    ...(follower ? {} : { quantityLimits: effectiveLimits }),
+    // Všechny účty přihlášení (§27 bod 3): KAŽDÝ účet má své limity RMS — bez nich vstup neodejde (strop „rms“ by jinak
+    // u ostatních účtů nebyl žádný). Dotaz na limity účtu vyvolá jejich načtení (do 15 s).
+    ...(ALL_ACCOUNTS ? { quantityLimits: () => { if (account !== undefined) wantLimits(account); return limitsFor(account); } } : follower ? {} : { quantityLimits: effectiveLimits }),
     ...(account !== undefined ? { accountName: account } : {}),
     // Follower: těsně před každým zápisem nového vstupu se ptá kopírky (brzda mezitím = neodejde, oponentura N5).
-    ...(follower ? { writeGate: () => (copier ? copier.writeProblem(account as string) : 'kopírka ještě neběží') } : {}),
+    // Všechny účty (§27 bod 7): podle toho, komu zápis patří — leader přes kopírku bez brány, samostatný příkaz služby
+    // `soloProblem`, kopie (i chybějící kontext u jiného než výchozího účtu) jen s povolením kopírky.
+    ...(ALL_ACCOUNTS ? { writeGate: (route?: LocalExecRoute) => {
+      if (route === 'leader') return copier ? copier.leaderProblem(account as string) : null;
+      if (route === 'solo') return copier ? copier.soloProblem(account as string) : copierlessSoloProblem(account as string);
+      if (route === undefined && !follower) return null;
+      return copier ? copier.writeProblem(account as string) : 'kopírka neběží';
+    } } : follower ? { writeGate: () => (copier ? copier.writeProblem(account as string) : 'kopírka ještě neběží') } : {}),
     // Všechny funkce (čekající přikoupení Limitem, výměna více párů, rozdělení vstupu, opakované přikoupení) na testu
     // vždy; na skutečném účtu jen v obchodním režimu, který spustil člověk opsáním věty (rozhodnutí Filipa 19. 11.:
     // testujeme je na Lucidu). Proti brokerovi je ověřený jen základ — vstup se SL/TP, posuny, zavření.
@@ -1338,7 +1447,11 @@ async function main(): Promise<void> {
     // Stálá služba: jiný než nainstalovaný účet = žádný zápis (ani zavření); zastavení a pád = pokus o zrušení čekajících vstupů.
     // Follower kopírky: jen po pádu (incident z minula); zastavení/vypnutí kopírky ruší kopie kopírka (jediný vlastník,
     // critic 1. 12., nález 3c).
-    ...(ALWAYS ? {
+    // Všechny účty (§26 bod 7): vlastník rušení se určuje za běhu — účet, který řídí kopírka, ruší kopírka; jinak instance.
+    ...(ALL_ACCOUNTS ? {
+      // Jen účet s kopií (`copy`): jeho čekající kopie ruší kopírka. Zápis na cestě / nejistý zápis bez kopie = ruší instance.
+      cancelPendingOnStop: () => (copier && account !== undefined && copier.managedAccount(account)?.kind === 'copy' ? 'previous-run' as const : true),
+    } : ALWAYS ? {
       cancelPendingOnStop: follower ? 'previous-run' as const : true,
     } : {}),
     // Identita účtu i při neplatné konfiguraci (pole `account` + lucid.env; Codex 29. 11., 3. kolo, P1-1) — ve všech
@@ -1406,6 +1519,32 @@ async function main(): Promise<void> {
   if (followerNames.length > 0 && chartAccountName === undefined) throw new Error('Kopírka: s --followers zadej i --account (účet grafu = leader)');
   exec = makeExec(chartAccountName, false);
   for (const name of followerNames) followerExecs.set(name, makeExec(name, true));
+  /** Instance účtu podle jména (výchozí účet = `exec`); null = služba ho neobsluhuje. */
+  // Nepřipnutý účet grafu (Rithmic Test bez --account) = první účet přihlášení (critic 3. kolo, P2-B).
+  const execFor = (name: string | null | undefined): LocalExec | null => (!name ? null : name === chartAccountName || (!exec!.pinned() && name === defaultName()) ? exec : followerExecs.get(name) ?? null);
+  /**
+   * Blokující incidenty adaptéru bez čísla účtu od startu: zdědí je instance, která vznikne později (§27 bod 1, P2-11).
+   */
+  const globalIncidents: RithmicIncident[] = [];
+  /** Dozapojení instance vzniklé za běhu (incident z minula, automatika, odběry) — nastaví se po startu. */
+  let lateInstanceSetup: ((name: string, item: LocalExec) => void) | null = null;
+  /**
+   * Všechny účty přihlášení (§27 bod 1): instance účtu vznikne a připojí se synchronně — při startu z trvalé tabulky
+   * čísel (PŘED přihlášením) a pro účet viděný poprvé v háčku brokera (PŘED výchozím stavem a incidenty).
+   */
+  const ensureExec = (name: string): void => {
+    if (!ALL_ACCOUNTS || execFor(name) || name === UNVERIFIED_ACCOUNT || !/^[A-Za-z0-9@._+\-/]{1,120}$/.test(name)) return;
+    const item = makeExec(name, true);
+    followerExecs.set(name, item);
+    item.attach();
+    for (const incident of globalIncidents) item.onIncident(incident);
+    console.log(`[účty] ${name}: účet přihlášení obsluhovaný službou (samostatný obchod i kopírka)`);
+    lateInstanceSetup?.(name, item);
+  };
+  if (ALL_ACCOUNTS) {
+    for (const entry of entries) if (entry.system === SYSTEM) ensureExec(entry.accountId);
+    onAccountsHook = (names) => { for (const name of names) ensureExec(name); };
+  }
   /**
    * Obsluhované účty (leader + followeři) pro posouzení konce běhu a předání (1. 12. 2026). Ruční pozice na účtu, který
    * služba neobsluhuje (nově koupený), restart neblokuje — služba na něj nic nezapsala. null = identita leadera nejde
@@ -1434,12 +1573,20 @@ async function main(): Promise<void> {
     writeRegistry(entries, revision);
   }
   await refreshLimits();
+  let publishedAccounts = '';
   setInterval(() => {
     const at = Date.now();
-    // Realizovaný P&L účtu z PnL streamu (jen zobrazení v liště grafu — nic se podle něj nerozhoduje).
-    const pnlAccount = chartId();
-    const pnl = pnlAccount === undefined ? null : broker.accountClosedPnl?.(pnlAccount) ?? null;
-    broadcast({ type: 'beat', at, feed: freshPrice(at) !== null, pnl: pnl ? { closed: pnl.closedPnl, at: pnl.at } : null });
+    const feed = freshPrice(at) !== null;
+    // Realizovaný P&L účtu POHLEDU z PnL streamu (jen zobrazení v liště grafu — nic se podle něj nerozhoduje).
+    broadcastByView((name) => {
+      const id = name === defaultName() ? chartId() : idOfName(name);
+      const pnl = id === undefined || id < 0 ? null : broker.accountClosedPnl?.(id) ?? null;
+      return { type: 'beat', at, feed, pnl: pnl ? { closed: pnl.closedPnl, at: pnl.at } : null };
+    });
+    // Seznam účtů přihlášení (lišta LIVE) jen při změně.
+    const list = accountsList();
+    const key = JSON.stringify(list);
+    if (key !== publishedAccounts) { publishedAccounts = key; broadcast({ type: 'accounts', accounts: list }); }
     // A stalled RMS refresh can expire even while the market feed remains active.
     publishLimits();
   }, 1_000).unref();
@@ -1450,18 +1597,22 @@ async function main(): Promise<void> {
   // přepojení (critic 29. 11., UI P3-2 / P2-5). Jen zobrazení — vstupy i zavření ověřuje služba vždy znovu.
   if (LIVE_TRADING && !IS_TEST_SYSTEM) {
     const haltKey = () => { const halt = haltNow(); return `${halt.halted}:${halt.generation}`; };
-    const closeNow = () => (installedAccount ? accountWriteProblem(installedAccount, sessionAccounts()) : null);
-    let publishedHalt = haltKey();
-    let publishedClose = closeNow();
+    // Po spojeních: zastavení je společné, schopnost zavřít podle účtu pohledu (§27 bod 8).
+    const publishedHalt = new WeakMap<WebSocket, string>();
     setInterval(() => {
       // Jen zobrazení: chyba tady nesmí shodit službu (critic 29. 11., P3).
       try {
         const halt = haltKey();
-        const close = closeNow();
-        if (halt === publishedHalt && close === publishedClose) return;
-        publishedHalt = halt;
-        publishedClose = close;
-        broadcast({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
+        for (const socket of clients) {
+          if (socket.readyState !== WebSocket.OPEN) continue;
+          const name = viewName(socket);
+          const close = closeBlockedFor(name);
+          const key = `${halt}|${close}`;
+          if (!publishedHalt.has(socket)) { publishedHalt.set(socket, key); continue; }
+          if (publishedHalt.get(socket) === key) continue;
+          publishedHalt.set(socket, key);
+          socket.send(JSON.stringify({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close, ...(ALWAYS ? { tradingBlocked: tradingBlockedFor(name) } : {}) }));
+        }
       } catch (error) { console.error(`[obchod] rozeslání stavu zastavení selhalo: ${error instanceof Error ? error.message : String(error)}`); }
     }, 2_000).unref();
   }
@@ -1470,12 +1621,18 @@ async function main(): Promise<void> {
     // služba běží dál (čtení, zavírání, správa ochrany), nekončí a launchd ji nerestartuje ve smyčce.
     const problem = alwaysSnapshot().problem;
     // Důvod blokace i na prázdném účtu (bez čekajících příkazů se incident nezaloží) — klientům změnou stavu.
-    let publishedBlock: string | null = problem;
+    const publishedBlock = new WeakMap<WebSocket, string | null>();
     setInterval(() => {
       exec?.checkConsent();
       for (const item of followerExecs.values()) item.checkConsent();
-      const now = alwaysSnapshot().problem;
-      if (now !== publishedBlock) { publishedBlock = now; broadcast({ type: 'trading-blocked', tradingBlocked: now }); }
+      for (const socket of clients) {
+        if (socket.readyState !== WebSocket.OPEN) continue;
+        const now = tradingBlockedFor(viewName(socket));
+        if (publishedBlock.has(socket) && publishedBlock.get(socket) === now) continue;
+        const first = !publishedBlock.has(socket);
+        publishedBlock.set(socket, now);
+        if (!first) socket.send(JSON.stringify({ type: 'trading-blocked', tradingBlocked: now }));
+      }
     }, 10_000).unref();
     const cfg = tradingConfig?.ok ? tradingConfig.config : null;
     console.log(problem
@@ -1540,7 +1697,12 @@ async function main(): Promise<void> {
   // Samočinné zápisy služby až teď: účet je potvrzený (u skutečného účtu opsanou větou). V režimu jen pro čtení nikdy.
   if (!READ_ONLY) exec.enableAutomation();
   if (!READ_ONLY) for (const item of followerExecs.values()) item.enableAutomation();
-  exec.subscribe((state) => broadcast({ type: 'state', state }));
+  // Stav instance jen spojením, která se na její účet dívají (§27 bod 8; starý klient = výchozí účet).
+  const subscribeState = (name: string | undefined, item: LocalExec): void => {
+    item.subscribe((state) => { const message = JSON.stringify({ type: 'state', state }); for (const socket of clients) if (socket.readyState === WebSocket.OPEN && viewName(socket) === (name ?? defaultName())) socket.send(message); });
+  };
+  subscribeState(chartAccountName === UNVERIFIED_ACCOUNT ? undefined : chartAccountName, exec);
+  if (ALL_ACCOUNTS) for (const [name, item] of followerExecs) subscribeState(name, item);
 
   // ── Kopírka ────────────────────────────────────────────────────────────────────────────────────────────────────
   let copierBroadcast: ReturnType<typeof setTimeout> | null = null;
@@ -1561,7 +1723,21 @@ async function main(): Promise<void> {
     catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; raw = { version: -1 }; }
     return copierInstallProblem(raw, options);
   };
-  if (followerExecs.size > 0) {
+  /**
+   * Kopírka neběží (§27 bod 6): nečitelný soubor = nové samostatné vstupy jen na výchozím účtu; čitelný soubor
+   * s rozpracovanou kopií nebo nejistým zápisem = ty účty stojí.
+   */
+  const copierlessSoloProblem = (account: string): string | null => {
+    if (copier || account === chartAccountName) return null;
+    let raw: unknown = null;
+    try { raw = JSON.parse(readFileSync(copierFile, 'utf8')); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; return 'stav kopírky nejde přečíst — nové vstupy jen na výchozím účtu'; }
+    const durable = raw as { episode?: { accounts?: Record<string, unknown> } | null; ledger?: Array<{ account?: unknown; state?: unknown }> } | null;
+    if (durable?.episode?.accounts && Object.prototype.hasOwnProperty.call(durable.episode.accounts, account)) return 'účet má kopii z kopírky, která teď neběží — nové vstupy stojí';
+    if (Array.isArray(durable?.ledger) && durable!.ledger!.some((entry) => entry?.account === account && (entry.state === 'unknown' || entry.state === 'sent'))) return 'zápis kopírky na účet má neznámý výsledek — nové vstupy stojí';
+    return null;
+  };
+  if (followerExecs.size > 0 && !ALL_ACCOUNTS) {
     const loginNames = new Set(accountNames());
     for (const name of followerExecs.keys()) if (!loginNames.has(name)) console.log(`[kopírka] POZOR: přihlášení nevidí účet ${name} — kopírka ho bude hlásit jako neověřitelný`);
     const chartName = broker.accountName(chartId()) ?? null;
@@ -1573,7 +1749,7 @@ async function main(): Promise<void> {
       console.error(`[kopírka] NEBĚŽÍ: ${why} — nové kopie nejdou, zavírání a SL/TP followerů ano`);
     }
   }
-  if (followerExecs.size > 0 && (() => { const name = broker.accountName(chartId()); return !!name && !followerExecs.has(name); })()) {
+  if ((followerExecs.size > 0 || ALL_ACCOUNTS) && (() => { const name = broker.accountName(chartId()); return !!name && !followerExecs.has(name); })()) {
     const chartName = broker.accountName(chartId())!;
     const portOf = (name: string, item: LocalExec): CopierAccountPort => ({
       account: name,
@@ -1587,15 +1763,34 @@ async function main(): Promise<void> {
       ownLegIds: () => { const id = item.ownAccountId(); return new Set(id === null ? [] : broker.listBrackets(id).flatMap((bracket) => bracket.legs.map((leg) => leg.orderId))); },
     });
     const ports = new Map<string, CopierAccountPort>([[chartName, portOf(chartName, exec)], ...[...followerExecs].map(([name, item]) => [name, portOf(name, item)] as [string, CopierAccountPort])]);
+    // Všechny účty (§27 bod 11): port i pro instanci vzniklou za běhu; do skupin jen účty AKTUÁLNÍHO přihlášení.
+    const portFor = (name: string): CopierAccountPort | null => {
+      const known = ports.get(name);
+      if (known) return known;
+      const item = ALL_ACCOUNTS ? execFor(name) : null;
+      if (!item) return null;
+      const created = portOf(name, item);
+      ports.set(name, created);
+      return created;
+    };
     // Poškozený / nečitelný soubor kopírky nesmí ukončit službu (launchd by ji restartoval ve smyčce a leader by přišel
     // o zavírání z appky — critic 1. 12., 2. kolo, nález 2). Kopírka pak neběží: followeři nové riziko nedostanou
     // (`writeGate`), trvalý stav kopírky se započítá do konce běhu a předání (`copierFileProblem`).
     try {
     copier = new RithmicCopier({
       store: fileCopierStore(copierFile),
-      port: (name) => ports.get(name) ?? null,
+      port: (name) => portFor(name),
       chartAccount: chartName,
-      accountNames: () => [...ports.keys()],
+      accountNames: () => (ALL_ACCOUNTS ? accountNames().filter((name) => execFor(name) !== null) : [...ports.keys()]),
+      anyLeader: ALL_ACCOUNTS,
+      // Samostatný příkaz na cestě = účet nejde zařadit do zapnutí (§26 bod 6). Všechny účty: bez načtených limitů RMS
+      // by kopie neodešla → zapnutí čeká, až se načtou (vyžádá je; critic P2-4).
+      accountBusy: (name) => {
+        if (refreshingAccounts) return 'služba právě načítá účty';
+        if ((soloActive.get(name) ?? 0) > 0) return 'na účtu právě běží samostatný příkaz';
+        if (ALL_ACCOUNTS && !limitsFor(name)) { wantLimits(name); void refreshLimits(); return 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli'; }
+        return null;
+      },
       symbols: () => [CONTRACT],
       consentProblem: (account) => {
         if (!LIVE_TRADING) return null;
@@ -1635,12 +1830,22 @@ async function main(): Promise<void> {
     exec.subscribe(kick);
     exec.subscribe(pushCopier);
     for (const item of followerExecs.values()) { item.subscribe(kick); item.subscribe(pushCopier); }
+    copierKick = kick;
     setInterval(kick, 250).unref();
     // Čerstvost pro appku: stav i bez změny každých 5 s (appka bez čerstvého stavu nepustí zapnutí, INV-FRESH-03).
     setInterval(() => { if (copier) broadcast({ type: 'copier', status: copier.status() }); }, 5_000).unref();
     const status = copier.status();
     console.log(`[kopírka] připravená (VYPNUTO): účet grafu ${chartName}, followeři ${[...followerExecs.keys()].join(', ')}; skupin ${status.groups.length}${status.incident ? ` · INCIDENT: ${status.incident.message}` : ''}`);
   }
+
+  // Instance vzniklá za běhu (nový účet po přihlášení, §27 bod 1): incident z minula, automatika, stav a kopírka.
+  lateInstanceSetup = (name, item) => {
+    const tag = runIncidentTag();
+    if (tag) item.holdBlock({ kind: 'previous-run-unsafe', message: `${tag} ${runRecord!.openIncident!.message}`, at: runRecord!.openIncident!.at });
+    if (!READ_ONLY) item.enableAutomation();
+    subscribeState(name, item);
+    if (copier && copierKick) { item.subscribe(copierKick); item.subscribe(pushCopier); }
+  };
 
   // Přístup: Origin (proti cizí webové stránce) A token (proti komukoli jinému v síti — Origin si
   // neprohlížečový klient nastaví sám). Token je v souboru jen pro tohoto uživatele a v odkazu.
@@ -1741,16 +1946,19 @@ async function main(): Promise<void> {
         if (!access.local) throw new Error('incident kopírky jde potvrdit jen na Macu, kde služba běží');
         const done = active.acknowledge(typeof command.incidentId === 'string' ? command.incidentId : null);
         if (!done.ok) throw new Error(done.error);
+        // Nejistota zápisu kopie u followera končí, když ji kopírka po potvrzení už neeviduje (critic 4. kolo, P3).
+        for (const name of [...uncertainAccounts]) if (name !== '?' && name !== defaultName() && active.managedAccount(name) === null) uncertainAccounts.delete(name);
         return active.status();
       }
       case 'copier-ack-account': {
         if (!access.local) throw new Error('incident účtu jde potvrdit jen na Macu, kde služba běží');
-        const item = typeof command.account === 'string' ? followerExecs.get(command.account) : undefined;
+        const item = typeof command.account === 'string' ? (ALL_ACCOUNTS ? execFor(command.account) : followerExecs.get(command.account)) : undefined;
         if (!item) throw new Error('follower není ve službě');
         // Potvrzuje se TEN incident, který obsluha viděla (Codex).
         if (typeof command.blocked !== 'string' || item.state().blocked !== command.blocked) throw new Error('incident účtu se mezitím změnil — obnov stav a zkontroluj znovu');
         const result = await item.execute({ op: 'ack' });
         if (!result.ok) throw new Error((result as { error?: string }).error ?? 'potvrzení selhalo');
+        uncertainAccounts.delete(command.account as string);
         return active.status();
       }
       default:
@@ -1758,6 +1966,28 @@ async function main(): Promise<void> {
     }
   }
 
+  /**
+   * Instance ostatních účtů pro restart, předání a konec běhu. Followeři z instalace vždy (účet, který přihlášení
+   * nevidí = nejde posoudit = riziko). Všechny účty přihlášení (§27): jen účty AKTUÁLNÍ relace — účet z trvalé tabulky,
+   * který přihlášení už nevidí (zrušený u propky), služba neobsluhuje a restart nesmí blokovat navždy.
+   */
+  function otherExecsForRestart(): LocalExec[] {
+    return [...followerExecs.values()].filter((item) => !ALL_ACCOUNTS || item.ownAccountId() !== null);
+  }
+  let accountsRefreshedAt = 0;
+  let refreshingAccounts = false;
+  /** Proč teď nenačíst účty znovu (§27 bod 10): jako předání — klid na všech účtech, kopírka v klidu, rezerva přihlášení. */
+  const refreshAccountsProblem = (options: { ignoreSpacing?: boolean } = {}): string | null => {
+    if (!options.ignoreSpacing && Date.now() - accountsRefreshedAt < 10 * 60_000) return 'účty se načítaly před chvílí — zkus to za 10 minut';
+    if (!broker.isConnected()) return 'služba není připojená k Rithmicu';
+    if (draining || activeCommands > 0) return 'právě běží příkaz';
+    if (uncertainAccounts.size > 0) return 'je tu zápis s nejistým výsledkem — nejdřív ho ověř a potvrď';
+    if (lastWriteAt !== null && performance.now() - lastWriteAt < 5_000) return 'před chvílí odešel zápis — zkus to za pár sekund';
+    if (copier ? copier.restartProblem() !== null : copierFileProblem() !== null) return `kopírka není v klidu (${copier?.restartProblem() ?? copierFileProblem()})`;
+    if (!otherExecsForRestart().every((item) => item.canRestart(CONTRACT)) || !(exec?.canRestart(CONTRACT) ?? false)) return 'některý účet má pozici, příkaz nebo incident — účty jde načíst jen ve flat stavu';
+    if ((servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account) ?? []).length > 0)) return 'některý účet má neověřenou pozici';
+    return accountLoginPrecheck();
+  };
   const serveClient = (socket: WebSocket, access: ClientAccess): void => {
     clients.add(socket);
     if (!access.local) {
@@ -1785,17 +2015,21 @@ async function main(): Promise<void> {
     // Předání: v režimu se souhlasem vázané na souhlas, ve stálé službě (verze 2, část G) na identitu běhu (`runId`)
     // a PID — `grantUnchanged()` tam vrací true, vazbu nese `runId` v žádosti.
     const mayHandOff = (beforeRead = false) => servedIds() !== null && access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
-      && !uncertainWrite && grantUnchanged() && restartBudgetAvailable() && exec?.canRestart(CONTRACT)
+      && uncertainAccounts.size === 0 && grantUnchanged() && restartBudgetAvailable() && exec?.canRestart(CONTRACT)
       // Stejné posouzení jako při ukončení: neznámá pozice kdekoli na účtu ani čerstvě odeslaný zápis (Codex 28. 11., 2. kolo, P1-4).
       && !(servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0)
       // Monotónní hodiny: posun systémového času nesmí zkrátit lhůtu (Codex 28. 11., 5. kolo, P2-3).
       && (lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)
       // Kopírka: restart jen úplně v klidu — vypnutá, bez kopie a nejistých zápisů, všichni followeři flat (Codex 16).
-      && (copier ? copier.restartProblem() === null : copierFileProblem() === null) && [...followerExecs.values()].every((item) => item.canRestart(CONTRACT));
+      && (copier ? copier.restartProblem() === null : copierFileProblem() === null) && otherExecsForRestart().every((item) => item.canRestart(CONTRACT));
     const now = Date.now();
     // Identita hned (systém, režim, kontrakt) se svíčkami od startu; historie dorazí druhou zprávou, až bude.
     const liveBars = (at: number, after: number) => [...candles.finished(CONTRACT), ...(candles.current(CONTRACT, at) ? [candles.current(CONTRACT, at)!] : [])].filter((bar) => bar.time > after);
-    const hello = (bars: unknown[], at: number) => send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: alwaysSnapshot().problem } : {}), ...(installedAccount ? { closeBlocked: accountWriteProblem(installedAccount, sessionAccounts()) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: broker.accountName(chartId()), limits: effectiveLimits(), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+    // Identita podle účtu POHLEDU (§27 bod 8): účet, blokace, limity; `accounts` = účty přihlášení pro lištu.
+    const hello = (bars: unknown[], at: number) => {
+      const name = viewName(socket);
+      send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: name ?? broker.accountName(chartId()), accounts: accountsList(), defaultAccount: defaultName(), views: ALL_ACCOUNTS, limits: limitsFor(name), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+    };
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
     if (copier) send(socket, { type: 'copier', status: copier.status() });
@@ -1854,6 +2088,23 @@ async function main(): Promise<void> {
               finally { checkingRestart = false; }
             }
             send(socket, accepted ? { type: 'maintenanceReady' } : { type: 'maintenanceReply', accepted: false });
+            return;
+          }
+          // Účet pohledu (§27 bod 8): jen zobrazení — stav, P&L, limity a blokace tohoto účtu. Příkazy pak MUSÍ nést
+          // `account` rovný pohledu. Neznámý účet = odmítnutí (pohled se nemění).
+          const viewRequest = (message as { view?: unknown }).view;
+          if (viewRequest !== undefined && !message.command) {
+            if (access.deviceId && !activeDevice(access.deviceId)) { socket.terminate(); return; }
+            if (typeof viewRequest !== 'string' || !accountsList().some((item) => item.name === viewRequest)) { send(socket, { type: 'reply', id, ok: false, sent: false, error: 'účet není mezi účty služby' }); return; }
+            views.set(socket, { account: viewRequest, declared: true });
+            publishedLimits.delete(socket);
+            if (ALL_ACCOUNTS) { wantLimits(viewRequest); void refreshLimits(); }
+            const at = Date.now();
+            // Bez svíček (graf je má; zdroj se nemění) — jen identita účtu, pak jeho stav.
+            hello([], at);
+            const item = execFor(viewRequest);
+            if (item) send(socket, { type: 'state', state: item.state() });
+            send(socket, { type: 'reply', id, ok: true, result: { view: viewRequest } });
             return;
           }
           // Order flow (jen zobrazení): přihlášení a odhlášení odběru. Žádný příkaz ani dotaz na brokera; strop žádostí
@@ -1916,7 +2167,9 @@ async function main(): Promise<void> {
           // Odvolané zařízení: nic dalšího — ani dohledání u brokera, ani příkaz, který byl už na cestě ke službě.
           if (access.deviceId && !activeDevice(access.deviceId)) { socket.terminate(); return; }
           if (rawCommand.op === 'lookup') {
-            const result = await commandStatus(broker, rawCommand, CONTRACT, chartId());
+            // Dohledání na účtu, na který příkaz šel (appka ho nese z deníku podle účtu — §27 bod 8).
+            const lookupId = ALL_ACCOUNTS && typeof rawCommand.account === 'string' && rawCommand.account !== defaultName() ? idOfName(rawCommand.account) ?? -1 : chartId();
+            const result = await commandStatus(broker, rawCommand, CONTRACT, lookupId);
             send(socket, { type: 'reply', id, ok: true, result });
             return;
           }
@@ -1953,7 +2206,25 @@ async function main(): Promise<void> {
             const state = haltNow();
             console.log(`[obchod] nouzové zastavení ${state.halted ? 'ZAPNUTO' : 'vypnuto'} (${access.label}, generace ${state.generation})`);
             send(socket, { type: 'reply', id, ok: true, result: { tradingHalt: state } });
-            broadcast({ type: 'trading-halt', tradingHalt: state, closeBlocked: installedAccount ? accountWriteProblem(installedAccount, sessionAccounts()) : null, ...(ALWAYS ? { tradingBlocked: alwaysSnapshot().problem } : {}) });
+            broadcastByView((name) => ({ type: 'trading-halt', tradingHalt: state, closeBlocked: closeBlockedFor(name), ...(ALWAYS ? { tradingBlocked: tradingBlockedFor(name) } : {}) }));
+            return;
+          }
+          // „Načíst účty“ (§27 bod 10): jen Mac, jen v naprostém klidu (jako předání), s rezervou rozpočtu a rozestupem.
+          if (rawCommand.op === 'refresh-accounts') {
+            if (!access.local) throw new Error('účty jde načíst jen na Macu, kde služba běží');
+            if (!ALL_ACCOUNTS) throw new Error('služba je nainstalovaná jen pro jeden účet — spusť instalátor s LUCID_ACCOUNTS=all');
+            const problem = refreshAccountsProblem();
+            if (problem) throw new Error(problem);
+            accountsRefreshedAt = Date.now();
+            if (!spendBudget(OTHER_ACCOUNTS_RESERVE)) throw new Error('týdenní rozpočet dotazů u Rithmicu nemá rezervu — účty se načtou při dalším přihlášení');
+            // Během načítání nic nového nezačne (příkazy i zapnutí kopírky odmítnuté); před odpojením znovu stejná
+            // kontrola — příkaz, který mezitím doběhl, odpojení nepřeruší (critic P2-5).
+            refreshingAccounts = true;
+            let outcome: { changed: boolean; deferred?: string };
+            try { outcome = await broker.refreshAccountList!(() => refreshAccountsProblem({ ignoreSpacing: true })); }
+            finally { refreshingAccounts = false; }
+            console.log(`[účty] načtení seznamu z Macu: ${outcome.changed ? (outcome.deferred ? `změna — nové přihlášení odloženo (${outcome.deferred})` : 'změna — přihlašuji se znovu') : 'beze změny'}`);
+            send(socket, { type: 'reply', id, ok: true, result: outcome });
             return;
           }
           const denied = scopeProblem(access.scope, rawCommand.op);
@@ -1962,6 +2233,20 @@ async function main(): Promise<void> {
           if (rawCommand.op === 'ack' && !access.local) throw new Error('incident jde potvrdit jen na Macu, kde služba běží — z telefonu jde pozici zavřít');
           if (READ_ONLY) throw new Error('účet je připojený jen pro čtení — příkazy jsou vypnuté');
           if (draining) throw new Error('Probíhá potvrzený restart služby.');
+          // Brzdy (zavřít, zrušit) projdou i během načítání (critic 3. kolo, P3-1) — kontrola před novým přihlášením je chytí.
+          if (refreshingAccounts && rawCommand.op !== 'flatten' && rawCommand.op !== 'cancel') throw new Error('služba právě načítá účty — zkus to za pár sekund; nic neodešlo');
+          // Cílový účet (§27 bod 8): spojení s pohledem MUSÍ poslat `account` rovný pohledu (zprávy jdou po WS v pořadí —
+          // příkaz poslaný z jiného zobrazení se odmítne). Bez pohledu (starý klient) jen výchozí účet.
+          const view = views.get(socket);
+          const named = rawCommand.account;
+          if (named !== undefined && typeof named !== 'string') throw new Error('neplatný účet příkazu — nic neodešlo');
+          if (view?.declared && named !== view.account) throw new Error(`příkaz míří na jiný účet (${named ?? 'bez účtu'}), než appka zobrazuje (${view.account}) — obnov appku; nic neodešlo`);
+          const target = (named as string | undefined) ?? defaultName();
+          if (!view?.declared && target !== defaultName()) throw new Error('příkaz na jiný než výchozí účet chce novou verzi appky — nic neodešlo');
+          const targetExec = execFor(target);
+          if (!targetExec) throw new Error(`účet ${target ?? '?'} služba neobsluhuje — nic neodešlo`);
+          // Příkaz pro LocalExec bez pole účtu (to patří jen směrování).
+          const command = (() => { const { account: _ignored, ...rest } = rawCommand; return rest as unknown as LocalExecCommand; })();
           activeCommands++;
           commandEpoch++;
           let result: LocalExecResult;
@@ -1972,14 +2257,14 @@ async function main(): Promise<void> {
             // rezervace nebo nejistotu noh.
             const liveAck = runMode === 'trade' || runMode === 'close';
             const shownId = rawCommand.shownBlockedId;
-            const seqMismatch = rawCommand.op === 'ack' && (shownId === undefined || shownId === null ? liveAck : shownId !== exec!.state().blockedId);
+            const seqMismatch = rawCommand.op === 'ack' && (shownId === undefined || shownId === null ? liveAck : shownId !== targetExec.state().blockedId);
             const tag = rawCommand.op === 'ack' ? runIncidentTag() : null;
             if (seqMismatch) {
-              send(socket, { type: 'state', state: exec!.state() }); // ať karta hned ukáže, co platí
+              send(socket, { type: 'state', state: targetExec.state() }); // ať karta hned ukáže, co platí
               result = { ok: false, sent: false, error: shownId === undefined || shownId === null
                 ? 'stránka je zastaralá (neposílá, co karta ukazovala) — obnov ji a potvrď znovu'
                 : 'karta ukazovala jiný stav, než je teď — zkontroluj účet a potvrď znovu' };
-            } else if (tag && exec!.state().blocked?.startsWith('previous-run-unsafe:')) {
+            } else if (tag && targetExec.state().blocked?.startsWith('previous-run-unsafe:')) {
               // Trvalý incident z předchozího běhu je právě vidět a karta ukazovala právě jeho (číslo sedí): smaže ho
               // jen potvrzení se spojením k účtu a jen po trvalém zápisu na disk. Teprve pak se uvolní paměť (lepivá
               // blokace + obecné potvrzení) — selhání zápisu nic nezmění a nepustí vstup (Codex 28. 11., body 1–2).
@@ -1995,25 +2280,63 @@ async function main(): Promise<void> {
                 }
                 if (saved) {
                   console.log(`[běh] incident potvrzen na Macu: ${incident.message}`);
-                  exec!.holdBlock(null);
-                  // Followerům uvolnit i zobrazenou kartu téže blokace (jedno potvrzení na Macu = celý běh; critic 2. kolo, 1).
-                  // Nejdřív pokus o zrušení čekajících kopií (mohl ještě neproběhnout), pak uvolnit (3. kolo, C).
-                  for (const item of followerExecs.values()) { item.checkConsent(); item.releaseHold(); }
-                  result = await exec!.execute(message.command);
+                  targetExec.holdBlock(null);
+                  // Ostatním účtům uvolnit i zobrazenou kartu téže blokace (jedno potvrzení na Macu = celý běh; critic 2. kolo, 1).
+                  // Nejdřív pokus o zrušení čekajících vstupů (mohl ještě neproběhnout), pak uvolnit (3. kolo, C).
+                  for (const item of [exec!, ...followerExecs.values()]) if (item !== targetExec) { item.checkConsent(); item.releaseHold(); }
+                  result = await targetExec.execute(command);
                 }
               }
             } else {
               const stillAllowed = () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null);
-              if (copier && rawCommand.op !== 'ack') {
-                // Kopírka: příkaz pro účet grafu jde přes ni (leader první, pak followeři; bez zapnutí jen leader).
-                const out = await copier.executeLeader(message.command, { stillAllowed });
+              const fanout = copier && rawCommand.op !== 'ack' ? copier.fanoutLeader() : null;
+              // Řízení kopií jen se všemi účty a jen u účtu s kopií; zápis kopírky na cestě / nejistý zápis = samostatně
+              // (nové riziko zastaví `soloProblem`, správa a brzdy projdou — critic 3. kolo, P2-A).
+              const managedNow = ALL_ACCOUNTS && copier && rawCommand.op !== 'ack' && target ? copier.managedAccount(target) : null;
+              const managed = managedNow?.kind === 'copy' ? managedNow : null;
+              if (copier && fanout && fanout.account === target) {
+                // Leader skupiny, kterou kopírka řídí (zapnutá nebo rozpracovaná kopie): přes ni — leader první, pak
+                // followeři (§27 bod 2).
+                const out = await copier.executeLeader(command, { stillAllowed }, target!);
                 result = out.copier ? { ...out.leader, copier: out.copier } : out.leader;
-                if (out.copier?.results.some((item) => item.outcome === 'unknown')) uncertainWrite = true;
-              } else result = await exec!.execute(message.command, { stillAllowed });
+                for (const item of out.copier?.results ?? []) if (item.outcome === 'unknown') uncertainAccounts.add(ALL_ACCOUNTS ? item.account : target ?? '?');
+              } else if (copier && managed) {
+                // Účet řízený kopírkou: brzda (zavření) jde přes kopírku — rušení a zavírání kopií má jediného vlastníka;
+                // cokoli jiného odmítnuto (§27 bod 5). Účet bez skupiny (zrušená skupina, nejistý zápis): zavření
+                // podle stavu jde přímo — snižuje riziko a brzda nesmí skončit odmítnutím (critic P2-2).
+                if (rawCommand.op !== 'flatten') result = { ok: false, sent: false, error: `${managed.reason} — správu dělá kopírka; zavřít jde tlačítkem Zavřít` };
+                else if (!managed.groupId) result = await targetExec.execute(command, { stillAllowed, route: 'solo' });
+                else {
+                  let summary: Awaited<ReturnType<typeof copier.flattenAccounts>> | null = null;
+                  // Odmítnutí před zápisem (skupina se změnila) není nejistý zápis.
+                  try { summary = await copier.flattenAccounts(managed.groupId, CONTRACT, target!); }
+                  catch (error) { result = { ok: false, sent: false, error: error instanceof Error ? error.message : String(error) }; }
+                  if (summary) {
+                    const unknown = summary.results.some((item) => item.outcome === 'unknown');
+                    if (unknown) uncertainAccounts.add(target ?? '?');
+                    result = unknown ? { ok: false, sent: 'unknown', error: 'zavření přes kopírku má nejistý výsledek — ověř u brokera' } : { ok: true, result: summary };
+                  }
+                }
+              } else if (copier && !ALL_ACCOUNTS) {
+                // Jeden účet (dosavadní instalace): beze změny přes kopírku.
+                const out = await copier.executeLeader(command, { stillAllowed });
+                result = out.copier ? { ...out.leader, copier: out.copier } : out.leader;
+                for (const item of out.copier?.results ?? []) if (item.outcome === 'unknown') uncertainAccounts.add(ALL_ACCOUNTS ? item.account : target ?? '?');
+              } else {
+                // Samostatný příkaz (§26 bod 4): brána `soloProblem` těsně před zápisem nového rizika (writeGate).
+                if (target) soloActive.set(target, (soloActive.get(target) ?? 0) + 1);
+                try { result = await targetExec.execute(command, { stillAllowed, ...(ALL_ACCOUNTS ? { route: 'solo' as const } : {}) }); }
+                finally { if (target) { const left = (soloActive.get(target) ?? 1) - 1; if (left > 0) soloActive.set(target, left); else soloActive.delete(target); } }
+              }
             }
-            if ((!result!.ok && result!.sent === 'unknown') || (result!.ok && rawCommand.op === 'flatten' && (result!.result as { status?: string } | null)?.status === 'indeterminate')) uncertainWrite = true;
-            if (result!.ok && access.local && rawCommand.op === 'ack') uncertainWrite = false;
-          } catch (error) { uncertainWrite = true; throw error; }
+            if ((!result!.ok && result!.sent === 'unknown') || (result!.ok && rawCommand.op === 'flatten' && (result!.result as { status?: string } | null)?.status === 'indeterminate')) uncertainAccounts.add(target ?? '?');
+            if (result!.ok && access.local && rawCommand.op === 'ack') {
+              uncertainAccounts.delete(target ?? '?');
+              uncertainAccounts.delete('?');
+              // Potvrzené blokace adaptéru bez účtu už nový účet nezdědí (critic P3-6) — až když je nedrží žádný účet (3. kolo, P3-2).
+              if ([exec, ...followerExecs.values()].every((item) => !item || item.state().blocked === null)) globalIncidents.length = 0;
+            }
+          } catch (error) { uncertainAccounts.add(target ?? '?'); throw error; }
           finally { activeCommands--; }
           send(socket, { type: 'reply', id, ...result!, serverMs: Math.round(performance.now() - receivedAt) });
         } catch (error) {
@@ -2080,9 +2403,9 @@ async function main(): Promise<void> {
           // Leader i followeři a kopírka (critic 1. 12., nález 5); neověřená identita = nejde posoudit = riziko.
           connected: broker.isConnected(),
           canRestart: servedIds() !== null && exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })
-            && [...followerExecs.values()].every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))
+            && otherExecsForRestart().every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))
             && (copier ? copier.exposureProblem() === null : copierFileProblem({ incidents: false }) === null),
-          activeCommands, uncertainWrite,
+          activeCommands, uncertainWrite: uncertainAccounts.size > 0,
           recentWriteMs: lastWriteAt === null ? null : performance.now() - lastWriteAt,
           unknownPositions: (servedIds() ?? []).flatMap((account) => broker.unsettledPositions?.(account) ?? []),
         })

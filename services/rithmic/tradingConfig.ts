@@ -34,6 +34,12 @@ export interface TradingConfig {
    * Followeři kopírky na STEJNÉM přihlášení (1. 12. 2026). Prázdné = bez kopírky. Na jiný účet relace se nic nezapíše.
    */
   followers: string[];
+  /**
+   * Všechny účty přihlášení (1. 12. 2026, §26): obchodovat smí každý účet, který přihlášení `user` vidí (i nově koupený),
+   * se stejným stropem, SL a funkcemi. `account` je pak jen výchozí účet (graf po startu, staré klienty). S `followers`
+   * se nekombinuje (skupiny kopírky si skládá appka z účtů přihlášení).
+   */
+  allAccounts: boolean;
   /** Strop kusů na příkaz i na pozici; `"rms"` = jen limity propky. */
   maxQuantity: number | 'rms';
   requireStop: boolean;
@@ -105,7 +111,10 @@ export function parseTradingConfig(raw: unknown, expected: { system: string; use
   if (c.followers !== undefined && !Array.isArray(c.followers)) return { ok: false, problem: 'konfigurace obchodu: followers musí být seznam' };
   const followers = parseFollowers(c.followers, c.account);
   if (followers.ok === false) return { ok: false, problem: `konfigurace obchodu: ${followers.problem}` };
-  return { ok: true, config: { version: 1, system: c.system, user: c.user, account: c.account, followers: followers.followers, maxQuantity: max, requireStop, features, installedCommit: c.installedCommit } };
+  if (c.allAccounts !== undefined && typeof c.allAccounts !== 'boolean') return { ok: false, problem: 'konfigurace obchodu: allAccounts musí být true/false' };
+  const allAccounts = c.allAccounts === true;
+  if (allAccounts && followers.followers.length) return { ok: false, problem: 'konfigurace obchodu: všechny účty přihlášení a seznam followerů najednou nejdou' };
+  return { ok: true, config: { version: 1, system: c.system, user: c.user, account: c.account, followers: followers.followers, allAccounts, maxQuantity: max, requireStop, features, installedCommit: c.installedCommit } };
 }
 
 /**
@@ -119,7 +128,7 @@ export function tradingProblem(input: { config: TradingConfigResult; halt: strin
   if (parsed.ok === false) return parsed.problem;
   if (input.accounts.length === 0) return 'služba nevidí žádný účet — nové vstupy stojí';
   const target = input.target ?? parsed.config.account;
-  if (target !== parsed.config.account && !parsed.config.followers.includes(target)) return `účet ${target} není v instalaci služby — nic se na něj neodesílá`;
+  if (target !== parsed.config.account && !parsed.config.allAccounts && !parsed.config.followers.includes(target)) return `účet ${target} není v instalaci služby — nic se na něj neodesílá`;
   const count = input.accounts.filter((name) => name === target).length;
   if (count === 0) return `přihlášení nevidí účet ${target}, pro který je služba nainstalovaná — nové vstupy stojí`;
   if (count > 1) return `přihlášení vidí účet ${target} víckrát — nové vstupy stojí`;
@@ -148,7 +157,7 @@ export function installedCodeProblem(input: { head: string | null; dirty: string
  * zasáhly první účet relace. Zdroje: pole `account` konfigurace a `LUCID_ACCOUNT` z lucid.env. Žádný, nebo dva
  * různé = žádný zápis k brokerovi (kromě potvrzení incidentu).
  */
-export type InstalledAccounts = { account: string; followers: string[]; followersProblem?: string } | { problem: string };
+export type InstalledAccounts = { account: string; followers: string[]; followersProblem?: string; /** §26: každý účet přihlášení. */ allAccounts?: boolean } | { problem: string };
 
 /**
  * Identita účtů. Leader (účet) jako dřív: pole `account` konfigurace × `LUCID_ACCOUNT`; rozpor = žádný zápis nikam.
@@ -171,6 +180,14 @@ export function installedAccountOf(raw: unknown, envAccount: string | null | { a
     if (envList && envList.ok === false) return { account, followers: [], followersProblem: `lucid.env LUCID_FOLLOWERS: ${envList.problem}` };
     return { account, followers: envList?.ok ? envList.followers : [] };
   }
+  const rawAll = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).allAccounts : undefined;
+  if (rawAll === true) {
+    // Všechny účty přihlášení (§26): followery v lucid.env už nic neurčuje (rozhoduje konfigurace z instalátoru, který
+    // je s „všemi účty“ odmítne). Starý řádek nesmí zablokovat zavírání na ostatních účtech (critic P3-7) — služba ho
+    // jen ohlásí v logu.
+    return { account, followers: [], allAccounts: true };
+  }
+  if (rawAll !== undefined && rawAll !== false) return { account, followers: [], followersProblem: 'konfigurace služby: allAccounts není true/false — další účty stojí, spusť instalátor' };
   const rawFollowers = raw && typeof raw === 'object' ? (raw as Record<string, unknown>).followers : undefined;
   const configList = rawFollowers === undefined ? { ok: true as const, followers: [] as string[] } : Array.isArray(rawFollowers) ? parseFollowers(rawFollowers, account) : { ok: false as const, problem: 'followers v konfiguraci nejsou seznam' };
   if (configList.ok === false) return { account, followers: [], followersProblem: `konfigurace služby: ${configList.problem} — kopírka neběží, spusť instalátor` };
@@ -190,14 +207,19 @@ export function accountWriteProblem(installed: InstalledAccounts, sessionAccount
   if ('problem' in installed) return installed.problem;
   const name = target ?? installed.account;
   if (name !== installed.account && installed.followersProblem) return installed.followersProblem;
-  if (name !== installed.account && !installed.followers.includes(name)) return `účet ${name} není v instalaci služby`;
+  if (name !== installed.account && !installed.allAccounts && !installed.followers.includes(name)) return `účet ${name} není v instalaci služby`;
+  // Všechny účty přihlášení (§27 bod 4): bez kotvy výchozím účtem — zavřít jde i účet B, když propka zruší výchozí.
   const count = sessionAccounts.filter((item) => item === name).length;
   if (count === 0) return `přihlášení nevidí účet ${name}, pro který je služba nainstalovaná${sessionAccounts.length ? ` (vidí ${sessionAccounts.join(', ')})` : ''}`;
   if (count > 1) return `přihlášení vidí účet ${name} víckrát`;
   return null;
 }
 
-export interface InstallOptions { maxQuantity?: string; sl?: string; features?: string; /** „A,B“, `none` = žádní; bez volby = převzít předchozí. */ followers?: string }
+export interface InstallOptions {
+  maxQuantity?: string; sl?: string; features?: string;
+  /** „A,B“, `none` = žádní; bez volby = převzít předchozí. */ followers?: string;
+  /** `all` = všechny účty přihlášení, `installed` = jen účet (+ followeři); bez volby = převzít předchozí (§26). */ accounts?: string;
+}
 export type InstallPlan = { ok: true; config: TradingConfig; changes: string[]; riskChanged: boolean } | { ok: false; problem: string };
 
 /**
@@ -236,7 +258,14 @@ export function planInstallConfig(input: { previousRaw: unknown; system: string;
     if (parsedFollowers.ok === false) return { ok: false, problem: `--followers: ${parsedFollowers.problem}` };
     followers = parsedFollowers.followers;
   }
-  const raw = { version: 1, system: input.system, user: input.user, account: input.account, followers, maxQuantity, requireStop, features, installedCommit: input.commit };
+  let allAccounts = base?.allAccounts ?? false;
+  if (input.options.accounts !== undefined) {
+    if (input.options.accounts !== 'all' && input.options.accounts !== 'installed') return { ok: false, problem: '--accounts: all nebo installed' };
+    allAccounts = input.options.accounts === 'all';
+  }
+  if (allAccounts && input.options.followers !== undefined && input.options.followers !== 'none') return { ok: false, problem: 'všechny účty přihlášení a seznam followerů najednou nejdou (LUCID_FOLLOWERS z lucid.env odeber)' };
+  if (allAccounts) followers = [];
+  const raw = { version: 1, system: input.system, user: input.user, account: input.account, followers, allAccounts, maxQuantity, requireStop, features, installedCommit: input.commit };
   const parsed = parseTradingConfig(raw, { system: input.system, user: input.user });
   if (parsed.ok === false) return { ok: false, problem: parsed.problem };
   const config = parsed.config;
@@ -250,6 +279,7 @@ export function planInstallConfig(input: { previousRaw: unknown; system: string;
   if (base && base.maxQuantity !== config.maxQuantity) changes.push(`strop ${fmtMax(base.maxQuantity)} → ${fmtMax(config.maxQuantity)}`);
   if (base && base.requireStop !== config.requireStop) changes.push(`SL ${base.requireStop ? 'povinný' : 'nepovinný'} → ${config.requireStop ? 'povinný' : 'nepovinný'}`);
   if (base && fmtFeatures(base.features) !== fmtFeatures(config.features)) changes.push(`funkce ${fmtFeatures(base.features)} → ${fmtFeatures(config.features)}`);
+  if (base && base.allAccounts !== config.allAccounts) changes.push(config.allAccounts ? 'obchod na všech účtech přihlášení (i nově koupených)' : 'obchod jen na nainstalovaném účtu');
   if (base && !sameSet(base.followers, config.followers)) changes.push(`followeři ${base.followers.join(', ') || 'žádní'} → ${config.followers.join(', ') || 'žádní'}`);
   const riskChanged = changes.length > 0;
   if (base && base.installedCommit !== config.installedCommit) changes.push(`kód ${base.installedCommit.slice(0, 8)} → ${config.installedCommit.slice(0, 8)}`);
@@ -259,7 +289,7 @@ export function planInstallConfig(input: { previousRaw: unknown; system: string;
 /** Jednořádkový souhrn pro instalátor. */
 export function describeConfig(config: TradingConfig): string {
   const features = Object.entries(config.features).filter(([, on]) => on).map(([name]) => name).join(', ') || 'žádné';
-  return `účet ${config.account}${config.followers.length ? ` · followeři kopírky ${config.followers.join(', ')}` : ''} · strop ${config.maxQuantity === 'rms' ? 'podle RMS' : `${config.maxQuantity} ks`} · SL ${config.requireStop ? 'povinný' : 'nepovinný'} · neověřené funkce: ${features} · kód ${config.installedCommit.slice(0, 8)}`;
+  return `${config.allAccounts ? `všechny účty přihlášení (výchozí ${config.account})` : `účet ${config.account}`}${config.followers.length ? ` · followeři kopírky ${config.followers.join(', ')}` : ''} · strop ${config.maxQuantity === 'rms' ? 'podle RMS' : `${config.maxQuantity} ks`} · SL ${config.requireStop ? 'povinný' : 'nepovinný'} · neověřené funkce: ${features} · kód ${config.installedCommit.slice(0, 8)}`;
 }
 
 /**

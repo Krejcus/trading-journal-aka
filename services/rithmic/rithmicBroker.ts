@@ -148,7 +148,12 @@ export interface RithmicBrokerConfig {
    * Rithmic oznámil změnu účtu (šablona 358) na spojení této relace. Jen signál: volající si limity přečte znovu
    * (se svým rozestupem a rozpočtem). Zpráva pro jiný účet, než má tato relace, se nepředává.
    */
-  onAccountUpdate?: () => void;
+  onAccountUpdate?: (account: string | null) => void;
+  /**
+   * Seznam účtů přihlášení hned po očíslování, PŘED výchozím stavem a incidenty (§27 bod 1): volající v něm synchronně
+   * vytvoří a připojí instanci pro účet, který vidí poprvé — jinak by prošvihla výchozí příkazy i incident z minula.
+   */
+  onAccounts?: (names: readonly string[]) => void;
   /** Kolikrát se adaptér smí sám odpojit kvůli stavu během `selfDropWindowMs` (výchozí 5 za 10 min). */
   maxSelfDrops?: number;
   selfDropWindowMs?: number;
@@ -184,7 +189,13 @@ export interface RithmicBrokerPort extends BrokerPort {
   isHalted(): boolean;
   accountIds(): number[];
   accountName(accountId: number): string | null;
-  readQuantityLimits(accountId: number, product: string): Promise<RithmicQuantityLimits | null>;
+  /** Limity RMS účtu; `accountStatus` = stav účtu z téhož čtení (řádek 304, malými písmeny; null = Rithmic ho neposlal). */
+  readQuantityLimits(accountId: number, product: string): Promise<(RithmicQuantityLimits & { accountStatus?: string | null }) | null>;
+  /**
+   * „Načíst účty“ (§27 bod 10): jeden dotaz na seznam účtů (302). Liší-li se od přihlášení, adaptér se odpojí a přihlásí
+   * znovu (nový účet dostane číslo a instanci). Bez změny nic.
+   */
+  refreshAccountList?(beforeReconnect?: () => string | null): Promise<{ changed: boolean; deferred?: string }>;
   /**
    * Zmenší ochranu vlastního vstupu na `quantity` kusů (jedna změna množství TP nohy; burza změní obě nohy —
    * změřeno 17. 11. 2026). Záměr se uloží před zápisem. Vrátí se až po potvrzení obou noh stavem. Po návratu
@@ -910,7 +921,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         onAccountUpdate: (update) => {
           if (client !== created) return;
           if (update.accountId && !created.accounts.some((account) => account.accountId === update.accountId)) return;
-          config.onAccountUpdate?.();
+          config.onAccountUpdate?.(update.accountId || null);
         },
         onInstrumentPosition: (position) => handlePosition(created, position),
         onAccountPnl: (pnl) => handleAccountPnl(created, pnl),
@@ -955,6 +966,8 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         textByNumber.set(id, text);
       }
       sessionIdentity = created.accounts.map((a) => `${a.accountId}|${a.fcmId}|${a.ibId}`).sort().join(',');
+      // Instance nových účtů vzniknou TEĎ, před výchozím stavem a incidenty (§27 bod 1). Chyba volajícího spojení neshodí.
+      try { config.onAccounts?.([...textByNumber.values()]); } catch { /* volající hlásí sám */ }
       const accountIds = [...textByNumber.keys()];
       for (const text of textByNumber.values()) {
         await created.subscribePnl(text);
@@ -1718,7 +1731,23 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       const [accountRows, productRows] = await Promise.all([active.accountRmsInfo(), active.productRmsInfo(name)]);
       if (client !== active) return null;
       const identity = active.accounts.find(item => item.accountId === name);
-      return identity ? quantityLimits(name, product, accountRows, productRows, identity) : null;
+      const limits = identity ? quantityLimits(name, product, accountRows, productRows, identity) : null;
+      if (!limits) return null;
+      const statusRow = accountRows.find((row) => row.account_id === name);
+      const accountStatus = typeof statusRow?.status === 'string' && statusRow.status.trim() ? statusRow.status.trim().toLowerCase() : null;
+      return { ...limits, accountStatus };
+    },
+    async refreshAccountList(beforeReconnect) {
+      const active = activeClient();
+      const fresh = await active.fetchAccounts();
+      if (client !== active) return { changed: false };
+      if (fresh.map((a) => `${a.accountId}|${a.fcmId}|${a.ibId}`).sort().join(',') === sessionIdentity) return { changed: false };
+      // Volající znovu ověří klid (mezitím mohl začít příkaz) — jinak nové přihlášení počká na další příležitost.
+      const deferred = beforeReconnect?.() ?? null;
+      if (deferred) return { changed: true, deferred };
+      incident('accounts-changed', 'seznam účtů se od přihlášení změnil — přihlásím se znovu');
+      dropAndReconnect();
+      return { changed: true };
     },
     async beginBracketResize(accountId, entryId, quantity) {
       const active = activeClient();

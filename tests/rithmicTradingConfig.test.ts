@@ -117,3 +117,49 @@ describe('smazaný soubor zastavení po zápisu = zastaveno (paměť generace)',
     expect(effectiveHalt({ halted: false, generation: 5, reason: null }, seen)).toEqual({ state: { halted: false, generation: 5, reason: null }, maxSeen: 5 });
   });
 });
+
+describe('všechny účty přihlášení (§26/§27, 1. 12. 2026)', () => {
+  it('konfigurace: allAccounts jen true/false, nekombinuje se s followery', async () => {
+    const { parseTradingConfig: parse } = await import('../services/rithmic/tradingConfig');
+    expect(parse({ ...good, allAccounts: true }, who)).toMatchObject({ ok: true, config: { allAccounts: true, followers: [] } });
+    expect(parse(good, who)).toMatchObject({ ok: true, config: { allAccounts: false } });
+    expect(parse({ ...good, allAccounts: 'ano' }, who)).toMatchObject({ ok: false });
+    expect(parse({ ...good, allAccounts: true, followers: ['LFE-2'] }, who)).toMatchObject({ ok: false, problem: expect.stringMatching(/najednou/) });
+  });
+  it('vstup: kterýkoli účet relace právě jednou; bez kotvy výchozím účtem (P2-4a); mimo relaci ne', () => {
+    const config = parseTradingConfig({ ...good, allAccounts: true }, who);
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-1', 'LFE-2'], target: 'LFE-2' })).toBeNull();
+    // Výchozí účet zrušený propkou: ostatní dál.
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-2'], target: 'LFE-2' })).toBeNull();
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-1'], target: 'LFE-3' })).toMatch(/nevidí/);
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-2', 'LFE-2'], target: 'LFE-2' })).toMatch(/víckrát/);
+    expect(tradingProblem({ config, halt: 'zastaveno', accounts: ['LFE-1', 'LFE-2'], target: 'LFE-2' })).toBe('zastaveno');
+    // Bez allAccounts zůstává seznam z instalace.
+    expect(tradingProblem({ config: parseTradingConfig(good, who), halt: null, accounts: ['LFE-1', 'LFE-2'], target: 'LFE-2' })).toMatch(/není v instalaci/);
+  });
+  it('identita a zápis: všechny účty z konfigurace; starý LUCID_FOLLOWERS nic neblokuje', async () => {
+    const { installedAccountOf, accountWriteProblem } = await import('../services/rithmic/tradingConfig');
+    const all = installedAccountOf({ ...good, allAccounts: true }, 'LFE-1', null, true);
+    expect(all).toEqual({ account: 'LFE-1', followers: [], allAccounts: true });
+    expect(accountWriteProblem(all, ['LFE-1', 'LFE-2'], 'LFE-2')).toBeNull();
+    expect(accountWriteProblem(all, ['LFE-2'], 'LFE-2')).toBeNull();
+    expect(accountWriteProblem(all, ['LFE-1'], 'LFE-2')).toMatch(/nevidí/);
+    // Starý řádek LUCID_FOLLOWERS vedle všech účtů nic neblokuje (critic P3-7) — rozhoduje konfigurace.
+    const stale = installedAccountOf({ ...good, allAccounts: true }, 'LFE-1', 'LFE-2', true);
+    expect(stale).toEqual({ account: 'LFE-1', followers: [], allAccounts: true });
+    expect(accountWriteProblem(stale, ['LFE-1', 'LFE-2'], 'LFE-2')).toBeNull();
+    expect(installedAccountOf({ ...good, allAccounts: 1 }, 'LFE-1', null, true)).toMatchObject({ followersProblem: expect.stringMatching(/allAccounts/) });
+  });
+  it('instalátor: --accounts all = změna rizika, followeři pryč; s followery odmítne; bez volby převezme', async () => {
+    const { planInstallConfig, describeConfig } = await import('../services/rithmic/tradingConfig');
+    const base = { system: 'LucidTrading', user: 'LT-u', account: 'LFE-1', commit: good.installedCommit };
+    const on = planInstallConfig({ ...base, previousRaw: { ...good, followers: ['LFE-2'] }, options: { accounts: 'all', followers: 'none' } });
+    expect(on).toMatchObject({ ok: true, riskChanged: true, config: { allAccounts: true, followers: [] } });
+    expect(on.ok && on.changes.join()).toMatch(/všech účtech přihlášení/);
+    expect(on.ok && describeConfig(on.config)).toMatch(/všechny účty přihlášení \(výchozí LFE-1\)/);
+    expect(planInstallConfig({ ...base, previousRaw: good, options: { accounts: 'all', followers: 'LFE-2' } })).toMatchObject({ ok: false });
+    expect(planInstallConfig({ ...base, previousRaw: good, options: { accounts: 'vse' } })).toMatchObject({ ok: false });
+    expect(planInstallConfig({ ...base, previousRaw: { ...good, allAccounts: true }, options: {} })).toMatchObject({ ok: true, riskChanged: false, config: { allAccounts: true } });
+    expect(planInstallConfig({ ...base, previousRaw: { ...good, allAccounts: true }, options: { accounts: 'installed' } })).toMatchObject({ ok: true, riskChanged: true, config: { allAccounts: false } });
+  });
+});

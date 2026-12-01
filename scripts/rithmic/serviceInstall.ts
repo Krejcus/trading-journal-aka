@@ -1,7 +1,7 @@
 /**
  * Pomocník instalátoru stálé obchodní služby (install-rithmic-service.sh; fáze 2 v3.1, po oponentuře 29. 11.).
  *
- *   serviceInstall.ts plan   --key K --user U --account A --commit C [--max-quantity N|rms] [--sl …] [--features …] [--followers A,B|none] --out F
+ *   serviceInstall.ts plan   --key K --user U --account A --commit C [--max-quantity N|rms] [--sl …] [--features …] [--followers A,B|none] [--accounts all|installed] --out F
  *       Cílová konfigurace z ověřené předchozí + výslovné volby; ověří ji validátorem služby. Kód 0 = beze změny rizika,
  *       10 = změna rizika (instalátor chce potvrzení), 2 = neplatné.
  *   serviceInstall.ts env-check --file F             lucid.env v přísném tvaru (stejná čtečka jako služba)
@@ -61,13 +61,14 @@ if (command === 'plan') {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') previousRaw = { version: -1 }; }
   const plan = planInstallConfig({
     previousRaw, system: SYSTEM, user: need('user'), account: need('account'), commit: need('commit'),
-    options: { maxQuantity: arg('max-quantity') || undefined, sl: arg('sl') || undefined, features: arg('features') || undefined, followers: arg('followers') || undefined },
+    options: { maxQuantity: arg('max-quantity') || undefined, sl: arg('sl') || undefined, features: arg('features') || undefined, followers: arg('followers') || undefined, accounts: arg('accounts') || undefined },
   });
   if (plan.ok === false) { console.error(`Konfigurace: ${plan.problem}`); process.exit(2); }
   // Změna followerů (i první zapnutí kopírky) jen při klidné kopírce — jinak by kopie zůstala bez správy (critic 1. 12., 7).
   const before = parseTradingConfig(previousRaw, { system: SYSTEM, user: need('user') });
   const beforeFollowers = before.ok ? before.config.followers : [];
-  const changed = beforeFollowers.length !== plan.config.followers.length || beforeFollowers.some((name) => !plan.config.followers.includes(name));
+  const changed = beforeFollowers.length !== plan.config.followers.length || beforeFollowers.some((name) => !plan.config.followers.includes(name))
+    || (before.ok ? before.config.allAccounts : false) !== plan.config.allAccounts;
   if (changed) {
     const file = join(dirname(fileURLToPath(import.meta.url)), 'results', `copier-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);
     let raw: unknown = null;

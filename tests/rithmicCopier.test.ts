@@ -32,7 +32,8 @@ class FakeAccount implements CopierAccountPort {
     if (command.op === 'protect-pair') return { ok: true, result: { stopOrderId: `${id}s`, targetOrderId: `${id}t` } };
     return { ok: true, result: { orderId: id } };
   }
-  async execute(command: LocalExecCommand): Promise<LocalExecResult> { this.calls.push(command); return this.handler(command); }
+  contexts: Array<{ route?: string } | undefined> = [];
+  async execute(command: LocalExecCommand, context?: { route?: string }): Promise<LocalExecResult> { this.calls.push(command); this.contexts.push(context); return this.handler(command); }
   state(): LocalExecState { return this.st; }
   executionNet(): number | null { return this.net; }
   hasPendingWrites(): boolean { return this.pending; }
@@ -63,7 +64,7 @@ const GROUP: CopierGroupConfig = {
   followers: [{ account: 'F1', multiplier: 2, maxContracts: null, enabled: true }, { account: 'F2', multiplier: 0.5, maxContracts: null, enabled: true }],
 };
 
-function setup(options: { store?: ReturnType<typeof memoryStore>; groups?: CopierGroupConfig[]; consent?: (account: string) => string | null; safety?: () => number | null } = {}) {
+function setup(options: { store?: ReturnType<typeof memoryStore>; groups?: CopierGroupConfig[]; consent?: (account: string) => string | null; safety?: () => number | null; busy?: (account: string) => string | null; anyLeader?: boolean } = {}) {
   let now = 1_000_000;
   const leader = new FakeAccount('L1', 'L');
   const f1 = new FakeAccount('F1', 'A');
@@ -75,6 +76,8 @@ function setup(options: { store?: ReturnType<typeof memoryStore>; groups?: Copie
     consentProblem: options.consent ?? (() => null), tradingProblem: () => null,
     armExpiresAt: (at) => at + 3_600_000, sessionEndAt: (at) => at + 7_200_000, now: () => now,
     ...(options.safety ? { safetyEpoch: options.safety } : {}),
+    ...(options.busy ? { accountBusy: options.busy } : {}),
+    ...(options.anyLeader ? { anyLeader: true } : {}),
   });
   if (!options.store?.saved) expect(copier.setGroups(options.groups ?? [GROUP])).toEqual({ ok: true });
   const tick = async (ms: number) => { now += ms; await copier.evaluate(); };
@@ -130,10 +133,15 @@ describe('zapnutí (INV-ARM-01, INV-DEFAULT-01)', () => {
     f1.net = null;
     expect((copier.arm('g1') as { blockers: string[] }).blockers.join('\n')).toMatch(/F1: pozice na MNQZ6 není potvrzená/);
   });
-  it('leader skupiny musí být účet grafu; neviditelný follower blokuje', () => {
-    const { copier, f2 } = setup({ groups: [{ ...GROUP, leader: 'F1', followers: [{ account: 'L1', multiplier: 1, maxContracts: null, enabled: true }] }] });
-    expect((copier.arm('g1') as { blockers: string[] }).blockers.join()).toMatch(/není účet obchodovaný z grafu/);
-    f2.avail = false;
+  it('jeden účet grafu (dosavadní instalace): leader skupiny musí být účet grafu (critic 2. kolo, P1-1)', () => {
+    const { copier } = setup({ groups: [{ ...GROUP, leader: 'F1', followers: [{ account: 'L1', multiplier: 1, maxContracts: null, enabled: true }] }] });
+    expect(copier.armBlockers('g1').join()).toMatch(/není účet obchodovaný z grafu/);
+  });
+  it('leader skupiny může být kterýkoli obchodovatelný účet (§27 bod 2); neviditelný leader blokuje', () => {
+    const { copier, f1 } = setup({ anyLeader: true, groups: [{ ...GROUP, leader: 'F1', followers: [{ account: 'L1', multiplier: 1, maxContracts: null, enabled: true }] }] });
+    expect(copier.armBlockers('g1').join()).not.toMatch(/není účet obchodovaný z grafu/);
+    f1.avail = false;
+    expect(copier.armBlockers('g1').join()).toMatch(/F1: přihlášení účet nevidí/);
   });
   it('kill je jednosměrný', () => {
     const { copier } = setup();
@@ -999,5 +1007,81 @@ describe('integrace do stálé služby (critic 1. 12. 2026)', () => {
     return copier.executeLeader(entry(1)).then(() => {
       expect(copierInstallProblem(store.saved)).toMatch(/rozpracovanou kopii/);
     });
+  });
+});
+
+
+describe('všechny účty přihlášení (§26/§27, 1. 12. 2026)', () => {
+  it('kdo rozesílá: vypnutá kopírka nikoho, zapnutá leadera skupiny', () => {
+    const { copier } = setup();
+    expect(copier.fanoutLeader()).toBeNull();
+    expect(copier.arm('g1')).toEqual({ ok: true });
+    expect(copier.fanoutLeader()).toEqual({ account: 'L1', groupId: 'g1' });
+  });
+  it('samostatný příkaz: vypnuto = smí; zapnuto = follower ani leader ne; kill = účty skupin ne', () => {
+    const { copier } = setup();
+    expect(copier.soloProblem('F1')).toBeNull();
+    expect(copier.soloProblem('L1')).toBeNull();
+    expect(copier.managedAccount('F1')).toBeNull();
+    copier.arm('g1');
+    expect(copier.soloProblem('F1')).toMatch(/follower zapnuté skupiny/);
+    expect(copier.managedAccount('F1')).toMatchObject({ groupId: 'g1', kind: 'copy' });
+    expect(copier.soloProblem('L1')).toMatch(/leader skupiny/);
+    expect(copier.soloProblem('X9')).toBeNull();
+    copier.kill();
+    expect(copier.soloProblem('F2')).toMatch(/kill switch/);
+    expect(copier.soloProblem('L1')).toMatch(/kill switch/);
+    expect(copier.soloProblem('X9')).toBeNull();
+  });
+  it('rozpracovaná kopie po vypnutí: leader dál rozesílá (posun SL dojde followerům), follower řízený kopírkou (P1-2)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1));
+    leader.setPosition(1);
+    f1.setPosition(2);
+    copier.disarm('test');
+    expect(copier.fanoutLeader()).toEqual({ account: 'L1', groupId: 'g1' });
+    expect(copier.managedAccount('F1')).toMatchObject({ groupId: 'g1' });
+    expect(copier.soloProblem('F1')).toMatch(/kopii/);
+  });
+  it('rozesílaná skupina má jiného leadera → nový vstup na jiný účet neodejde, zavření ano (samostatně, critic P1-1)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    const out = await copier.executeLeader(entry(1), undefined, 'F1');
+    expect(out.leader).toMatchObject({ ok: false, sent: false });
+    expect(f1.calls).toHaveLength(0);
+    expect(leader.calls).toHaveLength(0);
+    const close = await copier.executeLeader({ op: 'flatten', clientId: 'x1', symbol: SYM } as LocalExecCommand, undefined, 'F1');
+    expect(close.leader.ok).toBe(true);
+    expect(f1.calls).toHaveLength(1);
+    expect(f1.contexts[0]?.route).toBe('solo');
+    expect(leader.calls).toHaveLength(0);
+  });
+  it('kill se všemi účty: leader skupiny nové riziko ne (P2-1); dosavadní instalace beze změny', () => {
+    const all = setup({ anyLeader: true });
+    all.copier.kill();
+    expect(all.copier.leaderProblem('L1')).toMatch(/kill switch/);
+    expect(all.copier.leaderProblem('X9')).toBeNull();
+    const legacy = setup();
+    legacy.copier.kill();
+    expect(legacy.copier.leaderProblem('L1')).toBeNull();
+  });
+  it('nejistý zápis kopírky bez epizody: účet řídí kopírka a zavření míří do jeho skupiny (P2-2)', () => {
+    const store = memoryStore({ version: 1, groups: [GROUP], ledger: [{ id: 'l1', account: 'F1', op: 'flatten', state: 'unknown', at: 0 }], incidents: [], episode: null, dayLockUntil: null, configRevision: 1 } as unknown as CopierDurable);
+    const { copier } = setup({ store });
+    expect(copier.managedAccount('F1')).toMatchObject({ groupId: 'g1', kind: 'pending', reason: expect.stringMatching(/neznámý výsledek/) });
+    // Nové riziko stojí, správa jde samostatně (3. kolo P2-A).
+    expect(copier.soloProblem('F1')).toMatch(/neznámý výsledek/);
+  });
+  it('kontext zápisu nastavuje kopírka: leader = leader, follower = kopie (klient ho nepodstrčí)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1), { route: 'copy', stillAllowed: () => null } as never);
+    expect(leader.contexts[0]?.route).toBe('leader');
+    expect(f1.contexts[0]?.route).toBe('copy');
+  });
+  it('leader skupiny může být kterýkoli účet; samostatný příkaz na cestě blokuje zapnutí', () => {
+    const { copier } = setup({ anyLeader: true, groups: [{ ...GROUP, leader: 'F1', followers: [{ account: 'L1', multiplier: 1, maxContracts: null, enabled: true }] }], busy: (account) => (account === 'L1' ? 'na účtu právě běží samostatný příkaz' : null) });
+    expect(copier.armBlockers('g1').join()).toMatch(/L1: na účtu právě běží samostatný příkaz/);
   });
 });

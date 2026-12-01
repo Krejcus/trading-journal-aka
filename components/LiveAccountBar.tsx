@@ -1,6 +1,7 @@
 // Horní lišta LIVE grafu: výběr účtu nebo kopírovací skupiny a P&L dne (účet + skupina).
-// JEN ZOBRAZENÍ: výběr mění, čí čísla lišta ukazuje. Na který účet graf posílá příkazy, se tady
-// nemění a nic odtud neodchází (INV-UI-*: nic zobrazovacího nesmí autorizovat příkaz).
+// Bez `onSelect` JEN ZOBRAZENÍ (výběr mění, čí čísla lišta ukazuje). S `onSelect` (Rithmic, 1. 12. 2026, §26) výběr
+// přepne účet pohledu grafu — příkaz pak nese tento účet výslovně a služba ho ověří znovu; výběr sám nic neautorizuje
+// a nic odtud k brokerovi neodchází (INV-UI-*).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
@@ -53,6 +54,11 @@ export interface LiveAccountBarData {
   groups: readonly LiveBarGroup[];
   /** Účet, na který graf skutečně obchoduje (jeho otevřený P&L známe z pozice). */
   tradedAccountId: string;
+  /** Řízený výběr (Rithmic §27): výběr přepne účet pohledu grafu. Bez něj lišta jen zobrazuje. */
+  selection?: LiveBarSelection;
+  onSelect?: (selection: LiveBarSelection) => void;
+  /** Pod seznamem účtů (např. „Načíst účty“ na Macu). */
+  footer?: React.ReactNode;
 }
 
 export type LiveBarSelection = { kind: 'account'; id: string } | { kind: 'group'; id: string };
@@ -129,6 +135,43 @@ export function rithmicAccountBarData(input: { accountName: string | null | unde
   };
 }
 
+/** Text lišty, když služba žádný účet pohledu neuvádí (§27). */
+export const RITHMIC_PICK_ACCOUNT = 'Vyber účet';
+/** Účet přihlášení Rithmicu, jak ho posílá služba (§26). */
+export interface RithmicServiceAccount { name: string; closedPnl: number | null; problem: string | null }
+/** Skupina kopírky, jak ji posílá služba (jen to, co lišta potřebuje). */
+export interface RithmicServiceGroup { id: string; name: string; leader: string; followers: ReadonlyArray<{ account: string; multiplier: number; enabled: boolean }> }
+
+/**
+ * Všechny účty přihlášení a skupiny kopírky (1. 12. 2026, §26). `viewAccount` = účet, na který graf teď obchoduje.
+ * Skupina je ARMED jen podle stavu služby (`armedGroupId`); kill = KILL. Účet s problémem služby (mimo relaci, rozpor)
+ * je `unverifiable` — vybrat ho jde (ukáže důvod), obchod na něj služba odmítne.
+ */
+export function rithmicAccountsBarData(input: {
+  accounts: readonly RithmicServiceAccount[]; system: string | null | undefined; viewAccount: string | null | undefined;
+  groups?: readonly RithmicServiceGroup[]; armedGroupId?: string | null; killed?: boolean;
+}): LiveAccountBarData | null {
+  // Bez účtu pohledu (výchozí účet služba nevidí): lišta se ukáže s výzvou k výběru, aby šel zvolit jiný účet a na něm
+  // zavřít (critic 2. kolo, P2-3). Výzva není účet — nic se na ni neodesílá.
+  const view = input.viewAccount?.trim() || RITHMIC_PICK_ACCOUNT;
+  if (input.accounts.length === 0) return null;
+  const firm = input.system?.trim() || 'Rithmic';
+  const known = new Set(input.accounts.map(item => item.name));
+  return {
+    tradedAccountId: view,
+    accounts: input.accounts.map(item => ({
+      id: item.name, name: item.name, firm,
+      realizedToday: typeof item.closedPnl === 'number' && Number.isFinite(item.closedPnl) ? item.closedPnl : null,
+      ...(item.problem ? { status: 'unverifiable' as const } : {}),
+    })),
+    groups: (input.groups ?? []).filter(group => known.has(group.leader)).map(group => ({
+      id: group.id, name: group.name, leaderId: group.leader,
+      state: input.killed ? 'KILL' as const : input.armedGroupId === group.id ? 'ARMED' as const : 'DISARMED' as const,
+      followers: group.followers.map(follower => ({ accountId: follower.account, ratio: follower.multiplier, copying: follower.enabled && input.armedGroupId === group.id })),
+    })),
+  };
+}
+
 /** Klíč prop firmy pro `FirmMark` (např. „LucidTrading“ → „LUCID“); neznámá spadne na text firmy pro monogram. */
 export function liveBarFirmKey(firm?: string | null, name?: string | null): string {
   const matched = firmsInText(`${firm ?? ''} ${name ?? ''}`)[0];
@@ -152,10 +195,20 @@ interface Props {
   isDark: boolean;
   /** Telefon: P&L v jednom čipu nad sebou, krátký výběr a výběr jako spodní list přes celou šířku. */
   compact?: boolean;
+  /**
+   * Řízený výběr (Rithmic §26): rodič drží výběr a přepíná účet pohledu grafu. Bez něj si lišta výběr drží sama
+   * (jen zobrazení, jako dřív).
+   */
+  selection?: LiveBarSelection;
+  onSelect?: (selection: LiveBarSelection) => void;
 }
 
-const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = false }) => {
-  const [selection, setSelection] = useState<LiveBarSelection>({ kind: 'account', id: data.tradedAccountId });
+const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = false, selection: controlledProp, onSelect: onSelectProp }) => {
+  const controlled = controlledProp ?? data.selection;
+  const onSelect = onSelectProp ?? data.onSelect;
+  const [ownSelection, setOwnSelection] = useState<LiveBarSelection>({ kind: 'account', id: data.tradedAccountId });
+  const selection = controlled ?? ownSelection;
+  const setSelection = (next: LiveBarSelection) => { if (onSelect) onSelect(next); else setOwnSelection(next); };
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<'accounts' | 'groups'>('accounts');
   const [query, setQuery] = useState('');
@@ -344,6 +397,7 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
         )}
         </motion.div>
       </div>
+      {data.footer && <div className={`mt-1.5 border-t pt-1.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>{data.footer}</div>}
     </motion.div>
   );
 
@@ -383,7 +437,7 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
         title={!selectedGroup ? (shownAccount?.name ?? shownAccountId) : undefined}
         className={`flex ${compact ? 'h-8 min-w-0 px-2 text-[12px]' : 'h-[30px] px-2.5 text-[11px]'} items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-500/50 bg-indigo-500/10 font-extrabold text-indigo-400 hover:bg-indigo-500/20`}>
         {selectedGroup ? compact ? <span className="flex min-w-0 items-center gap-1"><Layers size={12} className="shrink-0" /><span className="max-w-[72px] truncate">{selectedGroup.name}</span></span>
-          : <><Layers size={12} />{selectedGroup.name}<span className="font-bold opacity-70">1 → {selectedGroup.followers.length}</span></>
+          : <><Layers size={12} />{selectedGroup.name}<span className="font-bold opacity-70">1 → {selectedGroup.followers.length}</span>{onSelect && selectedGroup.state !== 'ARMED' && <span className="font-bold text-amber-500" title="Kopírka je vypnutá — příkazy jdou jen na leadera">· jen leader</span>}</>
           : compact ? <><FirmMark firm={liveBarFirmKey(shownAccount?.firm, shownAccount?.name)} size={16} /><span className="max-w-[110px] truncate">{shownDisplay.label}</span></>
           : <><FirmMark firm={liveBarFirmKey(shownAccount?.firm, shownAccount?.name)} size={18} />{shownDisplay.label}</>}
         <ChevronDown size={12} className={`shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />

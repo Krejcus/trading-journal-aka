@@ -148,6 +148,23 @@ describe('kopírka nad LocalExec a adaptérem (dva účty, jedno přihlášení)
     } finally { broker.stop(); }
   });
 
+  it('háček nových účtů přijde po očíslování a PŘED připojením (instance stihne výchozí stav, §27 bod 1); seznam účtů beze změny = nic', async () => {
+    const server = createFakeRithmicServer({ accounts: ['NEW', 'OLD'] });
+    const registry = new RithmicAccountRegistry(memoryRegistryStore());
+    await registry.load();
+    const calls: Array<{ names: readonly string[]; connected: boolean; numbered: boolean }> = [];
+    const broker = createRithmicBroker({
+      url: 'wss://fake', credentials, socketFactory: server.socketFactory, registry, protectionStore: memoryProtectionStore(), preferAccount: 'OLD', requestTimeoutMs: 150,
+      onAccounts: (names) => calls.push({ names, connected: broker.isConnected(), numbered: names.every((name) => broker.accountIds().some((id) => broker.accountName(id) === name)) }),
+    });
+    try {
+      await broker.start();
+      expect(calls).toEqual([{ names: ['OLD', 'NEW'], connected: false, numbered: true }]);
+      expect(await broker.refreshAccountList!()).toEqual({ changed: false });
+      expect(broker.isConnected()).toBe(true);
+    } finally { broker.stop(); }
+  });
+
   it('adaptér odmítne stejnou značku jiného účtu ještě před zápisem', async () => {
     const t = await setup();
     try {

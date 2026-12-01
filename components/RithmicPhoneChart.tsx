@@ -3,7 +3,8 @@
 // dodá svíčky, cenu, pozici a most příkazů ze služby. Obrazovka nic neautorizuje: každý příkaz ověřuje
 // služba (LocalExec). Nouzová lišta kopírky sem nepatří — jen „Zavřít pozici" a karty stavů.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import LiveAccountBar, { liveLimitLinePrices, rithmicAccountBarData, type LiveAccountBarData } from './LiveAccountBar';
+import LiveAccountBar, { liveLimitLinePrices, type LiveAccountBarData } from './LiveAccountBar';
+import { useRithmicAccountBar } from './useRithmicAccountBar';
 import type { BacktestChartOrderLine } from '../services/backtestOrderLines';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
 import type { LiveDeskPhoneChartSlots } from './LiveDesk';
@@ -122,8 +123,8 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
   // Upozornění na cenu hlídá služba jen na skutečném trhu (zkušební systém i simulace mají smyšlené ceny).
   const alertWatch = useRithmicAlertWatch(trading, !simulationUrl && trading.system != null && trading.system !== 'Rithmic Test');
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
-  const realAccountBar = useMemo(() => rithmicAccountBarData({ accountName: trading.accountName, system: trading.system, closedPnl: trading.silent ? null : trading.accountClosedPnl }),
-    [trading.accountName, trading.system, trading.accountClosedPnl, trading.silent]);
+  // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
+  const realAccountBar = useRithmicAccountBar(trading);
   const accountBar = accountBarProp ?? realAccountBar;
   // Rozsah tohoto zařízení (určila ho služba při spárování a sama ho vynucuje): obrazovka podle něj jen NENABÍZÍ,
   // co by služba stejně odmítla — aby se o odmítnutí člověk nedozvěděl až po klepnutí v nouzi.

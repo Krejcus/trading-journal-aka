@@ -288,6 +288,20 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-01 — Claude: každý účet přihlášení samostatně + nové účty automaticky (Rithmic) — NENASAZENO
+
+- **Proč:** Filip chce v liště LIVE vybírat mezi všemi Lucid účty (jedno přihlášení) a obchodovat na každém zvlášť;
+  nově koupený účet se má objevit sám. Do teď služba obchodovala jen nainstalovaný účet, další jen jako follower kopírky.
+- **Co:** instalace `LUCID_ACCOUNTS=all` (konfigurace `allAccounts`) = každý účet přihlášení obchodovatelný se stejným
+  stropem/SL; instance vzniká před přihlášením (tabulka čísel) nebo v háčku brokera `onAccounts` před výchozím stavem;
+  appka si volí účet pohledu (`{view}`), příkaz nese `account` a služba ho ověří proti pohledu; leader skupiny kopírky
+  libovolný účet; účet s kopií řídí kopírka (zavření přes ni), jinak samostatně s bránou `soloProblem`; limity RMS po
+  účtech s rezervou rozpočtu; „Načíst účty“ (jen Mac, v klidu) = seznam 302 a nové přihlášení jen při změně.
+- **Oponentura:** copier-design-critic 5× (návrh BLOKUJE→§27, diff 3 kola OPRAVIT, finál OK S VÝHRADAMI — opraveno);
+  detail docs/reviews/rithmic-copier-design-20261129.md §26–30. Codex ne (nemá předplatné).
+- **Bez `LUCID_ACCOUNTS=all`** služba směruje jako e954fefc. Stav účtu u RMS se jen loguje (hodnota u Lucidu neměřená).
+- **Neověřeno:** proti brokerovi; zapojení služby jen kontroly textu zdrojáku.
+
 ### 2026-12-01 — Claude: kopírka Rithmic spojená do stálé služby (fáze 2) — NENASAZENO
 - **Proč:** Filip koupil druhý Lucid účet (`LFE050-…-TEST012`) pod STEJNÝM přihlášením. Nasazená služba (8013d32b) by
   po příštím přihlášení / obnově spojení viděla 2 účty a zablokovala z appky i zavírání (`accountWriteProblem` chtěl

@@ -82,7 +82,7 @@ describe('doplnění mezer v order flow z historie (1. 12. 2026)', () => {
 
   it('služba: jen bez pozice a příkazů, ověřená a úplná odpověď, podmínky znovu po odpovědi, trvalý strop, fatální chyba = konec', () => {
     const server = readFileSync('scripts/rithmic/devTradeServer.ts', 'utf8');
-    expect(server).toContain('if (!acceptingWrites || uncertainWrite || activeCommands > 0 || !broker.isConnected()) return false;');
+    expect(server).toContain('if (!acceptingWrites || uncertainAccounts.size > 0 || activeCommands > 0 || !broker.isConnected()) return false;');
     expect(server).toContain('if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return false;');
     expect(server).toContain('state.positions.length === 0 && state.orders.length === 0 && state.brackets.length === 0');
     expect(server).toContain('if (!flow || gapBusy || gapStopped || at < gapPausedUntil || !historyOk || forcedOut || !tradingIdle()) return;');

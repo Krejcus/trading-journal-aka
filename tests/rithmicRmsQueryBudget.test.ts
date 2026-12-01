@@ -100,20 +100,21 @@ describe('rozpočet dotazů na limity účtu (RMS)', () => {
   it('spouštěč: žádné čtení limitů ve smyčce, pokus se počítá před dotazem a strop je trvalý', () => {
     const server = readFileSync(new URL('../scripts/rithmic/devTradeServer.ts', import.meta.url), 'utf8');
     expect(server).not.toMatch(/setInterval\(\(\) => void refreshLimits\(\), 5_000\)/);
-    expect(server).toMatch(/if \(!rmsLimitsReadDue\(\{ now: Date\.now\(\), lastAttemptAt: limitsAttemptAt, lastOk: limitsAttemptOk, epochChanged: epochNow !== limitsAttemptEpoch, signalAt: accountSignalAt \}\)\) return;/);
-    // Odběr změn účtu je napojený: oznámení od Rithmicu jen nastaví příznak, dotaz hlídá rozestup a rozpočet.
-    expect(server).toMatch(/onAccountUpdate: \(\) => \{ accountSignalAt = Date\.now\(\);/);
-    // Pořadí: rozestup → zápis pokusu → rozpočet → teprve pak dotaz na Rithmic.
+    // Po účtech (§27 bod 10): oznámení změny účtu čte jen výchozí účet a jen jeho vlastní oznámení.
+    expect(server).toContain('if (!rmsLimitsReadDue({ now: Date.now(), lastAttemptAt: slot.attemptAt, lastOk: slot.attemptOk, epochChanged: epochNow !== slot.attemptEpoch, signalAt: isDefault ? accountSignals.get(name) ?? null : null })) return;');
+    // Odběr změn účtu je napojený: oznámení od Rithmicu jen nastaví příznak u SVÉHO účtu, dotaz hlídá rozestup a rozpočet.
+    expect(server).toContain('if (name) accountSignals.set(name, Date.now());');
+    // Pořadí: rozestup → zápis pokusu → rozpočet (ostatní účty s rezervou) → teprve pak dotaz na Rithmic.
     const due = server.indexOf('if (!rmsLimitsReadDue(');
-    const mark = server.indexOf('limitsAttemptAt = Date.now();');
-    const budget = server.indexOf('if (!spendBudget()) return;');
+    const mark = server.indexOf('slot.attemptAt = Date.now();');
+    const budget = server.indexOf('if (!spendBudget(isDefault ? 0 : OTHER_ACCOUNTS_RESERVE)) return;');
     const query = server.indexOf('await broker.readQuantityLimits(account, product)');
     expect(due).toBeGreaterThan(0);
     expect(mark).toBeGreaterThan(due);
     expect(budget).toBeGreaterThan(mark);
     expect(query).toBeGreaterThan(budget);
     expect(server.match(/readQuantityLimits\(/g)?.length).toBe(1);
-    expect(server).toMatch(/Date\.now\(\) - rmsAt < RMS_LIMITS_MAX_AGE_MS \? rms : null/);
+    expect(server).toContain('Date.now() - slot.rmsAt < RMS_LIMITS_MAX_AGE_MS ? slot.rms : null');
     // Výjimka při čtení nemaže poslední známé limity (doběhnou do stáří).
     expect(server).not.toMatch(/catch \{ rms = null; \}/);
     // Přihlášení jde do téhož rozpočtu a záznam leží mimo worktree.

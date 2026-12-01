@@ -343,14 +343,14 @@ describe('hlídání upozornění je oddělené od příkazů (INV-UI-01)', () =
   it('hlídač neimportuje nic z obchodní části služby a zprávy o upozorněních nejsou sledovaný příkaz', () => {
     const watch = source('services/rithmic/alertWatch.ts');
     expect(watch).not.toMatch(/from '\.\/(localExec|rithmicBroker|rithmicClient|rithmicProtection)/);
-    expect(source('lib/rithmicLocalConnection.ts')).toMatch(/UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt'\]\)/);
+    expect(source('lib/rithmicLocalConnection.ts')).toMatch(/UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts'\]\)/);
     const server = source('scripts/rithmic/devTradeServer.ts');
     // Zprávy o upozorněních se vyřídí PŘED rozpočtem obchodních příkazů i před obchodní částí a nikdy do nich
     // nepropadnou: úpravy upozornění nesmí zdržet posun SL ani zavření.
     const branch = server.indexOf("if (alertOp === 'alerts-key' || alertOp === 'alerts-set') {");
     expect(branch).toBeGreaterThan(0);
     expect(branch).toBeLessThan(server.indexOf("if (recent.length >= 20) throw new Error('příliš mnoho příkazů za krátkou dobu');"));
-    expect(branch).toBeLessThan(server.indexOf('exec!.execute(message.command)'));
+    expect(branch).toBeLessThan(server.indexOf('targetExec.execute(command'));
     expect(server.slice(branch, branch + 1_200)).toMatch(/recentAlertOps\.length >= 12[\s\S]*return;\n          \}/);
     // Telefon (nativní appka) si pro klíč chodí z jiného původu: endpoint musí odpovědět na preflight.
     expect(source('api/price-alerts/watch.ts')).toMatch(/if \(handleNativeCors\(req, res, \['POST'\]\)\) return;/);

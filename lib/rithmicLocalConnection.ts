@@ -70,7 +70,8 @@ const RESUME_PROBE_MS = 1_500;
  * Neukládají se do deníku příkazů a jejich selhání nikdy není „nejistý příkaz“ — k brokerovi z nich nic nejde.
  */
 // `trading-halt` = nouzové zastavení služby (ne příkaz k brokerovi — critic 29. 11., P2-2).
-const UNTRACKED_OPS = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt']);
+// `refresh-accounts` = „Načíst účty“ (jen seznam účtů u Rithmicu, žádný obchod — §27 bod 10).
+const UNTRACKED_OPS = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts']);
 const tracked = (op: string): boolean => !UNTRACKED_OPS.has(op);
 
 export class RithmicLocalConnection {
@@ -244,6 +245,16 @@ export class RithmicLocalConnection {
     const link = this.socket;
     if (!link || !this.isOpen()) return false;
     try { link.send(JSON.stringify({ orderFlow: request })); return true; } catch { return false; }
+  }
+
+  /**
+   * Účet pohledu (§27 bod 8, jen zobrazení): služba pak posílá stav, P&L a limity tohoto účtu. Není to příkaz —
+   * nejde do deníku a nečeká se na odpověď; příkazy dál nesou účet výslovně. Vrací, zda zpráva odešla.
+   */
+  sendView(account: string): boolean {
+    const link = this.socket;
+    if (!link || !this.isOpen()) return false;
+    try { link.send(JSON.stringify({ view: account })); return true; } catch { return false; }
   }
 
   /** Odešle příkaz právě jednou. Bez spojení se neodešle; bez odpovědi je výsledek „unknown". */

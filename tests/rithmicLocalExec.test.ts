@@ -929,6 +929,36 @@ describe('místní služba: skutečný účet je vypnutý, dokud ho nezapne plat
     t.broker.stop();
   });
 
+  it('vlastník rušení za běhu (§26 bod 7): účet řízený kopírkou neruší, samostatný účet ruší — jeden pokus', async () => {
+    let problem: string | null = null;
+    let managedByCopier = true;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: () => (managedByCopier ? 'previous-run' : true), positionSettleMs: 20 } });
+    t.exec.enableAutomation();
+    const placed = await t.run(entry());
+    await flush();
+    const entryId = (placed as { result: { orderId: string } }).result.orderId;
+    problem = 'nouzové zastavení obchodu';
+    t.exec.checkConsent();
+    await sleep(80);
+    expect(t.server.orders.get(entryId)?.status).toBe('open');
+    managedByCopier = false;
+    t.exec.checkConsent();
+    await sleep(80);
+    expect(t.server.orders.get(entryId)?.status).not.toBe('open');
+    t.broker.stop();
+  });
+
+  it('brána zápisu dostane cestu (§27 bod 7): samostatný příkaz jde přes bránu, leader přes kopírku ne', async () => {
+    const seen: Array<string | undefined> = [];
+    const t = await setup({ config: { writeGate: (route) => { seen.push(route); return route === 'solo' ? 'kopírka: účet je follower zapnuté skupiny' : null; } } });
+    const refused = await t.exec.execute(entry() as never, { route: 'solo' });
+    expect(refused).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/follower zapnuté skupiny/) });
+    const ok = await t.exec.execute({ ...entry(), clientId: 'leader1' } as never, { route: 'leader' });
+    expect(ok.ok).toBe(true);
+    expect(seen).toEqual(['solo', 'leader']);
+    t.broker.stop();
+  });
+
   it('stálá služba: zrušení po zastavení se uzná jen podle konečného stavu; nepotvrzené = blokující incident (Codex 3. kolo P1-2)', async () => {
     let problem: string | null = null;
     const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: true, positionSettleMs: 20, moveConfirmMs: 120 } });

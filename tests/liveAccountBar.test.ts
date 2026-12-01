@@ -95,3 +95,24 @@ describe('skutečný účet Rithmicu v liště', () => {
     expect(liveBarFirmKey('Rithmic', 'ACC-1')).toBe('Rithmic');
   });
 });
+
+describe('Rithmic: všechny účty přihlášení v liště (§26/§27)', () => {
+  it('účty, skupiny a stav ze služby; problém účtu = neověřitelný, zapnutá skupina ARMED', async () => {
+    const { rithmicAccountsBarData } = await import('../components/LiveAccountBar');
+    const data = rithmicAccountsBarData({
+      accounts: [{ name: 'LFE025', closedPnl: -593, problem: null }, { name: 'LFE050', closedPnl: null, problem: 'přihlášení nevidí účet' }],
+      system: 'LucidTrading', viewAccount: 'LFE050',
+      groups: [{ id: 'g', name: 'Skupina 1', leader: 'LFE025', followers: [{ account: 'LFE050', multiplier: 1, enabled: true }] }, { id: 'x', name: 'Cizí', leader: 'JINY', followers: [] }],
+      armedGroupId: 'g',
+    });
+    expect(data?.tradedAccountId).toBe('LFE050');
+    expect(data?.accounts).toEqual([
+      { id: 'LFE025', name: 'LFE025', firm: 'LucidTrading', realizedToday: -593 },
+      { id: 'LFE050', name: 'LFE050', firm: 'LucidTrading', realizedToday: null, status: 'unverifiable' },
+    ]);
+    expect(data?.groups).toEqual([{ id: 'g', name: 'Skupina 1', leaderId: 'LFE025', state: 'ARMED', followers: [{ accountId: 'LFE050', ratio: 1, copying: true }] }]);
+    expect(rithmicAccountsBarData({ accounts: [], system: 'x', viewAccount: 'a' })).toBeNull();
+    // Výchozí účet služba nevidí: lišta se ukáže s výzvou k výběru (P2-3).
+    expect(rithmicAccountsBarData({ accounts: [{ name: 'LFE050', closedPnl: null, problem: null }], system: 'x', viewAccount: null })?.tradedAccountId).toBe('Vyber účet');
+  });
+});

@@ -45,7 +45,7 @@ export interface LocalExecConfig {
    * `'previous-run'` (follower kopírky, 1. 12. 2026): jen po pádu (incident z minula) — zastavení a vypnutí kopírky
    * ruší kopie kopírka sama (jediný vlastník rušení, critic 1. 12., nález 3c).
    */
-  cancelPendingOnStop?: boolean | 'previous-run';
+  cancelPendingOnStop?: boolean | 'previous-run' | (() => boolean | 'previous-run');
   /** Dělení jednoho vstupu s víc kusy (zmenšit ochranu → zavřít 1 ks). Zapíná jen spouštěč (zatím Rithmic Test). */
   entrySplit?: boolean;
   /** Výměna jedné nohy za pár SL+TP u víc kusů (zrušit → zadat pár). Pozdní dílčí vyplnění rušené nohy nejde
@@ -133,7 +133,7 @@ export interface LocalExecConfig {
    * Kopírka (follower): ptá se TĚSNĚ před každým zápisem nového vstupu k brokerovi (i uvnitř výměny čekajícího
    * vstupu). Důvod = zápis neodejde (`BrokerRequestNotSentError`). Snížení rizika se neptá. Bez něj nic.
    */
-  writeGate?: () => string | null;
+  writeGate?: (route?: LocalExecRoute) => string | null;
   closeStore?: {
     load(account: string): { pending: LocalExecClose[]; closed: LocalExecClose[] } | null;
     save(account: string, state: { pending: LocalExecClose[]; closed: LocalExecClose[] }): void;
@@ -222,6 +222,11 @@ export interface LocalExecClose {
   pointsTotal: number;
   reason?: 'sl' | 'tp' | 'manual';
 }
+
+/** Komu zápis patří (§27 bod 7): příkaz leadera přes kopírku, kopie followerovi, nebo samostatný příkaz služby. */
+export type LocalExecRoute = 'leader' | 'copy' | 'solo';
+/** `stillAllowed` = klient smí pořád zapisovat; `route` nastavuje jen služba nebo kopírka, nikdy klient. */
+export interface LocalExecContext { stillAllowed?: () => string | null; route?: LocalExecRoute }
 
 export type LocalExecCommand =
   /** `triggerPrice` = spoušť Stop vstupu; `stopPrice` / `targetPrice` jsou ceny SL / TP. */
@@ -357,6 +362,8 @@ export class LocalExec {
 
   /** Zapojit se na události adaptéru. Volat PŘED `broker.start()`, ať neunikne výchozí stav. */
   attach(): void {
+    // Idempotentní (§27, critic P3-1): druhé připojení by každou událost zpracovalo dvakrát.
+    if (this.unsubscribe) return;
     this.unsubscribe = this.broker.subscribe((event) => this.onEvent(event));
   }
 
@@ -735,14 +742,16 @@ export class LocalExec {
     // souhlas ověřuje vždy znovu a bez mezipaměti.
     if (this.now() - this.consentWatchAt < 2_000) return;
     this.consentWatchAt = this.now();
-    const previousRunOnly = this.config.cancelPendingOnStop === 'previous-run';
-    const stopReason = (previousRunOnly ? null : this.consentProblem()) ?? (this.config.cancelPendingOnStop && this.sticky !== null ? 'incident z předchozího běhu služby' : null);
+    // Vlastník rušení se může měnit za běhu (účet přechází mezi kopírkou a samostatným obchodem, §26 bod 7).
+    const cancelMode = typeof this.config.cancelPendingOnStop === 'function' ? this.config.cancelPendingOnStop() : this.config.cancelPendingOnStop;
+    const previousRunOnly = cancelMode === 'previous-run';
+    const stopReason = (previousRunOnly ? null : this.consentProblem()) ?? (cancelMode && this.sticky !== null ? 'incident z předchozího běhu služby' : null);
     if (stopReason === null) { this.consentEndedReported = false; return; }
     const accountId = this.own();
     const legIds = new Set(accountId === undefined ? [] : this.broker.listBrackets(accountId).flatMap((bracket) => bracket.legs.map((leg) => leg.orderId)));
     const waiting = [...this.orders.values()].filter((order) => !TERMINAL.has(order.status) && isEntryTag(order) && !legIds.has(order.brokerOrderId));
     if (waiting.length === 0) { this.consentEndedReported = false; return; }
-    if (this.config.cancelPendingOnStop && this.automation && this.connected && accountId !== undefined && (this.config.accountProblem?.() ?? null) === null) {
+    if (cancelMode && this.automation && this.connected && accountId !== undefined && (this.config.accountProblem?.() ?? null) === null) {
       // Stálá služba: jeden pokus o zrušení každého vlastního čekajícího vstupu (nic se neopakuje; evidence pokusů je
       // společná s hlídačem přikoupení). Úspěch až podle konečného stavu v knize — přijetí požadavku ani výsledek
       // adaptéru (při vypršení `undefined`, `filled` bere jako konečný) nestačí (Codex 29. 11., 3. kolo, P1-2).
@@ -1340,7 +1349,7 @@ export class LocalExec {
    * `context.stillAllowed` (volitelné) = ověří, že klient smí pořád zapisovat (např. spárované zařízení nebylo mezitím
    * odvoláno); volá se v poslední kontrole těsně před zápisem vstupu (Codex 29. 11., A–E P1-8).
    */
-  async execute(raw: LocalExecCommand, context?: { stillAllowed?: () => string | null }): Promise<LocalExecResult> {
+  async execute(raw: LocalExecCommand, context?: LocalExecContext): Promise<LocalExecResult> {
     // Zápisy do SL/TP (posun, přidání, výměna) se počítají po celou dobu běhu: dělení vstupu nesmí začít,
     // dokud některý z nich nemá známý výsledek (opožděná změna by ochraně vrátila původní množství).
     const op = (raw as unknown as { op?: unknown } | null)?.op;
@@ -1359,7 +1368,7 @@ export class LocalExec {
   private legWriteUnknown = false;
   private legOpsInFlight = 0;
   private lastLegOpAt = 0;
-  private async executeInner(raw: LocalExecCommand, context?: { stillAllowed?: () => string | null }): Promise<LocalExecResult> {
+  private async executeInner(raw: LocalExecCommand, context?: LocalExecContext): Promise<LocalExecResult> {
     const refuse = (message: string): never => {
       throw new BrokerRequestNotSentError(message);
     };
@@ -1652,7 +1661,7 @@ export class LocalExec {
             if (late !== null) return late;
             if (this.blocked !== null) return `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})`;
             // Kopírka (follower): těsně před zápisem nového rizika — mezitím mohla přijít brzda (oponentura N5).
-            return reduceOnly ? null : this.config.writeGate?.() ?? null;
+            return reduceOnly ? null : this.config.writeGate?.(context?.route) ?? null;
           };
           if (stopTicks === undefined && targetTicks === undefined) {
             const late = consentNow();

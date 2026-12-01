@@ -439,3 +439,138 @@ Opravy §23 body 1–7 critic potvrdil. Nové:
   ne samotný nepotvrzený incident; předání a instalátor dál chtějí i potvrzené incidenty.
 - Zůstává netestované chování zapojení ve službě (poškozený soubor kopírky → služba běží, konec = riziko) — jen
   kontroly textu zdrojáku; ověří se při prvním běhu.
+
+## 26. Každý účet přihlášení samostatně + automaticky nové účty (návrh, 1. 12. 2026)
+
+**Proč:** Filip chce v liště LIVE vybírat mezi všemi účty přihlášení (a skupinami kopírky) a na každém obchodovat
+samostatně; nově koupený účet pod stejným přihlášením se má objevit sám, bez `lucid.env` a instalátoru. Dnes služba
+obchoduje jen účet grafu (`chartAccountName`), followeři jen přes kopírku (`writeGate` = povolení z rozeslání).
+
+**Dotčené invarianty:** INV-ELIG-01/02 (způsobilost = účet v relaci přihlášení, ne seznam z instalace),
+INV-DEFAULT-01/02 (DISARMED start, neznámo = stop), INV-ARM-01/03 (leader skupiny = libovolný obchodovatelný účet;
+brány ARM i pro ruční zápis na členy), INV-BRAKE-01/02 (zastavení ruší čekající vstupy na KAŽDÉM účtu, jeden vlastník
+rušení), INV-RECON-01 (načtení účtů = nové přihlášení → kopírka vypnutá), INV-OUTBOX-01 (beze změny, zápisy per
+instance), INV-PART-01/03 (ruční obchod na followerovi zapnuté skupiny ne), INV-RISK-01 (strop a SL z instalace pro
+všechny účty), INV-UI-01..03 (výběr účtu je zobrazení; příkaz nese účet výslovně a ověřuje ho služba).
+
+**Návrh:**
+1. **Konfigurace:** nové pole `allAccounts: true` (instalátor `LUCID_ACCOUNTS=all` v lucid.env → `--accounts all`;
+   změna = změna rizika s potvrzením). S `allAccounts` je `followers` prázdné (oba najednou = neplatná konfigurace).
+   `account` zůstává = výchozí účet (graf po startu, `hello.account`, staré klienty a iPhone bez nového bundlu).
+   Bez pole = dnešní chování beze změny. Jen stálá služba (ALWAYS); režim se souhlasem (lucid.sh) se nemění.
+2. **Způsobilost (INV-ELIG-01):** s `allAccounts` smí zápis na účet X jen když identita výchozího účtu platí (je
+   v relaci právě jednou) a X je v relaci právě jednou (podle jména z brokera). `tradingProblem`/`accountWriteProblem`
+   dostanou množinu povolených účtů = relace (jinak instalace jako dnes). Strop (`maxQuantity`), povinný SL, funkce,
+   nouzové zastavení, kód a halt platí pro všechny účty stejně.
+3. **Instance:** jedna `LocalExec` na každý účet relace, vytvořená při prvním výskytu (start i obnova spojení s novým
+   účtem — `ensureExecs()` po připojení a v 10 s kontrole). Nová instance dostane totéž co ostatní: `attach`,
+   `holdBlock` při nepotvrzeném incidentu z minula, `enableAutomation`, `checkConsent`. Instance se nikdy neruší
+   (zmizelý účet = `accountProblem` „není v relaci“ → žádný zápis, zobrazí se). `servedIds` = všechny instance →
+   konec běhu, předání a restart posuzují všechny účty.
+4. **Směrování příkazů:** příkaz z appky nese `account` (jméno). Chybí = výchozí účet (starý klient). Služba:
+   neznámý/nepovolený účet = odmítnutí; účet je leader ZAPNUTÉ skupiny → `copier.executeLeader(account, …)`
+   (rozeslání); účet je follower zapnuté skupiny nebo má otevřenou/rozpracovanou kopii (epizoda, ledger sent/unknown,
+   čekající rušení kopírky) → odmítnutí „účet řídí kopírka“; jinak `exec(account).execute(command, {stillAllowed,
+   solo: true})`. `lookup` a `ack` (vč. `blockedId`) proti instanci daného účtu.
+5. **writeGate:** zápis followera bez povolení kopírky dnes stojí. Nově: `writeGate(context)` — kopie (z kopírky) dál
+   `copier.writeProblem(account)`; samostatný příkaz (`solo: true`, jen ze serveru, appka ho nastavit nemůže)
+   `copier.soloProblem(account)` = kill, follower zapnuté skupiny, epizoda/ledger/rušení na účtu, ARM probíhá.
+6. **ARM (INV-ARM-01):** leader skupiny = jakýkoli obchodovatelný účet (port existuje a je dostupný), ne `chartAccount`.
+   Navíc brána: žádný člen skupiny nemá rozběhnutý samostatný příkaz (`busy(account)` ze serveru). Ostatní brány
+   (flat, bez příkazů, bez incidentu) beze změny.
+7. **Zastavení — jeden vlastník rušení (INV-BRAKE-01):** `cancelPendingOnStop` se rozhoduje za běhu podle účtu:
+   kopírka vlastní čekající vstupy účtu, který je follower zapnuté skupiny nebo má epizodu/ledger/rušení kopírky
+   (pak instance jen 'previous-run'); jinak instance ruší své čekající vstupy sama (`true`). Leader zapnuté skupiny =
+   instance (jako dnes).
+8. **Zobrazení (INV-UI-*):** spojení si volí účet pohledu (`{view: account}`; výchozí = výchozí účet). Služba posílá
+   `state` (s polem `account`), `beat.pnl`, `limits`, `tradingBlocked`/`closeBlocked` pro účet pohledu; `hello` a nová
+   zpráva `accounts` nesou seznam `[{name, tradable, problem, closedPnl, role}]`. Appka: lišta účtu nabízí účty
+   i skupiny (skupina = pohled na jejího leadera); stav, lístek, deník nejistých položek a P&L jsou podle účtu; příkaz
+   nese účet, ze kterého appka zobrazuje stav. Výběr nic neautorizuje — služba ověří účet znovu při příkazu.
+9. **Limity RMS (rozpočet!):** výchozí účet jako dnes (signály i 6 h). Ostatní účty: čtení jen pro účet, na který se
+   někdo dívá (pohled), nejvýš jednou za 6 h na účet a ne na signál změny účtu; bez načtených limitů platí strop
+   z instalace a RMS brokera (číselný strop instalace je i tak v `LocalExec`).
+10. **Nové účty automaticky:** seznam účtů čte Rithmic jen při přihlášení. Nový účet se objeví po další obnově spojení
+    nebo restartu služby; navíc tlačítko „Načíst účty“ (jen Mac, jen když všechny účty `canRestart`, kopírka vypnutá,
+    rozpočet přihlášení dovolí, nejvýš 1× za 10 min) → řízené nové přihlášení (`dropAndReconnect`). Kopírka je po něm
+    vypnutá (INV-RECON-01), instance nového účtu vznikne podle bodu 3.
+
+**Vědomě mimo v1:** DLL/zámek propky se jen zobrazuje (odmítnutí brokera); denní zámek kopírky se týká jen skupiny.
+
+## 27. Oponentura §26 (critic 1. 12.: OPRAVIT PŘED COMMITEM — P1 ×3, P2 ×8) — verze 2 návrhu
+
+Platí §26 s těmito změnami:
+
+1. **Instance dřív než první událost (P1-1, P2-11):** instance všech účtů z trvalé tabulky čísel (`entries` tohoto
+   systému) vzniknou a připojí se PŘED `broker.start()`. Účet poprvé viděný při přihlášení: broker zavolá háček
+   `onAccounts(names)` v `connectOnce` hned po očíslování, PŘED výchozím stavem a incidenty — instance vznikne a připojí
+   se synchronně uvnitř. Nová instance zdědí nepotvrzený incident z minula (`holdBlock`) a blokující incidenty adaptéru
+   bez čísla účtu, které služba od startu viděla (seznam ve službě).
+2. **Směrování podle kopírky, ne podle ARM (P1-2):** účet == `copier.fanoutLeader()` (zapnutá skupina nebo rozpracovaná
+   epizoda) → `executeLeader(account, …)`. Všechna použití `chartAccount` v kopírce → `group.leader` (stav, ARM, rozeslání,
+   ceny leadera). ARM: leader musí mít port a být dostupný.
+3. **Strop `'rms'` (P1-3):** limity RMS se čtou pro KAŽDÝ obchodovaný účet zvlášť a instance je dostane (`quantityLimits`
+   per účet). Bez limitů účtu = vstup odmítnut (stejně jako dnes u výchozího).
+4. **Způsobilost (P2-4):** bez kotvy výchozím účtem — brána = systém + uživatel konfigurace a cílový účet v relaci
+   právě jednou; zavření, rušení a SL/TP jdou i bez výchozího účtu. Stav účtu u RMS (řádek 304 ze čtení limitů):
+   výslovně jiný než `active` = žádný nový vstup ani ARM; prázdný/chybějící = jen zobrazení „neověřeno“ + zápis do logu
+   (hodnotu u Lucidu jsme neměřili — blokovat prázdné by mohlo zastavit všechny účty; rozhodnutí po prvním měření).
+5. **Brzdy na účtu kopírky (P2-5):** `flatten` na účtu, který kopírka řídí, jde přes `copier.flattenAccounts(skupina,
+   symbol, účet)`; ostatní příkazy odmítnuty s odkazem na Kopírku (rušení kopií má jediného vlastníka).
+6. **Kill a kopírka bez souboru (P2-6):** kill = žádné nové riziko na účtech, které jsou v nějaké skupině; nouzové
+   zastavení = všechny účty. Kopírka neběží (`copier === null`): nečitelný soubor = nové vstupy jen na výchozím účtu;
+   čitelný soubor s epizodou/nejistým zápisem = ty účty bez nových vstupů.
+7. **Role instance (P2-7):** výchozí účet si drží svou značku výměny ochrany; každý jiný účet má vlastní soubor
+   (dnes `markerFor(…, true)`). `writeGate(context)`: `solo` (jen směrovač služby) = `soloProblem(účet)`; `leader` (jen
+   `executeLeader`) = bez kopírkové brány; jinak (kopie, chybějící kontext) = `copier.writeProblem(účet)` — u výchozího
+   účtu chybějící kontext = dnešní chování (bez brány). Kopírka kontext z příkazu klienta nepřebírá.
+8. **Hledání a pohled (P2-8):** `lookup` jde na instanci účtu z příkazu (appka ho nese z deníku podle účtu). Spojení,
+   které poslalo `{view}`, musí posílat `account` u každého příkazu a ten musí být roven pohledu (jinak odmítnutí). Bez
+   `{view}` (starý klient) = výchozí účet a jen jeho `state`.
+9. **Konec běhu (P2-9):** posouzení přes všechny účty jako dnes u výchozího (pozice = riziko). Ruční pozice
+   z R|Traderu = incident z minula — vědomě (služba ji při výpadku nespravuje). „Načíst účty“ chce flat všude.
+10. **Rozpočet (P2-10):** signál změny účtu čte znovu jen účet, ze kterého přišel, a jen pokud se ten účet čte
+    (výchozí, nebo má pohled). Ostatní účty: čtení při prvním pohledu/příkazu a pak nejdřív po 6 h, signál nejdřív po
+    30 min; každé čtení jiného než výchozího účtu nechá v týdenním stropu rezervu 60 dotazů pro přihlášení a výchozí
+    účet. „Načíst účty“: nejdřív seznam (302, 1 dotaz), nové přihlášení jen při změně; podmínky jako předání (flat,
+    žádný příkaz, nejistý zápis, poslední zápis > 5 s, kopírka vypnutá), rezerva přihlášení, nejvýš 1× za 10 min.
+11. **P3:** lišta u skupiny s vypnutou kopírkou píše „kopírka vypnutá — obchod jen na leaderovi“; mapa portů a seznam
+    účtů kopírky jsou dynamické a kopírka ve stálé službě se všemi účty vzniká vždy; výchozí stav N účtů při přihlášení
+    vědomě beze změny.
+
+## 28. Druhé kolo na hotový diff (critic: OPRAVIT PŘED COMMITEM — P1 ×1, P2 ×5) — opraveno
+
+1. **P1-1 dosavadní instalace (jeden účet grafu):** brána „leader = účet grafu“ zůstává bez `allAccounts` (volba kopírky
+   `anyLeader`). `executeLeader` na účet, který není leader rozesílané skupiny, nový vstup odmítne, ale zavření, zrušení
+   a správu vlastního obchodu pustí samostatně (`route: 'solo'`) — brzda nikdy neskončí odmítnutím.
+2. **P2-1 kill:** se všemi účty `writeGate('leader')` = `copier.leaderProblem(účet)` — po kill žádné nové riziko na
+   účtech skupin ani přes rozpracovanou kopii. Dosavadní instalace beze změny.
+3. **P2-2 zavření účtu kopírky bez skupiny:** skupina se dohledá podle členství; bez ní jde zavření přímo na instanci.
+   Odmítnutí `flattenAccounts` před zápisem není nejistý zápis.
+4. **P2-3 výchozí účet zmizí:** lišta se ukáže s „Vyber účet“ a jde vybrat jiný účet.
+5. **P2-4 ARM bez limitů:** se všemi účty brána ARM „limity RMS účtu ještě nejsou načtené“ (a jejich načtení vyžádá).
+6. **P2-5 „Načíst účty“:** během načítání služba odmítá příkazy i zapnutí kopírky; před novým přihlášením broker znovu
+   zavolá kontrolu klidu (jinak nové přihlášení odloží).
+7. **P3:** `attach()` idempotentní; přepnutí účtu v appce smaže stav předchozího účtu a nepřidá umělou svíčku; nejistý
+   zápis po účtech (potvrzení na B nesmaže nejistotu A); potvrzené blokace adaptéru nový účet nezdědí; starý řádek
+   `LUCID_FOLLOWERS` vedle všech účtů nic neblokuje (jen log); stav účtu u RMS se zatím jen loguje (hodnota u Lucidu
+   neměřená — vynucení po měření); limity se čtou jen pro členy rozesílané skupiny, výchozí účet a účty s pohledem.
+
+## 29. Třetí kolo (critic: OPRAVIT PŘED COMMITEM — 2 nové P2) — opraveno
+
+Předchozí P1/P2 critic potvrdil jako opravené. Nové:
+1. **P2-A:** řízení kopií (`managedAccount`) rozlišuje `copy` (follower zapnuté skupiny / kopie v epizodě) a `pending`
+   (jen zápis kopírky na cestě nebo nejistý zápis). Přesměrování a odmítnutí správy jen pro `copy` a jen se všemi účty;
+   `pending` jde samostatně — nové riziko zastaví `soloProblem`, posun SL/TP, rušení a zavření projdou. Dosavadní
+   instalace směruje jako před touto změnou.
+2. **P2-B:** nepřipnutý účet grafu (Rithmic Test bez `--account`) = výchozí účet pro směrování.
+3. **P3:** brzdy (zavřít, zrušit) projdou i během „Načíst účty“; zděděné blokace se mažou, až je nedrží žádný účet;
+   nejistý zápis kopie se eviduje u účtu followera. §27 bod 4 (stav účtu u RMS) platí v podobě §28 bod 7 — jen log.
+
+## 30. Čtvrté kolo (critic: OK S VÝHRADAMI) — výhrada opravena
+
+- P2-A, P2-B a P3 z třetího kola critic potvrdil; dosavadní instalace směruje jako e954fefc.
+- **Výhrada (P3):** nejistý zápis kopie se eviduje u followera jen se všemi účty (dosavadní instalace u účtu grafu jako
+  dřív); `copier-ack-account` ho u followera smaže, `copier-ack` smaže followery, které kopírka už neeviduje.
+- Zůstává: chování zapojení ve službě hlídají jen kontroly textu zdrojáku (služba nejde spustit v testu bez brokera);
+  proti brokerovi neověřeno; hodnota stavu účtu u RMS u Lucidu neměřená (jen log).

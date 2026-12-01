@@ -49,9 +49,12 @@ describe('stále připravený obchod (--always-trading) — zapojení ve služb�
     expect(server).toContain('?? installMarkActive();');
     expect(server.indexOf("if (rawCommand.op === 'trading-halt') {")).toBeLessThan(server.indexOf('const denied = scopeProblem(access.scope, rawCommand.op);'));
     expect(server).toContain("message.command.op !== 'flatten' && message.command.op !== ('trading-halt' as string)");
-    expect(server).toContain('...(ALWAYS ? { alwaysTrading: true, tradingBlocked: alwaysSnapshot().problem } : {}), ...(installedAccount ? { closeBlocked: accountWriteProblem(installedAccount, sessionAccounts()) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {})');
+    // Podle účtu pohledu (§27 bod 8); výchozí účet = dosavadní chování (bez cíle).
+    expect(server).toContain('...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {})');
+    expect(server).toContain("const targetOf = (name: string | null | undefined): string | undefined => (name && name !== defaultName() ? name : undefined);");
+    expect(server).toContain('const tradingBlockedFor = (name: string | null | undefined): string | null => alwaysSnapshot(targetOf(name)).problem;');
     // důvod blokace i na prázdném účtu
-    expect(server).toContain("broadcast({ type: 'trading-blocked', tradingBlocked: now });");
+    expect(server).toContain("if (!first) socket.send(JSON.stringify({ type: 'trading-blocked', tradingBlocked: now }));");
   });
 });
 
@@ -171,9 +174,9 @@ describe('Codex A–E (29. 11.)', () => {
     expect(server).toContain('const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
     expect(server).toContain('return installedAccountOf(raw, envAccount, envFollowers, ALWAYS);');
     expect(server).toContain("const stillAllowed = () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null);");
-    // Kopírka: leader jde přes ni se stejnou poslední kontrolou klienta.
-    expect(server).toContain('const out = await copier.executeLeader(message.command, { stillAllowed });');
-    expect(server).toContain('} else result = await exec!.execute(message.command, { stillAllowed });');
+    // Kopírka: leader jde přes ni se stejnou poslední kontrolou klienta; samostatný příkaz s bránou `solo` (§27).
+    expect(server).toContain('const out = await copier.executeLeader(command, { stillAllowed }, target!);');
+    expect(server).toContain("try { result = await targetExec.execute(command, { stillAllowed, ...(ALL_ACCOUNTS ? { route: 'solo' as const } : {}) }); }");
     expect(server).toContain("dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'])");
   });
 });
@@ -248,8 +251,8 @@ describe('zastavení v appce (web)', () => {
     expect(hook).toContain("if ('closeBlocked' in message) setCloseBlocked(");
   });
   it('služba rozesílá změnu zastavení zvenčí a schopnost zavřít (každé 2 s jen při změně)', () => {
-    expect(server).toContain("broadcast({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close,");
-    expect(server).toContain('if (halt === publishedHalt && close === publishedClose) return;');
+    expect(server).toContain("socket.send(JSON.stringify({ type: 'trading-halt', tradingHalt: haltNow(), closeBlocked: close,");
+    expect(server).toContain('if (publishedHalt.get(socket) === key) continue;');
   });
   it('PC: zastavení má pevné místo (ostatní tlačítka nad ním), po zastavení štítek; povolení jinde, jen místní Mac, dialog s generací', () => {
     expect(desk).toContain('const haltControl = tradingHalt != null && !trading.readOnly;');
@@ -258,5 +261,75 @@ describe('zastavení v appce (web)', () => {
     expect(desk).toContain('const haltSettled = () => Date.now() - haltChangedAt.current >= 1_500;');
     expect(desk).toContain('{haltSlot}\n      </div>,\n      document.body,'); // i v prázdném stavu bez ceny
     expect(desk).not.toContain('resumeArmed');
+  });
+});
+
+describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1. 12. 2026)', () => {
+  const brokerSource = readFileSync(new URL('../services/rithmic/rithmicBroker.ts', import.meta.url), 'utf8');
+  const conn = readFileSync(new URL('../lib/rithmicLocalConnection.ts', import.meta.url), 'utf8');
+  it('instance všech účtů vzniknou před přihlášením; nový účet v háčku brokera před výchozím stavem (P1-1)', () => {
+    expect(server.indexOf('for (const entry of entries) if (entry.system === SYSTEM) ensureExec(entry.accountId);')).toBeLessThan(server.indexOf('  await broker.start();'));
+    expect(server).toContain('onAccounts: (names) => onAccountsHook?.(names),');
+    expect(server).toContain('onAccountsHook = (names) => { for (const name of names) ensureExec(name); };');
+    // Nová instance: připojit, zdědit blokace adaptéru bez účtu, pak incident z minula / automatika / odběry.
+    const ensure = server.slice(server.indexOf('const ensureExec = (name: string): void => {'));
+    expect(ensure.indexOf('item.attach();')).toBeLessThan(ensure.indexOf('for (const incident of globalIncidents) item.onIncident(incident);'));
+    expect(server).toContain("if (tag) item.holdBlock({ kind: 'previous-run-unsafe'");
+    const hook = brokerSource.indexOf('try { config.onAccounts?.([...textByNumber.values()]); }');
+    expect(hook).toBeGreaterThan(0);
+    expect(hook).toBeLessThan(brokerSource.indexOf('let baselineSeq = liveSeq;'));
+  });
+  it('cílový účet: pohled → příkaz musí nést týž účet; starý klient jen výchozí účet; pole účtu se do LocalExec nedostane', () => {
+    const block = server.slice(server.indexOf('const view = views.get(socket);'), server.indexOf('const view = views.get(socket);') + 2600);
+    expect(block).toContain('if (view?.declared && named !== view.account) throw new Error(');
+    expect(block).toContain("if (!view?.declared && target !== defaultName()) throw new Error(");
+    expect(block).toContain('const { account: _ignored, ...rest } = rawCommand;');
+    expect(block.indexOf('if (view?.declared && named !== view.account)')).toBeLessThan(block.indexOf('activeCommands++;'));
+    // Stav jen spojením s pohledem na účet instance.
+    expect(server).toContain('if (socket.readyState === WebSocket.OPEN && viewName(socket) === (name ?? defaultName())) socket.send(message);');
+    // Pohled ověří účet proti seznamu služby a pošle identitu bez svíček.
+    expect(server).toContain("if (typeof viewRequest !== 'string' || !accountsList().some((item) => item.name === viewRequest))");
+  });
+  it('směrování: leader rozesílané skupiny přes kopírku; účet kopírky jen brzda přes kopírku; jinak samostatně s bránou solo', () => {
+    expect(server).toContain('if (copier && fanout && fanout.account === target) {');
+    expect(server).toContain('try { summary = await copier.flattenAccounts(managed.groupId, CONTRACT, target!); }');
+    expect(server).toContain("if (rawCommand.op !== 'flatten') result = { ok: false, sent: false,");
+    // Účet bez skupiny: zavření jde přímo (brzda nesmí skončit odmítnutím, critic 2. kolo P2-2).
+    expect(server).toContain("else if (!managed.groupId) result = await targetExec.execute(command, { stillAllowed, route: 'solo' });");
+    // Kill: leader přes kopírku jen bez nového rizika (P2-2-1); „Načíst účty“ zastaví nové příkazy (P2-5).
+    expect(server).toContain("if (route === 'leader') return copier ? copier.leaderProblem(account as string) : null;");
+    expect(server).toContain("if (refreshingAccounts && rawCommand.op !== 'flatten' && rawCommand.op !== 'cancel') throw new Error('služba právě načítá účty");
+    expect(server).toContain('try { outcome = await broker.refreshAccountList!(() => refreshAccountsProblem({ ignoreSpacing: true })); }');
+    expect(server).toContain('anyLeader: ALL_ACCOUNTS,');
+    expect(server).toContain("if (route === 'solo') return copier ? copier.soloProblem(account as string) : copierlessSoloProblem(account as string);");
+    expect(server).toContain("cancelPendingOnStop: () => (copier && account !== undefined && copier.managedAccount(account)?.kind === 'copy' ? 'previous-run' as const : true),");
+    // Řízení kopií jen se všemi účty a jen účet s kopií (3. kolo P2-A); nepřipnutý účet grafu = výchozí (P2-B).
+    expect(server).toContain("const managedNow = ALL_ACCOUNTS && copier && rawCommand.op !== 'ack' && target ? copier.managedAccount(target) : null;");
+    expect(server).toContain("const managed = managedNow?.kind === 'copy' ? managedNow : null;");
+    expect(server).toContain('name === chartAccountName || (!exec!.pinned() && name === defaultName()) ? exec');
+    // Dohledání na účtu příkazu.
+    expect(server).toContain('const result = await commandStatus(broker, rawCommand, CONTRACT, lookupId);');
+  });
+  it('„Načíst účty“: jen Mac, jen všechny účty, klid jako předání, rezerva rozpočtu, rozestup 10 min', () => {
+    const op = server.slice(server.indexOf("if (rawCommand.op === 'refresh-accounts') {"), server.indexOf("if (rawCommand.op === 'refresh-accounts') {") + 1600);
+    expect(op).toContain("if (!access.local) throw new Error(");
+    expect(op).toContain('if (!ALL_ACCOUNTS) throw new Error(');
+    expect(op.indexOf('const problem = refreshAccountsProblem();')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
+    expect(op.indexOf('if (!spendBudget(OTHER_ACCOUNTS_RESERVE))')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
+    expect(op.indexOf('refreshingAccounts = true;')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
+    const check = server.slice(server.indexOf('const refreshAccountsProblem = ('), server.indexOf('const refreshAccountsProblem = (') + 1600);
+    for (const part of ['10 * 60_000', 'activeCommands > 0', 'uncertainAccounts.size > 0', 'performance.now() - lastWriteAt < 5_000', 'copier.restartProblem()', 'canRestart(CONTRACT)', 'unsettledPositions', 'return accountLoginPrecheck();']) expect(check).toContain(part);
+    expect(conn).toContain("'trading-halt', 'refresh-accounts']");
+  });
+  it('limity: každý obchodovaný účet své (strop rms); bez limitů členů skupiny kopírka nejde zapnout; stav RMS zatím jen log', () => {
+    expect(server).toContain('...(ALL_ACCOUNTS ? { quantityLimits: () => { if (account !== undefined) wantLimits(account); return limitsFor(account); } }');
+    expect(server).toContain("if (ALL_ACCOUNTS && !limitsFor(name)) { wantLimits(name); void refreshLimits(); return 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli'; }");
+    expect(server).toContain('console.log(`[limity] ${name}: stav účtu u Rithmicu „${status ?? \'neuveden\'}“`);');
+    expect(server).not.toContain('accountStatusProblem');
+  });
+  it('appka: účet k příkazu jen u služby s pohledy; pohled není příkaz', () => {
+    const hook = readFileSync('hooks/useRithmicLocalTrading.ts', 'utf8');
+    expect(hook).toContain('const addressed = identity?.views === true && identity.account ? { ...command, account: identity.account } : command;');
+    expect(conn).toContain('try { link.send(JSON.stringify({ view: account })); return true; } catch { return false; }');
   });
 });

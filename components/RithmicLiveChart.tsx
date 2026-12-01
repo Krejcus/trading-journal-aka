@@ -12,7 +12,8 @@ import { useRithmicAlertWatch } from '../hooks/useRithmicAlertWatch';
 import { rithmicLocalUrl } from '../lib/rithmicLocalLink';
 import { cmeSessionCloseWarning } from '../lib/cmeSessionClose';
 import type { TradeToast } from '../lib/liveTradeToasts';
-import { rithmicAccountBarData, type LiveAccountBarData } from './LiveAccountBar';
+import { type LiveAccountBarData } from './LiveAccountBar';
+import { useRithmicAccountBar } from './useRithmicAccountBar';
 import { buildLiveStatusStrip } from '../services/liveStatusStrip';
 
 /** Obrazovka počítá riziko a velikost napevno pro MNQ — jiný kontrakt by dával špatná čísla. */
@@ -47,8 +48,8 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   const alertsReal = !simulationUrl && trading.system != null && trading.system !== 'Rithmic Test';
   const alertWatch = useRithmicAlertWatch(trading, alertsReal);
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
-  const realAccountBar = useMemo(() => rithmicAccountBarData({ accountName: trading.accountName, system: trading.system, closedPnl: trading.silent ? null : trading.accountClosedPnl }),
-    [trading.accountName, trading.system, trading.accountClosedPnl, trading.silent]);
+  // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
+  const realAccountBar = useRithmicAccountBar(trading);
   const accountBar = accountBarProp ?? realAccountBar;
   const [replaying, setReplaying] = useState(false);
   const { link, state, symbol } = trading;

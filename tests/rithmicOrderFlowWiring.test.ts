@@ -87,7 +87,7 @@ describe('order flow ve službě — pojistky zapojení', () => {
     expect(body).toMatch(/socket\.bufferedAmount < 64 \* 1024/);
     expect(body).not.toMatch(/exec[!.]|broker\.|recent\.push/);
     expect(branch).toBeLessThan(at(handler, "if (recent.length >= 20) throw new Error('příliš mnoho příkazů za krátkou dobu');"));
-    expect(branch).toBeLessThan(at(handler, 'exec!.execute(message.command)'));
+    expect(branch).toBeLessThan(at(handler, 'targetExec.execute(command'));
   });
 
   it('hello nabízí order flow jen když vrstva běží; odpojení klienta ji uklidí', () => {
@@ -104,8 +104,8 @@ describe('order flow ve službě — pojistky zapojení', () => {
   });
 
   it('čtení (launchd, běží pořád) si nebere rezervu obchodu: nečte limity, nižší stropy dotazů a přihlášení', () => {
-    expect(server).toMatch(/if \(READ_ONLY \|\| loadingLimits \|\| !broker\.isConnected\(\)\) return;/);
-    expect(server).toMatch(/spendRmsQuery\(stored, Date\.now\(\), READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP\)/);
+    expect(server).toMatch(/if \(READ_ONLY \|\| !broker\.isConnected\(\)\) return;/);
+    expect(server).toMatch(/spendRmsQuery\(stored, Date\.now\(\), \(READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP\) - reserve\)/);
     expect(server).toMatch(/const loginCap = READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;/);
   });
 
@@ -187,15 +187,16 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
     const check = at(server, "const liveAck = runMode === 'trade' || runMode === 'close';");
     const block = server.slice(check, check + 3400);
     // Bez čísla na skutečném účtu nic; nesoulad se odmítne DŘÍV než jakékoli execute (rezervace ani nejistota noh se neuvolní).
-    expect(block).toContain("(shownId === undefined || shownId === null ? liveAck : shownId !== exec!.state().blockedId)");
+    // Cílová instance = účet příkazu (§27 bod 8; bez pohledu výchozí účet).
+    expect(block).toContain("(shownId === undefined || shownId === null ? liveAck : shownId !== targetExec.state().blockedId)");
     const mismatch = block.indexOf('if (seqMismatch) {');
-    const durable = block.indexOf("} else if (tag && exec!.state().blocked?.startsWith('previous-run-unsafe:')) {");
+    const durable = block.indexOf("} else if (tag && targetExec.state().blocked?.startsWith('previous-run-unsafe:')) {");
     expect(mismatch).toBeGreaterThan(0);
-    expect(block.slice(0, durable)).not.toContain('exec!.execute(');
+    expect(block.slice(0, durable)).not.toMatch(/(exec!|targetExec)\.execute\(/);
     // Pořadí v trvalé větvi: zápis na disk → uvolnění lepivé blokace → obecné potvrzení v paměti.
     const save = block.indexOf('try { saveRun(cleared); }');
-    const release = block.indexOf('exec!.holdBlock(null);');
-    const execute = block.indexOf('result = await exec!.execute(message.command);');
+    const release = block.indexOf('targetExec.holdBlock(null);');
+    const execute = block.indexOf('result = await targetExec.execute(command);');
     expect(durable).toBeLessThan(save);
     expect(save).toBeLessThan(release);
     expect(release).toBeLessThan(execute);
@@ -206,7 +207,7 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
   });
   it('předání (lucid.sh obnovit) posuzuje stejně jako ukončení: neznámá pozice ani čerstvý zápis', () => {
     const hand = at(server, 'const mayHandOff = (beforeRead = false) =>');
-    const body = server.slice(hand, hand + 700);
+    const body = server.slice(hand, hand + 900);
     expect(body).toContain('(broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0');
     expect(body).toContain('(lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)');
     expect(server).toContain('if (!checkingRestart && pid === process.pid && bound && mayHandOff(true)) {');
@@ -215,7 +216,7 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
     expect(server).toContain("exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })");
     // 1. 12. 2026: obsluhované účty (leader + followeři); cizí účet relace konec běhu neblokuje (critic nález 5).
     expect(server).toContain('unknownPositions: (servedIds() ?? []).flatMap((account) => broker.unsettledPositions?.(account) ?? [])');
-    expect(server).toContain("&& [...followerExecs.values()].every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))");
+    expect(server).toContain("&& otherExecsForRestart().every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))");
     expect(server).toContain('&& (copier ? copier.exposureProblem() === null : copierFileProblem({ incidents: false }) === null),');
     expect(server).toContain('socket.send = (data: Uint8Array) => { if (readOnlyViolation(data) !== null) lastWriteAt = performance.now(); sendRaw(data); };');
     expect(server).not.toMatch(/lastWriteAt = Date\.now\(\);\s*\n.*uncertainWrite = true/);

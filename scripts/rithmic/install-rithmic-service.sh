@@ -37,6 +37,8 @@ fi
 # neověřené funkce vypnuté). --features none = všechny vypnout.
 # Followeři kopírky (1. 12. 2026): LUCID_FOLLOWERS="ÚČET2,ÚČET3" v lucid.env (stejné přihlášení); chybí = bez kopírky.
 # Instalátor je zapíše do konfigurace; změna followerů = změna rizika (potvrzení) a jde jen při klidné kopírce.
+# Všechny účty přihlášení (1. 12. 2026, §26): LUCID_ACCOUNTS=all v lucid.env (bez LUCID_FOLLOWERS) — obchodovat jde
+# každý účet, který přihlášení vidí, i nově koupený (objeví se po dalším přihlášení služby nebo po „Načíst účty“).
 MAXQ=""; SL=""; FEATURES=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -133,7 +135,7 @@ trap cleanup EXIT
 NEXT="$STATE/trading-$KEY.json.next"
 PLAN_RC=0
 "${HELPER[@]}" plan --key "$KEY" --user "$LUCID_USER" --account "$LUCID_ACCOUNT" --commit "$COMMIT" \
-  --max-quantity "$MAXQ" --sl "$SL" --features "$FEATURES" --followers "${LUCID_FOLLOWERS:-none}" --out "$NEXT" || PLAN_RC=$?
+  --max-quantity "$MAXQ" --sl "$SL" --features "$FEATURES" --followers "${LUCID_FOLLOWERS:-none}" --accounts "${LUCID_ACCOUNTS:-installed}" --out "$NEXT" || PLAN_RC=$?
 [ "$PLAN_RC" = 0 ] || [ "$PLAN_RC" = 10 ] || die "Konfigurace neprošla — služba zůstává beze změny."
 if [ "$PLAN_RC" = 10 ]; then
   read -r "ANS?Mění se riziko skutečného účtu (viz změny výše). Napiš ano pro pokračování: "

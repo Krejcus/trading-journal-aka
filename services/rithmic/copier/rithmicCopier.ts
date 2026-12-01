@@ -90,7 +90,13 @@ export interface CopierStore {
 }
 
 /** Jeden účet přihlášení tak, jak ho kopírka potřebuje (služba ho skládá z `LocalExec` + adaptéru). */
-export interface CopierExecContext { stillAllowed?: () => string | null }
+/**
+ * `route` (§27 bod 7): komu zápis patří — `leader` (příkaz leadera přes kopírku), `copy` (kopie followerovi), `solo`
+ * (samostatný příkaz služby mimo kopírku). Kopírka ho nastavuje SAMA; od klienta převezme jen `stillAllowed`.
+ */
+export type CopierRoute = 'leader' | 'copy' | 'solo';
+export interface CopierExecContext { stillAllowed?: () => string | null; route?: CopierRoute }
+const leaderContext = (context?: CopierExecContext): CopierExecContext => ({ ...(context?.stillAllowed ? { stillAllowed: context.stillAllowed } : {}), route: 'leader' });
 
 export interface CopierAccountPort {
   readonly account: string;
@@ -114,8 +120,21 @@ export interface RithmicCopierOptions {
   store: CopierStore;
   /** Port účtu podle jména; null = služba takový účet nemá. */
   port: (account: string) => CopierAccountPort | null;
-  /** Účet obchodovaný z grafu (leader zapínané skupiny musí být on). */
+  /**
+   * Výchozí účet služby (graf po startu, staré klienty). Od §26/§27 (1. 12. 2026) leader skupiny může být KTERÝKOLI
+   * obchodovatelný účet — výchozí účet slouží jen jako záloha pro zobrazení skupiny.
+   */
   chartAccount: string;
+  /**
+   * Proč účet právě nejde zařadit do zapnutí (samostatný příkaz na cestě apod., §26 bod 6) — null = nic. Volá se pro
+   * leadera i followery v branách ARM.
+   */
+  accountBusy?: (account: string) => string | null;
+  /**
+   * Leader skupiny smí být kterýkoli účet (stálá služba se všemi účty přihlášení, §27). Bez toho (dosavadní instalace
+   * s jedním účtem grafu) musí být leader účet grafu — jinak by Zavřít z grafu narazilo na rozesílání cizí skupiny.
+   */
+  anyLeader?: boolean;
   /** Všechny účty, které služba umí obchodovat (graf + followeři) — pro výběr do skupin. */
   accountNames?: () => readonly string[];
   /** Kontrakty, na kterých služba obchoduje (kontrola flat při zapnutí; služba může kontrakt určit až po startu). */
@@ -419,6 +438,53 @@ export class RithmicCopier {
     return null;
   }
 
+  /** Leader skupiny, do které se teď rozesílá (zapnutá, nebo rozpracovaná neobnovená kopie); null = nikdo (§27 bod 2). */
+  fanoutLeader(): { account: string; groupId: string } | null {
+    const group = this.fanoutGroup();
+    return group ? { account: group.leader, groupId: group.id } : null;
+  }
+
+  /** Skupina, do které účet patří (leader nebo follower) — pro přesměrování brzdy. */
+  private groupOf(account: string): string | null {
+    return this.durable.groups.find((group) => group.leader === account || group.followers.some((follower) => follower.account === account))?.id ?? null;
+  }
+
+  /**
+   * Smí leader rozesílané skupiny zapsat nové riziko? Kill switch = ne na účtech skupin (§27 bod 6, critic P2-1);
+   * jen se všemi účty přihlášení (dosavadní instalace: kill leadera neblokuje).
+   */
+  leaderProblem(account: string): string | null {
+    if (!this.options.anyLeader || !this.killed) return null;
+    return this.groupOf(account) ? 'kopírka: kill switch — nové riziko na účtech skupin stojí do restartu služby' : null;
+  }
+
+  /**
+   * Účet, jehož obchod kopírka řídí nebo na něj zapisuje. `copy` = zapnutý follower zapnuté skupiny nebo účet s kopií
+   * v epizodě (i obnovené): jeho kopie (rušení, zavírání, SL/TP) má jediného vlastníka — kopírku. `pending` = jen zápis
+   * kopírky na cestě, neviděná kopie nebo nejistý zápis (bez kopie v epizodě, třeba leader po zavření skupiny): nové riziko
+   * ne, správa a snížení rizika ano (critic 3. kolo, P2-A). Rozhoduje i vlastníka rušení při zastavení (§26 bod 7).
+   */
+  managedAccount(account: string): { groupId: string | null; reason: string; kind: 'copy' | 'pending' } | null {
+    const armed = this.armed ? this.durable.groups.find((group) => group.id === this.armed!.groupId) ?? null : null;
+    if (armed && armed.followers.some((follower) => follower.account === account && follower.enabled)) return { groupId: armed.id, reason: `účet je follower zapnuté skupiny ${armed.name}`, kind: 'copy' };
+    const episode = this.durable.episode;
+    if (episode && episode.accounts[account] !== undefined) return { groupId: episode.groupId, reason: 'účet má kopii, kterou kopírka ještě spravuje', kind: 'copy' };
+    if ((this.inFlight.get(account) ?? 0) > 0 || (this.unseen.get(account) ?? []).length > 0) return { groupId: episode?.groupId ?? armed?.id ?? this.groupOf(account), reason: 'kopírka účtu právě zapisuje', kind: 'pending' };
+    if (this.durable.ledger.some((entry) => entry.account === account && (entry.state === 'unknown' || entry.state === 'sent'))) return { groupId: this.groupOf(account), reason: 'zápis kopírky na účet má neznámý výsledek — ověř u brokera a potvrď incident', kind: 'pending' };
+    return null;
+  }
+
+  /**
+   * Smí na účet jít SAMOSTATNÝ příkaz (nové riziko) z appky? (§26 bod 5, §27 bod 6.) Kill switch zastaví nové riziko na
+   * účtech, které jsou v nějaké skupině; účet řízený kopírkou nejde; leader rozesílané skupiny jde jen přes `executeLeader`.
+   */
+  soloProblem(account: string): string | null {
+    if (this.killed && this.durable.groups.some((group) => group.leader === account || group.followers.some((follower) => follower.account === account))) return 'kopírka: kill switch — nové riziko na účtech skupin stojí do restartu služby';
+    const fanout = this.fanoutGroup();
+    if (fanout && fanout.leader === account) return 'účet je leader skupiny, kterou kopírka řídí — příkaz jde přes kopírku';
+    return this.managedAccount(account)?.reason ?? null;
+  }
+
   // ── Brzdy (nikdy nečekají ve frontě) ────────────────────────────────────────────────────────────────────────────
 
   disarm(reason: string): void {
@@ -465,7 +531,8 @@ export class RithmicCopier {
     if (now >= this.options.armExpiresAt(now) - 60_000) blockers.push('obchodní den končí — zapnout jde až v nové session');
     const group = this.durable.groups.find((item) => item.id === groupId);
     if (!group) { blockers.push('skupina neexistuje'); return blockers; }
-    if (group.leader !== this.options.chartAccount) blockers.push(`leader skupiny (${group.leader}) není účet obchodovaný z grafu (${this.options.chartAccount})`);
+    // Leader = kterýkoli obchodovatelný účet (§27 bod 2) jen se všemi účty přihlášení; jinak účet grafu (critic P1-1).
+    if (!this.options.anyLeader && group.leader !== this.options.chartAccount) blockers.push(`leader skupiny (${group.leader}) není účet obchodovaný z grafu (${this.options.chartAccount})`);
     const followers = group.followers.filter((follower) => follower.enabled);
     if (followers.length === 0) blockers.push('skupina nemá žádného zapnutého followera');
     const ids = new Map<number, string>();
@@ -479,6 +546,8 @@ export class RithmicCopier {
         ids.set(id, account);
       }
       blockers.push(...this.flatProblems(port, account));
+      const busy = this.options.accountBusy?.(account) ?? null;
+      if (busy) blockers.push(`${account}: ${busy}`);
       const state = safeState(port);
       if (state?.blocked) blockers.push(`${account}: incident účtu čeká na potvrzení (${state.blocked})`);
       const consent = this.options.consentProblem(account);
@@ -631,13 +700,23 @@ export class RithmicCopier {
    * Příkaz pro účet grafu. Bez kopírky (vypnuto, žádná kopie) jde jen leaderovi beze změny. Jinak leader HNED (jeho
    * správa ochrany nečeká na followery, critic 11) a rozeslání followerům frontou v pořadí příkazů.
    */
-  async executeLeader(command: LocalExecCommand, context?: CopierExecContext): Promise<{ leader: LocalExecResult; copier: CopierFanoutSummary | null }> {
-    const leader = this.options.port(this.options.chartAccount);
-    if (!leader) return { leader: { ok: false, sent: false, error: 'účet grafu není v přihlášení' }, copier: null };
+  async executeLeader(command: LocalExecCommand, context?: CopierExecContext, account: string = this.options.chartAccount): Promise<{ leader: LocalExecResult; copier: CopierFanoutSummary | null }> {
+    const leader = this.options.port(account);
+    if (!leader) return { leader: { ok: false, sent: false, error: `účet ${account} není v přihlášení` }, copier: null };
     const op = (command as { op?: unknown }).op;
     this.checkSync();
-    const group = this.fanoutGroup();
-    if (!group || this.killed || op === 'ack' || typeof op !== 'string') return { leader: await leader.execute(command, context), copier: null };
+    const fanout = this.fanoutGroup();
+    // Rozesílá se jen z leadera rozesílané skupiny (§27 bod 2). Jiný účet sem nepatří: služba ho posílá samostatně
+    // přes `soloProblem` — kdyby sem přesto přišel, nic neodejde (žádné obejití správy kopií).
+    if (fanout && fanout.leader !== account) {
+      // Jiný účet než leader rozesílané skupiny: nové riziko nikdy (nic neobejde správu kopií), ale snížení rizika
+      // (zavřít, zrušit) a správa vlastního obchodu jdou samostatně — brzda nesmí skončit odmítnutím (critic P1-1).
+      const newRisk = (command.op === 'entry' && command.reduceOnly !== true) || command.op === 'replace-entry';
+      if (newRisk) return { leader: { ok: false, sent: false, error: `účet ${account} není leader skupiny ${fanout.name}, kterou kopírka řídí — nový vstup neodešel` }, copier: null };
+      return { leader: await leader.execute(command, { ...(context?.stillAllowed ? { stillAllowed: context.stillAllowed } : {}), route: 'solo' }), copier: null };
+    }
+    const group = fanout;
+    if (!group || this.killed || op === 'ack' || typeof op !== 'string') return { leader: await leader.execute(command, leaderContext(context)), copier: null };
     // Generace a zapnutí v okamžiku PŘIJETÍ: příkaz čekající ve frontě nesmí proběhnout pod novým zapnutím (Codex 3).
     const gen = this.generation;
     const armedAt = this.armed?.at ?? null;
@@ -656,7 +735,7 @@ export class RithmicCopier {
     // Leader hned; místo ve frontě rozeslání followerům se zabere už TEĎ (pořadí followerů = pořadí příkazů, i když
     // pozdější příkaz u leadera doběhne dřív).
     this.running += 1;
-    const leaderRun = leader.execute(command, context).then((result) => { leaderMs = this.now() - startedAt; return result; }, (error: unknown): LocalExecResult => ({ ok: false, sent: 'unknown', error: error instanceof Error ? error.message : String(error) }))
+    const leaderRun = leader.execute(command, leaderContext(context)).then((result) => { leaderMs = this.now() - startedAt; return result; }, (error: unknown): LocalExecResult => ({ ok: false, sent: 'unknown', error: error instanceof Error ? error.message : String(error) }))
       .finally(() => { this.running -= 1; this.lastOpEndAt = this.now(); });
     const run = this.tail.then(async (): Promise<CopierFanoutSummary | null> => {
       const leaderResult = await leaderRun;
@@ -816,7 +895,7 @@ export class RithmicCopier {
     this.running += 1;
     try {
       let leaderMs = 0;
-      const leaderRun = leader.execute(command, context).then((result) => { leaderMs = this.now() - startedAt; return result; });
+      const leaderRun = leader.execute(command, leaderContext(context)).then((result) => { leaderMs = this.now() - startedAt; return result; });
       const followerRun = this.dispatch(plans, command, null, null);
       const leaderResult = await leaderRun;
       if (!leaderResult.ok && failure(leaderResult).sent === 'unknown') this.raise('leader-unknown', `${command.op} leadera má neznámý výsledek`);
@@ -988,7 +1067,7 @@ export class RithmicCopier {
     this.inFlight.set(port.account, (this.inFlight.get(port.account) ?? 0) + 1);
     let result: LocalExecResult;
     try {
-      result = await port.execute(outgoing);
+      result = await port.execute(outgoing, { route: 'copy' });
     } catch (error) {
       result = { ok: false, sent: 'unknown', error: error instanceof Error ? error.message : String(error) };
     } finally {
@@ -1500,7 +1579,8 @@ export class RithmicCopier {
   }
 
   private snapshotLeaderPrices(): void {
-    const leader = this.options.port(this.options.chartAccount);
+    const name = this.fanoutGroup()?.leader ?? this.statusGroup()?.leader ?? this.options.chartAccount;
+    const leader = this.options.port(name);
     const state = leader?.available() ? safeState(leader) : null;
     this.leaderPrices = new Map((state?.orders ?? []).filter(working).map((order) => [order.orderId, order.price]));
   }
