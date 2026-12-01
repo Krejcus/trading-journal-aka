@@ -7,7 +7,8 @@ import tailwindcss from '@tailwindcss/vite';
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(dir, '../..');
 const simulate = process.argv.includes('--simulate');
-const port = simulate ? Number(process.env.RITHMIC_SIM_PORT ?? 4186) : 4185;
+// RITHMIC_QA_PORT: druhá zkušební stránka vedle té z kanonického checkoutu (kopírka proti Rithmic Test, 29. 11. 2026).
+const port = simulate ? Number(process.env.RITHMIC_SIM_PORT ?? 4186) : Number(process.env.RITHMIC_QA_PORT ?? 4185);
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Neplatný port');
 const server = await createServer({
   configFile: false, root, envDir: path.join(dir, 'empty-env'),
@@ -15,7 +16,18 @@ const server = await createServer({
   // Jedna kopie Reactu pro stránku i knihovnu grafu (jinak „Invalid hook call").
   resolve: { dedupe: ['react', 'react-dom'] },
   optimizeDeps: { entries: [path.join(dir, 'rithmic-live.html'), path.join(dir, 'rithmic-screen.html')], include: ['react', 'react-dom', 'react-dom/client', '@getcandlekit/charts/react', '@getcandlekit/charts/react/workspace'] },
-  plugins: [{ name: 'isolated-qa-service-boundary', enforce: 'pre', resolveId(source) {
+  plugins: [{
+    // Kořen zkušebního serveru by načetl celou appku (bez PWA pluginu spadne) — přesměrovat na zkušební stránku.
+    name: 'qa-root-redirect', configureServer(dev) {
+      dev.middlewares.use((req, res, next) => {
+        if (req.url !== '/' && req.url !== '/index.html') return next();
+        const target = simulate ? '/tests/qa/rithmic-simulation.html' : process.env.RITHMIC_QA_PORT ? '/tests/qa/rithmic-copier.html?service=1&port=3321' : '/tests/qa/rithmic-live.html';
+        res.statusCode = 302;
+        res.setHeader('Location', target);
+        res.end();
+      });
+    },
+  }, { name: 'isolated-qa-service-boundary', enforce: 'pre', resolveId(source) {
     if (/(?:^|\/)supabase(?:\.ts)?$/.test(source)) return path.join(dir, 'rithmic-supabase.ts');
   } }, react({ exclude: [/node_modules/] }), tailwindcss()],
   server: { host: '127.0.0.1', port, strictPort: true, hmr: false, allowedHosts: ['.ts.net', 'macbook-air'], headers: {
@@ -28,4 +40,4 @@ if (simulate) {
 }
 await server.listen();
 if (simulate) console.log(`Lokální simulace: http://127.0.0.1:${port}/tests/qa/rithmic-simulation.html\nTelefon (úzké okno): http://127.0.0.1:${port}/tests/qa/rithmic-phone-simulation.html`);
-else console.log('Rithmic klik → čára: http://127.0.0.1:4185/tests/qa/rithmic-live.html');
+else console.log(`Rithmic klik → čára: http://127.0.0.1:${port}/tests/qa/rithmic-live.html · kopírka: http://127.0.0.1:${port}/tests/qa/rithmic-copier.html?service=1&port=3321#token=…`);

@@ -20,7 +20,7 @@ describe('souhlas s obchodováním na skutečném účtu', () => {
     expect(liveTradingConsentProblem(consent(), ctx())).toBeNull();
     expect(liveTradingConsentProblem(null, ctx())).toMatch(/chybí/);
     expect(liveTradingConsentProblem('ano', ctx())).toMatch(/chybí/);
-    expect(liveTradingConsentProblem(consent({ version: 3 as never }), ctx())).toMatch(/verzi/);
+    expect(liveTradingConsentProblem(consent({ version: 4 as never }), ctx())).toMatch(/verzi/);
     expect(liveTradingConsentProblem(consent(), ctx({ system: 'Apex' }))).toMatch(/systém/);
     expect(liveTradingConsentProblem(consent(), ctx({ user: 'U2' }))).toMatch(/uživatele/);
     expect(liveTradingConsentProblem(consent(), ctx({ accounts: ['ACC-2'] }))).toMatch(/jiný účet/);
@@ -37,6 +37,20 @@ describe('souhlas s obchodováním na skutečném účtu', () => {
     expect(liveTradingConsentProblem(consent({ system: 'Rithmic Test' }), ctx({ system: 'Rithmic Test' }))).toMatch(/Rithmic Test/);
   });
 
+  it('verze 3 (kopírka): víc účtů jednoho přihlášení, věta se všemi, každý účet jen ze seznamu', () => {
+    const v3 = (patch: Partial<LiveTradingConsent> = {}) => consent({ version: 3, maxQuantity: 'rms', accounts: ['ACC-1', 'ACC-2'], phrase: liveConsentPhrase(['ACC-1', 'ACC-2']), ...patch });
+    const two = ctx({ accounts: ['ACC-1', 'ACC-2', 'ACC-3'] });
+    expect(liveTradingConsentProblem(v3(), two)).toBeNull();
+    expect(liveTradingConsentProblem(v3(), { ...two, account: 'ACC-2' })).toBeNull();
+    expect(liveTradingConsentProblem(v3(), { ...two, account: 'ACC-3' })).toMatch(/neplatí pro účet ACC-3/);
+    expect(liveTradingConsentProblem(v3({ phrase: liveConsentPhrase('ACC-1') }), two)).toMatch(/všemi účty/);
+    expect(liveTradingConsentProblem(v3(), ctx({ accounts: ['ACC-1'] }))).toMatch(/nevidí účet ACC-2/);
+    expect(liveTradingConsentProblem(v3({ accounts: ['ACC-1', 'ACC-1'] }), two)).toMatch(/seznam/);
+    expect(liveTradingConsentProblem(v3({ account: 'ACC-9' }), two)).toMatch(/účet grafu/);
+    // verze 1/2 zůstávají pro jediný účet a na followera neplatí
+    expect(liveTradingConsentProblem(consent(), { ...ctx(), account: 'ACC-2' })).toMatch(/neplatí pro účet ACC-2/);
+  });
+
   it('server: výchozí stav je vypnuto, souhlas se ověřuje před přihlášením, po něm a před každým vstupem', () => {
     const server = readFileSync('scripts/rithmic/devTradeServer.ts', 'utf8');
     // Režim se souhlasem (lucid.sh obchod) dál existuje vedle stále připraveného obchodu (--always-trading, fáze 2 v3.1):
@@ -50,7 +64,8 @@ describe('souhlas s obchodováním na skutečném účtu', () => {
     expect(server).toMatch(/if \(LIVE_TRADING && READ_ONLY\) throw new Error\(/);
     expect(server).toMatch(/if \(SYSTEM !== 'Rithmic Test' && !READ_ONLY && !LIVE_TRADING\) throw new Error\(/);
     expect(server).toMatch(/allowedSystems: LIVE_TRADING \? \[SYSTEM\] : \['Rithmic Test'\],/);
-    expect(server.match(/liveTradingConsentProblem\(/g)).toHaveLength(3);
+    // před přihlášením, po něm, před každým vstupem (účet grafu i followeři) a pro brány zapnutí kopírky
+    expect(server.match(/liveTradingConsentProblem\(/g)).toHaveLength(4);
     // spuštění jen z terminálu, s opsáním věty po přihlášení; soubor sám nestačí
     expect(server).toMatch(/if \(!process\.stdin\.isTTY \|\| !process\.stdout\.isTTY\) throw new Error\('--live-trading jde spustit jen z interaktivního terminálu/);
     expect(server).toMatch(/if \(typed !== phrase\) \{ broker\.stop\(\); throw new Error\(/);

@@ -13,6 +13,12 @@ import type { BracketState } from './rithmicProtection';
 
 export interface LocalExecConfig {
   broker: RithmicBrokerPort;
+  /**
+   * Účet (text Rithmicu), za který tahle instance obchoduje a jehož události čte (kopírka: jedna instance na
+   * účet skupiny). Bez něj první účet přihlášení (původní chování služby s jedním účtem). Účet, který přihlášení
+   * nevidí, = žádný účet → každý příkaz se odmítne. Jméno, ne číslo: čísla přiděluje registr až po přihlášení.
+   */
+  accountName?: string;
   /** Povolené kontrakty a jejich krok ceny. */
   symbols: Record<string, { tickSize: number }>;
   maxQuantity: number;
@@ -36,8 +42,10 @@ export interface LocalExecConfig {
   /**
    * Stálá služba: při nouzovém zastavení / skončeném oprávnění a po pádu (incident z minula) jeden pokus o zrušení
    * vlastních čekajících vstupů (ne ochranných noh); selhání = blokující incident (Codex 29. 11., A–E P1-3).
+   * `'previous-run'` (follower kopírky, 1. 12. 2026): jen po pádu (incident z minula) — zastavení a vypnutí kopírky
+   * ruší kopie kopírka sama (jediný vlastník rušení, critic 1. 12., nález 3c).
    */
-  cancelPendingOnStop?: boolean;
+  cancelPendingOnStop?: boolean | 'previous-run';
   /** Dělení jednoho vstupu s víc kusy (zmenšit ochranu → zavřít 1 ks). Zapíná jen spouštěč (zatím Rithmic Test). */
   entrySplit?: boolean;
   /** Výměna jedné nohy za pár SL+TP u víc kusů (zrušit → zadat pár). Pozdní dílčí vyplnění rušené nohy nejde
@@ -121,6 +129,11 @@ export interface LocalExecConfig {
    * (rychlé zapnutí a vypnutí zastavení během čekání nepustí pokyn z doby před ním — fáze 2 v3.1, B).
    */
   liveTrading?: { problem: () => string | null; requireStop: boolean; epoch?: () => number; snapshot?: () => { problem: string | null; epoch: number } };
+  /**
+   * Kopírka (follower): ptá se TĚSNĚ před každým zápisem nového vstupu k brokerovi (i uvnitř výměny čekajícího
+   * vstupu). Důvod = zápis neodejde (`BrokerRequestNotSentError`). Snížení rizika se neptá. Bez něj nic.
+   */
+  writeGate?: () => string | null;
   closeStore?: {
     load(account: string): { pending: LocalExecClose[]; closed: LocalExecClose[] } | null;
     save(account: string, state: { pending: LocalExecClose[]; closed: LocalExecClose[] }): void;
@@ -184,7 +197,11 @@ export interface LocalExecState {
   /** Poslední zavřené obchody spočítané z vyplnění brokera — JEN zobrazení (karta zavření), nic neautorizuje. */
   closes: LocalExecClose[];
   /** Vyplnění posledního (nebo právě otevřeného) obchodu pro šipky vstupu a výstupu v grafu — JEN zobrazení. */
-  marks: Array<{ symbol: string; open: boolean; fills: LocalExecFillMark[] }>;
+  /**
+   * `whole` = záznam obchodu začal z potvrzené nuly a nic z něj nevypadlo (oříznutí na 60, obnova spojení). Kopírka
+   * podle úplného záznamu prokazuje původ pozice followera — test `rithmicCopierIntegration` ho uzamyká.
+   */
+  marks: Array<{ symbol: string; open: boolean; fills: LocalExecFillMark[]; whole?: boolean }>;
 }
 
 /** Kolik dřívějších zavřených obchodů si služba drží pro šipky v grafu (na kontrakt). */
@@ -318,6 +335,26 @@ export class LocalExec {
     this.now = config.now ?? (() => Date.now());
   }
 
+  /** Vlastní účet: zadaný v konfiguraci (jen když ho přihlášení vidí), jinak první účet přihlášení. */
+  private own(): number | undefined {
+    const ids = this.broker.accountIds();
+    const wanted = this.config.accountName;
+    if (wanted === undefined) return ids[0];
+    return ids.find((id) => this.broker.accountName(id) === wanted);
+  }
+
+  /** Má instance pevně daný účet (`accountName`)? Pak se nikdy nepoužije „první účet přihlášení“. */
+  pinned(): boolean { return this.config.accountName !== undefined; }
+
+  /** Číslo vlastního účtu, nebo null (přihlášení ho nevidí / ještě není připojeno). Jen čtení. */
+  ownAccountId(): number | null { return this.own() ?? null; }
+
+  /** Událost patří jinému účtu stejného přihlášení → tahle instance ji nečte (kniha a pozice jsou jen vlastní). */
+  private foreign(accountId: number): boolean {
+    const own = this.own();
+    return own !== undefined ? accountId !== own : this.config.accountName !== undefined;
+  }
+
   /** Zapojit se na události adaptéru. Volat PŘED `broker.start()`, ať neunikne výchozí stav. */
   attach(): void {
     this.unsubscribe = this.broker.subscribe((event) => this.onEvent(event));
@@ -348,6 +385,21 @@ export class LocalExec {
     this.incidents.push({ kind: incident.kind, message: incident.message, at: incident.at });
     if (this.incidents.length > 30) this.incidents.shift();
     if (this.blocked === null) this.blocked = this.sticky;
+    this.changed();
+  }
+
+  /**
+   * Follower kopírky: potvrzení incidentu z minula na Macu (leader ho potvrdil a trvale zapsal) uvolní i jeho kartu —
+   * zobrazená blokace téže trvalé blokace zmizí, další čekající karta se ukáže. Jinou blokaci nemění (critic 1. 12.).
+   */
+  releaseHold(): void {
+    const held = this.sticky;
+    this.sticky = null;
+    if (held !== null && this.blocked === held) {
+      const next = this.pendingBlocks.shift();
+      this.blocked = next?.text ?? null;
+      if (next?.symbol) this.legsUncertain.add(next.symbol);
+    }
     this.changed();
   }
 
@@ -458,6 +510,9 @@ export class LocalExec {
   }
 
   private onEvent(event: BrokerEvent): void {
+    if (event.type === 'order' && this.foreign(event.order.accountId)) return;
+    if (event.type === 'position' && this.foreign(event.position.accountId)) return;
+    if (event.type === 'fill' && this.foreign(event.fill.accountId)) return;
     if (event.type === 'order') {
       const before = this.orders.get(event.order.brokerOrderId);
       this.orders.set(event.order.brokerOrderId, event.order);
@@ -516,7 +571,7 @@ export class LocalExec {
         this.orders.clear();
         this.positions.clear();
         this.fillsAhead = [];
-        const name = this.broker.accountName(this.broker.accountIds()[0]);
+        const name = this.broker.accountName(this.own());
         if (name && name !== this.loadedCloseAccount) {
           this.loadedCloseAccount = name;
           this.pendingClose.clear();
@@ -536,18 +591,20 @@ export class LocalExec {
           }
         }
         this.trips.clear(); // v mezeře mohla uniknout vyplnění → výsledek by nebyl pravdivý
-        for (const order of event.resync.orders) this.orders.set(order.brokerOrderId, order);
-        for (const position of event.resync.positions) {
+        const ownOrders = event.resync.orders.filter((order) => !this.foreign(order.accountId));
+        const ownPositions = event.resync.positions.filter((position) => !this.foreign(position.accountId));
+        for (const order of ownOrders) this.orders.set(order.brokerOrderId, order);
+        for (const position of ownPositions) {
           // Průměrná cena ze snímku jen pro zobrazení čáry pozice (živá zpráva o pozici může na klidném trhu chybět).
           const average = position.netQuantity !== 0 ? this.broker.snapshotAveragePrice(position.accountId, position.symbol) : null;
           this.positions.set(position.symbol, { netQuantity: position.netQuantity, ...(average !== null ? { averagePrice: average } : {}) });
         }
         // Rezervace příkazu, který snímek zná, už není potřeba (počítá se z knihy) — jinak by visela do další zprávy.
-        for (const order of event.resync.orders) if (order.tag) this.reserved.delete(order.tag);
+        for (const order of ownOrders) if (order.tag) this.reserved.delete(order.tag);
         // Pozice zavřená během výpadku (SL) a vstupy z nuly dál čekají → stejná výstraha jako za chodu.
-        for (const position of event.resync.positions) if (position.netQuantity !== 0) this.hadPosition.add(position.symbol);
+        for (const position of ownPositions) if (position.netQuantity !== 0) this.hadPosition.add(position.symbol);
         for (const symbol of [...this.hadPosition]) {
-          if (!event.resync.positions.some((position) => position.symbol === symbol && position.netQuantity !== 0)) this.warnEntriesAfterClose(symbol, 0);
+          if (!ownPositions.some((position) => position.symbol === symbol && position.netQuantity !== 0)) this.warnEntriesAfterClose(symbol, 0);
         }
         // Šipky v grafu: v mezeře se obchod mohl zavřít — staré šipky by tvrdily, že je otevřený.
         // Zavřené obchody (celé, s výstupem) v grafu zůstávají jako dřívější.
@@ -678,9 +735,10 @@ export class LocalExec {
     // souhlas ověřuje vždy znovu a bez mezipaměti.
     if (this.now() - this.consentWatchAt < 2_000) return;
     this.consentWatchAt = this.now();
-    const stopReason = this.consentProblem() ?? (this.config.cancelPendingOnStop && this.sticky !== null ? 'incident z předchozího běhu služby' : null);
+    const previousRunOnly = this.config.cancelPendingOnStop === 'previous-run';
+    const stopReason = (previousRunOnly ? null : this.consentProblem()) ?? (this.config.cancelPendingOnStop && this.sticky !== null ? 'incident z předchozího běhu služby' : null);
     if (stopReason === null) { this.consentEndedReported = false; return; }
-    const accountId = this.broker.accountIds()[0];
+    const accountId = this.own();
     const legIds = new Set(accountId === undefined ? [] : this.broker.listBrackets(accountId).flatMap((bracket) => bracket.legs.map((leg) => leg.orderId)));
     const waiting = [...this.orders.values()].filter((order) => !TERMINAL.has(order.status) && isEntryTag(order) && !legIds.has(order.brokerOrderId));
     if (waiting.length === 0) { this.consentEndedReported = false; return; }
@@ -770,7 +828,7 @@ export class LocalExec {
   private readonly splitRunning = new Map<string, Promise<void>>();
   private readonly pendingResize = new Map<string, { entryId: string; exitTag: string; expectNet: number; at?: number }>();
   private watchPendingResize(): void {
-    const accountId = this.broker.accountIds()[0];
+    const accountId = this.own();
     if (accountId === undefined) return;
     for (const [symbol, item] of this.pendingResize) {
       const exit = [...this.orders.values()].find((order) => order.tag === item.exitTag);
@@ -819,7 +877,7 @@ export class LocalExec {
    * Když zrušení neprojde, je to incident a nové vstupy stojí — čekající přikoupení se může vyplnit.
    */
   private watchPendingAdds(): void {
-    const accountId = this.broker.accountIds()[0];
+    const accountId = this.own();
     // Samočinný zápis jen když ho spouštěč výslovně povolil (až po potvrzení účtu obsluhou; v režimu jen pro čtení nikdy).
     if (accountId === undefined || !this.connected || !this.automation || (this.config.pendingAdd !== true && this.config.pendingAddWatch !== true)) return;
     if ((this.config.accountProblem?.() ?? null) !== null) return; // cizí / nejasný účet: žádná automatika
@@ -869,7 +927,7 @@ export class LocalExec {
       const open = order.quantity - order.filledQuantity;
       // Vedle vstupů s ochranou kryje samostatný SL jen NEKRYTÝ zbytek pozice: smí být menší (zbytek mohl přibýt
       // vyplněním dalšího vstupu bez ochrany), nikdy větší — to by po spuštění pozici obrátilo.
-      const watchAccount = this.broker.accountIds()[0];
+      const watchAccount = this.own();
       const covered = watchAccount === undefined ? 0 : this.bracketExposure(watchAccount, order.symbol);
       if (closes && covered > 0 && open <= Math.abs(net) - covered) { this.protectiveMismatchSince.delete(id); this.protectiveReported.delete(id); continue; }
       // Shoda obnovena → příští nesoulad se ohlásí znovu.
@@ -889,7 +947,7 @@ export class LocalExec {
     }
     // Součet ochran vstupů proti pozici: každá ochrana se hlídá sama za sebe, ale když pozici zmenší něco
     // zvenčí, obě zůstanou „chráněno" a po spuštění by pozici obrátily. Nic se samo neruší — jen blokace.
-    const accountId = this.broker.accountIds()[0];
+    const accountId = this.own();
     if (accountId !== undefined) {
       const symbols = new Set(this.broker.listBrackets(accountId).filter((bracket) => !bracket.closed).map((bracket) => bracket.symbol));
       for (const symbol of symbols) {
@@ -947,7 +1005,7 @@ export class LocalExec {
   }
 
   state(): LocalExecState {
-    const accountId = this.broker.accountIds()[0] ?? null;
+    const accountId = this.own() ?? null;
     const brackets = accountId === null ? [] : this.broker.listBrackets(accountId);
     const roleOf = new Map<string, { role: 'entry' | 'stop' | 'target'; entryId: string }>();
     for (const bracket of brackets) {
@@ -991,7 +1049,7 @@ export class LocalExec {
       // Pořadí: nejdřív poslední (nebo otevřený) obchod každého kontraktu, pak dřívější zavřené od nejnovějšího —
       // starší appka bere první záznam kontraktu a kreslí jako dřív jen poslední obchod.
       marks: [
-        ...[...this.marks].map(([symbol, mark]) => ({ symbol, open: mark.open, fills: [...mark.fills] })),
+        ...[...this.marks].map(([symbol, mark]) => ({ symbol, open: mark.open, fills: [...mark.fills], whole: mark.whole })),
         ...[...this.pastMarks].flatMap(([symbol, trades]) => trades.map((fills) => ({ symbol, open: false, fills: [...fills] }))),
       ],
       rejections: [...this.rejections],
@@ -1240,7 +1298,7 @@ export class LocalExec {
   private warnEntriesAfterClose(symbol: string, netQuantity: number): void {
     if (netQuantity !== 0) { this.hadPosition.add(symbol); return; }
     if (!this.hadPosition.delete(symbol)) return;
-    const accountId = this.broker.accountIds()[0];
+    const accountId = this.own();
     if (accountId === undefined) return;
     const waiting = [...this.orders.values()].filter((order) => order.symbol === symbol && !TERMINAL.has(order.status) && isEntryTag(order)
       && !order.tag?.startsWith(ADD_TAG) && order.orderType !== 'Market' && !this.isLeg(accountId, order.brokerOrderId));
@@ -1333,7 +1391,7 @@ export class LocalExec {
         if (acceptedEpoch !== undefined && now.epoch !== acceptedEpoch) return 'nouzové zastavení se od přijetí příkazu změnilo — příkaz neodešel, zadej ho znovu';
         return null;
       };
-      const accountId = this.broker.accountIds()[0];
+      const accountId = this.own();
       if (accountId === undefined) return refuse('adaptér nemá účet (není připojený)');
       // Jiný než nainstalovaný účet: žádný zápis, ani zavření (zasáhl by cizí účet). Potvrzení incidentu jde.
       if (command.op !== 'ack') {
@@ -1592,7 +1650,9 @@ export class LocalExec {
             if (client !== null) return client;
             const late = liveLate();
             if (late !== null) return late;
-            return this.blocked !== null ? `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})` : null;
+            if (this.blocked !== null) return `nové vstupy jsou zastavené, dokud nepotvrdíš incident (${this.blocked})`;
+            // Kopírka (follower): těsně před zápisem nového rizika — mezitím mohla přijít brzda (oponentura N5).
+            return reduceOnly ? null : this.config.writeGate?.() ?? null;
           };
           if (stopTicks === undefined && targetTicks === undefined) {
             const late = consentNow();

@@ -1,0 +1,1003 @@
+// Jádro kopírky Rithmic (docs/reviews/rithmic-copier-design-20261129.md) nad falešnými účty.
+// Každý blok kryje pravidlo z návrhu / nález oponentury (N*) a příslušný INV.
+import { describe, expect, it } from 'vitest';
+import type { LocalExecCommand, LocalExecOrderView, LocalExecResult, LocalExecState } from '../services/rithmic/localExec';
+import { RithmicCopier, copierGroupsProblem, copierInstallProblem, type CopierAccountPort, type CopierDurable, type CopierGroupConfig, type CopierStore } from '../services/rithmic/copier/rithmicCopier';
+import { followerClientId, followerQuantity, translateForFollower } from '../services/rithmic/copier/copierTranslate';
+
+const SYM = 'MNQZ6';
+
+function baseState(): LocalExecState {
+  return {
+    seq: 0, at: 0, connected: true, halted: false, environment: 'demo', accountId: 1, positions: [], orders: [], brackets: [],
+    incidents: [], rejections: [], blocked: null, maxParts: 20, bareAdd: false, closes: [], marks: [],
+  };
+}
+
+type Handler = (command: LocalExecCommand) => Promise<LocalExecResult> | LocalExecResult;
+
+class FakeAccount implements CopierAccountPort {
+  st = baseState();
+  net: number | null = 0;
+  pending = false;
+  avail = true;
+  epoch = 1;
+  legs = new Set<string>();
+  calls: LocalExecCommand[] = [];
+  private nextId = 1;
+  handler: Handler = (command) => this.ok(command);
+  constructor(readonly account: string, private readonly prefix: string) {}
+  ok(command: LocalExecCommand): LocalExecResult {
+    const id = `${this.prefix}${this.nextId++}`;
+    if (command.op === 'protect-pair') return { ok: true, result: { stopOrderId: `${id}s`, targetOrderId: `${id}t` } };
+    return { ok: true, result: { orderId: id } };
+  }
+  async execute(command: LocalExecCommand): Promise<LocalExecResult> { this.calls.push(command); return this.handler(command); }
+  state(): LocalExecState { return this.st; }
+  executionNet(): number | null { return this.net; }
+  hasPendingWrites(): boolean { return this.pending; }
+  available(): boolean { return this.avail; }
+  accountId(): number { return this.account.charCodeAt(0) * 1000 + this.account.charCodeAt(this.account.length - 1); }
+  routeEpoch(): number { return this.epoch; }
+  ownLegIds(): ReadonlySet<string> { return this.legs; }
+  /** Záznam vyplnění otevřeného obchodu (důkaz původu pozice). */
+  setFills(fills: Array<{ orderId: string; quantity: number; side?: 'Buy' | 'Sell'; role?: 'entry' | 'exit' }>, whole = true): void {
+    this.st = { ...this.st, marks: [{ symbol: SYM, open: true, whole, fills: fills.map((fill, index) => ({ id: `f${index}`, at: 0, price: 100, side: fill.side ?? 'Buy', role: fill.role ?? 'entry', orderId: fill.orderId, quantity: fill.quantity })) }] };
+  }
+  setPosition(net: number): void { this.net = net; this.st = { ...this.st, positions: net === 0 ? [] : [{ symbol: SYM, netQuantity: net }] }; }
+  setOrders(orders: Array<Partial<LocalExecOrderView> & { orderId: string }>): void {
+    this.st = { ...this.st, orders: orders.map((order) => ({ symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'other', ...order }) as LocalExecOrderView) };
+  }
+}
+
+function memoryStore(initial: CopierDurable | null = null): CopierStore & { saved: CopierDurable | null; fail: boolean } {
+  return {
+    saved: initial, fail: false,
+    load() { return this.saved ? JSON.parse(JSON.stringify(this.saved)) as CopierDurable : null; },
+    save(state) { if (this.fail) throw new Error('disk'); this.saved = JSON.parse(JSON.stringify(state)) as CopierDurable; },
+  };
+}
+
+const GROUP: CopierGroupConfig = {
+  id: 'g1', name: 'Lucid', leader: 'L1',
+  followers: [{ account: 'F1', multiplier: 2, maxContracts: null, enabled: true }, { account: 'F2', multiplier: 0.5, maxContracts: null, enabled: true }],
+};
+
+function setup(options: { store?: ReturnType<typeof memoryStore>; groups?: CopierGroupConfig[]; consent?: (account: string) => string | null; safety?: () => number | null } = {}) {
+  let now = 1_000_000;
+  const leader = new FakeAccount('L1', 'L');
+  const f1 = new FakeAccount('F1', 'A');
+  const f2 = new FakeAccount('F2', 'B');
+  const accounts = new Map([['L1', leader], ['F1', f1], ['F2', f2]]);
+  const store = options.store ?? memoryStore();
+  const copier = new RithmicCopier({
+    store, port: (account) => accounts.get(account) ?? null, chartAccount: 'L1', symbols: () => [SYM],
+    consentProblem: options.consent ?? (() => null), tradingProblem: () => null,
+    armExpiresAt: (at) => at + 3_600_000, sessionEndAt: (at) => at + 7_200_000, now: () => now,
+    ...(options.safety ? { safetyEpoch: options.safety } : {}),
+  });
+  if (!options.store?.saved) expect(copier.setGroups(options.groups ?? [GROUP])).toEqual({ ok: true });
+  const tick = async (ms: number) => { now += ms; await copier.evaluate(); };
+  return { copier, leader, f1, f2, store, tick, advance: (ms: number) => { now += ms; }, at: () => now };
+}
+
+const entry = (quantity: number, extra: Partial<Extract<LocalExecCommand, { op: 'entry' }>> = {}): LocalExecCommand =>
+  ({ op: 'entry', clientId: 'abc123', symbol: SYM, side: 'Buy', quantity, orderType: 'Market', stopPrice: 100, targetPrice: 120, referencePrice: 110, expectedPosition: '[0,[]]', ...extra });
+
+describe('překlad a množství', () => {
+  it('násobek se zaokrouhluje dolů, strop platí', () => {
+    expect(followerQuantity(3, { multiplier: 0.5, maxContracts: null })).toBe(1);
+    expect(followerQuantity(30, { multiplier: 0.1, maxContracts: null })).toBe(3);
+    expect(followerQuantity(5, { multiplier: 2, maxContracts: 4 })).toBe(4);
+    expect(followerQuantity(1, { multiplier: 0.5, maxContracts: null })).toBe(0);
+  });
+  it('clientId followera je jiné pro každý účet, nejvýš 30 znaků a drží předponu add- (N1)', () => {
+    const a = followerClientId('abcdefghijklmnopqrstuvwxyz0123', 'F1');
+    const b = followerClientId('abcdefghijklmnopqrstuvwxyz0123', 'F2');
+    expect(a).not.toBe(b);
+    expect(a.length).toBeLessThanOrEqual(30);
+    expect(followerClientId('add-xyz', 'F1').startsWith('add-')).toBe(true);
+    expect(followerClientId('abc', 'F1')).toBe(followerClientId('abc', 'F1'));
+  });
+  it('odebrání z pozice srovná followera na poměr zbytku leadera', () => {
+    const follower = baseState();
+    follower.positions = [{ symbol: SYM, netQuantity: 4 }];
+    const plan = translateForFollower({ command: entry(1, { reduceOnly: true, orderType: 'Market' }), leaderBefore: baseState(), follower, config: GROUP.followers[0], episode: null, leaderNet: 2, nonce: 'n1' });
+    expect(plan).toMatchObject({ kind: 'send', command: { quantity: 2, reduceOnly: true } });
+  });
+});
+
+describe('zapnutí (INV-ARM-01, INV-DEFAULT-01)', () => {
+  it('start je vypnuto a zapne se jen s flat účty', () => {
+    const { copier } = setup();
+    expect(copier.mode()).toBe('off');
+    expect(copier.arm('g1')).toEqual({ ok: true });
+    expect(copier.mode()).toBe('armed');
+  });
+  it('pozice, příkaz, neznámá pozice, nepřipojený účet, chybějící souhlas = nezapne', () => {
+    const { copier, f1, f2, leader } = setup({ consent: (account) => (account === 'F2' ? 'souhlas neplatí' : null) });
+    f1.setPosition(1);
+    leader.setOrders([{ orderId: 'x', tag: 'ui-q', role: 'entry' }]);
+    f2.st = { ...f2.st, connected: false };
+    const result = copier.arm('g1');
+    expect(result.ok).toBe(false);
+    const text = (result as { blockers: string[] }).blockers.join('\n');
+    expect(text).toMatch(/F1: má otevřenou pozici/);
+    expect(text).toMatch(/L1: má 1 pracující/);
+    expect(text).toMatch(/F2: účet není připojený/);
+    expect(text).toMatch(/F2: souhlas neplatí/);
+    f1.setPosition(0);
+    f1.net = null;
+    expect((copier.arm('g1') as { blockers: string[] }).blockers.join('\n')).toMatch(/F1: pozice na MNQZ6 není potvrzená/);
+  });
+  it('leader skupiny musí být účet grafu; neviditelný follower blokuje', () => {
+    const { copier, f2 } = setup({ groups: [{ ...GROUP, leader: 'F1', followers: [{ account: 'L1', multiplier: 1, maxContracts: null, enabled: true }] }] });
+    expect((copier.arm('g1') as { blockers: string[] }).blockers.join()).toMatch(/není účet obchodovaný z grafu/);
+    f2.avail = false;
+  });
+  it('kill je jednosměrný', () => {
+    const { copier } = setup();
+    copier.kill();
+    expect(copier.arm('g1').ok).toBe(false);
+    expect(copier.mode()).toBe('kill');
+  });
+  it('konfigurace: účet ve dvou skupinách a neplatný násobek se odmítnou', () => {
+    expect(copierGroupsProblem([GROUP, { id: 'g2', name: 'x', leader: 'F1', followers: [] }])).toMatch(/ve dvou skupinách/);
+    expect(copierGroupsProblem([{ ...GROUP, followers: [{ account: 'F1', multiplier: 0, maxContracts: null, enabled: true }] }])).toMatch(/násobek/);
+  });
+});
+
+describe('rozeslání vstupu (návrh §5)', () => {
+  it('leader první, pak followeři s násobkem, vlastním clientId a bez zobrazené pozice leadera', async () => {
+    const { copier, leader, f1, f2 } = setup();
+    copier.arm('g1');
+    const out = await copier.executeLeader(entry(3));
+    expect(out.leader.ok).toBe(true);
+    expect(leader.calls).toHaveLength(1);
+    expect(f1.calls[0]).toMatchObject({ op: 'entry', quantity: 6, stopPrice: 100, targetPrice: 120 });
+    expect(f2.calls[0]).toMatchObject({ op: 'entry', quantity: 1 });
+    expect((f1.calls[0] as { clientId: string }).clientId).not.toBe('abc123');
+    expect((f1.calls[0] as { clientId: string }).clientId).not.toBe((f2.calls[0] as { clientId: string }).clientId);
+    expect(f1.calls[0]).not.toHaveProperty('expectedPosition');
+  });
+  it('násobek dávající 0 ks follower vynechá a vyřadí z obchodu', async () => {
+    const { copier, f2 } = setup();
+    copier.arm('g1');
+    const out = await copier.executeLeader(entry(1));
+    expect(f2.calls).toHaveLength(0);
+    expect(out.copier?.results.find((item) => item.account === 'F2')).toMatchObject({ outcome: 'skip' });
+    expect(copier.status().accounts.find((item) => item.account === 'F2')?.episode?.sidelined).toMatch(/0 ks/);
+  });
+  it('odmítnutí leadera = followerům nic; neznámý výsledek leadera = incident a vypnutí', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    leader.handler = () => ({ ok: false, sent: false, error: 'Limit přes trh' });
+    await copier.executeLeader(entry(1));
+    expect(f1.calls).toHaveLength(0);
+    expect(copier.mode()).toBe('armed');
+    leader.handler = () => ({ ok: false, sent: 'unknown', error: 'timeout' });
+    await copier.executeLeader(entry(1));
+    expect(f1.calls).toHaveLength(0);
+    expect(copier.mode()).toBe('off');
+    expect(copier.status().incident?.kind).toBe('leader-unknown');
+  });
+  it('neznámý výsledek u followera = incident, kniha unknown, zapnutí blokované do potvrzení (INV-OUTBOX-02)', async () => {
+    const { copier, f1, store } = setup();
+    copier.arm('g1');
+    f1.handler = () => ({ ok: false, sent: 'unknown', error: 'spojení spadlo' });
+    await copier.executeLeader(entry(1));
+    expect(copier.mode()).not.toBe('armed');
+    expect(store.saved?.ledger.some((item) => item.account === 'F1' && item.state === 'unknown')).toBe(true);
+    expect((copier.arm('g1') as { blockers: string[] }).blockers.join()).toMatch(/neznámý výsledek/);
+    const incident = copier.status().incident!;
+    expect(copier.acknowledge('jiný').ok).toBe(false);
+    expect(copier.acknowledge(incident.id).ok).toBe(true);
+  });
+  it('odmítnutí vstupu followera před odesláním → follower vynechá obchod, kopírka jede dál', async () => {
+    const { copier, f1 } = setup();
+    copier.arm('g1');
+    f1.handler = () => ({ ok: false, sent: false, error: 'limit RMS' });
+    await copier.executeLeader(entry(1));
+    expect(copier.mode()).toBe('armed');
+    expect(copier.status().accounts.find((item) => item.account === 'F1')?.episode?.sidelined).toMatch(/limit RMS/);
+  });
+  it('kniha zápisu se uloží PŘED odesláním; když nejde uložit, follower nic nedostane (INV-OUTBOX-01)', async () => {
+    const { copier, f1, store } = setup();
+    copier.arm('g1');
+    let ledgerAtSend: string | null = null;
+    f1.handler = (command) => { ledgerAtSend = store.saved?.ledger.at(-1)?.state ?? null; return f1.ok(command); };
+    await copier.executeLeader(entry(1));
+    expect(ledgerAtSend).toBe('sent');
+    store.fail = true;
+    f1.calls.length = 0;
+    await copier.executeLeader(entry(1, { clientId: 'abc124' }));
+    expect(f1.calls).toHaveLength(0);
+  });
+});
+
+describe('brzdy a generace (N4, N5, INV-FRESH-01)', () => {
+  it('zavření během čekání na leadera zastaví rozeslání vstupu followerům', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    let release: (value: LocalExecResult) => void = () => undefined;
+    leader.handler = (command) => (command.op === 'entry' ? new Promise((resolve) => { release = resolve; }) : leader.ok(command));
+    const running = copier.executeLeader(entry(1));
+    await Promise.resolve();
+    f1.setPosition(0);
+    await copier.executeLeader({ op: 'flatten', clientId: 'fl1', symbol: SYM });
+    release({ ok: true, result: { orderId: 'L9' } });
+    const out = await running;
+    expect(f1.calls.some((command) => command.op === 'entry')).toBe(false);
+    expect(out.copier?.results[0]?.detail).toMatch(/brzda/);
+  });
+  it('writeProblem: povolení platí jen pro generaci rozeslání; brzda ho zneplatní', async () => {
+    const { copier, f1 } = setup();
+    copier.arm('g1');
+    let inside: string | null = 'nezavoláno';
+    let after: string | null = 'nezavoláno';
+    f1.handler = (command) => { inside = copier.writeProblem('F1'); copier.disarm('test'); after = copier.writeProblem('F1'); return f1.ok(command); };
+    await copier.executeLeader(entry(1));
+    expect(inside).toBeNull();
+    expect(after).toMatch(/vypnutá/);
+    expect(copier.writeProblem('F2')).not.toBeNull();
+  });
+  it('dva posuny po sobě dorazí followerovi ve stejném pořadí (fronta skupiny)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1));
+    leader.setPosition(1);
+    f1.setPosition(2);
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }]);
+    f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100 }]);
+    let slow = true;
+    leader.handler = async (command) => { if (slow) { slow = false; await new Promise((resolve) => setTimeout(resolve, 20)); } return leader.ok(command); };
+    await Promise.all([copier.executeLeader({ op: 'move', orderId: 'Ls', price: 101 }), copier.executeLeader({ op: 'move', orderId: 'Ls', price: 102 })]);
+    const moves = f1.calls.filter((command) => command.op === 'move') as Array<{ price: number }>;
+    expect(moves.map((command) => command.price)).toEqual([101, 102]);
+  });
+});
+
+describe('správa kopie (vazby přes čísla příkazů)', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1)); // L1 → A1 (F1), F2 vynechán (0 ks)
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }, { orderId: 'Lt', role: 'target', entryId: 'L1', price: 120 }]);
+    ctx.f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100, quantity: 2 }, { orderId: 'At', role: 'target', entryId: 'A1', price: 120, quantity: 2 }]);
+    return ctx;
+  }
+  it('posun SL leadera posune nohu followera u spárovaného vstupu', async () => {
+    const { copier, f1 } = await inTrade();
+    await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 105 });
+    expect(f1.calls.at(-1)).toEqual({ op: 'move', orderId: 'As', price: 105 });
+  });
+  it('follower drží pozici bez nohy, kterou leader posouvá → incident', async () => {
+    const { copier, f1 } = await inTrade();
+    f1.setOrders([]);
+    await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 105 });
+    expect(copier.status().incident?.kind).toBe('follower-mismatch');
+  });
+  it('kopie followera ještě čeká (bez nohou) → posun SL leadera = výměna čekajícího vstupu s novým SL (N6e)', async () => {
+    const { copier, f1 } = await inTrade();
+    f1.setPosition(0);
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2 }]);
+    await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 104 });
+    expect(f1.calls.at(-1)).toMatchObject({ op: 'replace-entry', orderId: 'A1', stopPrice: 104 });
+    expect(copier.status().incident).toBeNull();
+  });
+  it('částečné zavření s násobkem ≠ 1 se odmítne už u leadera (N10)', async () => {
+    const { copier, leader } = await inTrade();
+    const before = leader.calls.length;
+    const out = await copier.executeLeader({ op: 'reduce', clientId: 'r1', symbol: SYM, expectedEntryId: 'L1' });
+    expect(out.leader.ok).toBe(false);
+    expect(leader.calls.length).toBe(before);
+  });
+  it('vypnutí s otevřenou kopií: správa jde dál, nový vstup ne (INV-BRAKE-01, INV-MODE-01)', async () => {
+    const { copier, f1 } = await inTrade();
+    copier.disarm('ručně');
+    expect(copier.mode()).toBe('manage');
+    await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 106 });
+    expect(f1.calls.at(-1)).toEqual({ op: 'move', orderId: 'As', price: 106 });
+    const count = f1.calls.length;
+    await copier.executeLeader(entry(1, { clientId: 'add1' }));
+    expect(f1.calls.length).toBe(count);
+  });
+  it('vypnutí zruší čekající kopii vstupu followera (N14)', async () => {
+    const { copier, f1 } = await inTrade();
+    f1.setPosition(0);
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2 }]);
+    copier.disarm('ručně');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f1.calls.at(-1)).toEqual({ op: 'cancel', orderId: 'A1' });
+  });
+});
+
+describe('hlídač (návrh §6, N6–N9)', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    ctx.advance(2_000);
+    return ctx;
+  }
+  it('leader venku stabilně po lhůtu → zavře se kopie followera, jednou', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    leader.setPosition(0);
+    await tick(10);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false); // lhůta
+    await tick(1_600);
+    expect(f1.calls.filter((command) => command.op === 'flatten')).toHaveLength(1);
+    await tick(500);
+    expect(f1.calls.filter((command) => command.op === 'flatten')).toHaveLength(1);
+    expect(copier.status().incident).toBeNull();
+  });
+  it('leader s čekajícím vstupem není venku → follower se nezavře (N6a)', async () => {
+    const { leader, f1, tick } = await inTrade();
+    leader.setPosition(0);
+    leader.setOrders([{ orderId: 'L5', role: 'entry', tag: 'ui-y', side: 'Buy' }]);
+    await tick(5_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+  it('opožděná nula leadera (vyplnění říká jinak) → nic (N6c)', async () => {
+    const { leader, f1, tick } = await inTrade();
+    leader.st = { ...leader.st, positions: [] };
+    leader.net = 1;
+    await tick(5_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+  it('pod kill switchem se nic samočinně nezavírá', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    copier.kill();
+    leader.setPosition(0);
+    await tick(5_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+  it('cizí příkaz na followerovi → incident a po výstupu leadera se follower NEzavře (N7)', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    f1.setOrders([{ orderId: 'R1', role: 'other', side: 'Buy' }]);
+    await tick(10);
+    expect(copier.status().incident?.kind).toBe('follower-foreign');
+    f1.setOrders([]);
+    leader.setPosition(0);
+    await tick(5_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+  it('zavírací Market bez značky těsně po vlastním zavření není cizí příkaz; později ano', async () => {
+    const { copier, f1, tick } = await inTrade();
+    await copier.executeLeader({ op: 'flatten', clientId: 'fx', symbol: SYM });
+    f1.setOrders([{ orderId: 'X1', role: 'other', side: 'Sell', orderType: 'Market' }]);
+    await tick(10);
+    expect(copier.status().incident).toBeNull();
+    f1.setOrders([]);
+    await tick(16_000);
+    f1.setOrders([{ orderId: 'X2', role: 'other', side: 'Sell', orderType: 'Market' }]);
+    await tick(10);
+    expect(copier.status().incident?.kind).toBe('follower-foreign');
+  });
+  it('vlastní noha ochrany bez značky není cizí příkaz', async () => {
+    const { copier, f1, tick } = await inTrade();
+    f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100 }]);
+    await tick(10);
+    expect(copier.status().incident).toBeNull();
+  });
+  it('cizí příkaz na leaderovi za zapnutí → incident a vypnutí', async () => {
+    const { copier, leader, tick } = await inTrade();
+    leader.setOrders([{ orderId: 'R2', role: 'other', side: 'Sell' }]);
+    await tick(10);
+    expect(copier.mode()).not.toBe('armed');
+    expect(copier.status().incident?.kind).toBe('leader-foreign-order');
+  });
+  it('změna ceny příkazu leadera mimo appku → incident (N15)', async () => {
+    const { copier, leader, tick } = await inTrade();
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }]);
+    await tick(10);
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 103 }]);
+    await tick(10);
+    expect(copier.status().incident?.kind).toBe('leader-changed-outside');
+  });
+  it('follower má víc, než poměr k leaderovi (částečné vyplnění) → incident po ustálení (N9)', async () => {
+    const { copier, f1, tick } = await inTrade();
+    f1.setPosition(2);
+    // leader 1 × 2 = 2 → v pořádku; follower 3 > kopie 2
+    f1.setPosition(3);
+    await tick(10);
+    expect(copier.status().incident).toBeNull();
+    await tick(3_100);
+    expect(copier.status().incident?.kind).toBe('follower-size');
+  });
+  it('follower venku, leader v obchodu → po ustálení vyřazen, přikoupení nedostane', async () => {
+    const { copier, f1, tick } = await inTrade();
+    f1.setPosition(0);
+    await tick(10);
+    await tick(3_100);
+    expect(copier.status().accounts.find((item) => item.account === 'F1')?.episode?.sidelined).toMatch(/venku/);
+    const count = f1.calls.length;
+    await copier.executeLeader(entry(1, { clientId: 'add9' }));
+    expect(f1.calls.length).toBe(count);
+  });
+  it('epizoda končí, když jsou všichni flat', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    leader.setPosition(0);
+    f1.setPosition(0);
+    await tick(10);
+    await tick(1_600);
+    expect(copier.status().episode).toBeNull();
+  });
+  it('konec obchodního dne: vypne a zavře kopie followerů, leadera ne (INV-BRAKE-05)', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    await tick(3_700_000);
+    expect(copier.mode()).not.toBe('armed');
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
+    expect(leader.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+  it('výpadek účtu skupiny za zapnutí → vypnout bez incidentu', async () => {
+    const { copier, f1, tick } = await inTrade();
+    f1.st = { ...f1.st, connected: false };
+    await tick(10);
+    expect(copier.mode()).not.toBe('armed');
+    expect(copier.status().lastDisarm?.reason).toMatch(/spojení/);
+  });
+});
+
+describe('restart (INV-DEFAULT-01/03, N8, N17)', () => {
+  it('zápis na cestě se po restartu stane neznámým a založí incident; rozpracovaná kopie se obnoví bez rozesílání', async () => {
+    const first = setup();
+    first.copier.arm('g1');
+    let hang: (value: LocalExecResult) => void = () => undefined;
+    first.f1.handler = () => new Promise((resolve) => { hang = resolve; });
+    void first.copier.executeLeader(entry(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(first.store.saved?.ledger.some((item) => item.state === 'sent')).toBe(true);
+    const second = setup({ store: first.store });
+    expect(second.copier.mode()).toBe('manage');
+    expect(second.copier.status().episode?.restored).toBe(true);
+    expect(second.copier.status().incident?.kind).toBe('restart-unknown-write');
+    // Po restartu se nerozesílá…
+    second.leader.setPosition(1);
+    second.f1.setPosition(2);
+    await second.copier.executeLeader({ op: 'flatten', clientId: 'z', symbol: SYM });
+    expect(second.f1.calls).toHaveLength(0);
+    // …a po výstupu leadera se pozice followera SAMA nezavře (původ nejde po restartu prokázat) — jen incident.
+    second.leader.setPosition(0);
+    await second.tick(10);
+    await second.tick(1_600);
+    expect(second.f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    expect(second.store.saved?.incidents.some((incident) => incident.kind === 'copy-origin-unproven')).toBe(true);
+    // Potvrzení incidentu kopii nemaže a další incidenty čekají.
+    const before = second.copier.status().incidentCount;
+    const id = second.copier.status().incident!.id;
+    expect(second.copier.acknowledge(id).ok).toBe(true);
+    expect(second.copier.status().episode).not.toBeNull();
+    expect(second.copier.status().incidentCount).toBe(before - 1);
+    hang({ ok: true, result: {} });
+  });
+});
+
+describe('druhé kolo oponentury (critic + Codex)', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    ctx.advance(2_000);
+    return ctx;
+  }
+  it('nejisté zavření followera (indeterminate) = neznámý výsledek, hlídač nepošle druhé zavření', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    f1.handler = (command) => (command.op === 'flatten' ? { ok: true, result: { status: 'indeterminate' } } : f1.ok(command));
+    const out = await copier.executeLeader({ op: 'flatten', clientId: 'fz', symbol: SYM });
+    expect(out.copier?.results.find((item) => item.account === 'F1')?.outcome).toBe('unknown');
+    leader.setPosition(0);
+    await tick(10);
+    await tick(5_000);
+    expect(f1.calls.filter((command) => command.op === 'flatten')).toHaveLength(1);
+    expect(copier.status().unknownWrites).toBe(1);
+  });
+  it('potvrzení incidentu A nesmaže pozdější neznámý zápis B (fronta incidentů)', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    leader.setOrders([{ orderId: 'R9', role: 'other', side: 'Sell' }]);
+    await tick(10);
+    const first = copier.status().incident!;
+    expect(first.kind).toBe('leader-foreign-order');
+    leader.setOrders([]);
+    f1.handler = (command) => (command.op === 'flatten' ? { ok: false, sent: 'unknown', error: 'timeout' } : f1.ok(command));
+    await copier.executeLeader({ op: 'flatten', clientId: 'fy', symbol: SYM });
+    expect(copier.status().incidentCount).toBe(2);
+    expect(copier.acknowledge(first.id).ok).toBe(true);
+    expect(copier.status().incident?.kind).toBe('follower-unknown');
+    expect(copier.status().unknownWrites).toBe(1);
+  });
+  it('ruční obchod na followerovi (vyplnění z cizího příkazu) se po výstupu leadera nezavře', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    await tick(10); // kopie A1 je v záznamu vyplnění → už není „neviděná“
+    f1.setPosition(1);
+    f1.setFills([{ orderId: 'MANUAL1', quantity: 1 }]);
+    leader.setPosition(0);
+    await tick(10);
+    await tick(1_600);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    expect(copier.status().incident?.kind).toBe('copy-origin-unproven');
+  });
+  it('vypnutí, zatímco vstup followera letí: po návratu se kopie zruší, jakmile ji kniha ukáže', async () => {
+    const { copier, f1, tick } = setup();
+    copier.arm('g1');
+    let release: (value: LocalExecResult) => void = () => undefined;
+    f1.handler = (command) => (command.op === 'entry' ? new Promise((resolve) => { release = resolve; }) : f1.ok(command));
+    const running = copier.executeLeader(entry(1, { orderType: 'Limit', limitPrice: 105 }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    copier.disarm('ručně');
+    release({ ok: true, result: { orderId: 'A7' } });
+    await running;
+    f1.setOrders([{ orderId: 'A7', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2 }]);
+    await tick(10);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f1.calls.at(-1)).toEqual({ op: 'cancel', orderId: 'A7' });
+  });
+  it('vstup čekající ve frontě za pomalým followerem po zavření skupiny neodejde followerům (Codex 3)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    let release: (value: LocalExecResult) => void = () => undefined;
+    let first = true;
+    f1.handler = (command) => { if (command.op === 'entry' && first) { first = false; return new Promise((resolve) => { release = resolve; }); } return f1.ok(command); };
+    const one = copier.executeLeader(entry(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    leader.setPosition(1); // leader je vyplněný → druhý vstup je přikoupení, ne nový obchod z flat
+    const two = copier.executeLeader(entry(1, { clientId: 'second1' }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await copier.executeLeader({ op: 'flatten', clientId: 'fq', symbol: SYM });
+    release({ ok: true, result: { orderId: 'A1' } });
+    await one;
+    const out = await two;
+    expect(f1.calls.filter((command) => command.op === 'entry')).toHaveLength(1);
+    expect(out.copier?.results.find((item) => item.account === 'F1')?.outcome).toBe('skip');
+  });
+  it('výpadek a obnova spojení (nová epocha) kopírku vypne i bez nepřipojeného stavu (critic 6)', async () => {
+    const { copier, f2, tick } = setup();
+    copier.arm('g1');
+    f2.epoch = 2;
+    await tick(10);
+    expect(copier.mode()).toBe('off');
+    expect(copier.status().lastDisarm?.reason).toMatch(/odpojil a připojil/);
+  });
+  it('posun SL leadera, kniha ukáže novou cenu až později → žádný falešný incident (critic 9a)', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }]);
+    f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100 }]);
+    await tick(1_100);
+    await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 104 });
+    await tick(1_100); // kniha pořád ukazuje 100
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 104 }]);
+    await tick(1_100);
+    expect(copier.status().incident?.message ?? null).toBeNull();
+  });
+  it('noha bez známé role, kterou adaptér vede jako vlastní, není cizí příkaz (critic 9b)', async () => {
+    const { copier, leader, tick } = await inTrade();
+    leader.legs.add('LX');
+    leader.setOrders([{ orderId: 'LX', role: 'other', side: 'Sell' }]);
+    await tick(10);
+    expect(copier.status().incident).toBeNull();
+  });
+  it('odmítnutá výměna čekající kopie → kopie se zruší (critic 8)', async () => {
+    const { copier, leader, f1, tick } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1, { orderType: 'Limit', limitPrice: 105 }));
+    leader.setOrders([{ orderId: 'L1', role: 'entry', tag: 'ui-abc123', side: 'Buy', price: 105 }]);
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2, price: 105 }]);
+    f1.handler = (command) => (command.op === 'replace-entry' ? { ok: false, sent: false, error: 'clientId už byl přijat' } : f1.ok(command));
+    await copier.executeLeader({ op: 'replace-entry', clientId: 'rep1', orderId: 'L1', price: 104 });
+    await tick(10);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f1.calls.at(-1)).toEqual({ op: 'cancel', orderId: 'A1' });
+  });
+  it('zapnutí neprojde, dokud kopírka rozesílá; nový obchod z flat čeká na uzavření staré kopie (Codex 7)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1));
+    f1.setPosition(2); // leader už flat, follower drží starou kopii
+    const out = await copier.executeLeader(entry(1, { clientId: 'new1' }));
+    expect(out.leader).toMatchObject({ ok: false, sent: false });
+    expect(leader.calls.filter((command) => command.op === 'entry')).toHaveLength(1);
+  });
+  it('odebrání z pozice, když follower drží víc než poměr, se nekopíruje (Codex 6)', () => {
+    const follower = baseState();
+    follower.positions = [{ symbol: SYM, netQuantity: 6 }];
+    const plan = translateForFollower({ command: entry(1, { reduceOnly: true }), leaderBefore: baseState(), follower, config: { account: 'F1', multiplier: 1, maxContracts: null, enabled: true }, episode: null, leaderNet: 4, nonce: 'n' });
+    expect(plan.kind).toBe('mismatch');
+  });
+  it('strop followera počítá i čekající vstupy (Codex 5)', () => {
+    const follower = baseState();
+    follower.orders = [{ orderId: 'A1', symbol: SYM, side: 'Buy', quantity: 1, filledQuantity: 0, status: 'working', role: 'entry' }];
+    const plan = translateForFollower({ command: entry(1, { orderType: 'Limit', limitPrice: 100 }), leaderBefore: baseState(), follower, config: { account: 'F1', multiplier: 1, maxContracts: 1, enabled: true }, episode: null, leaderNet: 0, nonce: 'n' });
+    expect(plan).toMatchObject({ kind: 'skip' });
+  });
+  it('ruční zavření účtu mimo skupinu se odmítne; zavření jde jen na zadanou skupinu (Codex 1)', async () => {
+    const { copier } = setup();
+    await expect(copier.flattenAccounts('g1', SYM, 'CIZI')).rejects.toThrow(/není ve skupině/);
+    await expect(copier.flattenAccounts('jina', SYM, null)).rejects.toThrow(/neexistuje/);
+  });
+  it('restart služby nejde, dokud je kopírka zapnutá nebo má kopii (Codex 16)', async () => {
+    const { copier } = await inTrade();
+    expect(copier.restartProblem()).toMatch(/zapnutá/);
+    copier.disarm('x');
+    expect(copier.restartProblem()).toMatch(/kopii/);
+  });
+});
+
+describe('třetí kolo oponentury (critic R1–R10, Codex kolo 2)', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    ctx.advance(2_000);
+    return ctx;
+  }
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  it('obrat cizím Marketem (vyplnění z cizího příkazu proti pozici) → follower se nezavře (R2)', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    f1.setPosition(-1);
+    f1.setFills([{ orderId: 'A1', quantity: 2 }, { orderId: 'CIZI', quantity: 3, side: 'Sell', role: 'exit' }]);
+    leader.setPosition(0);
+    await tick(10); await tick(1_600);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    expect(copier.status().incident).not.toBeNull();
+  });
+  it('neúplný záznam vyplnění (oříznutý / po obnově) → follower se sám nezavře', async () => {
+    const { leader, f1, tick } = await inTrade();
+    f1.setFills([{ orderId: 'A1', quantity: 2 }], false);
+    leader.setPosition(0);
+    await tick(10); await tick(1_600);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+  it('zrušení kopie s neznámým výsledkem se neopakuje (R1); úspěšné zrušení čeká, až kopie z knihy zmizí (Codex 4)', async () => {
+    const { copier, f1, tick } = await inTrade();
+    f1.setPosition(0);
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2 }]);
+    f1.handler = (command) => (command.op === 'cancel' ? { ok: false, sent: 'unknown', error: 'timeout' } : f1.ok(command));
+    copier.disarm('ručně');
+    for (let i = 0; i < 5; i += 1) { await tick(300); await flush(); }
+    expect(f1.calls.filter((command) => command.op === 'cancel')).toHaveLength(1);
+    expect(copier.status().unknownWrites).toBeGreaterThanOrEqual(1);
+  });
+  it('druhý vstup před zprávou o prvním do knihy: strop followera počítá i neviděnou kopii (Codex 5)', async () => {
+    const { copier, leader, f1 } = setup({ groups: [{ ...GROUP, followers: [{ account: 'F1', multiplier: 1, maxContracts: 1, enabled: true }, GROUP.followers[1]] }] });
+    copier.arm('g1');
+    await copier.executeLeader(entry(1, { orderType: 'Limit', limitPrice: 100 }));
+    leader.setOrders([{ orderId: 'L1', role: 'entry', tag: 'ui-abc123', side: 'Buy', price: 100 }]); // leader čeká na svůj Limit
+    const out = await copier.executeLeader(entry(1, { clientId: 'second', orderType: 'Limit', limitPrice: 99 }));
+    expect(f1.calls.filter((command) => command.op === 'entry')).toHaveLength(1);
+    expect(out.copier?.results.find((item) => item.account === 'F1')?.outcome).toBe('skip');
+  });
+  it('správa staré kopie čekající ve frontě po zavření kontraktu neodejde (critic R3)', async () => {
+    const { copier, leader, f1 } = await inTrade();
+    let release: (value: LocalExecResult) => void = () => undefined;
+    f1.handler = (command) => (command.op === 'move' ? new Promise((resolve) => { release = resolve; }) : f1.ok(command));
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }]);
+    f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100 }]);
+    const first = copier.executeLeader({ op: 'move', orderId: 'Ls', price: 101 });
+    await flush();
+    const second = copier.executeLeader({ op: 'protect', clientId: 'p1', symbol: SYM, kind: 'target', price: 130 });
+    await flush();
+    await copier.executeLeader({ op: 'flatten', clientId: 'ff', symbol: SYM });
+    release({ ok: true, result: { orderId: 'As' } });
+    await first;
+    const out = await second;
+    expect(f1.calls.some((command) => command.op === 'protect')).toBe(false);
+    expect(out.copier?.results[0]?.detail).toMatch(/zavíral/);
+  });
+  it('výměna vstupu leadera, která zrušila starý vstup a nový neodeslala → kopie followera se zruší (Codex)', async () => {
+    const { copier, leader, f1, tick } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1, { orderType: 'Limit', limitPrice: 105 }));
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2, price: 105 }]);
+    leader.handler = (command) => (command.op === 'replace-entry' ? { ok: false, sent: false, error: 'Limit přes trh' } : leader.ok(command));
+    leader.setOrders([]); // starý vstup leadera už nepracuje
+    await copier.executeLeader({ op: 'replace-entry', clientId: 'r2', orderId: 'L1', price: 104 });
+    await tick(10); await flush();
+    expect(f1.calls.at(-1)).toEqual({ op: 'cancel', orderId: 'A1' });
+  });
+  it('konec dne: kopie vyplněná o okamžik později se taky zavře (Codex)', async () => {
+    const { copier, f1, tick } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1));
+    f1.setPosition(0);
+    await tick(3_700_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    f1.setPosition(2);
+    f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    await tick(10);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
+    expect(copier.mode()).not.toBe('armed');
+  });
+  it('dva nejisté zápisy se stejným textem mají dva incidenty (Codex 13)', async () => {
+    const { copier, f1 } = await inTrade();
+    f1.handler = () => ({ ok: false, sent: 'unknown', error: 'timeout' });
+    await copier.flattenAccounts('g1', SYM, 'F1');
+    await copier.flattenAccounts('g1', SYM, 'F1');
+    expect(copier.status().incidentCount).toBeGreaterThanOrEqual(2);
+  });
+  it('restart nejde s nepotvrzeným incidentem; změna skupin ze zastaralé revize se odmítne', async () => {
+    const { copier, leader, tick } = await inTrade();
+    leader.setOrders([{ orderId: 'R1', role: 'other', side: 'Sell' }]);
+    await tick(10);
+    expect(copier.restartProblem()).not.toBeNull();
+    const revision = copier.status().configRevision;
+    expect(copier.setGroups(copier.status().groups, revision - 1).ok).toBe(false);
+  });
+  it('zavření leadera s nejistým výsledkem = incident (Codex 12)', async () => {
+    const { copier, leader } = await inTrade();
+    leader.handler = (command) => (command.op === 'flatten' ? { ok: true, result: { status: 'indeterminate' } } : leader.ok(command));
+    await copier.executeLeader({ op: 'flatten', clientId: 'fl9', symbol: SYM });
+    expect(copier.status().incident?.kind).toBe('leader-flatten-uncertain');
+  });
+});
+
+describe('čtvrté kolo (critic S1–S4)', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }], false); // neúplný záznam (např. po obnově spojení)
+    ctx.advance(2_000);
+    return ctx;
+  }
+  it('Zavřít z grafu zavře followera i bez úplného záznamu vyplnění (výslovná brzda, S1)', async () => {
+    const { copier, f1 } = await inTrade();
+    const out = await copier.executeLeader({ op: 'flatten', clientId: 'fs1', symbol: SYM });
+    expect(out.copier?.results.find((item) => item.account === 'F1')?.outcome).toBe('ok');
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
+  });
+  it('zrušení kopie přijaté, ale kopie dál pracuje → po 10 s incident, znovu se neposílá (S2)', async () => {
+    const { copier, f1, tick } = await inTrade();
+    f1.setPosition(0);
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2 }]);
+    copier.disarm('ručně');
+    await tick(10); await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick(11_000);
+    expect(f1.calls.filter((command) => command.op === 'cancel')).toHaveLength(1);
+    expect(copier.status().incidentCount).toBeGreaterThan(0);
+  });
+  it('zrušení TP leadera nezneplatní rozesílání nového vstupu (S3)', async () => {
+    const { copier, leader } = setup();
+    copier.arm('g1');
+    leader.setOrders([{ orderId: 'Lt', role: 'target', entryId: 'L0', price: 120 }]);
+    const before = copier.status().generation;
+    await copier.executeLeader({ op: 'cancel', orderId: 'Lt' });
+    expect(copier.status().generation).toBe(before);
+  });
+});
+
+describe('Codex kolo 3', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    ctx.advance(2_000);
+    return ctx;
+  }
+  it('Zavřít účet nepřeskočí followera s kopií, kterou kniha ještě neukazuje', async () => {
+    const { copier, f1 } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(1, { orderType: 'Limit', limitPrice: 100 })); // A1 potvrzená, kniha prázdná
+    const out = await copier.flattenAccounts('g1', SYM, 'F1');
+    expect(out.results[0].outcome).toBe('ok');
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
+  });
+  it('Zavřít skupinu s jiným potvrzeným složením nic nezavře', async () => {
+    const { copier } = setup();
+    await expect(copier.flattenAccounts('g1', SYM, null, ['L1', 'F1'])).rejects.toThrow(/změnila/);
+  });
+  it('dva followeři s neznámým výsledkem v jednom rozeslání = dva incidenty', async () => {
+    const { copier, f1, f2 } = setup({ groups: [{ ...GROUP, followers: [GROUP.followers[0], { account: 'F2', multiplier: 1, maxContracts: null, enabled: true }] }] });
+    copier.arm('g1');
+    f1.handler = () => ({ ok: false, sent: 'unknown', error: 't1' });
+    f2.handler = () => ({ ok: false, sent: 'unknown', error: 't2' });
+    await copier.executeLeader(entry(1));
+    expect(copier.status().incidentCount).toBe(2);
+  });
+  it('Zavřít z grafu nezavře followera, který kopii nemá (pozice bez epizody)', async () => {
+    const { copier, f2 } = await inTrade();
+    f2.setPosition(1);
+    f2.setFills([{ orderId: 'RUCNI', quantity: 1 }]);
+    const out = await copier.executeLeader({ op: 'flatten', clientId: 'cx', symbol: SYM });
+    expect(f2.calls.some((command) => command.op === 'flatten')).toBe(false);
+    expect(out.copier?.results.find((item) => item.account === 'F2')?.outcome).toBe('skip');
+  });
+  it('zavření F1 nezastaví správu, která patří F2 (zavření se eviduje po účtech)', async () => {
+    const { copier, leader, f1, f2 } = setup({ groups: [{ ...GROUP, followers: [GROUP.followers[0], { account: 'F2', multiplier: 1, maxContracts: null, enabled: true }] }] });
+    copier.arm('g1');
+    await copier.executeLeader(entry(1));
+    leader.setPosition(1); f1.setPosition(2); f2.setPosition(1);
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }]);
+    f2.setOrders([{ orderId: 'Bs', role: 'stop', entryId: 'B1', price: 100 }]);
+    let release: (value: LocalExecResult) => void = () => undefined;
+    leader.handler = (command) => (command.op === 'move' ? new Promise((resolve) => { release = resolve; }) : leader.ok(command));
+    const moving = copier.executeLeader({ op: 'move', orderId: 'Ls', price: 101 });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await copier.flattenAccounts('g1', SYM, 'F1');
+    release({ ok: true, result: { orderId: 'Ls' } });
+    await moving;
+    expect(f2.calls.some((command) => command.op === 'move')).toBe(true);
+  });
+});
+
+describe('Codex kolo 4', () => {
+  async function inTrade() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    ctx.advance(2_000);
+    return ctx;
+  }
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+  it('samočinné zavření, které broker odmítne, se neopakuje (žádná smyčka)', async () => {
+    const { leader, f1, tick } = await inTrade();
+    f1.handler = (command) => (command.op === 'flatten' ? { ok: true, result: { status: 'rejected' } } : f1.ok(command));
+    leader.setPosition(0);
+    await tick(10); await tick(1_600); await flush();
+    for (let i = 0; i < 4; i += 1) { await tick(300); await flush(); }
+    expect(f1.calls.filter((command) => command.op === 'flatten')).toHaveLength(1);
+  });
+  it('zapnutí se zastaralou revizí skupiny neprojde', () => {
+    const { copier } = setup();
+    expect(copier.arm('g1', copier.status().configRevision - 1).ok).toBe(false);
+    expect(copier.arm('g1', copier.status().configRevision).ok).toBe(true);
+  });
+  it('kopie, jejíž vazba vznikne až po zrušení vstupu leadera, se zruší', async () => {
+    const { copier, leader, f1, tick } = setup();
+    copier.arm('g1');
+    let release: (value: LocalExecResult) => void = () => undefined;
+    f1.handler = (command) => (command.op === 'entry' ? new Promise((resolve) => { release = resolve; }) : f1.ok(command));
+    const running = copier.executeLeader(entry(1, { orderType: 'Limit', limitPrice: 105 }));
+    await flush();
+    leader.handler = (command) => (command.op === 'replace-entry' ? { ok: false, sent: false, error: 'nový vstup neodešel' } : leader.ok(command));
+    const replacing = copier.executeLeader({ op: 'replace-entry', clientId: 'rr', orderId: 'L1', price: 104 });
+    await flush();
+    release({ ok: true, result: { orderId: 'A9' } });
+    await running; await replacing;
+    f1.setOrders([{ orderId: 'A9', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 2 }]);
+    await tick(10); await flush();
+    expect(f1.calls.at(-1)).toEqual({ op: 'cancel', orderId: 'A9' });
+  });
+  it('vypnutí neruší už vyplněný vstup, který z knihy zmizel (žádný falešný incident)', async () => {
+    const { copier, f1, tick } = await inTrade();
+    await tick(10); // A1 je ve vyplněních → není neviděná
+    copier.disarm('ručně');
+    await tick(61_000); await flush();
+    expect(f1.calls.some((command) => command.op === 'cancel')).toBe(false);
+    expect(copier.status().incident).toBeNull();
+  });
+  it('povinnost konce dne přežije vypnutí kvůli výpadku těsně před ním', async () => {
+    const { copier, f1, tick } = await inTrade();
+    copier.disarm('spojení: test');
+    await tick(3_700_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
+  });
+});
+
+describe('critic U1', () => {
+  it('ruční zavření účtu nežádá zrušení vyplněných vstupů a noh → po 60 s žádný falešný incident', async () => {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    ctx.f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    await ctx.tick(10); // A1 vyplněná → už není neviděná
+    await ctx.copier.flattenAccounts('g1', SYM, 'F1');
+    ctx.f1.setPosition(0);
+    await ctx.tick(61_000);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(ctx.copier.status().incident).toBeNull();
+  });
+});
+
+describe('integrace do stálé služby (critic 1. 12. 2026)', () => {
+  it('změna generace nouzového zastavení od zapnutí kopírku vypne a zápis followera nepustí (nález 3a)', async () => {
+    let generation = 4;
+    const { copier, tick } = setup({ safety: () => generation });
+    expect(copier.arm('g1')).toMatchObject({ ok: true });
+    expect(copier.writeProblem('F1')).toMatch(/bez rozeslání/);
+    generation = 6; // zastavení zapnuté a hned vypnuté — hlídač ho neviděl
+    expect(copier.writeProblem('F1')).toMatch(/nouzové zastavení/);
+    await tick(10);
+    expect(copier.mode()).not.toBe('armed');
+    expect(copier.status().lastDisarm?.reason).toMatch(/nouzové zastavení/);
+  });
+  it('chyba čtení generace při zapnutí = každá kontrola selže (fail-closed)', async () => {
+    let broken = true;
+    const { copier, tick } = setup({ safety: () => { if (broken) throw new Error('disk'); return 1; } });
+    copier.arm('g1');
+    broken = false;
+    await tick(10);
+    expect(copier.mode()).not.toBe('armed');
+  });
+  it('částečně vyplněná čekající kopie se při vypnutí neruší — incident (nález 3c, C12)', async () => {
+    const { copier, leader, f1 } = setup();
+    copier.arm('g1');
+    await copier.executeLeader(entry(2, { orderType: 'Limit', limitPrice: 105 }));
+    leader.setOrders([{ orderId: 'L1', role: 'entry', side: 'Buy', quantity: 2 }]);
+    f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 4, filledQuantity: 1 }]);
+    copier.disarm('ručně');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(f1.calls.some((command) => command.op === 'cancel')).toBe(false);
+    expect(copier.status().incident?.kind ?? '').toMatch(/partial-copy-working|restart/);
+    expect(JSON.stringify(copier.status())).toMatch(/vyplněná 1 z 4/);
+  });
+  it('obnovená kopie po restartu: kopírka čekající kopie sama neruší (ruší je instance účtu — jediný vlastník, nález 2)', async () => {
+    const first = setup();
+    first.copier.arm('g1');
+    await first.copier.executeLeader(entry(2, { orderType: 'Limit', limitPrice: 105 }));
+    const second = setup({ store: first.store });
+    second.f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 4 }]);
+    second.copier.disarm('ručně');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(second.f1.calls.some((command) => command.op === 'cancel')).toBe(false);
+    expect(second.copier.status().episode?.restored).toBe(true);
+  });
+  it('obnovená kopie s uloženým cancelWanted a incidentem z minula: kopírka nic nepošle (3. kolo, A)', async () => {
+    const first = setup();
+    first.copier.arm('g1');
+    await first.copier.executeLeader(entry(2, { orderType: 'Limit', limitPrice: 105 }));
+    const episode = first.store.saved!.episode!;
+    episode.accounts.F1.cancelWanted = [{ id: 'A1', at: 0 }];
+    const second = setup({ store: first.store });
+    second.f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 4 }]);
+    await second.tick(10);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(second.f1.calls.some((command) => command.op === 'cancel')).toBe(false);
+  });
+  it('konec běhu bez kopírky: nepotvrzený incident sám riziko není, rozpracovaná kopie ano (3. kolo, D)', () => {
+    const raw = { version: 1, groups: [], ledger: [], episode: null, incidents: [{ id: 'i', kind: 'x', message: 'm', at: 0 }], dayLockUntil: null };
+    expect(copierInstallProblem(raw)).toMatch(/incident/);
+    expect(copierInstallProblem(raw, { incidents: false })).toBeNull();
+  });
+  it('obnovená kopie BEZ incidentu z minula: čekající kopie ruší kopírka (jediný vlastník, 2. kolo nález 3)', async () => {
+    const first = setup();
+    first.copier.arm('g1');
+    await first.copier.executeLeader(entry(2, { orderType: 'Limit', limitPrice: 105 }));
+    const second = setup({ store: first.store });
+    second.f1.setOrders([{ orderId: 'A1', role: 'entry', tag: 'ui-x', side: 'Buy', quantity: 4 }]);
+    second.copier.ownRestoredCancels();
+    await second.tick(10);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await second.tick(10);
+    expect(second.f1.calls.filter((command) => command.op === 'cancel')).toEqual([{ op: 'cancel', orderId: 'A1' }]);
+  });
+  it('riziko při konci běhu: rozpracovaná kopie ano, samotné zapnutí ne', async () => {
+    const { copier } = setup();
+    copier.arm('g1');
+    expect(copier.exposureProblem()).toBeNull();
+    expect(copier.restartProblem()).toMatch(/zapnutá/);
+    await copier.executeLeader(entry(1));
+    expect(copier.exposureProblem()).toMatch(/rozpracovanou kopii/);
+  });
+  it('instalátor: změna followerů jen při klidné kopírce (nález 7)', () => {
+    expect(copierInstallProblem(null)).toBeNull();
+    expect(copierInstallProblem({ version: 9 })).toMatch(/nejde přečíst/);
+    const store = memoryStore();
+    const { copier } = setup({ store });
+    expect(copierInstallProblem(store.saved)).toBeNull();
+    copier.arm('g1');
+    return copier.executeLeader(entry(1)).then(() => {
+      expect(copierInstallProblem(store.saved)).toMatch(/rozpracovanou kopii/);
+    });
+  });
+});

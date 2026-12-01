@@ -50,6 +50,10 @@ MULTI=()
 # obchody). Jen zobrazení — do příkazů, upozornění ani svíček nezasahuje; platí ve všech režimech.
 FLOW=()
 [ "${ORDER_FLOW:-}" = "ano" ] && FLOW=(--order-flow)
+# Kopírka (29. 11. 2026): LUCID_FOLLOWERS="ÚČET2,ÚČET3" v lucid.env = followeři na stejném přihlášení; souhlas
+# pak pokryje všechny účty (verze 3, věta se všemi) a služba spustí kopírku VYPNUTOU (zapíná se v appce).
+FOLLOW=()
+[ -n "${LUCID_FOLLOWERS:-}" ] && FOLLOW=(--followers "$LUCID_FOLLOWERS")
 export RITHMIC_DEV_ORIGINS="http://localhost:5273"
 
 if [ ! -t 0 ] || [ ! -t 1 ]; then
@@ -87,7 +91,7 @@ fi
 case "$MODE" in
   obchod)
     npx tsx scripts/rithmic/grantLiveTrading.ts --system "$SYSTEM" --user "$LUCID_USER" --account "$LUCID_ACCOUNT" \
-      --hours "${HODIN:-12}" --max-quantity "${KS:-3}" "${NO_STOP[@]}"
+      --hours "${HODIN:-12}" --max-quantity "${KS:-3}" "${NO_STOP[@]}" "${FOLLOW[@]}"
     npx tsx scripts/rithmic/devTradeServer.ts "${COMMON[@]}" --live-trading "${MULTI[@]}" "${FLOW[@]}"
     ;;
   obnovit)

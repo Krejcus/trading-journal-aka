@@ -157,8 +157,14 @@ export class RithmicProtection {
   }
 
   /** Zápis prokazatelně neodešel — záměr se smí zahodit. */
-  dropBracket(tag: string): void {
-    this.brackets = this.brackets.filter((b) => b.tag !== tag);
+  /** S účtem jen záměr TOHO účtu (víc účtů na přihlášení, kopírka); bez účtu jako dřív všechny se značkou. */
+  dropBracket(tag: string, accountId?: number): void {
+    this.brackets = this.brackets.filter((b) => b.tag !== tag || (accountId !== undefined && b.accountId !== accountId));
+  }
+
+  /** Nese značku záměr JINÉHO účtu (i účtu, který teď přihlášení nevidí)? */
+  tagOfOtherAccount(accountId: number, tag: string): boolean {
+    return this.brackets.some((b) => b.tag === tag && b.accountId !== accountId);
   }
 
   bracketByEntry(accountId: number, entryId: string): BracketIntent | undefined {

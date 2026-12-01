@@ -76,9 +76,34 @@ describe('rezerva nástupce při předání = stropy nástupce (Codex P1-5, crit
 describe('nainstalovaný účet nezávisle na konfiguraci (Codex P1-1)', () => {
   it('poškozená konfigurace nevypne kontrolu účtu', () => {
     const installed = installedAccountOf({ version: 1, account: 'LT-A', installedCommit: 'nesmysl' }, 'LT-A');
-    expect(accountWriteProblem(installed, ['LT-B'])).toMatch(/LT-B.*LT-A/);
+    expect(accountWriteProblem(installed, ['LT-B'])).toMatch(/LT-A.*LT-B/);
     expect(accountWriteProblem(installed, ['LT-A'])).toBeNull();
-    expect(accountWriteProblem(installed, ['LT-A', 'LT-B'])).toMatch(/2 účtů/);
+    // 1. 12. 2026: další účet relace neblokuje zápis na nainstalovaný účet; na neinstalovaný se nezapíše nic.
+    expect(accountWriteProblem(installed, ['LT-B', 'LT-A'])).toBeNull();
+    expect(accountWriteProblem(installed, ['LT-A', 'LT-B'], 'LT-B')).toMatch(/není v instalaci/);
+    expect(accountWriteProblem(installed, ['LT-A', 'LT-A'])).toMatch(/víckrát/);
+  });
+  it('followeři: stálá služba = jen konfigurace (env smí potvrdit), rozpor = bez followerů, leader dál zapisuje', () => {
+    const both = installedAccountOf({ account: 'LT-A', followers: ['LT-B', 'LT-C'] }, 'LT-A', 'LT-C,LT-B', true);
+    expect(both).toEqual({ account: 'LT-A', followers: ['LT-B', 'LT-C'] });
+    expect(accountWriteProblem(both, ['LT-A', 'LT-B', 'LT-C'], 'LT-C')).toBeNull();
+    expect(accountWriteProblem(both, ['LT-A', 'LT-B'], 'LT-C')).toMatch(/nevidí účet LT-C/);
+    // Jen env (instalátor followery nepotvrdil) → žádní followeři; rozpor → problém followerů, leader zapisuje dál.
+    const envOnly = installedAccountOf({ account: 'LT-A' }, 'LT-A', 'LT-B', true);
+    expect(envOnly).toMatchObject({ account: 'LT-A', followers: [], followersProblem: expect.stringMatching(/jiné followery/) });
+    expect(accountWriteProblem(envOnly, ['LT-A', 'LT-B'])).toBeNull();
+    expect(accountWriteProblem(envOnly, ['LT-A', 'LT-B'], 'LT-B')).toMatch(/jiné followery/);
+    expect(installedAccountOf({ account: 'LT-A', followers: ['LT-B'] }, null, null, true)).toEqual({ account: 'LT-A', followers: ['LT-B'] });
+    expect(installedAccountOf({ account: 'LT-A', followers: ['LT-B'] }, 'LT-A', 'LT-C', true)).toMatchObject({ followers: [], followersProblem: expect.any(String) });
+    expect(installedAccountOf({ account: 'LT-A', followers: ['LT-A'] }, 'LT-A', null, true)).toMatchObject({ followers: [], followersProblem: expect.any(String) });
+    expect(installedAccountOf({ account: 'LT-A', followers: 'LT-B' }, 'LT-A', null, true)).toMatchObject({ followersProblem: expect.any(String) });
+    // Režim se souhlasem (bez konfigurace): followeři z lucid.env.
+    expect(installedAccountOf(null, 'LT-A', 'LT-B LT-C')).toEqual({ account: 'LT-A', followers: ['LT-B', 'LT-C'] });
+    expect(installedAccountOf(null, 'LT-A', 'LT-B,LT-B')).toMatchObject({ followers: [], followersProblem: expect.any(String) });
+  });
+  it('lucid.env s čárkou v seznamu followerů je platný', () => {
+    expect(envValue('LUCID_ACCOUNT=LT-A\nLUCID_FOLLOWERS="LT-B,LT-C"', 'LUCID_FOLLOWERS')).toBe('LT-B,LT-C');
+    expect(envValue('LUCID_FOLLOWERS=LT-B,LT-C', 'LUCID_FOLLOWERS')).toBe('LT-B,LT-C');
   });
   it('bez konfigurace platí lucid.env; žádný zdroj nebo rozpor = nic nezapisovat', () => {
     expect(accountWriteProblem(installedAccountOf(null, 'LT-A'), ['LT-A'])).toBeNull();

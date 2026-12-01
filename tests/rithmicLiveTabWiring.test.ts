@@ -537,9 +537,13 @@ describe('LIVE desk jen pro Rithmic (23. 11. 2026)', () => {
     expect(desk).toMatch(/const pcChartAvailable = !phoneLayout && configured;/);
     expect(desk).toMatch(/\.\.\.\(configured \? \[\{ id: 'copier' as const, label: 'Kopírka', icon: Network \}\] : \[\]\)/);
     const tab = readFileSync(new URL('../components/copier/RithmicCopierTab.tsx', import.meta.url), 'utf8');
-    // Žádné zastavení, šablony, zavření ani doplnění bez napojení; zapnutí jen řekne, že se připravuje.
-    expect(tab).toMatch(/const ACTIONS: CopierActions = \{ onArm: \(\) => \(\{ ok: false, gate: NOT_READY \}\), onDisarm: \(\) => undefined \};/);
-    expect(tab).not.toMatch(/onKill|onFlatten|onClosePosition|onFixProtection|onTemplate/);
+    // Bez kopírky ve službě (29. 11. 2026): žádné napojené akce, zapnutí jen řekne proč ne.
+    expect(tab).toMatch(/const NO_SERVICE_ACTIONS: CopierActions = \{ onArm: \(\) => \(\{ ok: false, gate: NOT_READY \}\), onDisarm: \(\) => undefined \};/);
+    expect(tab).toMatch(/if \(!status\) return NO_SERVICE_ACTIONS;/);
+    // S kopírkou: zapnutí a změny skupin jen s čerstvým stavem (INV-FRESH-03), brzdy vždy (INV-UI-02); oprava ochrany se nenabízí.
+    expect(tab).toMatch(/const FRESH_MS = 15_000;/);
+    expect(tab).toMatch(/onDisarm: \(\) => \{ void send\(\{ op: 'copier-disarm' \}\); \},/);
+    expect(tab).not.toMatch(/onFixProtection/);
   });
   it('odchod z grafu na „přehled“ (× Zavřít graf, Live Dashboard →) vede na Kopírku, ne do prázdna', () => {
     expect(desk).toContain("const next = requested === 'overview' ? (configured ? 'copier' : null) : requested;");

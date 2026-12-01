@@ -13,6 +13,7 @@ import type { LeaderEntryPlaceResult } from '../lib/leaderEntryPlace';
 import type { LeaderOrderManageAction, LeaderOrderManageResult } from '../lib/leaderOrderManage';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import type { LocalExecClose, LocalExecCommand, LocalExecOrderView, LocalExecState } from '../services/rithmic/localExec';
+import type { CopierStatus } from '../services/rithmic/copier/rithmicCopier';
 import type { BareLeaderTrade } from '../lib/manualBareClose';
 import type { LiveBareLegIntent } from '../lib/liveBareLeg';
 import type { LiveTicketScaleIn } from '../lib/liveScaleIn';
@@ -202,6 +203,14 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const [limits, setLimits] = useState<Limits | null>(null);
   /** Realizovaný P&L účtu z PnL streamu Rithmicu — JEN zobrazení (lišta grafu), nikdy brána ani limit. */
   const [closedPnl, setClosedPnl] = useState<number | null | undefined>(undefined);
+  // Kopírka ve službě (29. 11. 2026): stav jen pro zobrazení a pro rozhodnutí, ZDA nabídnout zapnutí — rozhoduje služba.
+  // Řazení podle startu služby a pořadí (INV-FRESH-02); `copierAt` = kdy přišel (čerstvost 15 s, INV-FRESH-03).
+  const [copier, setCopier] = useState<{ status: CopierStatus; at: number } | null>(null);
+  const acceptCopier = useCallback((status: CopierStatus) => {
+    // Starší stav se zahodí CELÝ — ani jeho čas neprodlouží čerstvost (Codex).
+    // Stejné `seq` (heartbeat bez změny) se bere jen s novějším časem služby (Codex).
+    setCopier((prev) => (prev && (status.startedAt < prev.status.startedAt || (status.startedAt === prev.status.startedAt && (status.seq < prev.status.seq || (status.seq === prev.status.seq && status.at <= prev.status.at)))) ? prev : { status, at: Date.now() }));
+  }, []);
   // Hlídání upozornění na cenu ve službě (jen oznámení). null = služba ho neumí (starší verze) nebo není spojení.
   const [alertWatch, setAlertWatch] = useState<RithmicAlertWatchStatus | null>(null);
   const [feedLive, setFeedLive] = useState(false);
@@ -448,6 +457,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               const closed = (message.pnl as { closed?: unknown } | null)?.closed;
               setClosedPnl(typeof closed === 'number' && Number.isFinite(closed) ? closed : null);
             }
+          } else if (message.type === 'copier') {
+            const status = message.status as CopierStatus | undefined;
+            if (status && typeof status === 'object' && typeof status.seq === 'number' && typeof status.startedAt === 'number') acceptCopier(status);
           } else if (message.type === 'state') {
             const next = message.state as LocalExecState;
             if (stateRef.current?.connected === false && next.connected && identity && journal) {
@@ -557,6 +569,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (reply.ok) return { ok: true };
     return { ok: false, unknown: reply.sent === 'unknown', error: reply.sent === 'unknown' ? 'Výsledek není znám — stav ukáže služba po obnovení spojení.' : reply.error ?? 'Služba požadavek nepřijala.' };
   }, []);
+  /**
+   * Příkaz kopírce (stav, zapnutí, brzdy, skupiny). Není to obchodní příkaz appky: nejde do deníku nejistých příkazů.
+   * Odpověď nese nový stav kopírky (nebo důvody, proč nejde zapnout).
+   */
+  const sendCopier = useCallback(async (command: { op: string } & Record<string, unknown>): Promise<{ ok: boolean; result?: unknown; error?: string }> => {
+    const reply = await (connectionRef.current?.send(command) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
+    const result = (reply as { result?: unknown }).result;
+    const status = (result && typeof result === 'object' && 'status' in (result as Record<string, unknown>) ? (result as { status: unknown }).status : result) as CopierStatus | undefined;
+    if (reply.ok && status && typeof status === 'object' && typeof status.seq === 'number' && typeof status.startedAt === 'number') acceptCopier(status);
+    return reply.ok ? { ok: true, result } : { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
+  }, [acceptCopier]);
   const alertFiredListeners = useRef(new Set<(fired: RithmicAlertFired) => void>());
   /** Odběr křížení ohlášených službou (jen zobrazení). Vrací odhlášení. */
   const onAlertFired = useCallback((listener: (fired: RithmicAlertFired) => void): (() => void) => {
@@ -1035,6 +1058,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     alwaysTrading: hello?.alwaysTrading === true, tradingHalt, tradingBlocked,
     /** Tento klient je Mac, kde služba běží (služba posílá PID jen místním klientům) — jen tady jde obchod povolit. */
     localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked, changeTradingHalt,
+    copier, sendCopier,
     liveFills,
     legsRemovable,
     reducible, reduceOne,

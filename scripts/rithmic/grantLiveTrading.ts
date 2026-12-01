@@ -5,7 +5,7 @@
  * Automat (skript, agent, roura) ho nespustí — bez terminálu hned skončí. Nic neposílá, nikam se
  * nepřihlašuje; jen zapíše soubor, který služba čte při startu a před každým vstupem.
  *
- *   npx tsx scripts/rithmic/grantLiveTrading.ts --system "LucidTrading" --user "LT-…" --account "LFE…" [--hours 12] [--max-quantity 1] [--allow-no-stop]
+ *   npx tsx scripts/rithmic/grantLiveTrading.ts --system "LucidTrading" --user "LT-…" --account "LFE…" [--followers "LFE2…,LFE3…"] [--hours 12] [--max-quantity 1] [--allow-no-stop]
  *   npx tsx scripts/rithmic/grantLiveTrading.ts --revoke
  */
 import { createInterface } from 'node:readline';
@@ -57,12 +57,17 @@ if (!system || !user || !account) { console.error('Chybí --system, --user nebo 
 if (!(hours > 0 && hours <= LIVE_CONSENT_MAX_HOURS)) { console.error(`--hours musí být 0–${LIVE_CONSENT_MAX_HOURS}.`); process.exit(2); }
 if (maxQuantity !== 'rms' && (!Number.isSafeInteger(maxQuantity) || maxQuantity < 1 || maxQuantity > 2_147_483_647)) { console.error('--max-quantity musí být kladné celé množství.'); process.exit(2); }
 const requireStop = !process.argv.includes('--allow-no-stop');
-const phrase = liveConsentPhrase(account);
+// Kopírka (29. 11. 2026): followeři na stejném přihlášení přes --followers "ÚČET2,ÚČET3" → souhlas verze 3 se všemi účty.
+const followers = (arg('followers') ?? '').split(',').map((item) => item.trim()).filter(Boolean);
+const accounts = [account, ...followers];
+if (new Set(accounts).size !== accounts.length) { console.error('Účet je v seznamu dvakrát.'); process.exit(2); }
+const multi = followers.length > 0;
+const phrase = liveConsentPhrase(multi ? accounts : account);
 
 console.log('\nSOUHLAS S OBCHODOVÁNÍM NA SKUTEČNÉM ÚČTU (místní služba AlphaTrade → Rithmic)');
 console.log(`  systém:   ${system}`);
 console.log(`  uživatel: ${user}`);
-console.log(`  účet:     ${account}`);
+console.log(`  účet:     ${account}${multi ? ` (graf, leader)\n  followeři: ${followers.join(', ')}` : ''}`);
 console.log(`  platnost: ${hours} h   ·   strop: ${maxQuantity === 'rms' ? 'podle RMS účtu a produktu' : maxQuantity + ' ks, nejvýše podle RMS'}   ·   SL u vstupu: ${requireStop ? 'povinný' : 'NEPOVINNÝ'}`);
 console.log('\nPo vydání bude služba spuštěná s --live-trading posílat na tento účet SKUTEČNÉ příkazy, které zadáš v appce.');
 console.log('Riziko pravidel propky i ztrát neseš ty. Zrušení: --revoke (nebo smazat soubor).');
@@ -71,8 +76,8 @@ rl.question(`\nPro potvrzení opiš přesně:  ${phrase}\n> `, (answer) => {
   rl.close();
   if (answer.trim() !== phrase) { console.error('Věta nesouhlasí — nic se nezapsalo.'); process.exit(1); }
   const now = Date.now();
-  const consent: LiveTradingConsent = { version: 2, system, user, account, grantedAt: now, expiresAt: now + hours * 3_600_000, maxQuantity, requireStop, phrase };
-  const problem = liveTradingConsentProblem(consent, { system, user, accounts: [account], now });
+  const consent: LiveTradingConsent = { version: multi ? 3 : 2, system, user, account, ...(multi ? { accounts } : {}), grantedAt: now, expiresAt: now + hours * 3_600_000, maxQuantity, requireStop, phrase };
+  const problem = liveTradingConsentProblem(consent, { system, user, accounts, now });
   if (problem) { console.error(`Souhlas by nebyl platný: ${problem}`); process.exit(1); }
   mkdirSync(dirname(FILE), { recursive: true });
   writeFileSync(`${FILE}.tmp`, JSON.stringify(consent, null, 2), { mode: 0o600 });

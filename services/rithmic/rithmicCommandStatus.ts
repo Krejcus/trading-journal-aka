@@ -2,8 +2,9 @@ import type { BrokerOrder } from '../brokerPort';
 import type { RithmicBrokerPort } from './rithmicBroker';
 
 /** Read-only recovery. A missing order is never proof of cancellation or non-delivery. */
-export async function commandStatus(broker: RithmicBrokerPort, command: Record<string, unknown>, symbol: string) {
-  const account = broker.accountIds()[0];
+export async function commandStatus(broker: RithmicBrokerPort, command: Record<string, unknown>, symbol: string, accountId?: number) {
+  // Účet grafu (víc účtů na přihlášení = kopírka); bez něj první účet přihlášení.
+  const account = accountId ?? broker.accountIds()[0];
   if (!broker.isConnected() || account === undefined || command.account !== broker.accountName(account) || command.symbol !== symbol) return null;
   const epoch = broker.routeEpoch?.(account);
   let order: BrokerOrder | null;

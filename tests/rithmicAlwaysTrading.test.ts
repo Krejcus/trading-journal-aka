@@ -21,9 +21,9 @@ describe('stále připravený obchod (--always-trading) — zapojení ve služb�
     expect(server).toContain("(LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && process.argv.includes('--multi-entry'))");
   });
   it('kontrola vstupu = zastavení ∪ konfigurace ∪ účet; generace zastavení; problém služby jen zastaví vstupy (nekončí)', () => {
-    expect(server).toContain('problem: () => alwaysSnapshot().problem,');
-    expect(server).toContain('snapshot: alwaysSnapshot,');
-    expect(server).toContain('return { problem: tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts() }) ?? codeProblem ?? (identity ? `${identity} — nic se neodesílá ani nezavírá` : null), epoch: halt.generation };');
+    expect(server).toContain('problem: () => alwaysSnapshot(account).problem,');
+    expect(server).toContain('snapshot: () => alwaysSnapshot(account),');
+    expect(server).toContain('return { problem: tradingProblem({ config: tradingConfig!, halt: halt.halted ? halt.reason : null, accounts: sessionAccounts(), ...(account !== undefined ? { target: account } : {}) }) ?? codeProblem ?? (identity ? `${identity} — nic se neodesílá ani nezavírá` : null), epoch: halt.generation };');
     // E: jen nainstalovaná verze (git HEAD + čistý strom), zjištěno jednou při startu
     expect(server).toContain("return installedCodeProblem({ head: git(['rev-parse', 'HEAD'])?.trim() ?? null, dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal']), installedCommit: tradingConfig.config.installedCommit });");
     expect(server).toContain('epoch: () => haltNow().generation,');
@@ -151,12 +151,12 @@ describe('oponentura A–E (29. 11.)', () => {
     expect(server).toContain('...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {})');
     expect(server).toContain("if (typeof rawCommand.on !== 'boolean') throw new Error('nouzové zastavení: on musí být true nebo false');");
     expect(server).toContain('changeTradingHalt(haltFile, { on, ...(on ? {} : { expectGeneration: rawCommand.generation as number }), by: access.label, now: Date.now(), requireRecord: ALWAYS });');
-    expect(consent.slice(0, 600)).toContain('snapshot: () => { const halt = haltNow(); return { problem: halt.halted ? halt.reason : consentModeProblem(), epoch: halt.generation }; },');
+    expect(consent.slice(0, 600)).toContain('snapshot: () => { const halt = haltNow(); return { problem: halt.halted ? halt.reason : consentModeProblem(account), epoch: halt.generation }; },');
   });
   it('správa (potvrzení, zařízení, vypnutí zastavení, předání) jen pro původy appky', () => {
     expect(server).toContain("serveClient(socket, { scope, local: scope === 'full',");
     // Předání ve stálé službě je od části G povolené, ale vázané na běh (viz „řízené předání v2“).
-    expect(server).toContain('const mayHandOff = (beforeRead = false) => access.local && LIVE_TRADING');
+    expect(server).toContain('const mayHandOff = (beforeRead = false) => servedIds() !== null && access.local && LIVE_TRADING');
   });
   it('osiřelá přikoupení se hlídají na skutečném účtu vždy; smazaný soubor zastavení = zastaveno', () => {
     expect(server).toContain('...(LIVE_TRADING ? { pendingAddWatch: true } : {}),');
@@ -166,11 +166,14 @@ describe('oponentura A–E (29. 11.)', () => {
 
 describe('Codex A–E (29. 11.)', () => {
   it('stálá služba: jiný účet = žádný zápis ani automatika; zastavení a pád = pokus o zrušení čekajících vstupů; odvolaný telefon v poslední kontrole', () => {
-    expect(server).toContain('cancelPendingOnStop: true,');
-    expect(server).toContain('...(installedAccount ? { accountProblem: () => accountWriteProblem(installedAccount, sessionAccounts()) } : {}),');
+    expect(server).toContain("cancelPendingOnStop: follower ? 'previous-run' as const : true,");
+    expect(server).toContain('...(installedAccount ? { accountProblem: () => accountWriteProblem(installedAccount, sessionAccounts(), account) } : {}),');
     expect(server).toContain('const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
-    expect(server).toContain('return installedAccountOf(raw, envAccount);');
-    expect(server).toContain("result = await exec!.execute(message.command, { stillAllowed: () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null) });");
+    expect(server).toContain('return installedAccountOf(raw, envAccount, envFollowers, ALWAYS);');
+    expect(server).toContain("const stillAllowed = () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null);");
+    // Kopírka: leader jde přes ni se stejnou poslední kontrolou klienta.
+    expect(server).toContain('const out = await copier.executeLeader(message.command, { stillAllowed });');
+    expect(server).toContain('} else result = await exec!.execute(message.command, { stillAllowed });');
     expect(server).toContain("dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'])");
   });
 });

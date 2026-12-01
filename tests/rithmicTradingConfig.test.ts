@@ -37,8 +37,22 @@ describe('konfigurace stále připraveného obchodu (místo souhlasu)', () => {
     expect(tradingProblem({ config, halt: 'zastaveno', accounts: ['LFE-1'] })).toBe('zastaveno');
     expect(tradingProblem({ config: parseTradingConfig(null, who), halt: null, accounts: ['LFE-1'] })).toMatch(/chybí/);
     expect(tradingProblem({ config, halt: null, accounts: [] })).toMatch(/žádný účet/);
-    expect(tradingProblem({ config, halt: null, accounts: ['LFE-1', 'LFE-2'] })).toMatch(/2 účtů/);
-    expect(tradingProblem({ config, halt: null, accounts: ['LFE-9'] })).toMatch(/LFE-9.*LFE-1/);
+    // 1. 12. 2026: další účet relace (nově koupený) neblokuje — instance je vázaná jménem.
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-2', 'LFE-1'] })).toBeNull();
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-1', 'LFE-1'] })).toMatch(/víckrát/);
+    expect(tradingProblem({ config, halt: null, accounts: ['LFE-9'] })).toMatch(/nevidí účet LFE-1/);
+  });
+  it('followeři kopírky: jen platný seznam, cíl musí být v instalaci a v relaci', () => {
+    expect(parseTradingConfig(good, who)).toMatchObject({ ok: true, config: { followers: [] } });
+    const withF = parseTradingConfig({ ...good, followers: ['LFE-2'] }, who);
+    expect(withF).toMatchObject({ ok: true, config: { followers: ['LFE-2'] } });
+    for (const bad of [['LFE-1'], ['LFE-2', 'LFE-2'], ['A B'], ['A,B'], 'LFE-2', [7], Array.from({ length: 21 }, (_, i) => `F${i}`)]) {
+      expect(parseTradingConfig({ ...good, followers: bad }, who)).toMatchObject({ ok: false });
+    }
+    expect(tradingProblem({ config: withF, halt: null, accounts: ['LFE-1', 'LFE-2'], target: 'LFE-2' })).toBeNull();
+    expect(tradingProblem({ config: withF, halt: null, accounts: ['LFE-1'], target: 'LFE-2' })).toMatch(/nevidí účet LFE-2/);
+    expect(tradingProblem({ config: withF, halt: null, accounts: ['LFE-1', 'LFE-3'], target: 'LFE-3' })).toMatch(/není v instalaci/);
+    expect(tradingProblem({ config: withF, halt: 'stop', accounts: ['LFE-1', 'LFE-2'], target: 'LFE-2' })).toBe('stop');
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * Pomocník instalátoru stálé obchodní služby (install-rithmic-service.sh; fáze 2 v3.1, po oponentuře 29. 11.).
  *
- *   serviceInstall.ts plan   --key K --user U --account A --commit C [--max-quantity N|rms] [--sl …] [--features …] --out F
+ *   serviceInstall.ts plan   --key K --user U --account A --commit C [--max-quantity N|rms] [--sl …] [--features …] [--followers A,B|none] --out F
  *       Cílová konfigurace z ověřené předchozí + výslovné volby; ověří ji validátorem služby. Kód 0 = beze změny rizika,
  *       10 = změna rizika (instalátor chce potvrzení), 2 = neplatné.
  *   serviceInstall.ts env-check --file F             lucid.env v přísném tvaru (stejná čtečka jako služba)
@@ -19,7 +19,9 @@ import { dirname, join } from 'node:path';
 import { kernelLockPath, nodeLockFs, parseLock } from '../../services/rithmic/serviceLock';
 import { parseRunRecord } from '../../services/rithmic/serviceState';
 import { nextHaltRecord, nodeReadFile, readTradingHalt, withHaltLock, writeTradingHalt } from '../../services/rithmic/tradingHalt';
-import { describeConfig, parseLucidEnv, planInstallConfig } from '../../services/rithmic/tradingConfig';
+import { describeConfig, parseLucidEnv, parseTradingConfig, planInstallConfig } from '../../services/rithmic/tradingConfig';
+import { copierInstallProblem } from '../../services/rithmic/copier/rithmicCopier';
+import { fileURLToPath } from 'node:url';
 
 const arg = (name: string): string | undefined => { const i = process.argv.indexOf(`--${name}`); return i >= 0 ? process.argv[i + 1] : undefined; };
 const need = (name: string): string => { const value = arg(name); if (!value) { console.error(`chybí --${name}`); process.exit(2); } return value; };
@@ -59,9 +61,20 @@ if (command === 'plan') {
   catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') previousRaw = { version: -1 }; }
   const plan = planInstallConfig({
     previousRaw, system: SYSTEM, user: need('user'), account: need('account'), commit: need('commit'),
-    options: { maxQuantity: arg('max-quantity') || undefined, sl: arg('sl') || undefined, features: arg('features') || undefined },
+    options: { maxQuantity: arg('max-quantity') || undefined, sl: arg('sl') || undefined, features: arg('features') || undefined, followers: arg('followers') || undefined },
   });
   if (plan.ok === false) { console.error(`Konfigurace: ${plan.problem}`); process.exit(2); }
+  // Změna followerů (i první zapnutí kopírky) jen při klidné kopírce — jinak by kopie zůstala bez správy (critic 1. 12., 7).
+  const before = parseTradingConfig(previousRaw, { system: SYSTEM, user: need('user') });
+  const beforeFollowers = before.ok ? before.config.followers : [];
+  const changed = beforeFollowers.length !== plan.config.followers.length || beforeFollowers.some((name) => !plan.config.followers.includes(name));
+  if (changed) {
+    const file = join(dirname(fileURLToPath(import.meta.url)), 'results', `copier-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);
+    let raw: unknown = null;
+    try { raw = JSON.parse(readFileSync(file, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') raw = { version: -1 }; }
+    const problem = copierInstallProblem(raw);
+    if (problem) { console.error(`Followery teď měnit nejde: ${problem} — dořeš to v appce (záložka Kopírka), pak instaluj znovu.`); process.exit(2); }
+  }
   durableWrite(need('out'), JSON.stringify(plan.config));
   console.log(`Konfigurace: ${describeConfig(plan.config)}`);
   for (const change of plan.changes) console.log(`  změna: ${change}`);

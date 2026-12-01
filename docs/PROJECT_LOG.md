@@ -288,6 +288,22 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-01 — Claude: kopírka Rithmic spojená do stálé služby (fáze 2) — NENASAZENO
+- **Proč:** Filip koupil druhý Lucid účet (`LFE050-…-TEST012`) pod STEJNÝM přihlášením. Nasazená služba (8013d32b) by
+  po příštím přihlášení / obnově spojení viděla 2 účty a zablokovala z appky i zavírání (`accountWriteProblem` chtěl
+  přesně jeden účet relace) — do nasazení: při problému zavírat v R|Traderu / Tradesea.
+- **Co:** větev `claude/rithmic-copier-int-20261201` z origin/main = kopírka (d68cafbd..0ba489c5) + integrace:
+  konfigurace stálé služby má `followers` (instalátor je píše z `LUCID_FOLLOWERS` v lucid.env, změna = potvrzení
+  a jen při klidné kopírce); zápis po účtech podle jména (další účet relace nic neblokuje); nainstalovaný účet dostává
+  číslo jako první (`preferAccount` — starý záznam ochrany zůstane u něj); neověřená identita = zástupné jméno, nikdy
+  „první účet“; nouzové zastavení vypne kopírku (generace při zapnutí); jediný vlastník rušení kopií (zastavení =
+  kopírka, pád = instance followera); konec běhu a předání přes leadera + followery + kopírku.
+- **Oponentura:** jen `copier-design-critic` (Codex Filip nemá) — návrh OPRAVIT PŘED COMMITEM (8 nálezů, vše
+  opraveno, `docs/reviews/rithmic-copier-design-20261129.md` §22–23). tsc čistý, 4569 testů zelených.
+- **Neověřeno proti brokerovi** (Rithmic Test uživatele odmítá od 27. 11., `13 permission denied` → psát podpoře);
+  první ostrý běh na Lucidu = 1 MNQ, násobek ×1. Nasazení: flat leader → kanonický checkout ff na commit →
+  `LUCID_FOLLOWERS` → instalátor (Filip, TTY) → web push (Filipův souhlas).
+
 ### 2026-12-01 — Antigravity: LIVE horní lišta, účty a tlačítko zastavení (web NASAZEN)
 - **Tlačítko zastavení (`Zastavit obchod`):** přesunuto jako kompaktní `34×34` ikona `Ban` nativně dovnitř levé nástrojové lišty pod hvězdičku (`CandleKitTradeChart.tsx` slot + `RithmicLiveChart.tsx`), takže se zasouvá s lištou. Při čekání nebo pádu grafu zůstává záložní portál na `document.body` (`INV-UI-02`), stav „Obchod zastavený“ + „Povolit obchod…“ sedí odděleně vpravo dole (`INV-UI-01`, `critic P2-1`, `P2-4`).
 - **Štítky účtu:** odstraněn štítek `SKUTEČNÝ ÚČET` (PC) i `ŽIVÝ ÚČET` (mobil — živý účet se dál nikdy netváří jako simulace/test); chybové a omezující stavy (`odpojeno`, `jen čtení`, `jen zavírání`, …) zůstávají.
@@ -385,6 +401,49 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - Přesun stavu na pevnou cestu = krok 2 (migrace s manifestem, souhlas se nemigruje, token pro každou instanci) — nezačato.
 - Testy 4344+ zelené, typecheck čistý. Na Rithmic Test ani Lucidu NEOVĚŘENO; commit jen lokálně, nenasazeno.
   Nasazení: nový `devTradeServer` vždy spolu s `install-orderflow-sync.sh` (starý zabalený stahovač nový zámek nepřečte, selže bezpečně).
+
+### 2026-11-29 — Claude: kopírka pro Rithmic (fáze A: víc účtů jednoho přihlášení) — postavena, NENASAZENA
+
+Zadání Filipa: víc účtů pod Lucidem, pak Tradeify a další propky; násobek u každého followera; kopírovat vše
+(vstupy, SL/TP, posuny, přikupování, zavření). Návrh `docs/reviews/rithmic-copier-design-20261129.md`
+(princip, brány, hlídač, INV-* a sekce 13 s odpověďmi na oponenturu). Větev `claude/rithmic-copier-20261129`
+ve `~/alphatrade-worktrees/rithmic-copier`, nepushnuto.
+
+- **Princip:** kopíruje se PŘÍKAZ z appky, ne události brokera. Leader (účet grafu) první přes svůj `LocalExec`,
+  pak followeři souběžně přes VLASTNÍ `LocalExec` na stejném přihlášení (množství `floor(q × násobek)`, strop).
+  Párování přes čísla příkazů z výsledků rozeslání; follower má vlastní `clientId`/značky. Brzdy (`flatten`,
+  `cancel`) najednou a mimo frontu; ostatní jednou frontou skupiny. Proč: Tradovate kopírka domýšlela záměr
+  z událostí — zdroj většiny incidentů; `LocalExec` už má všechny pojistky na příkaz.
+- **Jádro** `services/rithmic/copier/`: start VYPNUTO, ARM jen v paměti přes všechny brány (flat bez příkazů
+  z knihy adaptéru, souhlas každého účtu, bez incidentu/neznámého zápisu, bez zámku dne), trvalá kniha zápisů
+  před odesláním, incident přežije restart (potvrzení jen na Macu), generace + `writeGate` těsně před zápisem
+  nového vstupu followera, hlídač (leader venku → zavřít kopie followerů bez cizí aktivity; cizí příkaz / pozice
+  nad poměrem / opačná strana → incident + vypnutí; follower venku → mimo obchod), vypnutí/kill ruší čekající
+  kopie, konec ARM 5 min před pauzou CME (zavře kopie followerů, leadera ne), restart = epizoda z disku jen hlídaná.
+- **Adaptér/služba:** `LocalExec.accountName` (čte jen svůj účet — dřív by na přihlášení s víc účty míchal knihy),
+  incidenty s `accountId`, adaptér odmítne značku jiného účtu, souhlas **verze 3** (`grantLiveTrading --followers`,
+  věta se všemi účty), značka výměny ochrany zvlášť pro followera, příkazy `copier-*` (stav, zapnout, vypnout,
+  kill, zámek dne, zavřít skupinu/účet, skupiny, follower, potvrzení jen z Macu). Na Rithmic Test `--followers "A,B"`.
+- **UI:** záložka Kopírka čte stav ze služby (`copier` zprávy, řazení `startedAt`+`seq`, čerstvost 15 s) a posílá
+  příkazy; bez kopírky ve službě jako dřív.
+- **Vědomě mimo v1:** obchody zadané mimo AlphaTrade se nekopírují (cizí příkaz na leaderovi = vypnutí);
+  automatická denní pravidla (jen ruční zámek dne); částečné zavření jedné části s násobkem ≠ 1 (odmítne se);
+  víc přihlášení naráz (Tradeify = fáze B, + písemné OK propky); automatické pokračování po výpadku.
+- **Ověřeno:** `tests/rithmicCopier.test.ts` (jádro), `tests/rithmicCopierIntegration.test.ts` (skutečný `LocalExec`
+  + adaptér proti falešnému Rithmicu se 2 účty), simulace v prohlížeči `RITHMIC_SIM_COPIER=1` (launch
+  `rithmic-copier-sim`, PC i telefon: zapnutí, vstup ×2/×1, posun SL na všech, zavření všech, vypnutí).
+  **NEOVĚŘENO proti brokerovi** (ani Rithmic Test) — první běh pouští Filip.
+- **Oponentura:** `copier-design-critic` 6 kol (návrh BLOKUJE → … → poslední diff **OK s výhradami**, U1 opraven),
+  Codex `gpt-6.2-astra` 4 kola (vždy BLOKUJE s užšími okrajovými případy; všechny konkrétní body opraveny, přehled
+  v návrhu sekce 13–20; po posledních opravách Codex znovu neběžel). Klíčové pojistky přidané oponenturou: vlastní
+  značky followerů + adaptér odmítne značku jiného účtu, `writeGate` těsně před zápisem, důkaz původu pozice z úplného
+  záznamu vyplnění (`marks[].whole`) před samočinným zavřením, fronta incidentů (každý nejistý zápis vlastní), rušení
+  kopií jednou a sledované do konce, rezervace neviděných kopií, epocha cesty u zapnutí, konec dne v epizodě,
+  trvalý registr čísel účtů. Testy: kopírka 82, celá sada 4414 zelená.
+- **Rozhodnutí Filipa 29. 11.:** S1 ANO (Zavřít z grafu zavře i followery s kopií bez úplného záznamu, cizí účty nikdy);
+  nasadit až po prvním běhu na Rithmic Test; fáze B (víc loginů, Tradeify) až po ověření fáze A.
+- **Další krok (Filip):** první běh na Rithmic Test s `--followers` a `--account` při otevřeném trhu; pro Lucid
+  `LUCID_FOLLOWERS` + nový souhlas (věta se všemi účty). Nic není pushnuto ani nasazeno.
 
 ### 2026-11-28 — Claude: LIVE graf i bez trhu (svíčky z disku, opakování historie) + bubliny z archivu před startem služby
 - **Příčina prázdného grafu (sobota):** po restartu čtecí služby Rithmic odmítl historii svíček („unknown request“, pak „permission denied“), služba neměla ani jednu svíčku a trh byl zavřený → „Čekám na první cenu“. Po selhání se navíc historie nezkusila znovu: čas pokusu posunutý do budoucna blokoval načtení po obnově spojení.

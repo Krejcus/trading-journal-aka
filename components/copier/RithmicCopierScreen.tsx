@@ -14,9 +14,11 @@ import {
 import { playCopierEnergy } from './copierFx';
 
 /** Co obrazovka umí vyvolat. Volitelné akce, které nejsou napojené, se v obrazovce vůbec neukážou (nic nepředstírá). */
+export type CopierArmReply = { ok: true } | { ok: false; gate: CopierGate };
+
 export interface CopierActions {
-  /** Požádá o zapnutí; vrátí bránu, která neprošla (obrazovka ji jen ukáže). */
-  onArm: (groupId: string) => { ok: true } | { ok: false; gate: CopierGate };
+  /** Požádá o zapnutí; vrátí bránu, která neprošla (obrazovka ji jen ukáže). Služba odpovídá asynchronně. */
+  onArm: (groupId: string) => CopierArmReply | Promise<CopierArmReply>;
   onDisarm: (groupId: string) => void;
   onKill?: () => void;
   onToggleCopy?: (accountId: string) => void;
@@ -78,8 +80,11 @@ function useArm(group: CopierGroup | undefined, actions: CopierActions, root: Re
     setFail(null);
     if (group.state === 'armed') { actions.onDisarm(group.id); return; }
     if (group.state !== 'disarmed') { setShake(n => n + 1); return; }
+    const show = (r: CopierArmReply) => { if ('gate' in r) { setFail(r.gate); setShake(n => n + 1); } };
     const r = actions.onArm(group.id);
-    if ('gate' in r) { setFail(r.gate); setShake(n => n + 1); }
+    // Zapnutí potvrzuje služba: obrazovka se přepne až podle jejího stavu, odmítnutí ukáže důvody.
+    if (r instanceof Promise) void r.then(show, () => show({ ok: false, gate: { label: 'Kopírka se nezapnula', detail: 'služba neodpověděla', ok: false } }));
+    else show(r);
   };
   return { fail, setFail, shake, fx, toggle };
 }
@@ -111,7 +116,15 @@ export function RithmicCopierScreen({ view, actions, isDark = true, note = null,
     const h = (e: KeyboardEvent) => { if (e.key === 'Escape') { setPanel(null); setMenu(false); } };
     window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h);
   }, []);
-  if (!group) return <div className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ padding: 24 }}><div className="cp-card" style={{ padding: 18, fontSize: 13 }}>{emptyNote}</div></div>;
+  // Prázdný stav (žádná skupina): poznámka služby a — když je napojené — průvodce první skupinou (Codex).
+  if (!group) return (
+    <div className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ padding: 24, display: 'grid', gap: 12 }}>
+      {note && <div className="cp-card" style={{ padding: 14, fontSize: 12.5 }}>{note}</div>}
+      <div className="cp-card" style={{ padding: 18, fontSize: 13, display: 'grid', gap: 10, justifyItems: 'start' }}>{emptyNote}
+        {actions.onCreateGroup && <button type="button" className="cp-btn pri" onClick={() => setWizard(true)}>＋ Nová skupina</button>}</div>
+      {wizard && actions.onCreateGroup && <CopierGroupWizard view={view} onClose={() => setWizard(false)} onCreate={(g) => { actions.onCreateGroup!(g); setWizard(false); setGi(0); }} />}
+    </div>
+  );
   const sum = copierGroupSummary(view, group, settings.sltp);
   const pw = powerOf(group);
   const openId = panel && typeof panel === 'object' ? panel.id : null;
@@ -186,7 +199,14 @@ export function RithmicCopierPhone({ view, actions, isDark = true, note = null, 
   useEffect(() => { if (!fresh) return undefined; const t = window.setTimeout(() => setFresh(null), 1600); return () => window.clearTimeout(t); }, [fresh]);
   const root = useRef<HTMLDivElement>(null), sw = useRef<HTMLButtonElement>(null);
   const arm = useArm(group, actions, root, [sw]);
-  if (!group) return <div className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ padding: 16 }}><div className="cp-card" style={{ padding: 16, fontSize: 13 }}>{emptyNote}</div></div>;
+  if (!group) return (
+    <div className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ padding: 16, display: 'grid', gap: 10 }}>
+      {note && <div className="cp-card" style={{ padding: 12, fontSize: 12 }}>{note}</div>}
+      <div className="cp-card" style={{ padding: 16, fontSize: 13, display: 'grid', gap: 10, justifyItems: 'start' }}>{emptyNote}
+        {actions.onCreateGroup && <button type="button" className="cp-btn pri" onClick={() => setWizard(true)}>＋ Nová skupina</button>}</div>
+      {wizard && actions.onCreateGroup && <CopierGroupWizard view={view} onClose={() => setWizard(false)} onCreate={(g) => { actions.onCreateGroup!(g); setWizard(false); setGi(0); }} />}
+    </div>
+  );
   const sum = copierGroupSummary(view, group, settings.sltp);
   const leader = view.accounts[group.leaderId];
   const followers = group.followerIds.map(id => view.accounts[id]).filter(Boolean);

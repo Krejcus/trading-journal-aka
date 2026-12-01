@@ -213,7 +213,10 @@ describe('záznam běhu služby — pořadí zapojení (fáze 2-0)', () => {
   });
   it('ukončení posuzuje riziko celého účtu bez vlastní blokace z minula; čerstvý zápis měřený na drátě', () => {
     expect(server).toContain("exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })");
-    expect(server).toContain('unknownPositions: broker.accountIds().flatMap((account) => broker.unsettledPositions?.(account) ?? [])');
+    // 1. 12. 2026: obsluhované účty (leader + followeři); cizí účet relace konec běhu neblokuje (critic nález 5).
+    expect(server).toContain('unknownPositions: (servedIds() ?? []).flatMap((account) => broker.unsettledPositions?.(account) ?? [])');
+    expect(server).toContain("&& [...followerExecs.values()].every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))");
+    expect(server).toContain('&& (copier ? copier.exposureProblem() === null : copierFileProblem({ incidents: false }) === null),');
     expect(server).toContain('socket.send = (data: Uint8Array) => { if (readOnlyViolation(data) !== null) lastWriteAt = performance.now(); sendRaw(data); };');
     expect(server).not.toMatch(/lastWriteAt = Date\.now\(\);\s*\n.*uncertainWrite = true/);
   });

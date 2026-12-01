@@ -101,6 +101,11 @@ export interface RithmicIncident {
   kind: RithmicIncidentKind;
   message: string;
   at: number;
+  /**
+   * Účet, kterého se incident týká (ochrana vstupu, zavírání pozice). Bez něj se incident týká celého přihlášení
+   * (odhlášení, neurčitelný stav, spojení) — služba ho pak předá všem účtům (kopírka: víc účtů na přihlášení).
+   */
+  accountId?: number;
 }
 
 export interface RithmicBrokerConfig {
@@ -108,6 +113,8 @@ export interface RithmicBrokerConfig {
   credentials: RithmicCredentials;
   socketFactory: RithmicSocketFactory;
   registry: RithmicAccountRegistry;
+  /** Jméno účtu, který dostane číslo z tabulky jako první (nainstalovaný účet / účet grafu). */
+  preferAccount?: string;
   /** Obchodní selhání a stavy, které nejdou jádru říct přes `BrokerEvent`. */
   onIncident?: (incident: RithmicIncident) => void;
   /**
@@ -279,6 +286,13 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   const baselineFilled = new Set<string>();
   /** Zápisy na cestě (značka → `účet:kontrakt`): odeslané, ale ještě nepotvrzené ani v knize. */
   const inflight = new Map<string, { key: string; at: number; uncertain: boolean }>();
+  /** Značka je právě na cestě (nebo v knize) u JINÉHO účtu téhož přihlášení. */
+  const otherAccountTag = (tag: string, accountId: number): boolean => {
+    const flying = inflight.get(tag);
+    if (flying && !flying.key.startsWith(`${accountId}:`)) return true;
+    return [...textByNumber.keys()].some((id) => id !== accountId && book.list(id).some((order) => order.tag === tag && !TERMINAL.has(order.status)))
+      || protection.tagOfOtherAccount(accountId, tag);
+  };
   /** Značky příkazů zadaných AŽ PO posledním zavírání — jen ty nejsou „zbytek po zavření". */
   const postFlattenTags = new Map<string, Set<string>>();
   /** Kolikrát po sobě kontrola ochrany nedokázala stav určit. */
@@ -363,9 +377,9 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       }
     }
   };
-  const incident = (kind: RithmicIncidentKind, message: string): void => {
+  const incident = (kind: RithmicIncidentKind, message: string, accountId?: number): void => {
     try {
-      config.onIncident?.({ kind, message, at: now() });
+      config.onIncident?.({ kind, message, at: now(), ...(accountId !== undefined ? { accountId } : {}) });
     } catch {
       // hlášení incidentu nesmí shodit adaptér
     }
@@ -924,7 +938,12 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         protectionLoaded = true;
       }
       const numbers = new Map<string, number>();
-      for (const account of created.accounts) {
+      // Nainstalovaný účet (leader) dostává číslo jako PRVNÍ: při přechodu ze staré verze (čísla jen v paměti, jediný
+      // účet = první číslo) tak starý záznam ochrany zůstane u svého účtu, i když přihlášení mezitím vidí další účet
+      // v jiném pořadí (1. 12. 2026, druhý Lucid účet). Stabilní řazení — ostatní v pořadí od Rithmicu.
+      const prefer = config.preferAccount;
+      const ordered = prefer ? [...created.accounts].sort((a, b) => Number(b.accountId === prefer) - Number(a.accountId === prefer)) : created.accounts;
+      for (const account of ordered) {
         const id = await config.registry.ensure({ system, fcmId: account.fcmId, ibId: account.ibId, accountId: account.accountId });
         mine();
         numbers.set(account.accountId, id);
@@ -1042,7 +1061,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         }
       }
       for (const record of interruptedFlattens.splice(0)) {
-        incident('flatten-interrupted', `minulý běh skončil uprostřed zavírání ${record.symbol} (značka ${record.tag}) — nic se neopakuje, zkontroluj pozici a příkazy`);
+        incident('flatten-interrupted', `minulý běh skončil uprostřed zavírání ${record.symbol} (značka ${record.tag}) — nic se neopakuje, zkontroluj pozici a příkazy`, record.accountId);
       }
       // Ochrana se vyhodnotí i z výchozího stavu: po restartu žádná živá zpráva nepřijde.
       for (const id of accountIds) {
@@ -1254,7 +1273,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
           }
           if (bracketReported.get(key) !== 'unverifiable') {
             bracketReported.set(key, 'unverifiable');
-            incident('bracket-legs-missing', `vstup ${entryId} (${intent.symbol}): ochranu pozice nejde ověřit (${result.detail}) — zkontroluj SL/TP ručně`);
+            incident('bracket-legs-missing', `vstup ${entryId} (${intent.symbol}): ochranu pozice nejde ověřit (${result.detail}) — zkontroluj SL/TP ručně`, account);
           }
           // Dál zkoušet pomalu (plná lhůta), dokud stav nepůjde určit — i bez další události.
           if (tries <= 40) scheduleBracketCheck(source, account, entryId, true);
@@ -1286,9 +1305,9 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         bracketSuspect.delete(key);
         bracketReported.set(key, result.state);
         if (result.state === 'unprotected') {
-          incident('bracket-legs-missing', `vstup ${entryId} (${intent.symbol}) má pozici bez úplné ochrany: ${result.detail} — nic se nedostavuje, rozhodni ručně`);
+          incident('bracket-legs-missing', `vstup ${entryId} (${intent.symbol}) má pozici bez úplné ochrany: ${result.detail} — nic se nedostavuje, rozhodni ručně`, account);
         } else {
-          incident('bracket-orphan-legs', `vstup ${entryId} (${intent.symbol}): ${result.detail}`);
+          incident('bracket-orphan-legs', `vstup ${entryId} (${intent.symbol}): ${result.detail}`, account);
         }
       })();
     }, delay);
@@ -1300,7 +1319,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   function watchUnboundBracket(account: number, tag: string): void {
     const timer = setTimeout(() => {
       const intent = protection.bracketsFor(account).find((b) => b.tag === tag);
-      if (intent && !intent.entryId) incident('attention', `vstup s ochranou se značkou ${tag} se nepodařilo dohledat — jeho ochranu nikdo nehlídá, ověř stav`);
+      if (intent && !intent.entryId) incident('attention', `vstup s ochranou se značkou ${tag} se nepodařilo dohledat — jeho ochranu nikdo nehlídá, ověř stav`, account);
     }, config.bracketBindWaitMs ?? 15_000);
     (timer as { unref?: () => void }).unref?.();
   }
@@ -1412,7 +1431,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       }
       const saved = await limited(saveProtection(), 300);
       if (!('value' in saved) || saved.value !== true) {
-        incident('attention', `zavírání ${symbol}: fáze „${phase}" není uložená — po pádu procesu nebude tato operace chráněná proti opakování`);
+        incident('attention', `zavírání ${symbol}: fáze „${phase}" není uložená — po pádu procesu nebude tato operace chráněná proti opakování`, accountId);
       }
     };
     const finish = async (result: BrokerLiquidateResult, phase: FlattenRecord['phase'] = 'done'): Promise<BrokerLiquidateResult> => {
@@ -1467,13 +1486,13 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       // „Doběhl" znamená PŘIJATOU odpověď; vypršení času bez odpovědi je pořád neznámý výsledek.
       const inTheAir = !prior?.requestDone || !prior.accepted || age < settleMs || exitOrderWorking() || !proof.ordersOk || proof.net === null;
       if (prior && age < hardCapMs && inTheAir) {
-        if (proof.net === null) incident('flatten-orders-remain', `${symbol}: předchozí zavření právě probíhá a pozici teď nejde přečíst — další neposílám`);
+        if (proof.net === null) incident('flatten-orders-remain', `${symbol}: předchozí zavření právě probíhá a pozici teď nejde přečíst — další neposílám`, accountId);
         return abandon({ status: 'indeterminate', reason: 'předchozí zavření pozice právě probíhá — další neposílám' });
       }
       // Předchozí zavření doběhlo a pozici nezavřelo (nebo uplynul pevný strop): zavírá se znovu.
       // Záznam o předchozím zavření se NEmaže tady — nahradí ho až skutečně odeslané nové zavření,
       // nebo ho vyřeší prokázaná nula. Když se nové zavření nakonec nepošle, blokace trvá.
-      if (proof.net === null) incident('attention', `${symbol}: pozici po dřívějším zavření nejde přečíst — zavírám znovu`);
+      if (proof.net === null) incident('attention', `${symbol}: pozici po dřívějším zavření nejde přečíst — zavírám znovu`, accountId);
     } else if (!inflightHere() && trustedLivePosition(accountId, symbol) !== undefined && trustedLivePosition(accountId, symbol) !== 0) {
       // Živá pozice novější než poslední vyplnění, nenulová a nic není na cestě: čtení by jen
       // zdržovalo. (Zavření je stavové — kdyby pozice mezitím zmizela, nic nevznikne.)
@@ -1518,14 +1537,14 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     if (proof && net === 0) {
       // Pozici zavřelo něco jiného (např. vyplněná noha) — nic neposíláme a netvrdíme, že my.
       if (proveFlat(proof)) return finish({ status: 'already-flat' });
-      incident('flatten-orders-remain', `${symbol}: pozice se čte jako 0, ale ${proof.stable ? `příkazy ${proof.working.join(', ') || '(stav nejde přečíst)'} dál pracují nebo to nejde ověřit` : 'během ověřování přišlo vyplnění — stav není prokázaný'}`);
+      incident('flatten-orders-remain', `${symbol}: pozice se čte jako 0, ale ${proof.stable ? `příkazy ${proof.working.join(', ') || '(stav nejde přečíst)'} dál pracují nebo to nejde ověřit` : 'během ověřování přišlo vyplnění — stav není prokázaný'}`, accountId);
       return finish({ status: 'indeterminate', reason: 'pozice je 0, ale stav kontraktu není prokázaný' });
     }
 
     // Zavírací příkaz z dřívějška pořád pracuje (zrušení se nepotvrdilo): brzda už na burze leží.
     // Druhé zavření by se po uvolnění vyplnilo také a pozici otočilo.
     if (exitOrderWorking()) {
-      incident('flatten-orders-remain', `${symbol}: dřívější zavírací příkaz stále pracuje a nejde zrušit — další zavření neposílám`);
+      incident('flatten-orders-remain', `${symbol}: dřívější zavírací příkaz stále pracuje a nejde zrušit — další zavření neposílám`, accountId);
       // Tahle operace zavření neodeslala: její záznam se zahodí, blokace po dřívějším zavření zůstává.
       return abandon({ status: 'indeterminate', reason: 'dřívější zavírací příkaz stále pracuje' });
     }
@@ -1554,7 +1573,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       // Výslovné odmítnutí nebo neodeslání: zavření neproběhlo, není co potvrzovat.
       if (how === 'refused' && closing.get(key) === mine) resolveClosing(accountId, symbol);
       else if (how === 'unknown' && closing.get(key) === mine) {
-        incident('flatten-orders-remain', `${symbol}: zavření pozice zůstalo bez odpovědi — nové příkazy na kontraktu stojí; ověř stav, případně zavři znovu`);
+        incident('flatten-orders-remain', `${symbol}: zavření pozice zůstalo bez odpovědi — nové příkazy na kontraktu stojí; ověř stav, případně zavři znovu`, accountId);
       }
     });
     const exit = await limited(sending, stepMs * 2);
@@ -1562,7 +1581,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     const check = setTimeout(() => {
       void (async () => {
         if (client !== active) {
-          incident('flatten-orders-remain', `${symbol}: spojení spadlo před kontrolou po zavření pozice — ověř pozici a příkazy`);
+          incident('flatten-orders-remain', `${symbol}: spojení spadlo před kontrolou po zavření pozice — ověř pozici a příkazy`, accountId);
           return;
         }
         let after = await contractProof(active, accountId, symbol, stepMs * 2);
@@ -1572,7 +1591,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         }
         if (client !== active) return;
         if (!after.ordersOk || after.net === null) {
-          incident('flatten-orders-remain', `${symbol}: po zavření pozice nejde přečíst stav — nové příkazy na kontraktu stojí, dokud se stav nepotvrdí`);
+          incident('flatten-orders-remain', `${symbol}: po zavření pozice nejde přečíst stav — nové příkazy na kontraktu stojí, dokud se stav nepotvrdí`, accountId);
           return;
         }
         if (after.net === 0 && after.stable) {
@@ -1580,23 +1599,23 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         } else if (after.net !== 0 && closing.get(key) === mine && (!mine.accepted || now() - mine.sentAt < settleMs)) {
           // Zavření nemá potvrzené přijetí (odpověď nepřišla), nebo je příliš čerstvé: výsledek není
           // znám. Blokace trvá; další zavření pustí až pevný strop v `runFlatten`.
-          incident('flatten-orders-remain', `${symbol}: zavření pozice nemá potvrzený výsledek a pozice ${after.net} trvá — nové příkazy na kontraktu stojí`);
+          incident('flatten-orders-remain', `${symbol}: zavření pozice nemá potvrzený výsledek a pozice ${after.net} trvá — nové příkazy na kontraktu stojí`, accountId);
         } else if (after.net !== 0 && closing.get(key) === mine) {
           if (exitOrderWorking()) {
             // Zavírací příkaz ještě pracuje: výsledek není znám, blokace trvá (druhé zavření by pozici otočilo).
-            incident('flatten-orders-remain', `${symbol}: zavírací příkaz se zatím nevyplnil, pozice ${after.net} trvá — nové příkazy na kontraktu stojí`);
+            incident('flatten-orders-remain', `${symbol}: zavírací příkaz se zatím nevyplnil, pozice ${after.net} trvá — nové příkazy na kontraktu stojí`, accountId);
           } else {
             // Požadavek doběhl, žádný zavírací příkaz nepracuje a pozice trvá: zavření ji nezavřelo.
             resolveClosing(accountId, symbol);
-            incident('flatten-orders-remain', `${symbol}: po zavření pozice zůstává pozice ${after.net} — zavření ji nezavřelo`);
+            incident('flatten-orders-remain', `${symbol}: po zavření pozice zůstává pozice ${after.net} — zavření ji nezavřelo`, accountId);
           }
         }
-        if (leftovers().length) incident('flatten-orders-remain', `${symbol}: po zavření pozice dál pracují příkazy ${leftovers().join(', ')}`);
+        if (leftovers().length) incident('flatten-orders-remain', `${symbol}: po zavření pozice dál pracují příkazy ${leftovers().join(', ')}`, accountId);
       })();
     }, config.flattenPostCheckMs ?? 1_500);
     (check as { unref?: () => void }).unref?.();
     if (unconfirmed.length) {
-      incident('flatten-cancel-unconfirmed', `${symbol}: zrušení příkazů ${unconfirmed.join(', ')} není potvrzené — mohou dál pracovat (zavření pozice: ${'error' in exit ? 'bez potvrzení' : 'přijato'})`);
+      incident('flatten-cancel-unconfirmed', `${symbol}: zrušení příkazů ${unconfirmed.join(', ')} není potvrzené — mohou dál pracovat (zavření pozice: ${'error' in exit ? 'bez potvrzení' : 'přijato'})`, accountId);
     }
     if ('error' in exit) {
       if (!exit.timedOut && exit.error instanceof RithmicRequestError && exit.error.outcome === 'rejected') {
@@ -1844,6 +1863,9 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       if (protection.hasTag(request.accountId, request.tag)) throw new BrokerRequestNotSentError(`Rithmic: značku ${request.tag} už nese vstup s ochranou`);
       assertNotFlattening(request.accountId, request.symbol, 'nový příkaz');
       const orderKey = `${request.accountId}:${request.symbol}`;
+      // Víc účtů na jednom přihlášení (kopírka): záznamy na cestě jsou podle značky — stejná značka jiného účtu by
+      // se přepsala a zavření by pak „nevidělo" zápis na cestě. Kopírka dává followerům vlastní značky; tohle je pojistka.
+      if (otherAccountTag(request.tag, request.accountId)) throw new BrokerRequestNotSentError(`Rithmic: značka ${request.tag} patří příkazu jiného účtu`);
       postFlattenTags.get(orderKey)?.add(request.tag);
       inflight.set(request.tag, { key: orderKey, at: now(), uncertain: false });
       try {
@@ -1916,6 +1938,9 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         throw new BrokerRequestNotSentError(`Rithmic: vstup se značkou ${request.tag} už byl odeslán — neopakuji`);
       }
       assertNotFlattening(request.accountId, request.symbol, 'nový vstup');
+      // Značka jiného účtu (kopírka): odmítnout PŘED uložením záměru — úklid záměru podle značky by smazal i záměr
+      // toho druhého účtu (oponentura Codex 15).
+      if (otherAccountTag(request.tag, request.accountId)) throw new BrokerRequestNotSentError(`Rithmic: značka ${request.tag} patří příkazu jiného účtu`);
       const brakeKey = `${request.accountId}:${request.symbol}`;
       const brakeGeneration = flattenGeneration.get(brakeKey) ?? 0;
       // Záměr se ukládá PŘED odesláním: po restartu podle něj poznáme, jaká ochrana měla vzniknout.
@@ -1926,20 +1951,20 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         createdAt: now(),
       });
       if (!(await saveProtection())) {
-        protection.dropBracket(request.tag);
+        protection.dropBracket(request.tag, request.accountId);
         throw new BrokerRequestNotSentError('Rithmic: záznam o vstupu s ochranou nejde uložit — neodesílám');
       }
       // Během ukládání mohlo začít (i skončit) zavírání pozice — vstup rozhodnutý před ním neplatí.
       const brakeMoved = (flattenGeneration.get(brakeKey) ?? 0) !== brakeGeneration || flattening.has(brakeKey) || closing.has(brakeKey) || protection.hasUnresolvedExit(request.accountId, request.symbol);
       if (client !== active || brakeMoved) {
-        protection.dropBracket(request.tag);
+        protection.dropBracket(request.tag, request.accountId);
         void saveProtection();
         throw new BrokerRequestNotSentError(brakeMoved ? `Rithmic: na ${request.symbol} mezitím začalo zavírání pozice — vstup neodesílám` : 'Rithmic: spojení není připravené');
       }
       // Podmínka volajícího až teď: mezi rozhodnutím a zápisem se čekalo na uložení záměru.
       const guarded = request.guard?.() ?? null;
       if (guarded) {
-        protection.dropBracket(request.tag);
+        protection.dropBracket(request.tag, request.accountId);
         void saveProtection();
         throw new BrokerRequestNotSentError(`Rithmic: ${guarded}`);
       }
@@ -1972,7 +1997,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         if (error instanceof RithmicRequestError && error.outcome === 'rejected') inflight.delete(request.tag);
         if (error instanceof RithmicRequestError && error.outcome === 'not-sent') {
           inflight.delete(request.tag);
-          protection.dropBracket(request.tag);
+          protection.dropBracket(request.tag, request.accountId);
           void saveProtection();
         } else {
           if (inflight.has(request.tag) && !(error instanceof RithmicRequestError && error.outcome === 'rejected')) inflight.get(request.tag)!.uncertain = true;
@@ -2026,6 +2051,8 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       if (!exchange) throw new BrokerRequestNotSentError(`Rithmic: neznámá burza pro symbol ${request.symbol}`);
       if (!request.tag) throw new BrokerRequestNotSentError('Rithmic: zavření bez značky');
       const earlier = protection.flattenByTag(request.tag);
+      // Stejná značka zavírání na jiném účtu není „tatáž operace" — odmítnout dřív, než se cokoli přečte nebo smaže.
+      if (earlier && earlier.accountId !== request.accountId) throw new BrokerRequestNotSentError(`Rithmic: značka zavírání ${request.tag} patří jinému účtu`);
       if (earlier) {
         // Tatáž operace už proběhla (i v minulém běhu): jen dočíst stav, nikdy znovu neposílat.
         const proof = await contractProof(active, request.accountId, request.symbol, config.flattenStepMs ?? 1_000);

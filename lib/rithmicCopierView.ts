@@ -67,7 +67,7 @@ const dir = (p: CopierPosition) => (p.side === 'long' ? 1 : -1);
 /** Otevřený P&L účtu z pozice a ceny (USD); bez pozice nebo ceny 0. */
 export function copierOpenPnl(account: CopierAccount, price: number | null, pointValue: number): number {
   const p = account.position;
-  if (!p || price == null) return 0;
+  if (!p || price == null || !Number.isFinite(p.averagePrice)) return 0;
   const qty = account.brokerQuantity ?? p.quantity;
   return (price - p.averagePrice) * qty * pointValue * dir(p);
 }
@@ -84,7 +84,7 @@ export function copierUnprotected(account: CopierAccount): boolean {
 /** Kolik účet ztratí / vydělá, když trh dojde na SL / TP (USD). null = bez pozice nebo bez SL. */
 export function copierSltpUsd(account: CopierAccount, pointValue: number): { sl: number; tp: number | null } | null {
   const p = account.position;
-  if (!p || p.stop == null) return null;
+  if (!p || p.stop == null || !Number.isFinite(p.averagePrice)) return null;
   const qty = account.brokerQuantity ?? p.quantity;
   return {
     sl: (p.stop - p.averagePrice) * qty * pointValue * dir(p),
@@ -300,4 +300,50 @@ export function rithmicCopierViewFromService(input: {
     pointValue: input.pointValue ?? 2,
     price: input.price,
   };
+}
+
+/**
+ * Stav kopírky ze služby Rithmic (29. 11. 2026) → data obrazovky. JEN ZOBRAZENÍ (INV-UI-01/03): nic odtud
+ * neautorizuje příkaz; o zapnutí rozhoduje služba (brány), obrazovka jen ukazuje její odpověď.
+ */
+export function rithmicCopierViewFromStatus(status: import('../services/rithmic/copier/rithmicCopier').CopierStatus, input: {
+  system: string | null; symbol: string | null; price: number | null; pointValue: number | null;
+  /** Realizovaný P&L účtu grafu z PnL streamu (jen zobrazení); ostatní účty ho zatím nemají. */
+  chartClosedPnl: number | null | undefined;
+}): CopierView {
+  const accounts: Record<string, CopierAccount> = {};
+  const latency = new Map((status.lastFanout?.results ?? []).filter((item) => item.ms !== undefined).map((item) => [item.account, item.ms as number]));
+  for (const item of status.accounts) {
+    const held = input.symbol ? item.position.find((position) => position.symbol === input.symbol) : item.position[0];
+    const working = item.orders.filter((order) => !input.symbol || order.symbol === input.symbol);
+    const long = (held?.netQuantity ?? 0) > 0;
+    const pick = (role: 'stop' | 'target') => {
+      // Jen nohy na ZAVÍRACÍ straně pozice (po obratu by stará noha tvářila nekrytou pozici jako chráněnou — Codex).
+      const closingSide = long ? 'Sell' : 'Buy';
+      const legs = working.filter((order) => order.role === role && typeof order.price === 'number' && (!held || order.side === closingSide));
+      if (!legs.length) return null;
+      // Riziko konzervativně (Codex): SL = NEJVZDÁLENĚJŠÍ noha; nohy nekryjí celou pozici → bez SL (nechráněný zbytek).
+      const covered = legs.reduce((sum, order) => sum + Math.max(0, order.quantity - (order.filledQuantity ?? 0)), 0);
+      if (role === 'stop' && held && covered < Math.abs(held.netQuantity)) return null;
+      const prices = legs.map((order) => order.price as number);
+      return role === 'stop' ? (long ? Math.min(...prices) : Math.max(...prices)) : (long ? Math.min(...prices) : Math.max(...prices));
+    };
+    accounts[item.account] = {
+      id: item.account, name: item.account, firm: input.system ?? 'Rithmic',
+      balance: null,
+      realizedToday: item.account === status.chartAccount && typeof input.chartClosedPnl === 'number' ? input.chartClosedPnl : null,
+      dailyLossLimit: null, drawdownLeft: null, drawdownMax: null,
+      position: held ? { side: long ? 'long' : 'short', quantity: Math.abs(held.netQuantity), averagePrice: held.averagePrice ?? Number.NaN, stop: pick('stop'), target: pick('target') } : null,
+      status: item.available && item.connected && !item.blocked ? 'active' : 'unverifiable',
+      copyOn: item.role === 'leader' ? true : item.role === 'follower' ? item.enabled : false,
+      ratio: item.multiplier ?? 1,
+      maxContracts: item.maxContracts,
+      latencyMs: latency.get(item.account) ?? null,
+    };
+  }
+  const groups: CopierGroup[] = status.groups.map((group) => ({
+    id: group.id, name: group.name, leaderId: group.leader, followerIds: group.followers.map((follower) => follower.account),
+    state: status.mode === 'kill' ? 'kill' : status.armedGroupId === group.id ? 'armed' : status.incident && (group.leader === status.chartAccount || status.episode?.groupId === group.id) ? 'halted' : 'disarmed',
+  }));
+  return { accounts, groups, pointValue: input.pointValue ?? 2, price: input.price };
 }

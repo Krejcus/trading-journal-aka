@@ -899,6 +899,36 @@ describe('místní služba: skutečný účet je vypnutý, dokud ho nezapne plat
     t.broker.stop();
   });
 
+  it('releaseHold: uvolní zobrazenou trvalou blokaci z minula, jinou blokaci nechá (critic 1. 12., 2. kolo, 1)', async () => {
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => null, requireStop: true }, cancelPendingOnStop: 'previous-run' } });
+    t.exec.holdBlock({ kind: 'previous-run-unsafe', message: '[běh x] pád', at: 0 });
+    expect(t.exec.state().blocked).toMatch(/^previous-run-unsafe:/);
+    t.exec.releaseHold();
+    expect(t.exec.state().blocked).toBeNull();
+    t.broker.stop();
+  });
+
+  it("follower kopírky ('previous-run'): zastavení jeho čekající kopii neruší (ruší kopírka), incident z minula ano (critic 1. 12., 2 a 3c)", async () => {
+    let problem: string | null = null;
+    const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: 'previous-run', positionSettleMs: 20 } });
+    t.exec.enableAutomation();
+    const placed = await t.run(entry());
+    expect(placed.ok).toBe(true);
+    await flush();
+    const entryId = (placed as { result: { orderId: string } }).result.orderId;
+    problem = 'nouzové zastavení obchodu';
+    t.exec.checkConsent();
+    await sleep(80);
+    expect(t.server.orders.get(entryId)?.status).toBe('open');
+    // Incident z předchozího běhu (pád): čekající kopie se zruší i u followera.
+    problem = null;
+    t.exec.holdBlock({ kind: 'previous-run-unsafe', message: '[běh x] pád', at: 0 });
+    t.exec.checkConsent();
+    await sleep(80);
+    expect(t.server.orders.get(entryId)?.status).not.toBe('open');
+    t.broker.stop();
+  });
+
   it('stálá služba: zrušení po zastavení se uzná jen podle konečného stavu; nepotvrzené = blokující incident (Codex 3. kolo P1-2)', async () => {
     let problem: string | null = null;
     const t = await setup({ liveEnvironment: true, config: { liveTrading: { problem: () => problem, requireStop: true }, cancelPendingOnStop: true, positionSettleMs: 20, moveConfirmMs: 120 } });
@@ -1225,7 +1255,8 @@ describe('místní služba: výsledek zavřeného obchodu z vyplnění (jen zobr
     expect(t.exec.state().closes).toHaveLength(1);
     expect(t.exec.state().closes[0]).toMatchObject({ symbol: 'ESZ6', side: 'long', quantity: 1, entryAvg: 6990, exitAvg: 6980, pointsTotal: -10, reason: 'sl' });
     // šipky pro graf: vstup a výstup posledního obchodu, obchod už není otevřený
-    expect(t.exec.state().marks).toEqual([{ symbol: 'ESZ6', open: false, fills: [expect.objectContaining({ role: 'entry', side: 'Buy', price: 6990, quantity: 1 }), expect.objectContaining({ role: 'exit', side: 'Sell', price: 6980, quantity: 1 })] }]);
+    // `whole` (od 29. 11. 2026): záznam začal z potvrzené nuly — kopírka podle něj prokazuje původ pozice followera.
+    expect(t.exec.state().marks).toEqual([{ symbol: 'ESZ6', open: false, whole: true, fills: [expect.objectContaining({ role: 'entry', side: 'Buy', price: 6990, quantity: 1 }), expect.objectContaining({ role: 'exit', side: 'Sell', price: 6980, quantity: 1 })] }]);
     t.broker.stop();
   });
 
