@@ -281,6 +281,145 @@ describe('správa kopie (vazby přes čísla příkazů)', () => {
     await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 105 });
     expect(f1.calls.at(-1)).toEqual({ op: 'move', orderId: 'As', price: 105 });
   });
+  describe('follower vyplněný po částech (víc noh k jednomu vstupu, 2. 12. 2026)', () => {
+    async function split() {
+      const ctx = await inTrade();
+      ctx.f1.setOrders([
+        { orderId: 'As1', role: 'stop', entryId: 'A1', price: 100, quantity: 1 }, { orderId: 'At1', role: 'target', entryId: 'A1', price: 120, quantity: 1 },
+        { orderId: 'As2', role: 'stop', entryId: 'A1', price: 100, quantity: 1 }, { orderId: 'At2', role: 'target', entryId: 'A1', price: 120, quantity: 1 },
+      ]);
+      protectedEntry(ctx.f1);
+      return ctx;
+    }
+    const protectedEntry = (account: FakeAccount, state: 'protected' | 'unprotected' = 'protected') => {
+      account.st = { ...account.st, brackets: [{ entryId: 'A1', symbol: SYM, state, detail: '' }] };
+    };
+    /** Posun u skutečného `LocalExec` vrací číslo posunuté nohy (kopírka si ho uloží jako přímou vazbu). */
+    const echoMoves = (...accounts: FakeAccount[]) => {
+      for (const account of accounts) account.handler = (command) => (command.op === 'move' ? { ok: true, result: { orderId: command.orderId } } : account.ok(command));
+    };
+    it('posun jediného TP leadera posune všechny TP spárovaného vstupu followera (jen ty, s jejich cenami)', async () => {
+      const { copier, f1 } = await split();
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(f1.calls.at(-1)).toEqual({ op: 'move-legs', symbol: SYM, role: 'target', price: 123, subset: true, expect: [{ orderId: 'At1', price: 120 }, { orderId: 'At2', price: 120 }] });
+      expect(copier.status().incident).toBeNull();
+    });
+    it('totéž pro SL; nohy jiného (nespárovaného) vstupu se nepřidají', async () => {
+      const { copier, f1 } = await split();
+      f1.setOrders([...f1.st.orders, { orderId: 'Xs', role: 'stop', entryId: 'X9', price: 99, quantity: 1 }]);
+      await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 104 });
+      expect(f1.calls.at(-1)).toEqual({ op: 'move-legs', symbol: SYM, role: 'stop', price: 104, subset: true, expect: [{ orderId: 'As1', price: 100 }, { orderId: 'As2', price: 100 }] });
+    });
+    it('leader má k vstupu taky víc noh role → dál rozpor (posun jedné nejde převést)', async () => {
+      const { copier, leader, f1 } = await split();
+      leader.setOrders([...leader.st.orders, { orderId: 'Lt2', role: 'target', entryId: 'L1', price: 120 }]);
+      const before = f1.calls.length;
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(f1.calls.length).toBe(before);
+      expect(copier.status().incident?.kind).toBe('follower-mismatch');
+    });
+    it('noha followera bez ceny → rozpor, nic neodejde', async () => {
+      const { copier, f1 } = await split();
+      f1.setOrders(f1.st.orders.map((order) => (order.orderId === 'At2' ? { ...order, price: undefined } : order)));
+      const before = f1.calls.length;
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(f1.calls.length).toBe(before);
+      expect(copier.status().incident?.kind).toBe('follower-mismatch');
+    });
+    it('vstup followera se ještě plní (zbytek pracuje) → rozpor, nic neodejde (critic P2-1)', async () => {
+      const { copier, f1 } = await split();
+      f1.setOrders([...f1.st.orders, { orderId: 'A1', role: 'entry', side: 'Buy', quantity: 3, filledQuantity: 2, tag: 'ui-x' }]);
+      const before = f1.calls.length;
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(f1.calls.length).toBe(before);
+      expect(copier.status().incident?.message).toContain('vstup followera se ještě plní');
+    });
+    it('jediná noha, ale vstup followera se ještě plní → rozpor, nic neodejde (critic kolo 2)', async () => {
+      const { copier, f1 } = await inTrade();
+      f1.setOrders([...f1.st.orders, { orderId: 'A1', role: 'entry', side: 'Buy', quantity: 2, filledQuantity: 1, tag: 'ui-x' }]);
+      const before = f1.calls.length;
+      await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 104 });
+      expect(f1.calls.length).toBe(before);
+      expect(copier.status().incident?.message).toContain('vstup followera se ještě plní');
+    });
+    it('ochrana vstupu followera nekryje expozici (noha ještě nedorazila) → rozpor, nic neodejde (critic P2-1)', async () => {
+      const { copier, f1 } = await split();
+      protectedEntry(f1, 'unprotected');
+      const before = f1.calls.length;
+      await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 104 });
+      expect(f1.calls.length).toBe(before);
+      expect(copier.status().incident?.message).toContain('ochrana followera nesedí');
+    });
+    it('přímá vazba z dřívějšího posunu nepřebije nohy, které přibyly dalším vyplněním (critic P2-2)', async () => {
+      const ctx = await inTrade();
+      echoMoves(ctx.leader, ctx.f1);
+      await ctx.copier.executeLeader({ op: 'move', orderId: 'Lt', price: 121 });
+      expect(ctx.f1.calls.at(-1)).toEqual({ op: 'move', orderId: 'At', price: 121 });
+      ctx.f1.setOrders([
+        { orderId: 'As', role: 'stop', entryId: 'A1', price: 100, quantity: 1 }, { orderId: 'At', role: 'target', entryId: 'A1', price: 121, quantity: 1 },
+        { orderId: 'As2', role: 'stop', entryId: 'A1', price: 100, quantity: 1 }, { orderId: 'At2', role: 'target', entryId: 'A1', price: 120, quantity: 1 },
+      ]);
+      protectedEntry(ctx.f1);
+      ctx.leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }, { orderId: 'Lt', role: 'target', entryId: 'L1', price: 121 }]);
+      await ctx.copier.executeLeader({ op: 'move', orderId: 'Lt', price: 124 });
+      expect(ctx.f1.calls.at(-1)).toEqual({ op: 'move-legs', symbol: SYM, role: 'target', price: 124, subset: true, expect: [{ orderId: 'At', price: 121 }, { orderId: 'At2', price: 120 }] });
+      expect(ctx.copier.status().incident).toBeNull();
+    });
+    it('mrtvá přímá vazba (noha skončila) → posun jde na jedinou zbylou nohu vstupu (critic P3-2)', async () => {
+      const ctx = await inTrade();
+      echoMoves(ctx.leader, ctx.f1);
+      await ctx.copier.executeLeader({ op: 'move', orderId: 'Lt', price: 121 });
+      ctx.f1.setOrders([
+        { orderId: 'As2', role: 'stop', entryId: 'A1', price: 100, quantity: 2 }, { orderId: 'At2', role: 'target', entryId: 'A1', price: 120, quantity: 2 },
+        { orderId: 'At', role: 'target', entryId: 'A1', price: 121, quantity: 1, status: 'canceled' },
+      ]);
+      ctx.leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }, { orderId: 'Lt', role: 'target', entryId: 'L1', price: 121 }]);
+      await ctx.copier.executeLeader({ op: 'move', orderId: 'Lt', price: 124 });
+      expect(ctx.f1.calls.at(-1)).toEqual({ op: 'move', orderId: 'At2', price: 124 });
+      expect(ctx.copier.status().incident).toBeNull();
+    });
+    it('hromadný posun nevytvoří přímou vazbu na jednu nohu', async () => {
+      const { copier, f1, store } = await split();
+      f1.handler = (command) => (command.op === 'move-legs' ? { ok: true, result: { moved: ['At1', 'At2'], unchanged: [] } } : f1.ok(command));
+      const linksBefore = JSON.stringify(store.saved?.episode?.accounts.F1?.links);
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(f1.calls.at(-1)?.op).toBe('move-legs');
+      expect(JSON.stringify(store.saved?.episode?.accounts.F1?.links)).toBe(linksBefore);
+    });
+    it('hromadný posun s nejistým výsledkem → vlastní incident follower-unknown a nejistý zápis v knize', async () => {
+      const { copier, f1 } = await split();
+      f1.handler = (command) => (command.op === 'move-legs' ? { ok: false, sent: 'unknown', error: 'posunuto: At1; potvrzení nedorazilo' } : f1.ok(command));
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(copier.status().incident?.kind).toBe('follower-unknown');
+      expect(copier.status().unknownWrites).toBe(1);
+    });
+    it('hromadný posun odmítnutý followerem (strana trhu) → rozpor, kopírka se vypne', async () => {
+      const { copier, f1 } = await split();
+      f1.handler = (command) => (command.op === 'move-legs' ? { ok: false, sent: false, error: 'nová cena ochrany je na špatné straně trhu' } : f1.ok(command));
+      await copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(copier.status().incident?.kind).toBe('follower-mismatch');
+      expect(copier.status().mode).toBe('manage'); // vypnuto, kopie zůstává ve správě
+    });
+    it('vypnutá kopírka s otevřenou kopií: hromadný posun odejde (správa, ne zrušení); pod kill switchem ne', async () => {
+      const ctx = await split();
+      ctx.copier.disarm('ručně');
+      await ctx.copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(ctx.f1.calls.at(-1)).toMatchObject({ op: 'move-legs', role: 'target', price: 123 });
+      const killed = await split();
+      killed.copier.kill();
+      const before = killed.f1.calls.length;
+      await killed.copier.executeLeader({ op: 'move', orderId: 'Lt', price: 123 });
+      expect(killed.f1.calls.slice(before).some((command) => command.op === 'move-legs')).toBe(false);
+    });
+    it('follower bez pozice se nohy neposouvají hromadně', () => {
+      const follower = baseState();
+      follower.orders = ['1', '2'].map((n) => ({ orderId: `At${n}`, symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'target', entryId: 'A1', price: 120 }) as LocalExecOrderView);
+      const leaderBefore = baseState();
+      leaderBefore.orders = [{ orderId: 'Lt', symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'target', entryId: 'L1', price: 120 } as LocalExecOrderView];
+      const plan = translateForFollower({ command: { op: 'move', orderId: 'Lt', price: 123 }, leaderBefore, follower, config: GROUP.followers[0], episode: { sentOpen: 2, sidelined: null, links: [['L1', 'A1']] }, leaderNet: 1, nonce: 'n' });
+      expect(plan.kind).not.toBe('send');
+    });
+  });
   it('follower drží pozici bez nohy, kterou leader posouvá → incident', async () => {
     const { copier, f1 } = await inTrade();
     f1.setOrders([]);

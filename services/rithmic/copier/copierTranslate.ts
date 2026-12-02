@@ -103,16 +103,59 @@ export interface TranslateInput {
 }
 
 /** Příkaz followera k příkazu leadera, nebo null (vazba není). Vrací jen PRACUJÍCÍ příkaz followera. */
-export function followerOrderFor(input: Pick<TranslateInput, 'leaderBefore' | 'follower' | 'episode'>, leaderOrderId: string): LocalExecOrderView | null {
+export function followerOrderFor(
+  input: Pick<TranslateInput, 'leaderBefore' | 'follower' | 'episode'>,
+  leaderOrderId: string,
+  options: { legsViaEntry?: boolean } = {},
+): LocalExecOrderView | null {
   const links = new Map(input.episode?.links ?? []);
-  const direct = links.get(leaderOrderId);
-  if (direct !== undefined) return input.follower.orders.find((order) => order.orderId === direct && working(order)) ?? null;
   const leaderOrder = input.leaderBefore.orders.find((order) => order.orderId === leaderOrderId);
-  if (!leaderOrder || (leaderOrder.role !== 'stop' && leaderOrder.role !== 'target') || !leaderOrder.entryId) return null;
-  const followerEntry = links.get(leaderOrder.entryId);
+  const leg = Boolean(leaderOrder && (leaderOrder.role === 'stop' || leaderOrder.role === 'target') && leaderOrder.entryId);
+  // `legsViaEntry` (posun): noha leadera se páruje VŽDY přes svůj vstup, ne přes přímou vazbu z dřívějšího posunu —
+  // ta ukazuje na jednu nohu, kdežto po dalším dílčím vyplnění má vstup followera nohou víc (critic 2. 12., P2-2/P3-2).
+  const viaEntry = options.legsViaEntry === true && leg && links.has(leaderOrder!.entryId!);
+  const direct = viaEntry ? undefined : links.get(leaderOrderId);
+  if (direct !== undefined) return input.follower.orders.find((order) => order.orderId === direct && working(order)) ?? null;
+  if (!leaderOrder || !leg) return null;
+  const followerEntry = links.get(leaderOrder.entryId!);
   if (followerEntry === undefined) return null;
   const legs = input.follower.orders.filter((order) => working(order) && order.entryId === followerEntry && order.role === leaderOrder.role);
   return legs.length === 1 ? legs[0] : null;
+}
+
+/**
+ * Follower vyplněný po částech (2. 12. 2026): Rithmic u serverového SL/TP (`TARGET_AND_STOP_STATIC`) zakládá pár
+ * nohou ke KAŽDÉMU částečnému vyplnění, takže kopie má k jednomu vstupu víc SL/TP, kdežto leader (vyplněný naráz)
+ * jednu. Posun té jediné nohy leadera = posun celé ochrany jeho vstupu → u followera se posunou VŠECHNY nohy role
+ * spárovaného vstupu (a jen ty, `subset`) na stejnou cenu. Zápis nese přesný seznam noh s cenami (`expect`), takže
+ * `LocalExec.move-legs` při jakékoli změně mezi překladem a zápisem nic neodešle (INV-OUTBOX-01, INV-DIVERGENCE-01).
+ * Leader s víc nohami role u téhož vstupu sem nepatří (posun jedné z nich nejde poměrně převést) → null.
+ */
+function splitLegsMove(
+  input: Pick<TranslateInput, 'leaderBefore' | 'follower' | 'episode'>,
+  leaderOrder: LocalExecOrderView | undefined,
+  price: number,
+): CopierTranslation | null {
+  if (!leaderOrder || (leaderOrder.role !== 'stop' && leaderOrder.role !== 'target') || !leaderOrder.entryId) return null;
+  const followerEntry = new Map(input.episode?.links ?? []).get(leaderOrder.entryId);
+  if (followerEntry === undefined) return null;
+  const leaderLegs = input.leaderBefore.orders.filter((order) => working(order) && order.entryId === leaderOrder.entryId && order.role === leaderOrder.role);
+  if (leaderLegs.length !== 1 || leaderLegs[0].orderId !== leaderOrder.orderId) return null;
+  const legs = input.follower.orders.filter((order) => working(order) && order.entryId === followerEntry && order.role === leaderOrder.role);
+  if (legs.length < 2 || netOf(input.follower, leaderOrder.symbol) === 0) return null;
+  const role = leaderOrder.role === 'stop' ? 'SL' : 'TP';
+  // `subset` vidí jen vyjmenované nohy: noha, která ještě nedorazila nebo vznikne dalším vyplněním zbytku vstupu, by
+  // zůstala na staré ceně bez povšimnutí (critic 2. 12., P2-1). Proto jen u dovyplněného vstupu, jehož nohy role
+  // potvrzené burzou kryjí celou expozici (`protected`); jinak dnešní rozpor (incident).
+  if (input.follower.orders.some((order) => order.orderId === followerEntry && working(order))) return { kind: 'mismatch', reason: `vstup followera se ještě plní — ${role} na všech částech neposouvám` };
+  const bracket = input.follower.brackets.find((item) => item.entryId === followerEntry);
+  if (bracket?.state !== 'protected') return { kind: 'mismatch', reason: `ochrana followera nesedí s pozicí (${bracket?.state ?? 'bez záznamu'}) — ${role} neposouvám` };
+  if (legs.some((leg) => leg.symbol !== leaderOrder.symbol)) return { kind: 'mismatch', reason: `${role} followera je na jiném kontraktu než leadera` };
+  if (legs.some((leg) => typeof leg.price !== 'number')) return { kind: 'mismatch', reason: `u ${role} followera chybí cena — posun neodesílám` };
+  return {
+    kind: 'send',
+    command: { op: 'move-legs', symbol: leaderOrder.symbol, role: leaderOrder.role, price, subset: true, expect: legs.map((leg) => ({ orderId: leg.orderId, price: leg.price as number })) },
+  };
 }
 
 /** Přeloží příkaz leadera pro jednoho followera. */
@@ -167,8 +210,15 @@ export function translateForFollower(input: TranslateInput): CopierTranslation {
     }
     case 'move': {
       const leaderOrder = leaderBefore.orders.find((order) => order.orderId === command.orderId);
-      const match = followerOrderFor(input, command.orderId);
+      const match = followerOrderFor(input, command.orderId, { legsViaEntry: true });
+      // Noha vstupu followera, jehož zbytek ještě pracuje: další dílčí vyplnění založí pár ve STARÉ vzdálenosti a ten by
+      // posun minul (stejně jako u víc noh v `splitLegsMove`) → rozpor místo tichého rozjetí ochrany (critic 2. 12., kolo 2).
+      if (match && match.entryId !== undefined && (match.role === 'stop' || match.role === 'target') && follower.orders.some((order) => order.orderId === match.entryId && working(order))) {
+        return { kind: 'mismatch', reason: `vstup followera se ještě plní — ${match.role === 'stop' ? 'SL' : 'TP'} neposouvám` };
+      }
       if (match) return { kind: 'send', command: { ...command, orderId: match.orderId } };
+      const split = splitLegsMove(input, leaderOrder, command.price);
+      if (split) return split;
       if (leaderOrder && (leaderOrder.role === 'stop' || leaderOrder.role === 'target') && leaderOrder.entryId) {
         // Leader je vyplněný a posouvá nohu, kopie followera ještě čeká na vyplnění (nohy nemá): posune se plánovaná
         // ochrana jeho čekajícího vstupu (výměna vstupu se stejnou cenou). INV-DIVERGENCE-01, „follower čeká na kopii".

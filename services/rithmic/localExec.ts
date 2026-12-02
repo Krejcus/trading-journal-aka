@@ -242,7 +242,7 @@ export type LocalExecCommand =
   | { op: 'protect-pair'; clientId: string; symbol: string; stopPrice: number; targetPrice: number }
   | { op: 'move'; orderId: string; price: number }
   /** Posune VŠECHNY pracující nohy jedné role (pozice s víc ochranami) na jednu cenu; `expect` = nohy a ceny, které appka znala při odeslání (služba ověří, že se od té chvíle nezměnily — ne to, co uživatel viděl při kliku). */
-  | { op: 'move-legs'; symbol: string; role: 'stop' | 'target'; price: number; expect: Array<{ orderId: string; price: number }> }
+  | { op: 'move-legs'; symbol: string; role: 'stop' | 'target'; price: number; expect: Array<{ orderId: string; price: number }>; /** Jen nohy z `expect` (s víc vstupy / u followera vyplněného po částech). */ subset?: true }
   | { op: 'cancel'; orderId: string }
   | { op: 'flatten'; clientId: string; symbol: string }
   /** Částečné zavření: jedna z více ochran pozice se zavře přes vlastní TP posunutý za trh (jeden zápis). */

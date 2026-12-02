@@ -288,6 +288,25 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-02 — Claude: kopírka Rithmic — posun SL/TP u followera vyplněného po částech — NENASAZENO
+
+- Naostro 2. 12. (skupina LFE025 → LFE050 ×2): leader se vyplnil naráz (1 pár SL/TP), follower po částech 6+1+1 →
+  Rithmic (`TARGET_AND_STOP_STATIC`) založil pár ke KAŽDÉ části. Posun TP/SL leadera = `follower-mismatch` incident +
+  vypnutí (kopie hledala právě jednu nohu). Riziko žádné (follower měl SL celou dobu), ale každé dílčí vyplnění
+  followera rozbilo správu kopie.
+- Oprava (`copierTranslate.ts`): posun jediné nohy leadera → u followera `move-legs subset` přes VŠECHNY nohy role
+  spárovaného vstupu (s cenami v `expect`). Jen když vstup followera už nepracuje a jeho bracket je `protected`;
+  jinak dnešní rozpor (incident). Noha leadera se páruje vždy přes vstup, ne přes přímou vazbu z dřívějšího posunu.
+  Jediná noha u vstupu, který se ještě plní, je nově taky rozpor (dřív tichý posun, další část by měla starý SL).
+- Invarianty: INV-DIVERGENCE-01, INV-OUTBOX-01, INV-DEFAULT-02, INV-BRAKE-01/02. `copier-design-critic` 2 kola:
+  1. kolo OPRAVIT PŘED COMMITEM (P2-1 subset neuvidí budoucí nohu, P2-2 přímá vazba) → opraveno; 2. kolo OK S
+  VÝHRADAMI (jediná noha s pracujícím vstupem) → opraveno.
+- Mimo rozsah / provozní poznámky: `move-legs` kontroluje stranu trhu a vzdálenost (jednoduchý `move` ne) → může dát
+  planý incident u SL na 1 tick; leaderův `move-legs subset` (jen s `multiEntry`, v live vypnuto) followera nemapuje
+  přes vstupy — vyřešit před zapnutím víc vstupů; zrušení jediné nohy leadera u followera s víc nohami = skip.
+  Že je ochrana po dílčích vyplněních naostro `protected` (podmínka opravy), ověří až první skutečný obchod.
+- Testy 4613 zelené (13 nových, 9 bez opravy padá), tsc 0. Falešný server dílčí vyplnění neumí (dluh).
+
 ### 2026-12-01 — Claude: měření času příkazů (služba + appka) — NENASAZENO
 - **Proč:** Filip v 15:40 z telefonu: posun SL a vstup „trvá hrozně dlouho“. Z deníku notifikací: Rithmic vyřídí
   příkaz za 1–10 ms, telefon ↔ Mac ~55 ms, ale potvrzení brána Rithmicu → Mac po otevření US trhu 0,5–0,7 s
