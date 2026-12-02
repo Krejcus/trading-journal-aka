@@ -1,4 +1,5 @@
 import { readCrosshairPrice } from '../../services/chartTouchCrosshair';
+import { EXACT_CROSSHAIR_SYNC_EVENT, type ExactCrosshairSyncDetail } from '../../services/chartCrosshairPrecision';
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, X } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
@@ -223,8 +224,18 @@ export function LivePhoneCrosshairPlus({ api, onPlus }: { api: ChartViewApi | nu
     if (!api) return undefined;
     const chart = api.controller.getChart();
     const handler = (param: { point?: { x: number; y: number } }) => setPoint(param.point ? { x: param.point.x, y: param.point.y } : null);
+    const onSync = (event: Event) => {
+      const detail = (event as CustomEvent<ExactCrosshairSyncDetail>).detail;
+      if (detail?.time === null) setPoint(null);
+    };
+    let element: HTMLElement | null = null;
+    try { element = chart.chartElement(); } catch { element = null; }
     chart.subscribeCrosshairMove(handler);
-    return () => chart.unsubscribeCrosshairMove(handler);
+    element?.addEventListener(EXACT_CROSSHAIR_SYNC_EVENT, onSync);
+    return () => {
+      chart.unsubscribeCrosshairMove(handler);
+      element?.removeEventListener(EXACT_CROSSHAIR_SYNC_EVENT, onSync);
+    };
   }, [api]);
   if (!api || !point) return null;
   let paneWidth = 0;

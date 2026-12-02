@@ -4444,18 +4444,27 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     };
     const handleCrosshairMove: Parameters<IChartApi['subscribeCrosshairMove']>[0] = param => {
       const timeScale = chart.timeScale();
-      // X knihovny už stojí na středu svíčky (jako vlastní vrstva).
-      const exactX = exactCrosshairX({
+      const rawX = exactCrosshairX({
         fallbackX: param.point?.x,
         plotWidth: timeScale.width(),
       });
+      const snappedX = rawX === null ? null : snapCrosshairXToBar(
+        rawX,
+        value => timeScale.coordinateToLogical(value),
+        logical => timeScale.logicalToCoordinate(logical as Logical),
+        timeScale.width(),
+      );
       // Physical mouse samples are handled synchronously by the raw DOM
-      // listener below. The library callback drives the crosshair only for
-      // keyboard/programmatic moves and touch (long-press), where the raw
-      // listener does not track the pointer.
-      if (!param.sourceEvent || !exactPointerClientRef.current) {
+      // listener below. The library callback drives the crosshair only when
+      // no mouse pointer is active (touch long-press, programmatic sync), or
+      // refreshes from the stored mouse coordinates when live ticks fire
+      // without overwriting snapped X with raw param.point.x.
+      if (!exactPointerClientRef.current) {
         const fallbackPrice = param.point ? series.coordinateToPrice(param.point.y) : null;
-        updateExactCrosshair(param.point ? exactX : null, param.point?.y ?? null, param.time === undefined ? undefined : Number(param.time), fallbackPrice);
+        updateExactCrosshair(param.point ? snappedX : null, param.point?.y ?? null, param.time === undefined ? undefined : Number(param.time), fallbackPrice);
+      } else if (!param.sourceEvent && !magnetCrosshairUpdatingRef.current) {
+        if (!param.point) hideExactCrosshair();
+        else refreshExactCrosshairRef.current?.();
       }
       const drawingEngine = api.drawing?.engine;
       // Telefon: magnet chytá i samotný kříž (bez nástroje), aby „+“ u osy

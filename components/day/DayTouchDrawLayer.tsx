@@ -3,6 +3,7 @@ import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { Drawing, DrawingPoint, DrawingStyle } from '@getcandlekit/charts';
 import { priceText } from './DayPrimitives';
 import { pathGroupOf, pathSegmentId } from '../../lib/dayChartTools';
+import { dispatchExactCrosshairSync } from '../../services/chartCrosshairPrecision';
 
 /**
  * Dotykové kreslení pro CandleKit na telefonu. Řadič kreslení v CandleKit
@@ -250,6 +251,10 @@ export default function DayTouchDrawLayer({ chartApi, containerRef, enabled, pat
       guideAnchor = null;
       setGuide(null);
       try { chart.clearCrosshairPosition(); } catch { /* graf už zanikl */ }
+      try {
+        const el = chart.chartElement();
+        if (el && typeof el.dispatchEvent === 'function') dispatchExactCrosshairSync(el, null);
+      } catch { /* graf už zanikl */ }
     };
     let lastDrawingTap: { id: string; at: number } | null = null;
     /** Podržení: časovač a příznak, že dotyk už patří menu (konec není klepnutí). */

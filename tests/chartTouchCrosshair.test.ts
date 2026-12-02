@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { EXACT_CROSSHAIR_SYNC_EVENT, type ExactCrosshairSyncDetail } from '../services/chartCrosshairPrecision';
 import {
   exitTouchCrosshair,
   installTouchCancelRepair,
@@ -22,17 +23,30 @@ const fakeCanvas = () => {
 };
 
 describe('chartTouchCrosshair', () => {
-  it('ukončení kříže pošle ploše grafu klepnutí bez pohybu a kříž smaže', () => {
-    const canvas = fakeCanvas();
+  it('ukončení kříže pošle klepnutí jen hornímu plátnu, smaže kříž a schová vlastní vrstvu i štítky', () => {
+    const baseCanvas = fakeCanvas();
+    const topCanvas = fakeCanvas();
     let cleared = 0;
-    const chartElement = { querySelector: () => ({ querySelectorAll: () => [canvas] }) } as unknown as HTMLElement;
+    const syncDetails: ExactCrosshairSyncDetail[] = [];
+    const overlayEls = [{ style: { opacity: '1' } }, { style: { opacity: '1' } }];
+    const parentElement = { querySelectorAll: () => overlayEls };
+    const chartElement = Object.assign(new EventTarget(), {
+      querySelector: () => ({ querySelectorAll: () => [baseCanvas, topCanvas] }),
+      parentElement,
+    }) as unknown as HTMLElement;
+    chartElement.addEventListener(EXACT_CROSSHAIR_SYNC_EVENT, event => {
+      syncDetails.push((event as CustomEvent<ExactCrosshairSyncDetail>).detail);
+    });
     exitTouchCrosshair({ chartElement: () => chartElement, clearCrosshairPosition: () => { cleared += 1; } });
-    expect(canvas.seen.map(item => item.type)).toEqual(['touchstart', 'touchend']);
+    expect(baseCanvas.seen).toEqual([]);
+    expect(topCanvas.seen.map(item => item.type)).toEqual(['touchstart', 'touchend']);
     // Stejný prst začal i skončil; po konci už žádný dotyk nezbývá.
-    expect(canvas.seen[0].changed).toEqual(canvas.seen[1].changed);
-    expect(canvas.seen[0].touches).toBe(1);
-    expect(canvas.seen[1].touches).toBe(0);
+    expect(topCanvas.seen[0].changed).toEqual(topCanvas.seen[1].changed);
+    expect(topCanvas.seen[0].touches).toBe(1);
+    expect(topCanvas.seen[1].touches).toBe(0);
     expect(cleared).toBe(1);
+    expect(syncDetails).toEqual([{ time: null, price: undefined }]);
+    expect(overlayEls.map(el => el.style.opacity)).toEqual(['0', '0']);
   });
 
   it('graf, který se právě přestavuje, ukončení kříže neshodí', () => {
@@ -55,12 +69,20 @@ describe('chartTouchCrosshair', () => {
     expect(canvas.seen).toHaveLength(1);
   });
 
-  it('kříž ukončí klepnutí mimo graf, ne klepnutí do grafu ani na plus u kříže', () => {
-    const inside = { closest: () => null };
+  it('kříž ukončí klepnutí mimo graf i na cenovou/časovou osu, ne klepnutí do plochy svíček ani na plus u kříže', () => {
+    const insidePane = { closest: () => null };
+    const priceAxis = { closest: () => null };
+    const timeAxis = { closest: () => null };
     const plus = { closest: (selector: string) => (selector === '[data-crosshair-keep]' ? {} : null) };
     const toolbar = { closest: () => null };
-    const chartElement = { contains: (node: unknown) => node === inside } as unknown as HTMLElement;
-    expect(tapEndsTouchCrosshair(inside as unknown as EventTarget, chartElement)).toBe(false);
+    const paneCell = { contains: (node: unknown) => node === insidePane };
+    const chartElement = {
+      querySelector: () => paneCell,
+      contains: (node: unknown) => node === insidePane || node === priceAxis || node === timeAxis,
+    } as unknown as HTMLElement;
+    expect(tapEndsTouchCrosshair(insidePane as unknown as EventTarget, chartElement)).toBe(false);
+    expect(tapEndsTouchCrosshair(priceAxis as unknown as EventTarget, chartElement)).toBe(true);
+    expect(tapEndsTouchCrosshair(timeAxis as unknown as EventTarget, chartElement)).toBe(true);
     expect(tapEndsTouchCrosshair(plus as unknown as EventTarget, chartElement)).toBe(false);
     expect(tapEndsTouchCrosshair(toolbar as unknown as EventTarget, chartElement)).toBe(true);
     expect(tapEndsTouchCrosshair(null, chartElement)).toBe(false);
