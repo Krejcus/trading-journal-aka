@@ -3294,3 +3294,29 @@ describe('místní služba: cena podle účelu — bez BBO a s pojistkou zpožd�
     } finally { t.broker.stop(); }
   });
 });
+
+describe('místní služba: příznak nohy bracketu bez vazby na vstup (2. 12. 2026)', () => {
+  it('noha z první zprávy Rithmicu (jen bracket_type) má příznak; spárovaná noha ho nemá a má roli', async () => {
+    const t = await setup({ config: { positionSettleMs: 20 } });
+    try {
+      t.server.controls.legsWithoutLink = true;
+      const placed = await t.run(entry({ limitPrice: 6990, stopPrice: 6980, targetPrice: 7010 }));
+      await flush();
+      t.server.fill((placed as { result: { orderId: string } }).result.orderId, 6990);
+      await sleep(80);
+      const unlinked = t.exec.state().orders.filter((order) => order.bracketLegUnlinked === true);
+      expect(unlinked).toHaveLength(2);
+      expect(unlinked.every((order) => order.role === 'other' && order.tag === undefined && order.entryId === undefined && order.side === 'Sell')).toBe(true);
+    } finally { t.broker.stop(); }
+    const u = await setup({ config: { positionSettleMs: 20 } });
+    try {
+      const placed = await u.run(entry({ limitPrice: 6990, stopPrice: 6980, targetPrice: 7010 }));
+      await flush();
+      u.server.fill((placed as { result: { orderId: string } }).result.orderId, 6990);
+      await sleep(80);
+      const orders = u.exec.state().orders;
+      expect(orders.map((order) => order.role).sort()).toEqual(['stop', 'target']);
+      expect(orders.some((order) => order.bracketLegUnlinked)).toBe(false);
+    } finally { u.broker.stop(); }
+  });
+});

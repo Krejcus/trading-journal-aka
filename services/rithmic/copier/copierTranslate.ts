@@ -158,6 +158,12 @@ function splitLegsMove(
   };
 }
 
+/** Noha SL/TP, kterou Rithmic ohlásil dřív než její vazbu na vstup (`bracketLegUnlinked`, critic 2. 12., P3-8). */
+const UNLINKED_REASON = 'noha SL/TP followera ještě nemá vazbu na vstup — ochranu neposouvám';
+function unlinkedLeg(follower: LocalExecState, symbol: string): boolean {
+  return follower.orders.some((order) => working(order) && order.symbol === symbol && order.bracketLegUnlinked === true);
+}
+
 /** Přeloží příkaz leadera pro jednoho followera. */
 export function translateForFollower(input: TranslateInput): CopierTranslation {
   const { command, leaderBefore, follower, config, episode, leaderNet } = input;
@@ -210,6 +216,8 @@ export function translateForFollower(input: TranslateInput): CopierTranslation {
     }
     case 'move': {
       const leaderOrder = leaderBefore.orders.find((order) => order.orderId === command.orderId);
+      // Noha followera, kterou Rithmic ohlásil bez vazby na vstup (dílčí vyplnění, ≤ desítky ms): posun by ji minul.
+      if (leaderOrder && unlinkedLeg(follower, leaderOrder.symbol)) return { kind: 'mismatch', reason: UNLINKED_REASON };
       const match = followerOrderFor(input, command.orderId, { legsViaEntry: true });
       // Noha vstupu followera, jehož zbytek ještě pracuje: další dílčí vyplnění založí pár ve STARÉ vzdálenosti a ten by
       // posun minul (stejně jako u víc noh v `splitLegsMove`) → rozpor místo tichého rozjetí ochrany (critic 2. 12., kolo 2).
@@ -238,6 +246,7 @@ export function translateForFollower(input: TranslateInput): CopierTranslation {
       return { kind: 'skip', reason: 'follower odpovídající příkaz nemá' };
     }
     case 'move-legs': {
+      if (unlinkedLeg(follower, command.symbol)) return { kind: 'mismatch', reason: UNLINKED_REASON };
       const legs = follower.orders.filter((order) => working(order) && order.symbol === command.symbol && order.role === command.role && order.price !== undefined);
       if (legs.length === 0) {
         if (netOf(follower, command.symbol) !== 0) return { kind: 'mismatch', reason: `follower drží pozici a nemá ${command.role === 'stop' ? 'SL' : 'TP'}` };

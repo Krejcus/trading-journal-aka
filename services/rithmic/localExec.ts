@@ -187,6 +187,12 @@ export interface LocalExecOrderView {
   plannedStop?: number;
   plannedTarget?: number;
   tag?: string;
+  /**
+   * Serverová noha bracketu (typ `BRACKET:*`, bez značky), kterou kniha zatím nespárovala se vstupem. Rithmic ji po
+   * (dílčím) vyplnění vstupu ohlásí nejdřív BEZ `originalBasketId` a vazbu pošle až další zprávou (2. 12. 2026:
+   * 0–28 ms). Jen příznak — vlastní nohou ji to nedělá; o lhůtě na spárování rozhoduje kopírka.
+   */
+  bracketLegUnlinked?: true;
 }
 
 export interface LocalExecState {
@@ -275,6 +281,8 @@ export type LocalExecResult = { ok: true; result: unknown } | { ok: false; sent:
 /** Co dělat s pozicí bez ochrany po nedokončené výměně: přidání SL čeká na potvrzení incidentu (`legsUncertain`), zavření ne. */
 const NO_PROTECTION_HINT = 'je BEZ ochrany: zavři ji (× u pozice nebo Zavřít), nebo potvrď incident a pak přidej SL';
 const TERMINAL: ReadonlySet<string> = new Set(['filled', 'canceled', 'rejected']);
+/** Serverové nohy bracketu, jak je Rithmic hlásí v první zprávě (před vazbou na vstup) — viz `bracketLegUnlinked`. */
+const UNLINKED_LEG_TYPES: ReadonlySet<string> = new Set(['BRACKET:TARGET_AND_STOP_STATIC', 'BRACKET:STOP_ONLY_STATIC', 'BRACKET:TARGET_ONLY_STATIC']);
 /** Incidenty, po kterých služba nepřijme nový vstup, dokud je obsluha nepotvrdí (INV-DEFAULT-02). */
 const BLOCKING: ReadonlySet<string> = new Set([
   'bracket-legs-missing', 'bracket-orphan-legs', 'flatten-cancel-unconfirmed', 'flatten-orders-remain', 'flatten-interrupted',
@@ -1060,6 +1068,7 @@ export class LocalExec {
         orderType: order.orderType, ...(order.limitPrice !== undefined ? { limitPrice: order.limitPrice } : {}), ...(order.stopPrice !== undefined ? { stopPrice: order.stopPrice } : {}),
         ...(role === 'entry' && price !== undefined ? { entryType: order.stopPrice !== undefined ? 'Stop' as const : 'Limit' as const } : {}),
         ...(known && known.role !== 'entry' ? { entryId: known.entryId } : {}), ...(order.tag ? { tag: order.tag } : {}),
+        ...(!known && role === 'other' && !order.tag && order.orderType === 'Unsupported' && order.brokerOrderType !== undefined && UNLINKED_LEG_TYPES.has(order.brokerOrderType) ? { bracketLegUnlinked: true as const } : {}),
         ...this.planned(order, brackets.find((bracket) => bracket.entryId === order.brokerOrderId)),
       });
     }

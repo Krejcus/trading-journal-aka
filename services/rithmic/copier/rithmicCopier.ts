@@ -228,6 +228,14 @@ const GROUP_ID = /^[A-Za-z0-9_-]{1,40}$/;
 /** Jak dlouho po vlastním zavření se Market bez značky PROTI pozici bere jako vlastní zavírací příkaz
  *  (RequestExitPosition nese jen účet a kontrakt, ne značku — stejné okno jako `LocalExec.exitReasonOf`). */
 const OWN_EXIT_WINDOW_MS = 15_000;
+/**
+ * Serverová noha bracketu bez vazby na vstup (`bracketLegUnlinked`): Rithmic ji po (dílčím) vyplnění vlastního vstupu
+ * ohlásí nejdřív bez `originalBasketId`, vazba přijde další zprávou (2. 12. 2026: 74 noh, nejvýš 28 ms; falešný
+ * `leader-foreign-order`). Kopírka jí dá na spárování tuto lhůtu — jen s doloženým kontextem (`legCandidate`).
+ */
+const LEG_LINK_GRACE_MS = 1_000;
+/** Vyplnění vlastního vstupu, po kterém se noha bez vazby smí čekat (čas vyplnění vs. hodiny Macu, rezerva). */
+const LEG_FILL_CONTEXT_MS = 10_000;
 /** Jak dlouho držet požadavek na zrušení kopie, kterou kniha followera ještě neukázala (pozdní ACK). */
 const CANCEL_WANTED_MS = 60_000;
 
@@ -295,6 +303,8 @@ export class RithmicCopier {
   private leaderDoneSince: number | null = null;
   /** Rozpor nebo „follower venku" pozorovaný od (stabilita před závěrem). */
   private readonly suspectSince = new Map<string, number>();
+  /** Nohy bracketu, které čekají na vazbu na vstup (klíč `účet:číslo`): od kdy. Jen v paměti — po restartu znovu. */
+  private readonly legCandidates = new Map<string, { account: string; orderId: string; side: string; quantity: number; symbol: string; since: number; flagged?: true }>();
   /** Followeři, kterým kopírka v epizodě poslala zavření: kdy. */
   private readonly closing = new Map<string, number>();
   /** Zavření, které prokazatelně neodešlo: další pokus nejdřív v tomto čase (žádná okamžitá smyčka — Codex). */
@@ -1286,8 +1296,10 @@ export class RithmicCopier {
     // Cizí příkazy na leaderovi za zapnutí; změna ceny vlastního příkazu leadera mimo appku (R|Trader, N15).
     if (this.armed && leaderState && leader) {
       const foreign = leaderState.orders.find((order) => this.foreignOrder(group.leader, leader, leaderState, order, now));
-      if (foreign) this.raise('leader-foreign-order', `na leaderovi pracuje příkaz, který neodešel z AlphaTrade (${foreign.side} ${foreign.quantity} ${foreign.symbol}) — kopírka ho nekopíruje`);
+      if (foreign) this.raise('leader-foreign-order', `na leaderovi pracuje příkaz, který neodešel z AlphaTrade (${foreign.side} ${foreign.quantity} ${foreign.symbol}${foreign.bracketLegUnlinked ? ' — noha SL/TP bez vazby na vstup' : ''}) — kopírka ho nekopíruje`);
     }
+    // Nohy bez vazby: spárovaná = vlastní, zmizelá nebo vyplněná bez vazby = cizí (oponentura 2. 12., P1-2).
+    this.resolveLegCandidates(group, now);
     if ((this.armed || (episode && !episode.restored)) && leaderState && quiet) {
       for (const order of leaderState.orders.filter(working)) {
         if (!this.leaderPrices.has(order.orderId)) { this.leaderPrices.set(order.orderId, order.price); continue; }
@@ -1309,7 +1321,7 @@ export class RithmicCopier {
       if (!port || !state) continue;
       const foreign = state.orders.find((order) => this.foreignOrder(account, port, state, order, now));
       const outside = state.positions.find((position) => position.netQuantity !== 0 && position.symbol !== episode?.symbol);
-      const reason = foreign ? `příkaz, který neposlala kopírka (${foreign.side} ${foreign.quantity} ${foreign.symbol})` : outside ? `pozice ${outside.netQuantity} na ${outside.symbol}, kterou kopírka neotevřela` : null;
+      const reason = foreign ? `příkaz, který neposlala kopírka (${foreign.side} ${foreign.quantity} ${foreign.symbol}${foreign.bracketLegUnlinked ? ' — noha SL/TP bez vazby na vstup' : ''})` : outside ? `pozice ${outside.netQuantity} na ${outside.symbol}, kterou kopírka neotevřela` : null;
       if (!reason) continue;
       const item = episode ? this.episodeAccount(account) : null;
       if (item && !item.foreign) { item.foreign = reason; this.persistSafe(); }
@@ -1330,12 +1342,80 @@ export class RithmicCopier {
     if (!working(order) || ownTag(order.tag)) return false;
     if ((order.role === 'stop' || order.role === 'target') && typeof order.entryId === 'string') return false;
     if (port.ownLegIds?.().has(order.orderId)) return false; // noha, jejíž roli kniha ještě nezná (critic 9b)
+    // Serverová noha vlastního vstupu, jejíž vazba ještě nedorazila: krátká lhůta, jen s doloženým kontextem.
+    if (this.legCandidate(account, state, order, now)) return false;
     // Zavírací Market po vlastním zavření: jen PROTI pozici, ne větší než ona, na stejném kontraktu, dokud účet není
     // flat a jen v okně (critic 5).
     const exit = this.exitWindow.get(account);
     if (exit && order.orderType === 'Market' && order.symbol === exit.symbol && now - exit.at < OWN_EXIT_WINDOW_MS
       && order.side === exit.side && order.quantity <= exit.quantity && netOf(state, exit.symbol) !== 0) return false;
     return true;
+  }
+
+  /**
+   * Noha bracketu bez vazby (`bracketLegUnlinked`), na jejíž spárování se smí čekat `LEG_LINK_GRACE_MS` (oponentura
+   * 2. 12. 2026, P0-1). Jen když: nic se z ní nevyplnilo; na účtu je čerstvé vyplnění VLASTNÍHO vstupu s ochranou na
+   * stejném kontraktu a na OPAČNÉ straně; nohy bez vazby na této straně nepřesahují SL + TP vyplněných kusů. Jinak
+   * (i po lhůtě) je to cizí příkaz jako dřív. Spárování, zmizení a vyplnění dořeší `resolveLegCandidates`.
+   */
+  private legCandidate(account: string, state: LocalExecState, order: LocalExecOrderView, now: number): boolean {
+    if (order.bracketLegUnlinked !== true || order.filledQuantity > 0) return false;
+    const key = `${account}:${order.orderId}`;
+    const known = this.legCandidates.get(key);
+    if (known) {
+      if (now - known.since < LEG_LINK_GRACE_MS) return true;
+      known.flagged = true; // po lhůtě cizí — incident hlásí volající, `resolveLegCandidates` už znovu ne
+      return false;
+    }
+    const entries = new Set(state.brackets.filter((bracket) => bracket.symbol === order.symbol).map((bracket) => bracket.entryId));
+    const fills = state.marks.filter((mark) => mark.symbol === order.symbol && mark.open).flatMap((mark) => mark.fills)
+      .filter((fill) => fill.role === 'entry' && entries.has(fill.orderId) && fill.side !== order.side);
+    if (!fills.some((fill) => Math.abs(now - fill.at) <= LEG_FILL_CONTEXT_MS)) return false;
+    const filled = fills.reduce((sum, fill) => sum + fill.quantity, 0);
+    const unlinked = state.orders.filter((other) => working(other) && other.bracketLegUnlinked === true && other.symbol === order.symbol && other.side === order.side)
+      .reduce((sum, other) => sum + other.quantity, 0);
+    if (unlinked > 2 * filled) return false;
+    this.legCandidates.set(key, { account, orderId: order.orderId, side: order.side, quantity: order.quantity, symbol: order.symbol, since: now });
+    return true;
+  }
+
+  /** Účet má nohu, která ještě čeká na vazbu: kopírka ho sama nezavírá, dokud se nevyřeší (P1-3, N7). */
+  private hasLegCandidate(account: string): boolean {
+    // Už ohlášená (po lhůtě cizí) noha nečeká: zavření pak zastaví `item.foreign` s incidentem, ne tiché čekání (critic, bod 2).
+    for (const candidate of this.legCandidates.values()) if (candidate.account === account && !candidate.flagged) return true;
+    return false;
+  }
+
+  /**
+   * Dořešení noh čekajících na vazbu (každé vyhodnocení, i za vypnuté kopírky — P2-5): spárovaná = vlastní; zmizelá
+   * nebo vyplněná BEZ vazby = cizí příkaz (P1-2: jinak by vyplnění do lhůty zmizelo beze stopy). Nedostupný účet čeká.
+   */
+  private resolveLegCandidates(group: CopierGroupConfig, now: number): void {
+    for (const [key, candidate] of [...this.legCandidates]) {
+      const port = this.options.port(candidate.account);
+      const state = port?.available() ? safeState(port) : null;
+      if (!port || !state) continue;
+      const order = state.orders.find((item) => item.orderId === candidate.orderId);
+      const linked = port.ownLegIds?.().has(candidate.orderId) === true
+        || (order !== undefined && (order.role === 'stop' || order.role === 'target') && typeof order.entryId === 'string');
+      if (linked) {
+        this.legCandidates.delete(key);
+        if (now - candidate.since > 200) this.log(`noha ${candidate.orderId} (${candidate.account}) dostala vazbu na vstup za ${now - candidate.since} ms`);
+        continue;
+      }
+      if (order && working(order) && order.filledQuantity === 0) continue; // dál čeká; po lhůtě ji ohlásí `foreignOrder`
+      this.legCandidates.delete(key);
+      if (candidate.flagged) continue; // už ohlášená jako cizí
+      const text = `${candidate.side} ${candidate.quantity} ${candidate.symbol} — noha SL/TP bez vazby na vstup ${order ? 'se vyplnila' : 'zmizela'}`;
+      if (candidate.account === group.leader) {
+        this.raise('leader-foreign-order', `na leaderovi pracoval příkaz, který neodešel z AlphaTrade (${text}) — kopírka ho nekopíruje`);
+      } else {
+        const reason = `příkaz, který neposlala kopírka (${text})`;
+        const item = this.durable.episode?.accounts[candidate.account];
+        if (item && !item.foreign) { item.foreign = reason; this.persistSafe(); }
+        this.raiseOnce(`foreign:${candidate.account}`, 'follower-foreign', `${candidate.account}: ${reason}`);
+      }
+    }
   }
 
   private openExitWindow(account: string, port: CopierAccountPort, symbol: string): void {
@@ -1422,6 +1502,8 @@ export class RithmicCopier {
     if (net === 0) return; // jen čekající kopie — ruší je `cancelWanted`
     if (this.killed) return;
     if ((this.closeRetryAt.get(account) ?? 0) > now) return;
+    // Noha bez vazby se ještě nevyřešila (vlastní / cizí): počkat, bez incidentu a bez zápisu (critic 2. 12., P1-3).
+    if (this.hasLegCandidate(account)) return;
     const unproven = restored ? 'kopie z doby před restartem služby — původ pozice nejde prokázat'
       : item.foreign ? `cizí aktivita (${item.foreign})`
         : this.durable.ledger.some((entry) => entry.account === account && entry.state === 'unknown') ? 'účet má zápis s neznámým výsledkem'
@@ -1552,7 +1634,7 @@ export class RithmicCopier {
     const episode = this.durable.episode;
     if (!episode || this.killed || episode.restored) return;
     await Promise.all(Object.entries(episode.accounts).map(async ([account, item]) => {
-      if (item.foreign || this.closing.has(account) || (this.closeRetryAt.get(account) ?? 0) > this.now()) return;
+      if (item.foreign || this.closing.has(account) || (this.closeRetryAt.get(account) ?? 0) > this.now() || this.hasLegCandidate(account)) return;
       const port = this.options.port(account);
       const state = port?.available() ? safeState(port) : null;
       if (!port || !state) return;

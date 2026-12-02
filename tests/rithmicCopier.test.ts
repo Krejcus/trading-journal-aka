@@ -1224,3 +1224,149 @@ describe('všechny účty přihlášení (§26/§27, 1. 12. 2026)', () => {
     expect(copier.armBlockers('g1').join()).toMatch(/L1: na účtu právě běží samostatný příkaz/);
   });
 });
+
+describe('noha SL/TP bez vazby na vstup (dílčí vyplnění, falešný cizí příkaz 2. 12. 2026)', () => {
+  /** Vlastní vstup s ochranou vyplněný „teď" — kontext, ve kterém Rithmic zakládá nohy bez vazby. */
+  function filledBracket(account: FakeAccount, entryId: string, side: 'Buy' | 'Sell', quantity: number, at: number): void {
+    account.st = {
+      ...account.st,
+      brackets: [{ entryId, symbol: SYM, state: 'protected', detail: '' }],
+      marks: [{ symbol: SYM, open: true, whole: true, fills: [{ id: `f${entryId}`, orderId: entryId, at, price: 110, side, role: 'entry', quantity }] }],
+    };
+  }
+  /** Tvar nohy z první zprávy Rithmicu: typ `Unsupported` (BRACKET:*), bez značky a vazby, s příznakem z LocalExec. */
+  const leg = (orderId: string, extra: Partial<LocalExecOrderView> = {}) => ({ orderId, role: 'other' as const, side: 'Sell' as const, orderType: 'Unsupported', bracketLegUnlinked: true as const, quantity: 1, price: 100, ...extra });
+  async function armedLong() {
+    const ctx = setup();
+    ctx.copier.arm('g1');
+    await ctx.copier.executeLeader(entry(1));
+    ctx.leader.setPosition(1);
+    ctx.f1.setPosition(2);
+    filledBracket(ctx.leader, 'L1', 'Buy', 1, ctx.at());
+    filledBracket(ctx.f1, 'A1', 'Buy', 2, ctx.at());
+    return ctx;
+  }
+
+  it('leader: noha bez vazby, která do lhůty vazbu dostane, není cizí příkaz', async () => {
+    const { copier, leader, tick } = await armedLong();
+    leader.setOrders([leg('Ls')]);
+    await tick(10);
+    expect(copier.status().incident).toBeNull();
+    leader.setOrders([{ orderId: 'Ls', role: 'stop', entryId: 'L1', price: 100 }]);
+    await tick(30);
+    await tick(2_000);
+    expect(copier.status().incident).toBeNull();
+    expect(copier.mode()).toBe('armed');
+  });
+
+  it('leader: noha bez vazby déle než lhůta → cizí příkaz s vlastním textem', async () => {
+    const { copier, leader, tick } = await armedLong();
+    leader.setOrders([leg('Ls')]);
+    await tick(10);
+    expect(copier.status().incident).toBeNull();
+    await tick(1_100);
+    expect(copier.status().incident).toMatchObject({ kind: 'leader-foreign-order', message: expect.stringMatching(/bez vazby/) });
+    expect(copier.mode()).not.toBe('armed');
+  });
+
+  it('leader: ruční Limit/Stop (bez příznaku) a noha bez kontextu vyplnění jsou cizí okamžitě', async () => {
+    const a = await armedLong();
+    a.leader.setOrders([{ orderId: 'M1', role: 'other', side: 'Sell', orderType: 'Limit', price: 120 }]);
+    await a.tick(10);
+    expect(a.copier.status().incident?.kind).toBe('leader-foreign-order');
+    const b = await armedLong();
+    b.leader.st = { ...b.leader.st, marks: [] }; // žádné vyplnění vlastního vstupu
+    b.leader.setOrders([leg('X1')]);
+    await b.tick(10);
+    expect(b.copier.status().incident?.kind).toBe('leader-foreign-order');
+    const c = await armedLong();
+    c.leader.setOrders([leg('X2', { side: 'Buy' })]); // stejná strana jako vstup → noha to není
+    await c.tick(10);
+    expect(c.copier.status().incident?.kind).toBe('leader-foreign-order');
+    const d = await armedLong();
+    d.leader.setOrders([leg('X3'), leg('X4'), leg('X5')]); // víc než SL + TP na 1 vyplněný kus
+    await d.tick(10);
+    expect(d.copier.status().incident?.kind).toBe('leader-foreign-order');
+    const f = await armedLong();
+    filledBracket(f.leader, 'L1', 'Buy', 1, f.at() - 60_000); // vyplnění vstupu je staré → noha to není
+    f.leader.setOrders([leg('X7')]);
+    await f.tick(10);
+    expect(f.copier.status().incident?.kind).toBe('leader-foreign-order');
+    const e = await armedLong();
+    e.leader.setOrders([leg('X6', { filledQuantity: 1 })]); // vyplněná bez vazby
+    await e.tick(10);
+    expect(e.copier.status().incident?.kind).toBe('leader-foreign-order');
+  });
+
+  it('leader: noha bez vazby zmizí uvnitř lhůty → cizí příkaz (nesmí zmizet beze stopy)', async () => {
+    const { copier, leader, tick } = await armedLong();
+    leader.setOrders([leg('Ls')]);
+    await tick(10);
+    leader.setOrders([]);
+    await tick(10);
+    expect(copier.status().incident).toMatchObject({ kind: 'leader-foreign-order', message: expect.stringMatching(/zmizela/) });
+  });
+
+  it('noha, kterou kniha ochrany už zná (vyplněná hned po spárování), cizí není', async () => {
+    const { copier, leader, tick } = await armedLong();
+    leader.setOrders([leg('Ls')]);
+    await tick(10);
+    leader.legs.add('Ls');
+    leader.setOrders([]);
+    await tick(10);
+    await tick(2_000);
+    expect(copier.status().incident).toBeNull();
+  });
+
+  it('follower: během lhůty se po výstupu leadera nezavírá; noha bez vazby po lhůtě = cizí a účet se už sám nezavře', async () => {
+    const { copier, leader, f1, tick } = await armedLong();
+    f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    filledBracket(f1, 'A1', 'Buy', 2, 1_000_000);
+    f1.setOrders([leg('Af', { quantity: 2 })]);
+    leader.setPosition(0);
+    leader.setOrders([]);
+    await tick(10);
+    await tick(900);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    await tick(300);
+    expect(copier.status().incident?.kind).toBe('follower-foreign');
+    await tick(5_000);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+  });
+
+  it('follower: leader už je venku a noha bez vazby se objeví → zavření počká, dokud se noha nevyřeší', async () => {
+    const { copier, leader, f1, tick, at, advance } = await armedLong();
+    f1.setFills([{ orderId: 'A1', quantity: 2 }]);
+    filledBracket(f1, 'A1', 'Buy', 2, at());
+    leader.setPosition(0);
+    leader.setOrders([]);
+    await tick(10);
+    await tick(1_400); // od teď leader venku (ticho po posledním příkazu)
+    advance(1_450);
+    f1.setOrders([leg('Af', { quantity: 2 })]);
+    await tick(10); // leader venku > 1,5 s → bez lhůty by se follower zavřel právě teď
+    await tick(300);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    f1.setOrders([{ orderId: 'Af', role: 'stop', entryId: 'A1', price: 100, quantity: 2 }]);
+    await tick(10);
+    await tick(5_000);
+    expect(copier.status().incident, JSON.stringify(copier.status().incident)).toBeNull();
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
+  });
+
+  it('posun SL/TP se followerovi s nohou bez vazby nepošle (rozpor místo minutí nohy)', () => {
+    const follower = baseState();
+    follower.positions = [{ symbol: SYM, netQuantity: 2 }];
+    follower.orders = [
+      { orderId: 'As', symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'stop', entryId: 'A1', price: 100 },
+      { orderId: 'Ax', symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'other', orderType: 'Unsupported', bracketLegUnlinked: true, price: 100 },
+    ];
+    const plan = translateForFollower({ command: { op: 'move-legs', symbol: SYM, role: 'stop', price: 105 } as LocalExecCommand, leaderBefore: baseState(), follower, config: GROUP.followers[0], episode: null, leaderNet: 1, nonce: 'n1' });
+    expect(plan).toMatchObject({ kind: 'mismatch', reason: expect.stringMatching(/vazbu/) });
+    // Posun jedné nohy (`move`) stejně.
+    const leaderBefore = baseState();
+    leaderBefore.orders = [{ orderId: 'Ls', symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'stop', entryId: 'L1', price: 100 }];
+    const single = translateForFollower({ command: { op: 'move', orderId: 'Ls', price: 105 } as LocalExecCommand, leaderBefore, follower, config: GROUP.followers[0], episode: { sentOpen: 2, sidelined: null, links: [['L1', 'A1']] }, leaderNet: 1, nonce: 'n2' });
+    expect(single).toMatchObject({ kind: 'mismatch', reason: expect.stringMatching(/vazbu/) });
+  });
+});

@@ -288,6 +288,23 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-02 — Claude: kopírka Rithmic — falešný „cizí příkaz“ u dílčího vyplnění (noha bez vazby) — NENASAZENO
+
+- **Problém:** 2. 12. 15:59:05Z se leader TEST015 (Sell 4 se serverovým bracketem) vyplnil ve 4 dílčích plněních. Rithmic po každém založil pár SL+TP a nová noha přišla nejdřív jako `ORDER_RCVD_FROM_CLNT` bez `originalBasketId` (typ `BRACKET:TARGET_AND_STOP_STATIC`, bez značky). Vazba dorazila až další zprávou, 0–28 ms později (80 noh v žurnálech 26. 11.–2. 12.). Kopírka v té mezeře vyhlásila `leader-foreign-order` a vypnula se. Follower by v tom případě dostal `follower-foreign` a už by se sám nezavřel.
+- **Oprava:** LocalExec značí `bracketLegUnlinked` u zpráv s typem `BRACKET:*_STATIC`, bez značky a bez vazby. Kopírka (`legCandidate`) dá takové noze 1 s na spárování, ale jen s kontextem:
+  - čerstvé (±10 s) vyplnění vlastního vstupu s ochranou na opačné straně (v žurnálech platí pro všech 80 noh);
+  - nohy bez vazby nepřesahují 2× vyplněné kusy;
+  - z nohy se nic nevyplnilo.
+  Jinak, i po lhůtě, jde o cizí příkaz jako dřív.
+- **`resolveLegCandidates`** běží při každém vyhodnocení, i za vypnuté kopírky: spárovaná noha = vlastní; zmizelá nebo vyplněná bez vazby = cizí (žádná tichá ztráta).
+- **Během lhůty** se follower sám nezavírá a posun SL/TP followera s nespárovanou nohou je rozpor (ne minutí nohy).
+- **Oponentura copier-design-critic:** návrh nejdřív BLOKUJE (filtr podle Limit/Stop by nohu nechytil — v první zprávě je `Unsupported`); hotový diff OK S VÝHRADAMI.
+- **Známé výhrady:**
+  - cizí vstup s bracketem `*_STATIC` z R|Traderu do 10 s po vlastním vyplnění může dostat lhůtu ≤ 1,25 s (pak incident s textem o noze);
+  - `fill.at` je čas brány, `now` hodiny Macu (okno ±10 s);
+  - konec dne při kandidátovi dořeší až `closeAfterLeader`;
+  - `cancel` nohy leadera při rozdělených nohách followera = skip (starší mezera).
+
 ### 2026-12-02 — Claude: ceny MNQ bez BBO + cena pro příkazy podle účelu (Rithmic) — NENASAZENO
 
 - **Problém:** při otevření US (15:30) se svíčka na desítky sekund zastavovala. Měření ve `service.log`: cena burza → Mac p50 10–15 s, max 33 s (stejně i v jiný den). Mac to nebyl: fronta TCP 0, CPU ~16 %, Wi-Fi −30 dBm, ping na bránu 20–30 ms. Spojení cen (rprotocol-de) přeneslo jen ~0,5–0,9 MB/s a ~96 % zpráv MNQ bylo BBO (obchodů ~276/s z ~6 700 zpráv/s).
