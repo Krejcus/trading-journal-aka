@@ -13,6 +13,8 @@
  * souřadnice, takže jí stačí obyčejná událost s těmito poli — není potřeba
  * konstruktor `Touch`, který nemusí být všude dostupný.
  */
+import { dispatchExactCrosshairSync, hideExactCrosshairOverlays } from './chartCrosshairPrecision';
+
 interface TouchLike {
   identifier: number;
   target: EventTarget | null;
@@ -40,9 +42,13 @@ const dispatchTouch = (target: EventTarget, type: 'touchstart' | 'touchend', tou
   target.dispatchEvent(event);
 };
 
+const paneCell = (chartElement: HTMLElement): Element | null => (
+  typeof chartElement.querySelector === 'function' ? chartElement.querySelector('table tr:first-child td:nth-child(2)') : null
+);
+
 /** Plátna plochy grafu (bez cenové a časové osy); dotyky poslouchá to horní. */
 const paneCanvases = (chartElement: HTMLElement): HTMLCanvasElement[] => {
-  const cell = chartElement.querySelector('table tr:first-child td:nth-child(2)');
+  const cell = paneCell(chartElement);
   return cell ? [...cell.querySelectorAll('canvas')] : [];
 };
 
@@ -52,17 +58,24 @@ const paneCanvases = (chartElement: HTMLElement): HTMLCanvasElement[] => {
  * Klepnutí míří do rohu plochy, ať netrefí žádnou kresbu.
  */
 export const exitTouchCrosshair = (chart: TouchChart): void => {
+  let element: HTMLElement | null = null;
   try {
-    paneCanvases(chart.chartElement()).forEach(canvas => {
-      const rect = canvas.getBoundingClientRect();
+    element = chart.chartElement();
+    const top = paneCanvases(element).at(-1);
+    if (top) {
+      const rect = top.getBoundingClientRect();
       const x = rect.left + 1;
       const y = rect.top + 1;
-      const touch: TouchLike = { identifier: SYNTHETIC_TOUCH_ID, target: canvas, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y };
-      dispatchTouch(canvas, 'touchstart', [touch], [touch]);
-      dispatchTouch(canvas, 'touchend', [], [touch]);
-    });
+      const touch: TouchLike = { identifier: SYNTHETIC_TOUCH_ID, target: top, clientX: x, clientY: y, pageX: x, pageY: y, screenX: x, screenY: y };
+      dispatchTouch(top, 'touchstart', [touch], [touch]);
+      dispatchTouch(top, 'touchend', [], [touch]);
+    }
   } catch { /* graf se právě přestavuje */ }
   try { chart.clearCrosshairPosition(); } catch { /* graf už zanikl */ }
+  try {
+    if (element && typeof element.dispatchEvent === 'function') dispatchExactCrosshairSync(element, null);
+    if (element?.parentElement) hideExactCrosshairOverlays(element.parentElement);
+  } catch { /* graf už zanikl */ }
 };
 
 const touchListOf = (list: ArrayLike<TouchLike> | undefined): TouchLike[] => (list ? Array.from(list) : []);
@@ -89,8 +102,10 @@ export const CROSSHAIR_KEEP_ATTRIBUTE = 'data-crosshair-keep';
 export const tapEndsTouchCrosshair = (target: EventTarget | null, chartElement: HTMLElement): boolean => {
   const element = target as (Element & { closest?: Element['closest'] }) | null;
   if (!element || typeof element.closest !== 'function') return false;
-  if (chartElement.contains(element)) return false;
-  return element.closest(`[${CROSSHAIR_KEEP_ATTRIBUTE}]`) === null;
+  if (element.closest(`[${CROSSHAIR_KEEP_ATTRIBUTE}]`) !== null) return false;
+  const cell = paneCell(chartElement);
+  if (cell && typeof cell.contains === 'function') return !cell.contains(element as Node);
+  return !chartElement.contains(element as Node);
 };
 
 /** Cena kříže přesně (po přichycení magnetem) — pixel grafu bývá hrubší než tick. */

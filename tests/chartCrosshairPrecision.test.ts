@@ -71,6 +71,17 @@ describe('jeden crosshair', () => {
     expect(source).not.toMatch(/horzLine:\s*\{[^}]*visible:\s*(?!false)/);
     expect(source).toMatch(/chartCursorShowsCrosshairLines\(cursorModeRef\.current\)/);
   });
+
+  it('handleCrosshairMove přichytává na střed svíčky a při živém ticku nepřepisuje aktivní myš surovým param.point.x', () => {
+    const source = readFileSync(new URL('../components/CandleKitTradeChart.tsx', import.meta.url), 'utf8');
+    const start = source.indexOf('const handleCrosshairMove:');
+    const end = source.indexOf('chart.subscribeCrosshairMove(handleCrosshairMove);', start);
+    const block = start >= 0 && end > start ? source.slice(start, end) : '';
+    expect(block.length).toBeGreaterThan(0);
+    expect(block).toContain('snapCrosshairXToBar(');
+    expect(block).toContain('!exactPointerClientRef.current');
+    expect(block).toContain('refreshExactCrosshairRef.current?.()');
+  });
 });
 
 describe('hideExactCrosshairOverlays', () => {
