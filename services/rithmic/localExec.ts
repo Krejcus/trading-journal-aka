@@ -11,6 +11,21 @@ import { BrokerRequestNotSentError, type BrokerEvent, type BrokerFill, type Brok
 import type { RithmicBrokerPort, RithmicIncident } from './rithmicBroker';
 import type { BracketState } from './rithmicProtection';
 
+/**
+ * K čemu se cena služby čte (2. 12. 2026, oponentura): stáří podle rizika, ne jedna hodnota pro vše.
+ * - `entry`: vstup a posun čekajícího vstupu — riziko zvyšuje, cena musí být velmi čerstvá (odmítnutí nic nestojí).
+ *   Odebrání z pozice (`reduceOnly`) riziko snižuje → bere `protect` (oponentura 2. kolo, N1).
+ * - `protect`: jednokroková ochrana (zadání, posun, částečné zavření) — volnější stáří, pojistka zpoždění proudu platí.
+ * - `protect-start`: začátek VÍCEKROKOVÉ ochrany (výměna nohy za pár, posun víc noh) — přísnější stáří, aby cena
+ *   nemohla zestárnout uprostřed operace; odmítnutí tady je čisté (nic se ještě nezapsalo).
+ * - `in-flight`: kontrola uprostřed už rozjeté ochranné operace (po zrušení staré nohy, mezi nohami) — volné stáří
+ *   bez pojistky zpoždění: horší je nechat pozici bez SL než zadat ochranu podle o pár sekund starší ceny
+ *   (ochrana na špatné straně = okamžitý výstup, ne nové riziko). Stáří musí pokrýt nejhorší dobu výměny u víc
+ *   kusů (zrušení až 10 s + potvrzení 1,5 s + čtení příkazů ve frontě až 10 s + 0,4 s), proto výrazně delší než start.
+ *   Výpadek spojení cen uprostřed dál vrací null (graf se při výpadku nuluje) — to je incident, ne tichý stav.
+ */
+export type ServerPriceUse = 'entry' | 'protect' | 'protect-start' | 'in-flight';
+
 export interface LocalExecConfig {
   broker: RithmicBrokerPort;
   /**
@@ -101,10 +116,15 @@ export interface LocalExecConfig {
   cutWaitMs?: number;
   /** Čekání po zrušení vícekusového příkazu, než se smí brát jako nevyplněný (výchozí 400 ms). */
   cancelSettleMs?: number;
-  /** Poslední cena ze strany služby; reference od klienta se smí lišit nejvýš o `maxReferenceDriftTicks`. */
-  serverPrice?: (symbol: string) => number | null;
+  /**
+   * Poslední cena ze strany služby; reference od klienta se smí lišit nejvýš o `maxReferenceDriftTicks`.
+   * `use` říká, k čemu cena slouží (stáří a pojistku zpoždění určuje služba, viz `ServerPriceUse`); bez něj `protect`.
+   */
+  serverPrice?: (symbol: string, use?: ServerPriceUse) => number | null;
   /** Nejlepší nabídka a poptávka ze strany služby (pro cenu výstupu při částečném zavření). */
   serverQuote?: (symbol: string) => { bid: number | null; ask: number | null } | null;
+  /** Čerstvý obchod (např. ≤ 3 s a bez zpoždění proudu) pro částečné zavření bez BBO. */
+  serverFreshTrade?: (symbol: string) => number | null;
   /**
    * Trvalá značka „výměna ochrany běží" (soubor). Zapisuje se PŘED zrušením staré nohy a maže po potvrzeném páru
    * nebo po potvrzení obsluhou. Když služba spadne uprostřed výměny, po startu podle ní ohlásí incident — bez ní by
@@ -1479,7 +1499,7 @@ export class LocalExec {
           const stopPrice = command.stopPrice as number | undefined;
           const targetPrice = command.targetPrice as number | undefined;
           if (live && this.config.liveTrading!.requireStop && stopPrice === undefined) refuse('na skutečném účtu musí mít každý vstup SL');
-          const server = this.config.serverPrice?.(symbol) ?? null;
+          const server = this.config.serverPrice?.(symbol, reduceOnly ? 'protect' : 'entry') ?? null;
           const maxDrift = this.config.maxReferenceDriftTicks ?? 20;
           let reference: number;
           if (orderType === 'Limit') {
@@ -1670,7 +1690,7 @@ export class LocalExec {
             return { ok: true, result: { orderId: ack.brokerOrderId } };
           }
           const marketProblem = (): string | null => {
-            const latest = this.config.serverPrice?.(symbol) ?? null;
+            const latest = this.config.serverPrice?.(symbol, reduceOnly ? 'protect' : 'entry') ?? null;
             if (latest === null) return 'služba nemá čerstvou cenu před odesláním';
             if (orderType === 'Limit' && (side === 'Buy' ? reference > latest : reference < latest)) return 'Limit se před odesláním dostal přes trh';
             if (orderType === 'Stop' && (side === 'Buy' ? reference <= latest : reference >= latest)) return 'spoušť Stopu již před odesláním překročil trh';
@@ -1934,7 +1954,7 @@ export class LocalExec {
           if (filledAt !== undefined && ((this.lastPositionAt.get(symbol) ?? 0) < filledAt || this.now() - filledAt < (this.config.positionSettleMs ?? 1_000))) {
             return refuse('pozice se právě mění (čerstvé vyplnění) — ochranu zadej za okamžik');
           }
-          const server = this.config.serverPrice?.(symbol) ?? null;
+          const server = this.config.serverPrice?.(symbol, pairWith ? 'protect-start' : 'protect') ?? null;
           if (server === null) return refuse('služba nemá čerstvou cenu — ochranu nezadávám (spustila by se možná hned)');
           const long = net > 0;
           // SL na ztrátové straně trhu, TP na ziskové; jinak by se příkaz spustil/vyplnil okamžitě.
@@ -1972,7 +1992,7 @@ export class LocalExec {
               // jinak by pozdní dílčí vyplnění dalo nový pár na víc kusů, než pozice má.
               if (quantity > 1) {
                 if (this.config.multiPairSwap !== true) return refuse('výměna SL/TP za pár u víc kusů je na tomto účtu vypnutá — zadej SL i TP najednou, nebo po jednom kusu');
-                const near = this.config.serverPrice?.(symbol) ?? null;
+                const near = this.config.serverPrice?.(symbol, 'protect-start') ?? null;
                 const oldPrice = pairWith.stopPrice ?? pairWith.limitPrice;
                 const tick = this.config.symbols[symbol]?.tickSize ?? 0;
                 if (near === null || oldPrice === undefined || tick <= 0 || Math.abs(near - oldPrice) < 8 * tick) return refuse('trh je blízko stávající ochrany — výměnu u víc kusů teď neodesílám');
@@ -2010,7 +2030,7 @@ export class LocalExec {
               // 2) Stav se během čekání nesměl změnit: stejná pozice, žádný jiný příkaz, cena pořád mezi SL a TP.
               const netNow = this.positions.get(symbol)?.netQuantity ?? 0;
               const others = [...this.orders.values()].filter((order) => order.symbol === symbol && !TERMINAL.has(order.status));
-              const fresh = this.config.serverPrice?.(symbol) ?? null;
+              const fresh = this.config.serverPrice?.(symbol, 'in-flight') ?? null;
               const elsewhere = [...this.reserved].some(([reservedTag, item]) => item.symbol === symbol && reservedTag !== tag);
               const execNow = this.broker.executionNet(accountId, symbol);
               const priceOk = fresh !== null && (long ? stopPrice < fresh && fresh < targetPrice : targetPrice < fresh && fresh < stopPrice);
@@ -2157,7 +2177,7 @@ export class LocalExec {
             if (order.filledQuantity > 0) return refuse('vstup se už plní — cenu neměním');
             // Částečné plnění během změny není změřené → zatím jen 1 kontrakt (ten se částečně nevyplní).
             if (order.quantity !== 1) return refuse('posun čekajícího vstupu jde zatím jen u 1 kontraktu');
-            const server = this.config.serverPrice?.(order.symbol) ?? null;
+            const server = this.config.serverPrice?.(order.symbol, 'entry') ?? null;
             if (server === null) return refuse('služba nemá čerstvou cenu — posun vstupu neodesílám');
             if (stopEntry) {
               // Spoušť musí zůstat ZA trhem ve směru vstupu, jinak by se Stop spustil hned.
@@ -2221,7 +2241,7 @@ export class LocalExec {
           const price = command.price;
           if (!finite(price) || price <= 0) return refuse('posun bez platné ceny');
           if (!this.onGrid(price, spec.tickSize)) refuse(`cena ${price} neleží na kroku ceny ${spec.tickSize}`);
-          const server = this.config.serverPrice?.(symbol) ?? null;
+          const server = this.config.serverPrice?.(symbol, 'protect-start') ?? null;
           if (server === null) return refuse('služba nemá čerstvou cenu — ochranu neposouvám');
           const net0 = this.positions.get(symbol)?.netQuantity ?? 0;
           if (net0 === 0) return refuse('není otevřená pozice');
@@ -2285,10 +2305,10 @@ export class LocalExec {
               if (moved.length > 0 && (this.now() - legStartedAt > budget || this.now() - startedAt > (this.config.moveLegsTotalMs ?? 10_000))) return stop('unknown', 'posun předchozích noh trval příliš dlouho');
               legStartedAt = this.now();
               // Trh se mezi nohami hýbe: stranu a vzdálenost ověřit znovu z čerstvé ceny, jinak by zápis mohl ochranu hned spustit.
-              const fresh = this.config.serverPrice?.(symbol) ?? null;
+              const fresh = this.config.serverPrice?.(symbol, moved.length ? 'in-flight' : 'protect-start') ?? null;
               const freshBelow = fresh !== null && price < fresh;
               if (fresh === null || (role === 'stop' ? long !== freshBelow : long === freshBelow) || Math.round(Math.abs(price - fresh) / spec.tickSize) < 1) {
-                return stop(moved.length ? 'unknown' : false, 'cena trhu se mezitím dostala za novou cenu ochrany');
+                return stop(moved.length ? 'unknown' : false, fresh === null ? 'služba nemá čerstvou cenu — další nohu neposouvám' : 'cena trhu se mezitím dostala za novou cenu ochrany');
               }
               try {
                 this.lastLegWriteAt.set(symbol, this.now());
@@ -2547,13 +2567,14 @@ export class LocalExec {
           const remaining = parts.filter(part => part !== chosen);
           const remainingIds = new Set(remaining.flatMap(part => [part.stop.brokerOrderId, part.target.brokerOrderId]));
           const through = (this.config.reduceThroughTicks ?? 8) * spec.tickSize;
-          // Výstup se počítá od strany knihy, do které jde (prodej od nabídky kupců, nákup od nabídky prodejců) —
-          // poslední obchod může ležet jinde (změřeno 17. 11.: od posledního obchodu se na pomalém trhu nevyplnil hned).
-          // Kotace dál než 40 ticků od ceny služby se nebere (stará).
+          // Výstup se počítá od strany knihy, do které jde, a bez BBO od přísně čerstvého obchodu (ne zpožděného ani
+          // ze syntetického bid/ask agresorů). Dál než 40 ticků od ceny služby se nebere. Služba od 2. 12. 2026 BBO neodebírá
+          // (zahlcovalo spojení při otevření US), kotace tu zůstává jen pro testovací simulace.
           const quote = this.config.serverQuote?.(symbol) ?? null;
-          const side = long ? quote?.bid : quote?.ask;
+          const quoteSide = long ? quote?.bid : quote?.ask;
+          const side = typeof quoteSide === 'number' && Number.isFinite(quoteSide) ? quoteSide : (this.config.serverFreshTrade?.(symbol) ?? null);
           // Bez čerstvé kotace se nezkouší naslepo: výstup by mohl zůstat viset (TP blíž trhu, výsledek neznámý).
-          if (typeof side !== 'number' || !Number.isFinite(side) || Math.abs(side - server) > 40 * spec.tickSize) return refuse('služba nemá čerstvou nabídku a poptávku — částečné zavření neodesílám (jde zavřít celou pozici)');
+          if (typeof side !== 'number' || !Number.isFinite(side) || Math.abs(side - server) > 40 * spec.tickSize) return refuse('služba nemá čerstvý obchod (do 3 s, bez zpoždění proudu) — částečné zavření neodesílám (jde zavřít celou pozici)');
           const base = long ? Math.min(side, server) : Math.max(side, server);
           const price = Math.round((long ? base - through : base + through) / spec.tickSize) * spec.tickSize;
           if (!(price > 0) || !this.onGrid(price, spec.tickSize)) return refuse('cenu výstupu nejde spočítat');

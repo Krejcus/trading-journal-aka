@@ -24,6 +24,7 @@ interface SymbolState {
   finished: RithmicCandle[];
   lastPrice: number | null;
   lastPriceAt: number;
+  lastTradeLagMs: number | null;
   bid: number | null;
   ask: number | null;
   bidAt: number;
@@ -50,7 +51,7 @@ export class RithmicCandleBuilder {
   private state(symbol: string): SymbolState {
     let state = this.symbols.get(symbol);
     if (!state) {
-      state = { forming: null, finished: [], lastPrice: null, lastPriceAt: 0, bid: null, ask: null, bidAt: 0, askAt: 0, quoteNotifiedAt: 0 };
+      state = { forming: null, finished: [], lastPrice: null, lastPriceAt: 0, lastTradeLagMs: null, bid: null, ask: null, bidAt: 0, askAt: 0, quoteNotifiedAt: 0 };
       this.symbols.set(symbol, state);
     }
     return state;
@@ -111,8 +112,16 @@ export class RithmicCandleBuilder {
     if (at >= state.lastPriceAt) {
       state.lastPrice = price;
       state.lastPriceAt = at;
+      const origin = tick.exchangeAt ?? tick.gatewayAt;
+      // Bez času burzy i brány je zpoždění NEZNÁMÉ — pro kontroly příkazů stejné jako příliš velké (fail-closed).
+      state.lastTradeLagMs = origin !== null ? Math.max(0, tick.receivedAt - origin) : Number.POSITIVE_INFINITY;
     }
     return true;
+  }
+
+  /** Zpoždění posledního živého obchodu od burzy/brány k přijetí v ms; null před prvním obchodem, Infinity = neznámé. */
+  streamLagMs(symbol: string): number | null {
+    return this.symbols.get(symbol)?.lastTradeLagMs ?? null;
   }
 
   /** Rozpracovaná svíčka aktuální minuty; null, když poslední obchod patří do jiné minuty. */
@@ -122,17 +131,19 @@ export class RithmicCandleBuilder {
     return forming.time === Math.floor(nowMs / 60_000) * 60 ? { ...forming } : null;
   }
 
-  /** Poslední obchodní cena, pokud není starší než `maxAgeMs`; jinak null (nikdy stará cena jako čerstvá). */
-  lastPrice(symbol: string, nowMs: number, maxAgeMs: number): number | null {
+  /** Poslední obchodní cena, pokud není starší než `maxAgeMs` a proud nemá zpoždění přes `maxLagMs`. */
+  lastPrice(symbol: string, nowMs: number, maxAgeMs: number, maxLagMs?: number): number | null {
     const state = this.symbols.get(symbol);
     if (!state || state.lastPrice === null) return null;
+    if (maxLagMs !== undefined && state.lastTradeLagMs !== null && state.lastTradeLagMs > maxLagMs) return null;
     return nowMs - state.lastPriceAt <= maxAgeMs ? state.lastPrice : null;
   }
 
-  marketPrice(symbol: string, nowMs: number, maxAgeMs: number): number | null {
+  marketPrice(symbol: string, nowMs: number, maxAgeMs: number, maxLagMs?: number): number | null {
     const state = this.symbols.get(symbol);
     if (!state) return null;
-    const last = this.lastPrice(symbol, nowMs, maxAgeMs);
+    if (maxLagMs !== undefined && state.lastTradeLagMs !== null && state.lastTradeLagMs > maxLagMs) return null;
+    const last = this.lastPrice(symbol, nowMs, maxAgeMs, maxLagMs);
     const quote = this.quote(symbol, nowMs, maxAgeMs);
     if (quote?.bid != null && quote.ask != null && (last === null || Math.max(state.bidAt, state.askAt) >= state.lastPriceAt)) {
       return (quote.bid + quote.ask) / 2;

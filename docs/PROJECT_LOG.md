@@ -288,7 +288,27 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-02 — Claude: kopírka Rithmic — posun SL/TP u followera vyplněného po částech — NENASAZENO
+### 2026-12-02 — Claude: ceny MNQ bez BBO + cena pro příkazy podle účelu (Rithmic) — NENASAZENO
+
+- **Problém:** při otevření US (15:30) se svíčka na desítky sekund zastavovala. Měření ve `service.log`: cena burza → Mac p50 10–15 s, max 33 s (stejně i v jiný den). Mac to nebyl: fronta TCP 0, CPU ~16 %, Wi-Fi −30 dBm, ping na bránu 20–30 ms. Spojení cen (rprotocol-de) přeneslo jen ~0,5–0,9 MB/s a ~96 % zpráv MNQ bylo BBO (obchodů ~276/s z ~6 700 zpráv/s).
+- **Oprava (kostra od kolegy, dokončil Claude):** MNQ se odebírá jen s obchody (`subscribeMarketData(..., 1)`, NQ už tak bylo). Do `service.log` přibyl čas (UTC), nejdelší mezera mezi obchody a zpoždění smyčky Node.
+- **Pojistka zpoždění:** poslední obchod dorazil o > 5 s později, než vznikl na burze → cena pro příkazy se nebere. Chybějící čas burzy i brány = zpoždění neznámé = stejné jako velké.
+- **Cena podle účelu** (`ServerPriceUse` v `localExec.ts`, oponentura copier-design-critic 2. 12.). Stáří se měří časem burzy:
+  - vstup a posun čekajícího vstupu ≤ 5 s;
+  - ochrana ≤ 30 s, odebrání z pozice (`reduceOnly`) také — riziko snižuje (2. kolo oponentury, N1);
+  - začátek vícekrokové ochrany (výměna nohy za pár, posun víc noh) ≤ 15 s, aby cena nezestárla uprostřed;
+  - kontrola uprostřed rozjeté ochrany ≤ 120 s BEZ pojistky zpoždění — pokryje i nejhorší výměnu u víc kusů (zrušení ≤ 10 s, potvrzení 1,5 s, čtení příkazů ve frontě ≤ 10 s; 2. kolo, N2). Výpadek spojení cen uprostřed dál končí incidentem (graf se při výpadku nuluje), jako před touto změnou.
+- **Proč dvě kontroly:** kontrola uprostřed dřív mohla po zrušení SL vrátit null a nechat pozici bez SL. Ochrana na špatné straně trhu = okamžitý výstup, ne nové riziko. Zavření pozice a zrušení příkazu cenu nepotřebují (INV-BRAKE-03).
+- **Částečné zavření:** jen z čerstvého obchodu (≤ 3 s) + 8 ticků skrz trh. Žádná odvozená nabídka/poptávka z agresorů; `serverQuote` služba nezapojuje.
+- **Známé:**
+  - příznak `feed` = cena pro ochranu, takže při zpoždění > 5 s bliká v deníku rozpracovaná svíčka (LIVE graf ne);
+  - na klidném trhu (> 30 s bez obchodu) služba hlásí stojící ceny, dřív to drželo BBO;
+  - followeři čtou cenu až po leaderovi a znovu se svými limity: na klidném trhu může leader projít a follower čistě odmítnout → `follower-mismatch` (bez dorovnávacího obchodu) — očekávané chování;
+  - mimo tuto změnu: posun holého vlastního Limitu nemá kontrolu ceny (přes trh = okamžité plnění); na skutečném účtu ho brzdí povinný SL;
+  - zbytkové zpoždění při open s bits=1 je NEOVĚŘENÉ — první open po nasazení změří nová diagnostika.
+- Nasazení = přeinstalace služby (spouští Filip, bez pozice).
+
+### 2026-12-02 — Claude: kopírka Rithmic — posun SL/TP u followera vyplněného po částech — NASAZENO 2. 12. (služba 7923c29d)
 
 - Naostro 2. 12. (skupina LFE025 → LFE050 ×2): leader se vyplnil naráz (1 pár SL/TP), follower po částech 6+1+1 →
   Rithmic (`TARGET_AND_STOP_STATIC`) založil pár ke KAŽDÉ části. Posun TP/SL leadera = `follower-mismatch` incident +
@@ -307,7 +327,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   Že je ochrana po dílčích vyplněních naostro `protected` (podmínka opravy), ověří až první skutečný obchod.
 - Testy 4613 zelené (13 nových, 9 bez opravy padá), tsc 0. Falešný server dílčí vyplnění neumí (dluh).
 
-### 2026-12-01 — Claude: měření času příkazů (služba + appka) — NENASAZENO
+### 2026-12-01 — Claude: měření času příkazů (služba + appka) — NASAZENO 1. 12. (d4f30533)
 - **Proč:** Filip v 15:40 z telefonu: posun SL a vstup „trvá hrozně dlouho“. Z deníku notifikací: Rithmic vyřídí
   příkaz za 1–10 ms, telefon ↔ Mac ~55 ms, ale potvrzení brána Rithmicu → Mac po otevření US trhu 0,5–0,7 s
   (jindy ~60 ms) a cena p95 až 1,5 s. Čas ťuknutí → služba se nikde nezaznamenával.
@@ -320,7 +340,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   když `execute` vyhodí, služba nastaví `uncertainWrite`, ale klient dostane `sent: false` (možná falešná jistota).
 - **Nasazení:** iPhone potřebuje nový build (bundl), web pushem, služba flat + reinstalace.
 
-### 2026-12-01 — Claude: každý účet přihlášení samostatně + nové účty automaticky (Rithmic) — NENASAZENO
+### 2026-12-01 — Claude: každý účet přihlášení samostatně + nové účty automaticky (Rithmic) — NASAZENO 1. 12. (09190e4e)
 
 - **Proč:** Filip chce v liště LIVE vybírat mezi všemi Lucid účty (jedno přihlášení) a obchodovat na každém zvlášť;
   nově koupený účet se má objevit sám. Do teď služba obchodovala jen nainstalovaný účet, další jen jako follower kopírky.

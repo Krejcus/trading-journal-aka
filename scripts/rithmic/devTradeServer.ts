@@ -40,7 +40,7 @@ import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTr
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
-import { LocalExec, type LocalExecCommand, type LocalExecResult, type LocalExecRoute } from '../../services/rithmic/localExec';
+import { LocalExec, type LocalExecCommand, type LocalExecResult, type LocalExecRoute, type ServerPriceUse } from '../../services/rithmic/localExec';
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
@@ -759,6 +759,16 @@ async function main(): Promise<void> {
   };
   let exchangeLag: number[] = [];
   let gatewayLag: number[] = [];
+  let lastContractTradeAt = 0;
+  let maxTickGapMs = 0;
+  let maxLoopLagMs = 0;
+  const logClock = () => new Date().toISOString().slice(11, 19);
+  let loopExpectedAt = Date.now() + 250;
+  setInterval(() => {
+    const now = Date.now();
+    maxLoopLagMs = Math.max(maxLoopLagMs, Math.max(0, now - loopExpectedAt));
+    loopExpectedAt = now + 250;
+  }, 250).unref();
   let tickDirty = false;
   let lastBar: { time: number; open: number; high: number; low: number; close: number; volume: number } | null = null;
   setInterval(() => {
@@ -779,14 +789,25 @@ async function main(): Promise<void> {
    * spojení. Zobrazovací cena může být na stojícím trhu starší.
    */
   /**
-   * Cena pro GRAF: poslední obchod (to, z čeho jsou svíčky a co ukazují obchodní platformy). Střed nabídky a poptávky
-   * leží mimo krok ceny a neodpovídá žádnému obchodu — do grafu jde jen tehdy, když čerstvý obchod chybí. Kontroly
-   * příkazů (`freshPrice`) berou střed, protože lépe říká, kde trh právě je.
+   * Cena pro GRAF: poslední obchod (to, z čeho jsou svíčky a co ukazují obchodní platformy). Do grafu jde vždy;
+   * kontroly příkazů (`freshPrice`) ji berou jen čerstvou a bez zpoždění proudu.
+   *
+   * Od 2. 12. 2026 se MNQ odebírá jen s obchody (bez BBO): BBO tvořilo ~96 % zpráv a při otevření US ucpalo spojení,
+   * ceny chodily o 10–33 s později. Stáří ceny pro příkazy se měří časem burzy (obsahuje i zpoždění proudu) a liší
+   * se podle rizika (`ServerPriceUse` v localExec, oponentura 2. 12.):
+   * - vstup: ≤ 5 s (zvyšuje riziko, odmítnutí nic nestojí); odebrání z pozice (`reduceOnly`) bere ochranu;
+   * - ochrana: ≤ 30 s; začátek vícekrokové ochrany ≤ 15 s (posun víc noh se vejde: `moveLegsTotalMs` 10 s);
+   * - uprostřed rozjeté ochrany: ≤ 120 s BEZ pojistky zpoždění — pokryje i nejhorší výměnu u víc kusů (zrušení
+   *   ≤ 10 s, potvrzení 1,5 s, čtení příkazů ve frontě ≤ 10 s); horší je pozice bez SL (oponentura 2. kolo, N2).
+   * Pojistka zpoždění: poslední obchod dorazil o víc než 5 s později, než vznikl na burze → cena se nebere.
    */
+  const PRICE_MAX_LAG_MS = 5_000;
+  const PRICE_MAX_AGE_MS: Record<ServerPriceUse, number> = { entry: 5_000, protect: 30_000, 'protect-start': 15_000, 'in-flight': 120_000 };
+  const REDUCE_TRADE_MAX_AGE_MS = 3_000;
   const shownPrice = (now: number): number | null => candles.lastPrice(CONTRACT, now, 30_000) ?? freshPrice(now);
-  const freshPrice = (now: number): number | null => {
+  const freshPrice = (now: number, use: ServerPriceUse = 'protect'): number | null => {
     if (!feedOpen) return null;
-    return candles.marketPrice(CONTRACT, now, 30_000);
+    return candles.marketPrice(CONTRACT, now, PRICE_MAX_AGE_MS[use], use === 'in-flight' ? undefined : PRICE_MAX_LAG_MS);
   };
   const clients = new Set<WebSocket>();
   let draining = false;
@@ -1019,7 +1040,7 @@ async function main(): Promise<void> {
           if (!plantLoginAllowed(plant)) throw new Error('hodinový strop přihlášení');
           await ticker.connect([plant]);
           if (plant === 'ticker') {
-            await ticker.subscribeMarketData(CONTRACT, 'CME');
+            await ticker.subscribeMarketData(CONTRACT, 'CME', 1);
             feedOpen = true;
             orderFlow?.feedOpened(Date.now(), CONTRACT);
             for (const symbol of orderFlowExtras) void subscribeOrderFlowExtra(symbol); // bez čekání: obnova cen grafu na druhém odběru nezávisí
@@ -1070,6 +1091,8 @@ async function main(): Promise<void> {
         orderFlow?.onTick(tick);
         // Čas burzy a brány Rithmicu proti hodinám Macu (hodiny Macu se synchronizují přes síť; chyba v jednotkách ms).
         if (!tick.isSnapshot && tick.kind === 'trade') {
+          if (lastContractTradeAt > 0) maxTickGapMs = Math.max(maxTickGapMs, tick.receivedAt - lastContractTradeAt);
+          lastContractTradeAt = tick.receivedAt;
           if (tick.exchangeAt != null && exchangeLag.length < 20_000) exchangeLag.push(tick.receivedAt - tick.exchangeAt);
           if (tick.gatewayAt != null && gatewayLag.length < 20_000) gatewayLag.push(tick.receivedAt - tick.gatewayAt);
           // Upozornění na cenu: každý obchod (nikdy nevyhodí, na síť nečeká).
@@ -1093,6 +1116,8 @@ async function main(): Promise<void> {
           orderFlowEpoch += 1;
           orderFlow?.feedLost();
           candles.reset(CONTRACT);
+          lastContractTradeAt = 0;
+          maxTickGapMs = 0;
           tickDirty = false;
           lastBar = null;
           broadcast({ type: 'beat', at: Date.now(), feed: false });
@@ -1160,7 +1185,7 @@ async function main(): Promise<void> {
     }
   }
   const feedStartedAt = Date.now();
-  await ticker.subscribeMarketData(CONTRACT, 'CME');
+  await ticker.subscribeMarketData(CONTRACT, 'CME', 1);
   feedOpen = true;
   orderFlow?.feedOpened(feedStartedAt, CONTRACT);
   // Order flow se čte na NQ (velké příkazy), obchoduje se MNQ; ceny obou drží u sebe a krok je stejný.
@@ -1499,7 +1524,7 @@ async function main(): Promise<void> {
         return consentModeProblem(account);
       },
     } } : {}),
-    serverPrice: (symbol) => (symbol === CONTRACT ? freshPrice(Date.now()) : null),
+    serverPrice: (symbol, use) => (symbol === CONTRACT ? freshPrice(Date.now(), use) : null),
     closeStore: {
       load(account) {
         const file = join(results, 'closes-' + Buffer.from(JSON.stringify([SYSTEM, account])).toString('base64url') + '.json');
@@ -1525,7 +1550,8 @@ async function main(): Promise<void> {
         renameSync(`${markerFile}.tmp`, markerFile);
       },
     },
-    serverQuote: (symbol) => (symbol === CONTRACT && feedOpen ? candles.quote(CONTRACT, Date.now(), 30_000) : null),
+    // Kotace (BBO) se neodebírá → `serverQuote` se nezapojuje (stará kotace by jinak přebila čerstvý obchod).
+    serverFreshTrade: (symbol) => (symbol === CONTRACT && feedOpen ? candles.lastPrice(CONTRACT, Date.now(), REDUCE_TRADE_MAX_AGE_MS, PRICE_MAX_LAG_MS) : null),
   });
   };
   if (followerNames.length > 0 && chartAccountName === undefined) throw new Error('Kopírka: s --followers zadej i --account (účet grafu = leader)');
@@ -2419,11 +2445,15 @@ async function main(): Promise<void> {
     return gateway.manage(command);
   }
   const activeDevice = (id: string) => gateway.active(id);
-  setInterval(() => console.log(`[ceny] ticků ${tickCount}, poslední cena ${displayPrice(Date.now())}`), 15_000).unref();
+  setInterval(() => console.log(`[ceny ${logClock()}Z] ticků ${tickCount}, poslední cena ${displayPrice(Date.now())}`), 15_000).unref();
   setInterval(() => {
-    if (exchangeLag.length || gatewayLag.length) console.log(`[měření] cena burza → Mac: ${quantiles(exchangeLag)} · brána Rithmicu → Mac: ${quantiles(gatewayLag)}`);
+    if (exchangeLag.length || gatewayLag.length) {
+      console.log(`[měření ${logClock()}Z] cena burza → Mac: ${quantiles(exchangeLag)} · brána Rithmicu → Mac: ${quantiles(gatewayLag)} · max mezera ticků ${Math.round(maxTickGapMs)} ms · smyčka max ${Math.round(maxLoopLagMs)} ms`);
+    }
     exchangeLag = [];
     gatewayLag = [];
+    maxTickGapMs = 0;
+    maxLoopLagMs = 0;
     if (orderFlow) console.log(orderFlow.metricsLine());
   }, 60_000).unref();
   console.log(`Aplikace u Rithmicu: "${APP_NAME}" · systém "${SYSTEM}"${READ_ONLY ? ' · JEN PRO ČTENÍ (příkazy vypnuté)' : ''}`);

@@ -10,7 +10,7 @@ import {
 } from '../services/rithmic/rithmicAccountRegistry';
 import { commandStatus } from '../services/rithmic/rithmicCommandStatus';
 import { createRithmicBroker } from '../services/rithmic/rithmicBroker';
-import { LocalExec, type LocalExecCommand, type LocalExecConfig } from '../services/rithmic/localExec';
+import { LocalExec, type LocalExecCommand, type LocalExecConfig, type ServerPriceUse } from '../services/rithmic/localExec';
 import { memoryProtectionStore, type ProtectionStore } from '../services/rithmic/rithmicProtection';
 import { createFakeRithmicServer, flush } from './_fakeRithmicServer';
 
@@ -1752,7 +1752,7 @@ describe('místní služba: částečné zavření přes vlastní TP jedné ochr
     await sleep(120);
     await addOne(t);
     const frames = t.frames();
-    expect(await t.run({ op: 'reduce', clientId: 'r6', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/nabídku a poptávku/) });
+    expect(await t.run({ op: 'reduce', clientId: 'r6', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/čerstvý obchod/) });
     expect([...t.server.orders.values()].filter((o) => o.status === 'open' && o.priceType === 1 && o.price !== 7030)).toHaveLength(0);
     expect(t.frames()).toBe(frames);
     t.broker.stop();
@@ -1765,6 +1765,29 @@ describe('místní služba: částečné zavření přes vlastní TP jedné ochr
     expect(await t.run({ op: 'reduce', clientId: 'r3', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false });
     t.setPrice(6981);
     expect(await t.run({ op: 'reduce', clientId: 'r4', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/blízko SL/) });
+    t.broker.stop();
+  });
+
+  it('bez BBO použije částečné zavření přísně čerstvý obchod a při výpadku ceny dál jde zavřít celou pozici', async () => {
+    let freshTrade: number | null = 6997.5;
+    const t = await setup({ config: { positionSettleMs: 20, reduceConfirmMs: 120, serverQuote: () => null, serverFreshTrade: () => freshTrade } });
+    const first = await t.run(entry({ limitPrice: 6990, stopPrice: 6980, targetPrice: 7030 }));
+    await flush();
+    t.server.fill((first as { result: { orderId: string } }).result.orderId, 6990);
+    await sleep(120);
+    await addOne(t);
+    const pending = t.run({ op: 'reduce', clientId: 'ft1', symbol: 'ESZ6' });
+    await sleep(60);
+    // 6997.5 − 8 ticků (2 body) = 6995.5
+    const exit = [...t.server.orders.values()].find((o) => o.status === 'open' && o.price === 6995.5);
+    expect(exit).toBeDefined();
+    t.server.fill(exit!.basketId, 6995.5);
+    expect(await pending).toMatchObject({ ok: true });
+    // Když chybí i čerstvý obchod (zpožděný proud), částečné zavření se odmítne, ale flatten celou pozici zavře.
+    freshTrade = null;
+    t.setPrice(null);
+    expect(await t.run({ op: 'reduce', clientId: 'ft2', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false });
+    expect(await t.run({ op: 'flatten', clientId: 'fl-lag', symbol: 'ESZ6' })).toMatchObject({ ok: true });
     t.broker.stop();
   });
 });
@@ -3097,5 +3120,177 @@ describe('místní služba: druhá noha k ochraně ZE VSTUPU (vstup jen se SL ne
     expect(state.blocked).toMatch(/protection-removed|protect-replace/);
     expect(state.positions).toMatchObject([{ netQuantity: 1 }]);
     t.broker.stop();
+  });
+});
+
+describe('místní služba: cena podle účelu — bez BBO a s pojistkou zpoždění (oponentura 2. 12. 2026)', () => {
+  /** Cena služby podle účelu; `gone` = účely, pro které cena právě chybí (zestárla / zpožděný proud). */
+  function pricing(base = 7000) {
+    const uses: ServerPriceUse[] = [];
+    const gone = new Set<ServerPriceUse>();
+    let onCall: ((use: ServerPriceUse) => void) | null = null;
+    const serverPrice = (_symbol: string, use: ServerPriceUse = 'protect') => {
+      uses.push(use);
+      const result = gone.has(use) ? null : base;
+      onCall?.(use); // změna platí až od DALŠÍHO dotazu
+      return result;
+    };
+    return { uses, gone, serverPrice, on: (fn: (use: ServerPriceUse) => void) => { onCall = fn; } };
+  }
+  const protect = (extra: Record<string, unknown> = {}) => ({ op: 'protect', clientId: `p${Math.random().toString(36).slice(2, 10)}`, symbol: 'ESZ6', kind: 'stop', price: 6980, ...extra });
+  async function bareWithStop(p: ReturnType<typeof pricing>) {
+    const t = await setup({ config: { protectiveGraceMs: 40, positionSettleMs: 20, moveConfirmMs: 200, serverPrice: p.serverPrice } });
+    const bare = await t.run(entry({ stopPrice: undefined, targetPrice: undefined }));
+    await flush();
+    t.server.fill((bare as { result: { orderId: string } }).result.orderId, 6990);
+    await sleep(80);
+    const placed = await t.run(protect());
+    expect(placed.ok).toBe(true);
+    await sleep(60);
+    return { t, stopId: (placed as { result: { orderId: string } }).result.orderId };
+  }
+
+  it('výměna nohy za pár: cena pro běžné kontroly zmizí po zrušení SL → pár se přesto zadá (kontrola uprostřed je volná)', async () => {
+    const p = pricing();
+    const { t, stopId } = await bareWithStop(p);
+    try {
+      // Od začátku výměny je běžná cena pryč (zestárla / zpožděný proud) — jen kontrola uprostřed ji smí mít.
+      p.on((use) => { if (use === 'protect-start') { p.gone.add('protect'); p.gone.add('protect-start'); p.gone.add('entry'); } });
+      const added = await t.run(protect({ kind: 'target', price: 7010 }));
+      expect(added).toMatchObject({ ok: true, result: { paired: true } });
+      expect(t.server.orders.get(stopId)!.status).toBe('cancelled');
+      expect(p.uses).toContain('in-flight');
+      expect(t.exec.state().blocked).toBeNull();
+      await sleep(60);
+      expect([...t.server.orders.values()].filter((o) => o.status === 'open')).toHaveLength(2);
+    } finally { t.broker.stop(); }
+  });
+
+  it('výměna nohy za pár bez rezervy čerstvosti se čistě odmítne PŘED zrušením SL (nic nezapsáno, žádný incident)', async () => {
+    const p = pricing();
+    const { t, stopId } = await bareWithStop(p);
+    try {
+      p.gone.add('protect-start');
+      const frames = t.frames();
+      const added = await t.run(protect({ kind: 'target', price: 7010 }));
+      expect(added).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/čerstvou cenu/) });
+      expect(t.frames()).toBe(frames);
+      expect(t.server.orders.get(stopId)!.status).toBe('open');
+      expect(t.exec.state().blocked).toBeNull();
+    } finally { t.broker.stop(); }
+  });
+
+  it('vstup chce nejčerstvější cenu: bez ní se odmítne, ochrana k pozici s volnější cenou projde', async () => {
+    const p = pricing();
+    const t = await setup({ config: { protectiveGraceMs: 40, positionSettleMs: 20, serverPrice: p.serverPrice } });
+    try {
+      const bare = await t.run(entry({ stopPrice: undefined, targetPrice: undefined }));
+      await flush();
+      t.server.fill((bare as { result: { orderId: string } }).result.orderId, 6990);
+      await sleep(80);
+      p.gone.add('entry');
+      const frames = t.frames();
+      expect(await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, stopPrice: 6980, targetPrice: 7030 }))).toMatchObject({ ok: false, sent: false });
+      expect(t.frames()).toBe(frames);
+      expect(await t.run(protect())).toMatchObject({ ok: true });
+    } finally { t.broker.stop(); }
+  });
+
+  async function twoProtectedParts(p: ReturnType<typeof pricing>, side: 'Buy' | 'Sell' = 'Buy', config: Partial<LocalExecConfig> = {}) {
+    const long = side === 'Buy';
+    const t = await setup({ config: { positionSettleMs: 20, reduceConfirmMs: 300, maxQuantity: 10, maxPosition: 10, serverPrice: p.serverPrice, ...config } });
+    const first = await t.run(entry({ side, limitPrice: long ? 6990 : 7010, stopPrice: long ? 6980 : 7020, targetPrice: long ? 7030 : 6970 }));
+    expect(first.ok).toBe(true);
+    await flush();
+    t.server.fill((first as { result: { orderId: string } }).result.orderId, long ? 6990 : 7010);
+    await sleep(170);
+    const added = await t.run(entry({ side, orderType: 'Market', limitPrice: undefined, referencePrice: 7000, stopPrice: long ? 6980 : 7020, targetPrice: long ? 7030 : 6970 }));
+    expect(added.ok).toBe(true);
+    await flush();
+    t.server.fill((added as { result: { orderId: string } }).result.orderId, 7000);
+    await sleep(170);
+    return t;
+  }
+  const working = (t: Awaited<ReturnType<typeof setup>>, role: string) => t.exec.state().orders.filter((o) => o.role === role && o.status === 'working');
+
+  it('posun víc noh: běžná cena zmizí po první noze → další nohy se posunou podle volné kontroly, nic se nerozdělí', async () => {
+    const p = pricing();
+    const t = await twoProtectedParts(p);
+    try {
+      const stops = working(t, 'stop');
+      expect(stops).toHaveLength(2);
+      let starts = 0;
+      p.on((use) => { if (use === 'protect-start' && ++starts === 2) { p.gone.add('protect'); p.gone.add('protect-start'); } });
+      const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) });
+      expect(moved).toMatchObject({ ok: true });
+      expect(p.uses).toContain('in-flight');
+      await sleep(60);
+      expect(working(t, 'stop').map((o) => o.price)).toEqual([6985, 6985]);
+      expect(t.exec.state().blocked).toBeNull();
+    } finally { t.broker.stop(); }
+  });
+
+  it('posun víc noh: bez rezervy čerstvosti se čistě odmítne; když chybí i volná cena uprostřed, hlásí chybějící cenu', async () => {
+    const p = pricing();
+    const t = await twoProtectedParts(p);
+    try {
+      const stops = working(t, 'stop');
+      const expectList = stops.map((o) => ({ orderId: o.orderId, price: o.price }));
+      p.gone.add('protect-start');
+      const frames = t.frames();
+      expect(await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: expectList })).toMatchObject({ ok: false, sent: false });
+      expect(t.frames()).toBe(frames);
+      expect(working(t, 'stop').map((o) => o.price)).toEqual([6980, 6980]);
+      p.gone.clear();
+      let starts = 0;
+      p.on((use) => { if (use === 'protect-start' && ++starts === 2) p.gone.add('in-flight'); });
+      const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: expectList });
+      expect(moved).toMatchObject({ ok: false, sent: 'unknown', error: expect.stringMatching(/nemá čerstvou cenu/) });
+      expect(t.exec.state().blocked).toMatch(/move-legs-uncertain/);
+    } finally { t.broker.stop(); }
+  });
+
+  it('odebrání z pozice (reduceOnly) riziko snižuje → bere cenu pro ochranu, ne přísnou cenu vstupu', async () => {
+    const p = pricing();
+    const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, bareAdd: true, cutWaitMs: 60, serverPrice: p.serverPrice } });
+    try {
+      const first = await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, quantity: 2, stopPrice: undefined, targetPrice: undefined }));
+      expect(first.ok).toBe(true);
+      await flush();
+      t.server.fill((first as { result: { orderId: string } }).result.orderId, 7000);
+      await sleep(170);
+      p.gone.add('entry');
+      p.uses.length = 0;
+      const cut = await t.run(entry({ orderType: 'Market', limitPrice: undefined, referencePrice: 7000, side: 'Sell', quantity: 1, stopPrice: undefined, targetPrice: undefined, reduceOnly: true }));
+      expect(p.uses).not.toContain('entry');
+      expect(p.uses).toContain('protect');
+      expect(cut, JSON.stringify(cut)).toMatchObject({ ok: true });
+    } finally { t.broker.stop(); }
+  });
+
+  it('částečné zavření: cena služby je, čerstvý obchod chybí → odmítnutí bez zápisu', async () => {
+    const p = pricing();
+    const t = await twoProtectedParts(p, 'Buy', { serverQuote: () => null, serverFreshTrade: () => null });
+    try {
+      const frames = t.frames();
+      const before = [...t.server.orders.values()].map((o) => `${o.basketId}:${o.status}:${o.price}`).join('|');
+      expect(await t.run({ op: 'reduce', clientId: 'nofresh', symbol: 'ESZ6' })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/čerstvý obchod/) });
+      expect(t.frames()).toBe(frames);
+      expect([...t.server.orders.values()].map((o) => `${o.basketId}:${o.status}:${o.price}`).join('|')).toBe(before);
+    } finally { t.broker.stop(); }
+  });
+
+  it('částečné zavření krátké pozice: výstup = max(obchod, cena služby) + 8 ticků', async () => {
+    const p = pricing();
+    const t = await twoProtectedParts(p, 'Sell', { serverQuote: () => null, serverFreshTrade: () => 7002.5 });
+    try {
+      const pending = t.run({ op: 'reduce', clientId: 'short1', symbol: 'ESZ6' });
+      await sleep(60);
+      // max(7002.5, 7000) + 8 ticků (2 body) = 7004.5
+      const exit = [...t.server.orders.values()].find((o) => o.status === 'open' && o.price === 7004.5);
+      expect(exit).toBeDefined();
+      t.server.fill(exit!.basketId, 7004.5);
+      expect(await pending).toMatchObject({ ok: true });
+    } finally { t.broker.stop(); }
   });
 });

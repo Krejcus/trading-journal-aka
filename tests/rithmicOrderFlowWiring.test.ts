@@ -41,13 +41,14 @@ describe('order flow ve službě — pojistky zapojení', () => {
   });
 
   it('ceny pro kontroly příkazů se čtou jen z kontraktu grafu', () => {
-    expect(server).toMatch(/serverPrice: \(symbol\) => \(symbol === CONTRACT \? freshPrice\(Date\.now\(\)\) : null\)/);
-    expect(server).toMatch(/serverQuote: \(symbol\) => \(symbol === CONTRACT && feedOpen \? candles\.quote\(CONTRACT, Date\.now\(\), 30_000\) : null\)/);
+    expect(server).toMatch(/serverPrice: \(symbol, use\) => \(symbol === CONTRACT \? freshPrice\(Date\.now\(\), use\) : null\)/);
+    expect(server).not.toMatch(/serverQuote: \(symbol\) =>/);
+    expect(server).toMatch(/serverFreshTrade: \(symbol\) => \(symbol === CONTRACT && feedOpen \? candles\.lastPrice\(CONTRACT, Date\.now\(\), REDUCE_TRADE_MAX_AGE_MS, PRICE_MAX_LAG_MS\) : null\)/);
   });
 
   it('start: feed vznikne bez čekání na síť, NQ se řeší až po odběru cen grafu a nečeká se na něj', () => {
     const create = at(server, 'createOrderFlowFeed(');
-    const mainSubscribe = at(server, "const feedStartedAt = Date.now();\n  await ticker.subscribeMarketData(CONTRACT, 'CME');\n  feedOpen = true;");
+    const mainSubscribe = at(server, "const feedStartedAt = Date.now();\n  await ticker.subscribeMarketData(CONTRACT, 'CME', 1);\n  feedOpen = true;");
     const nq = server.indexOf('void startOrderFlowNq();', mainSubscribe);
     expect(create).toBeLessThan(mainSubscribe);
     expect(nq).toBeGreaterThan(mainSubscribe);
@@ -70,7 +71,7 @@ describe('order flow ve službě — pojistky zapojení', () => {
 
   it('obnova cen: nejdřív kontrakt grafu, druhý odběr bez čekání; výpadek se order flow oznámí', () => {
     const restore = server.slice(at(server, 'function scheduleFeedRestore('), at(server, "console.log('[ticker] ceny obnoveny');"));
-    expect(restore).toMatch(/await ticker\.subscribeMarketData\(CONTRACT, 'CME'\);\s+feedOpen = true;\s+orderFlow\?\.feedOpened\(Date\.now\(\), CONTRACT\);/);
+    expect(restore).toMatch(/await ticker\.subscribeMarketData\(CONTRACT, 'CME', 1\);\s+feedOpen = true;\s+orderFlow\?\.feedOpened\(Date\.now\(\), CONTRACT\);/);
     expect(restore).toMatch(/for \(const symbol of orderFlowExtras\) void subscribeOrderFlowExtra\(symbol\);/);
     expect(restore).not.toMatch(/await subscribeOrderFlowExtra/);
     expect(restore).toMatch(/if \(orderFlow && orderFlowExtras\.size === 0 && [^\n]+\) void startOrderFlowNq\(\);/);

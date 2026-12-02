@@ -93,3 +93,55 @@ it('uses a newer valid two-sided quote for orders and retains the last trade on 
   expect(b.marketPrice('MNQZ6', T0 + 3500, 2000)).toBe(104);
   expect(b.marketPrice('MNQZ6', T0 + 6000, 2000)).toBeNull();
 });
+
+it('blokuje cenu při velkém zpoždění proudu (receivedAt − exchangeAt > maxLagMs) a po srovnání ji vrátí', () => {
+  const b = new RithmicCandleBuilder();
+  // Tichý trh s nízkým zpožděním: cena je v limitu stáří platná.
+  b.onTick(trade(1_000, 25000, 1, { receivedAt: T0 + 1_050 }));
+  expect(b.streamLagMs('MNQZ6')).toBe(50);
+  expect(b.lastPrice('MNQZ6', T0 + 10_000, 15_000, 5_000)).toBe(25000);
+  expect(b.marketPrice('MNQZ6', T0 + 10_000, 15_000, 5_000)).toBe(25000);
+  // Ucpané spojení při open: zpráva z burzy dorazila o 8 s pozdě → cena nesmí projít do kontrol příkazů.
+  b.onTick(trade(2_000, 25010, 1, { receivedAt: T0 + 10_000 }));
+  expect(b.streamLagMs('MNQZ6')).toBe(8_000);
+  expect(b.lastPrice('MNQZ6', T0 + 10_100, 15_000, 5_000)).toBeNull();
+  expect(b.marketPrice('MNQZ6', T0 + 10_100, 15_000, 5_000)).toBeNull();
+  // Jakmile dorazí čerstvý obchod bez lagu, cena se zase vrátí.
+  b.onTick(trade(11_000, 25012, 1, { receivedAt: T0 + 11_040 }));
+  expect(b.streamLagMs('MNQZ6')).toBe(40);
+  expect(b.marketPrice('MNQZ6', T0 + 11_100, 15_000, 5_000)).toBe(25012);
+});
+
+describe('pojistka zpoždění proudu — hrany (oponentura 2. 12. 2026)', () => {
+  it('obchod bez času burzy i brány = zpoždění neznámé → kontroly příkazů cenu nedostanou, graf ano', () => {
+    const b = new RithmicCandleBuilder();
+    b.onTick(trade(1_000, 25000, 1, { exchangeAt: null, gatewayAt: null, receivedAt: T0 + 1_000 }));
+    expect(b.streamLagMs('MNQZ6')).toBe(Number.POSITIVE_INFINITY);
+    expect(b.lastPrice('MNQZ6', T0 + 1_100, 30_000)).toBe(25000);
+    expect(b.lastPrice('MNQZ6', T0 + 1_100, 30_000, 5_000)).toBeNull();
+    expect(b.marketPrice('MNQZ6', T0 + 1_100, 30_000, 5_000)).toBeNull();
+  });
+
+  it('čerstvá kotace nepřebije zpožděný obchod: pojistka platí pro celou cenu pro příkazy', () => {
+    const b = new RithmicCandleBuilder();
+    b.onTick(trade(1_000, 25000, 1, { receivedAt: T0 + 9_000 }));
+    b.onTick({ ...trade(8_900, 0), kind: 'bbo', bidPrice: 25001, askPrice: 25002, receivedAt: T0 + 8_950 });
+    expect(b.marketPrice('MNQZ6', T0 + 9_100, 30_000, 5_000)).toBeNull();
+    expect(b.marketPrice('MNQZ6', T0 + 9_100, 30_000)).toBe(25001.5);
+  });
+
+  it('stáří se měří časem burzy: hranice přesně na limitu projde, o 1 ms víc ne', () => {
+    const b = new RithmicCandleBuilder();
+    b.onTick(trade(1_000, 25000, 1, { receivedAt: T0 + 1_050 }));
+    expect(b.lastPrice('MNQZ6', T0 + 16_000, 15_000, 5_000)).toBe(25000);
+    expect(b.lastPrice('MNQZ6', T0 + 16_001, 15_000, 5_000)).toBeNull();
+  });
+
+  it('cena jen ze snímku (před prvním živým obchodem) má zpoždění nezměřené a řídí se jen stářím', () => {
+    const b = new RithmicCandleBuilder();
+    b.onTick(trade(1_000, 25000, 1, { isSnapshot: true, receivedAt: T0 + 1_200 }));
+    expect(b.streamLagMs('MNQZ6')).toBeNull();
+    expect(b.lastPrice('MNQZ6', T0 + 2_000, 5_000, 5_000)).toBe(25000);
+    expect(b.lastPrice('MNQZ6', T0 + 7_000, 5_000, 5_000)).toBeNull();
+  });
+});

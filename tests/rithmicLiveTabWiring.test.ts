@@ -407,7 +407,7 @@ describe('hook místního procesu', () => {
     expect(chart).toMatch(/const sessionWarning = link === 'open' \? cmeSessionCloseWarning\(clock, \{ position: hasPosition, pendingEntry: hasPendingEntry \}\) : null;/);
     // cena pro graf = poslední obchod; kontroly příkazů dál berou čerstvou cenu služby
     expect(server).toMatch(/const shownPrice = \(now: number\): number \| null => candles\.lastPrice\(CONTRACT, now, 30_000\) \?\? freshPrice\(now\);/);
-    expect(server).toMatch(/serverPrice: \(symbol\) => \(symbol === CONTRACT \? freshPrice\(Date\.now\(\)\) : null\),/);
+    expect(server).toMatch(/serverPrice: \(symbol, use\) => \(symbol === CONTRACT \? freshPrice\(Date\.now\(\), use\) : null\),/);
   });
 
   it('karty obchodů ze změn stavu', () => {

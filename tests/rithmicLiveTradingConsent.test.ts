@@ -59,8 +59,13 @@ describe('souhlas s obchodováním na skutečném účtu', () => {
     // režim jen pro zavírání: bez souhlasu, ale služba v něm odmítá každý vstup
     expect(server).toMatch(/if \(CLOSE_ONLY\) return 'služba běží jen pro zavírání a správu ochrany \(--close-only\)';/);
     // kontroly příkazů na skutečném trhu chtějí čerstvou cenu ze živého spojení
-    expect(server).toMatch(/serverPrice: \(symbol\) => \(symbol === CONTRACT \? freshPrice\(Date\.now\(\)\) : null\),/);
-    expect(server).toContain('if (!feedOpen) return null;\n    return candles.marketPrice(CONTRACT, now, 30_000);');
+    expect(server).toMatch(/serverPrice: \(symbol, use\) => \(symbol === CONTRACT \? freshPrice\(Date\.now\(\), use\) : null\),/);
+    expect(server).toContain("if (!feedOpen) return null;\n    return candles.marketPrice(CONTRACT, now, PRICE_MAX_AGE_MS[use], use === 'in-flight' ? undefined : PRICE_MAX_LAG_MS);");
+    // Stáří ceny podle účelu (oponentura 2. 12., N4): vstup nejpřísněji, uprostřed ochrany nejvolněji a bez pojistky zpoždění.
+    expect(server).toContain("const PRICE_MAX_LAG_MS = 5_000;");
+    expect(server).toContain("const PRICE_MAX_AGE_MS: Record<ServerPriceUse, number> = { entry: 5_000, protect: 30_000, 'protect-start': 15_000, 'in-flight': 120_000 };");
+    expect(server).toMatch(/subscribeMarketData\(CONTRACT, 'CME', 1\)/);
+    expect(server).not.toMatch(/subscribeMarketData\(CONTRACT, 'CME'\)/);
     expect(server).toMatch(/if \(LIVE_TRADING && READ_ONLY\) throw new Error\(/);
     expect(server).toMatch(/if \(SYSTEM !== 'Rithmic Test' && !READ_ONLY && !LIVE_TRADING\) throw new Error\(/);
     expect(server).toMatch(/allowedSystems: LIVE_TRADING \? \[SYSTEM\] : \['Rithmic Test'\],/);
