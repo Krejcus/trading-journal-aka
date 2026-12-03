@@ -334,3 +334,18 @@
   .cp-wizc{padding-bottom:calc(12px + var(--live-bottom-clear,env(safe-area-inset-bottom,0px)))}
   .cp-gsheet{padding-bottom:calc(10px + var(--live-bottom-clear,env(safe-area-inset-bottom,0px)))}
 }
+/* Telefon: řádek účtu s čipy (3. 12. 2026) — leader první s korunkou, proužek vlevo = stav, čipy pozice / DLL / MLL. */
+.cp-prow{position:relative;display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;padding:10px 4px 10px 12px;border-bottom:1px solid var(--cp-line);cursor:pointer}
+.cp-prow:last-child{border-bottom:0}
+.cp-prow::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:2px;background:var(--cp-ink3)}
+.cp-prow.k-copy::before{background:var(--cp-win)} .cp-prow.k-lead::before{background:#f5b83d} .cp-prow.k-prob::before{background:var(--cp-loss)} .cp-prow.k-lock::before{background:var(--cp-warn)} .cp-prow.k-off::before{background:var(--cp-ink3);opacity:.6}
+.cp-prow .nm{display:flex;align-items:center;gap:6px;min-width:0;font-size:13.5px;font-weight:800}
+.cp-prow .nm span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cp-prow .nm em{font-style:normal;font-size:11px;font-weight:700;color:var(--cp-ink3);white-space:nowrap}
+.cp-prow .day{font-size:15px;font-weight:850;text-align:right;white-space:nowrap}
+.cp-prow .chips{grid-column:1 / -1;display:flex;flex-wrap:wrap;gap:5px;margin-top:5px}
+.cp-pchip{display:inline-flex;align-items:center;gap:4px;height:21px;padding:0 7px;border-radius:7px;background:var(--cp-inner);border:1px solid var(--cp-line);font-size:11px;font-weight:750;color:var(--cp-ink2);white-space:nowrap}
+.cp-pchip b{font-weight:850;color:var(--cp-ink)}
+.cp-pchip.w{color:var(--cp-warn);border-color:color-mix(in srgb,var(--cp-warn) 35%,transparent);background:color-mix(in srgb,var(--cp-warn) 10%,transparent)} .cp-pchip.w b{color:var(--cp-warn)}
+.cp-pchip.r{color:var(--cp-loss);border-color:color-mix(in srgb,var(--cp-loss) 40%,transparent);background:color-mix(in srgb,var(--cp-loss) 12%,transparent)} .cp-pchip.r b{color:var(--cp-loss)}
+.cp-pchip.mut{color:var(--cp-ink3)}

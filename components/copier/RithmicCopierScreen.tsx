@@ -8,7 +8,7 @@ import {
   type CopierGate, type CopierGroup, type CopierTableSettings, type CopierView,
 } from '../../lib/rithmicCopierView';
 import {
-  CopierAccountDetail, CopierFollowerTable, CopierGroupTabs, CopierGroupWizard, CopierPhoneFlow, type CopierNewGroup, CopierGroupMenu, CopierGroupStrip, CopierPowerSwitch, CopierSettingsPanel, CopierTiles,
+  CopierAccountDetail, CopierFollowerTable, CopierGroupTabs, CopierGroupWizard, CopierPhoneAccountRow, CopierPhoneFlow, type CopierNewGroup, CopierGroupMenu, CopierGroupStrip, CopierPowerSwitch, CopierSettingsPanel, CopierTiles,
   FirmDot, SltpValue, shownName, statusChip, type PowerState,
 } from './CopierParts';
 import { playCopierEnergy } from './copierFx';
@@ -244,9 +244,10 @@ export function RithmicCopierPhone({ view, actions, isDark = true, note = null, 
         </div>
       </div>
 
-      <div key={`f-${group.id}`} className={`cp-card cp-gswap ${phoneDir}${removing === group.id ? ' out' : ''}`} style={{ padding: 10 }}>
+      {/* Dlaždice jen u větší skupiny; u malé (do 4 followerů) opakovaly seznam účtů pod nimi. */}
+      {followers.length > 4 && <div key={`f-${group.id}`} className={`cp-card cp-gswap ${phoneDir}${removing === group.id ? ' out' : ''}`} style={{ padding: 10 }}>
         <CopierPhoneFlow view={view} group={group} settings={settings} onOpen={(id) => setSheet({ id })} />
-      </div>
+      </div>}
 
       <div className="cp-card" style={{ padding: 12, position: 'relative' }}>
         <div style={{ display: 'flex', gap: 8 }}>
@@ -262,12 +263,9 @@ export function RithmicCopierPhone({ view, actions, isDark = true, note = null, 
 
       <div className="cp-card" style={{ padding: '6px 13px' }}>
         <div className="cp-fchips" style={{ margin: '6px 0' }}>{([['all', 'Vše', followers.length], ['prob', 'Problém', probs.length]] as const).map(([k, l, n]) => <button key={k} type="button" className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{l}<i>{n}</i></button>)}</div>
+        {leader && filter === 'all' && <CopierPhoneAccountRow view={view} account={leader} leader armed={group.state === 'armed'} settings={settings} onOpen={(id) => setSheet({ id })} />}
         {!rows.length && <div className="cp-mut" style={{ fontSize: 12, padding: '10px 0' }}>{followers.length ? 'Žádný účet s problémem.' : 'Zatím žádní followeři.'}</div>}
-        {rows.map(a => { const o = copierOpenPnl(a, view.price, view.pointValue), day = a.realizedToday == null ? null : a.realizedToday + o; return (
-          <div key={a.id} className="cp-row" onClick={() => setSheet({ id: a.id })}>
-            <span><b><FirmDot firm={a.firm} />{shownName(a, settings)}</b><small>×{a.ratio.toLocaleString('cs-CZ')} · {a.position ? `${a.position.side === 'long' ? 'Long' : 'Short'} ${a.brokerQuantity ?? a.position.quantity}` : 'bez pozice'} · dnes <b className={`cp-num ${day == null ? '' : day >= 0 ? 'cp-win' : 'cp-loss'}`} style={{ display: 'inline' }}>{usdText(day)}</b></small></span>
-            {statusChip(a, group.state === 'armed')}<span className="chev">›</span>
-          </div>); })}
+        {rows.map(a => <CopierPhoneAccountRow key={a.id} view={view} account={a} leader={false} armed={group.state === 'armed'} settings={settings} onOpen={(id) => setSheet({ id })} />)}
       </div>
 
       {sheet === 'group' && <><div className="cp-scrim" onClick={() => setSheet(null)} /><div className="cp-sheet cp-gsheet" onClick={(e) => e.stopPropagation()}>

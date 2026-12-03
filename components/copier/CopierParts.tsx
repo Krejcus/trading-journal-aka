@@ -584,6 +584,42 @@ export function CopierFollowerTable({ view, group, settings, edit, selectedId, o
   );
 }
 
+/**
+ * Telefon: jeden účet skupiny jako řádek s čipy (3. 12. 2026). Velký denní P&L (po poplatcích), pod ním čipy pozice,
+ * DLL a MLL (žlutě pod čtvrtinu / červeně pod desetinu limitu nebo na nule), proužek vlevo = stav účtu.
+ * Leader má korunku a jde první. Jen zobrazení — klepnutí otevře detail účtu.
+ */
+export function CopierPhoneAccountRow({ view, account: a, leader, armed, settings, onOpen }: {
+  view: CopierView; account: CopierAccount; leader: boolean; armed: boolean; settings: CopierTableSettings; onOpen: (id: string) => void;
+}) {
+  const o = copierOpenPnl(a, view.price, view.pointValue);
+  const day = a.realizedToday == null ? null : a.realizedToday + o;
+  const r = copierRisk(a, view.price, view.pointValue);
+  const kind = leader ? (a.status === 'active' && !copierUnprotected(a) && a.brokerQuantity == null ? 'lead' : 'prob') : copierTileKind(a);
+  const stripe = kind === 'lead' ? 'k-lead' : kind === 'copy' ? 'k-copy' : kind === 'off' ? 'k-off' : kind === 'lock' ? 'k-lock' : 'k-prob';
+  const level = (left: number | null, limit: number | null) => (left == null ? 'mut' : left <= 0 || (limit != null && left < limit * 0.1) ? 'r' : limit != null && left < limit * 0.25 ? 'w' : '');
+  // MLL: šíři Rithmic neposílá — „málo“ = pod čtvrtinu / desetinu DLL (u Lucidu 50K DLL 1200, MLL 2000).
+  const mllBase = a.drawdownMax ?? a.dailyLossLimit;
+  const problem = a.brokerQuantity != null ? 'neshoda' : copierUnprotected(a) ? 'bez SL/TP' : a.status === 'breached' ? 'breached' : a.status === 'unverifiable' ? 'neověřitelný' : a.status === 'dll-locked' ? 'limit dne' : null;
+  const note = problem ?? (leader ? null : !a.copyOn ? 'vypnutý' : armed ? null : 'připraven');
+  return (
+    <div className={`cp-prow ${stripe}`} data-cp-phone-row={a.id} onClick={() => onOpen(a.id)}>
+      <div className="nm">
+        {leader && <Crown size={14} strokeWidth={2.5} color="#f5b83d" aria-label="Leader skupiny" style={{ flex: 'none' }} />}
+        <span>{shownName(a, settings)}</span>
+        {note && <em className={problem ? 'cp-loss' : undefined}>· {note}</em>}
+      </div>
+      <b className={`day cp-num ${tone(day)}`} title={a.feesToday != null ? `Po poplatcích ${usdText(-a.feesToday)}` : undefined}>{usdText(day)}</b>
+      <div className="chips">
+        <span className={`cp-pchip${a.position ? '' : ' mut'}`}>{a.position ? <>{posText(a)} · <b className={tone(o)}>{usdText(o, { unit: false })}</b></> : 'bez pozice'}</span>
+        <span className={`cp-pchip ${level(r.dllLeft, a.dailyLossLimit)}`} title="Kolik zbývá do denního limitu (nikdy víc než do MLL)">DLL <b>{r.dllLeft == null ? '—' : r.dllLeft <= 0 ? 'pryč' : Math.round(r.dllLeft).toLocaleString('cs-CZ')}</b></span>
+        <span className={`cp-pchip ${level(r.ddLeft, mllBase)}`} title="Kolik zbývá do hranice likvidace účtu (MLL)">MLL <b>{r.ddLeft == null ? '—' : r.ddLeft <= 0 ? 'pryč' : Math.round(r.ddLeft).toLocaleString('cs-CZ')}</b></span>
+        {!leader && a.ratio !== 1 && <span className="cp-pchip">{ratioText(a.ratio)}</span>}
+      </div>
+    </div>
+  );
+}
+
 // ── detail účtu (PC panel / telefon spodní list)
 export function CopierAccountDetail({ view, group, id, settings, asSheet, onClose, onToggleCopy, onFixProtection, onClosePosition }: {
   view: CopierView; group: CopierGroup; id: string; settings: CopierTableSettings; asSheet: boolean; onClose: () => void;
