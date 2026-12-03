@@ -1019,6 +1019,14 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
     if (sessionHistoryCandles.length > 0) setHistoryError(null);
   }, [sessionHistoryCandles.length]);
 
+  // Řada se prodloužila do minulosti → dřívější chyba dotažení historie už neplatí (viz useHtfHistory).
+  const firstRawSeen = useRef<number | null>(null);
+  const firstRawNow = rawCandles[0]?.time ?? null;
+  useEffect(() => {
+    const previous = firstRawSeen.current;
+    firstRawSeen.current = firstRawNow;
+    if (previous != null && firstRawNow != null && firstRawNow < previous) setHistoryError(null);
+  }, [firstRawNow]);
   const externalMarketData = context.liveOrderEntry?.externalMarketData === true;
   const htfRead = useHtfHistory(config.root, backtestSession || externalMarketData ? [] : [config.timeframe], rawCandles[0]?.time, context.trade.symbol);
   // Cizí zdroj svíček (Rithmic graf): historie appky se nepřipojí ani ze sdílené cache, ani ručním dotažením.

@@ -288,6 +288,19 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone opravu nemá)
+
+- **Příznak:** žlutá hláška „Zdroj nepotvrdil celé požadované období historie“ v LIVE grafu, která nezmizela.
+- **Příčina (doloženo logy):** graf se při otevření ptal na starší historii, dokud držel jen čerstvé svíčky a týden ze
+  služby Rithmic teprve šel (stage „historie“). Konec dotazu byl mladší než 24 h → sklad svíček odpověděl 409
+  `data-not-yet-historical` (všech 9 dotazů za 24 h), záložní `market-candles` vrátil období oříznuté na „teď − 24 h“
+  → `validateHistoryPage` to správně odmítl. Chyba ale zůstala viset i poté, co služba týden dodala — mazala se jen
+  dalším dotažením, tedy až na levém okraji o 7 dní zpět. Stejně se to chová, když služba načte jen část historie
+  (2. 12. „načteno jen 1380 svíček“).
+- **Oprava (jen zobrazení):** dotaz, jehož konec zdroj ještě nevydal (`historyNotYetPublished`), se neposílá; když se
+  řada grafu prodlouží do minulosti, dřívější chyba se smaže (`clearError` + `historyError` ve workspace).
+- **Neověřeno:** na skutečném účtu (závod jde vidět jen tam); testy pokrývají hranici 24 h a mazání chyby.
+
 ### 2026-12-03 — Claude: skutečné peníze účtu z Rithmicu (P&L po poplatcích, MLL/DLL) + účet 01 ukončen — služba 371b9105 NASAZENA, peníze NENASAZENO
 
 - Diagnostika `[rithmic-diag]` (fc2a91cb, jen log) + oprava rozpočtu RMS z jiné session (ce882994, strop služby 400)
@@ -340,7 +353,13 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   bez něj zkušební server čte skutečný týden.
 - **Ověření:** celá sada 4649 testů, typy a build před pushem; produkční `/api/news-calendar` vrací tento týden
   (23 událostí USD). V přihlášené produkční appce okem neověřeno. iPhone to nemá (telefonní graf vrstvu nekreslí).
-- **Chybí:** telefon, cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
+- **Telefon (3. 12. odpoledne):** značky i v telefonním grafu (`LivePhoneChart`), podle Filipa BEZ štítku u pravého
+  okraje a bez odpočtu — zprávy jen tam, kde v grafu opravdu jsou; značky nahoře (dole je kryje lišta Prodat/Koupit),
+  karta na klepnutí. iPhone nainstalován z místního commitu 18a3a9b2 (čistá reinstalace). Web s touto částí čeká na push.
+- **Oprava polohy:** `logicalToCoordinate` umí jen celé indexy (pro necelý vrací 0) → zpráva uvnitř svíčky (14:30 na
+  1h grafu) skákala na levý okraj; teď se dopočítává mezi sousedními svíčkami. Chyba je v produkci do pushe 18a3a9b2.
+- **Štítek u pravého okraje** (nejbližší zpráva mimo záběr) Filip nechce ani na PC — odebrán úplně (3. 12.).
+- **Chybí:** cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
 
 ### 2026-12-03 — Claude: kříž v LIVE na PC ujížděl při nové svíčce — NASAZENO 3. 12. (web)
 

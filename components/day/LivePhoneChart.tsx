@@ -42,6 +42,7 @@ import {
 import { exitTouchCrosshair } from '../../services/chartTouchCrosshair';
 import { hideExactCrosshairOverlays } from '../../services/chartCrosshairPrecision';
 import { LivePhoneAlertLines, LivePhoneAlertList, LivePhoneAlertSheet, LivePhoneAlertsButton, LivePhoneCrosshairPlus, LivePhonePlusSheet } from './LivePhoneAlerts';
+import { LiveNewsLines, useLiveNews } from '../LiveNewsLayer';
 import { alertTitle, movedAlert, newPriceAlert, priceAlertEventTitle, type PriceAlert } from '../../lib/priceAlerts';
 import { PRICE_ALERT_REARM_EVENT, useFreshPriceAlertEvents, usePriceAlertStore } from '../../services/priceAlertStoreHook';
 import { isNativeBuild } from '../../utils/runtimeConfig';
@@ -505,6 +506,7 @@ export default function LivePhoneChart({ trades, allTrades, sessions, isDark, on
   const alertEvents = useMemo(() => slots.alertEvents ?? (alertState.events ?? []).filter(event => !event.suppressed)
     .map(event => ({ id: event.id, alertId: event.alertId, at: event.at, price: event.level })), [slots.alertEvents, alertState.events]);
   const [selectedAlert, setSelectedAlert] = useState<string | null>(null);
+  const news = useLiveNews();
   const [editAlert, setEditAlert] = useState<string | null>(null);
   const [alertList, setAlertList] = useState(false);
   const [plus, setPlus] = useState<number | null>(null);
@@ -782,6 +784,8 @@ export default function LivePhoneChart({ trades, allTrades, sessions, isDark, on
             }}
             onManage={openManage}
           />
+          {/* Ekonomické zprávy: jen značky v čase zprávy, žádný štítek u okraje ani odpočet (jen zobrazení). */}
+          {!replay && <LiveNewsLines api={api} groups={news.groups} isDark={isDark} phone />}
           <LivePhoneAlertLines
             api={api}
             alerts={alertState.alerts}

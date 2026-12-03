@@ -84,7 +84,17 @@ export function createChartPastHistory(symbol: string, schema: MarketDataSchema,
     }).finally(() => { inFlight = null; publish({ loading: false }); });
     return inFlight;
   };
-  return { getSnapshot: () => state, subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; }, ensure };
+  const clearError = () => { if (state.error !== null) publish({ error: null }); };
+  return { clearError, getSnapshot: () => state, subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn); }; }, ensure };
 }
+
+/** Zdroj historie (Databento) vydává data až 24 hodin po trhu; novější období nemůže potvrdit nikdy. */
+export const HISTORY_PUBLICATION_DELAY_MS = 24 * 60 * 60 * 1000;
+/**
+ * Končí požadované období v době, kterou zdroj ještě nevydal? Takový dotaz by vždy skončil chybou
+ * „Zdroj nepotvrdil celé požadované období“ — typicky když graf zatím drží jen dnešní svíčky a týden ze
+ * služby teprve dorazí. Neposílá se; starší historie se zkusí znovu, až řada sahá dál do minulosti.
+ */
+export const historyNotYetPublished = (endMs: number, nowMs: number) => endMs > nowMs - HISTORY_PUBLICATION_DELAY_MS - 60_000;
 
 export const historyPageDays = (schema: MarketDataSchema, timeframe: string) => schema === 'ohlcv-1m' ? 14 : timeframe === 'M' ? 730 : ['1d', 'W'].includes(timeframe) ? 365 : 90;
