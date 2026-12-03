@@ -52,11 +52,11 @@ function timeX(api: ChartViewApi, atMs: number): number | null {
 }
 
 /** Síla dopadu jako tři sloupky (1–3 plné) ve skleněném odznaku. */
-function ImpactBadge({ impact, color, isDark }: { impact: NewsImpact; color: string; isDark: boolean }) {
+function ImpactBadge({ impact, color, isDark, time, name, more = 0 }: { impact: NewsImpact; color: string; isDark: boolean; time?: string; name?: string; more?: number }) {
   const filled = impact === 'high' ? 3 : impact === 'medium' ? 2 : 1;
   return (
     <span
-      className="grid h-[22px] w-[24px] place-items-center rounded-[7px]"
+      className={`flex h-[22px] items-center gap-1.5 whitespace-nowrap rounded-[7px] ${name ? 'px-1.5' : 'w-[24px] justify-center'}`}
       style={{
         background: isDark ? 'rgba(15,22,34,0.94)' : 'rgba(255,255,255,0.96)',
         border: `1px solid ${color}99`,
@@ -68,6 +68,9 @@ function ImpactBadge({ impact, color, isDark }: { impact: NewsImpact; color: str
           <rect key={bar} x={bar * 4.6} y={8 - bar * 3.5} width="3.2" height={4 + bar * 3.5} rx="1.1" fill={color} opacity={bar < filled ? 1 : 0.22} />
         ))}
       </svg>
+      {time && <span className={`font-mono text-[10.5px] font-semibold tabular-nums ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{time}</span>}
+      {name && <span className={`text-[11px] font-extrabold tracking-[0.01em] ${isDark ? 'text-slate-100' : 'text-slate-800'}`}>{name}</span>}
+      {more > 0 && <span className="rounded-[4px] px-1 text-[9.5px] font-extrabold leading-[14px]" style={{ background: `${color}2e`, color }}>+{more}</span>}
     </span>
   );
 }
@@ -83,6 +86,7 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
   groupsRef.current = groups;
   const nodes = useRef(new Map<string, HTMLDivElement>());
   const xs = useRef(new Map<string, number>());
+  const rows = useRef(new Map<string, number>());
   const any = groups.length > 0;
   useEffect(() => {
     if (!any) return undefined;
@@ -107,6 +111,8 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
         const current = Date.now();
         let ahead: string | null = null;
         let futureSeen = false;
+        // Štítky, které by se překryly, jdou o řádek výš (pořadí podle času).
+        const rowRight: number[] = [];
         for (const group of groupsRef.current) {
           const x = timeX(api, group.at);
           const node = nodes.current.get(group.key);
@@ -115,6 +121,17 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
           if (node) {
             if (visible) { node.style.transform = `translate3d(${x}px,0,0)`; node.style.visibility = 'visible'; }
             else node.style.visibility = 'hidden';
+            const label = visible ? node.querySelector<HTMLElement>('[data-live-news-label]') : null;
+            if (label && x != null) {
+              const half = label.offsetWidth / 2;
+              let row = 0;
+              while (row < 3 && (rowRight[row] ?? -Infinity) + 4 > x - half) row += 1;
+              rowRight[row] = x + half;
+              if (rows.current.get(group.key) !== row) {
+                rows.current.set(group.key, row);
+                label.style.marginBottom = `${row * 26}px`;
+              }
+            }
           }
           if (group.at >= current - 60_000 && group.impact !== 'low' && !futureSeen) {
             futureSeen = true;
@@ -140,9 +157,9 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
   return (
     <div style={{ position: 'absolute', left: 0, top: 0, width: size.width, height: size.height, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }} data-live-news>
       {ahead && (
-        <div data-live-news-ahead style={{ position: 'absolute', right: 6, bottom: 6, background: COLOR[ahead.impact] }}
-          className="whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold leading-4 text-white shadow-sm">
-          {hhmm(ahead.at)} {ahead.short}{ahead.events.length > 1 ? ` +${ahead.events.length - 1}` : ''} ›
+        <div data-live-news-ahead style={{ position: 'absolute', right: 6, bottom: 6 }} className="flex items-center gap-1">
+          <ImpactBadge impact={ahead.impact} color={COLOR[ahead.impact]} isDark={isDark} time={hhmm(ahead.at)} name={ahead.short} more={ahead.events.length - 1} />
+          <span className="text-[13px] font-extrabold leading-none" style={{ color: COLOR[ahead.impact] }}>›</span>
         </div>
       )}
       {groups.map(group => {
@@ -164,18 +181,17 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
               data-live-news-label={group.key}
               onMouseEnter={() => setHover(group.key)}
               onMouseLeave={() => setHover(current => (current === group.key ? null : current))}
-              style={{ position: 'absolute', left: 0, bottom: marker === 'dot' ? 3 : 6, transform: 'translateX(-50%)', pointerEvents: 'auto', opacity: past ? 0.7 : 1, ...(marker === 'icon' ? {} : { background: color }) }}
+              style={{ position: 'absolute', left: 0, bottom: marker === 'dot' ? 3 : 6, transform: 'translateX(-50%)', pointerEvents: 'auto', opacity: past ? 0.7 : 1, ...(marker === 'dot' ? { background: color } : {}) }}
               className={marker === 'dot' ? 'h-[9px] w-[9px] cursor-default rounded-full shadow-sm ring-2 ring-black/30'
-                : marker === 'icon' ? 'cursor-default'
-                : 'cursor-default whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold leading-4 text-white shadow-sm'}
+                : 'cursor-default'}
             >
               {marker === 'dot' ? null : marker === 'icon' ? <ImpactBadge impact={group.impact} color={color} isDark={isDark} />
-                : marker === 'short' ? group.short
-                : <>{hhmm(group.at)} {group.short}{group.events.length > 1 ? ` +${group.events.length - 1}` : ''}</>}
+                : marker === 'short' ? <ImpactBadge impact={group.impact} color={color} isDark={isDark} name={group.short} />
+                : <ImpactBadge impact={group.impact} color={color} isDark={isDark} time={hhmm(group.at)} name={group.short} more={group.events.length - 1} />}
             </div>
             {open && (
               <div
-                style={{ position: 'absolute', left: cardShift, bottom: 36, width: 260 }}
+                style={{ position: 'absolute', left: cardShift, bottom: 36 + (rows.current.get(group.key) ?? 0) * 26, width: 260 }}
                 className={`rounded-lg border px-3 py-2 text-[11.5px] shadow-xl ${isDark ? 'border-white/15 bg-[#131a26] text-slate-200' : 'border-slate-200 bg-white text-slate-700'}`}
               >
                 <div className="mb-1 flex items-center gap-1.5 font-extrabold">
