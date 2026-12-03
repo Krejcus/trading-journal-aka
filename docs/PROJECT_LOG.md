@@ -288,6 +288,18 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: Kopírka — leader v tabulce, MLL zbývá, poplatky, vlastní názvy; oprava MLL z Rithmicu — NENASAZENO
+
+- Ověřeno z `[rithmic-diag] pnl` (Lucid, 3. 12.): `cash_on_hand` = RANNÍ hotovost (během dne se nemění),
+  `account_balance` = ranní hotovost + uzavřený − poplatky + otevřený, `day_pnl` = uzavřený − poplatky + otevřený,
+  `min_account_balance` během dne stojí. Proto MLL v liště/kopírce stál (Filip). Teď: zůstatek bez pozice = ranní
+  hotovost + realizované po poplatcích, rezerva MLL = zůstatek − hranice (`lib/rithmicAccountMoney.ts`, bez
+  `RITHMIC_CASH_INCLUDES_FEES`); bez známých poplatků se zůstatek/MLL neukazují (nikdy optimisticky).
+- DLL zbývá = limit + P&L dne (zisk rezervu zvětší), ale NIKDY víc než MLL zbývá (lišta i kopírka; Filip).
+- Kopírka: leader první řádek tabulky (bez přepínače, čip „leader“), sloupec „MLL zbývá“ (dřív „Rezerva DD“),
+  v pruhu skupiny „MLL“ hned za DLL (nastavení v2 ho jednou doplní), nápověda „po poplatcích“ u denního P&L,
+  vlastní názvy účtů z lišty LIVE. Jen zobrazení (INV-UI-01/03).
+
 ### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone opravu nemá)
 
 - **Příznak:** žlutá hláška „Zdroj nepotvrdil celé požadované období historie“ v LIVE grafu, která nezmizela.

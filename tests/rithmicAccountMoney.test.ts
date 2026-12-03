@@ -46,9 +46,18 @@ describe('peníze účtu Rithmicu — poplatky (jen zobrazení)', () => {
 describe('peníze účtu v liště LIVE (jen zobrazení)', () => {
   const base = { name: 'LFE050-TEST012', closedPnl: -1184, problem: null };
 
-  it('Dnes = uzavřený P&L po poplatcích; DLL z loss_limit; MLL = hotovost − hranice − poplatky', () => {
-    const money = rithmicAccountMoney({ ...base, fees: 36, cash: 48759, minBalance: 48000, lossLimit: 1200 });
-    expect(money).toEqual({ realizedToday: -1220, feesToday: 36, dailyLossLimit: 1200, maxLossLeft: 723 });
+  it('Dnes = uzavřený P&L po poplatcích; DLL z loss_limit; MLL = ranní hotovost + realizované po poplatcích − hranice', () => {
+    expect(rithmicAccountMoney({ ...base, fees: 36, lossLimit: 1200 })).toEqual({ realizedToday: -1220, feesToday: 36, dailyLossLimit: 1200 });
+    // Skutečná čísla TEST012 3. 12.: ranní hotovost 48 759, uzavřeno −207,50, 8 kusů MNQ = 4 USD → zůstatek 48 547,50 (= account_balance).
+    expect(rithmicAccountMoney({ name: 'TEST012', closedPnl: -207.5, problem: null, fees: 4, cash: 48759, minBalance: 48000, lossLimit: 1200 }))
+      .toEqual({ realizedToday: -211.5, feesToday: 4, dailyLossLimit: 1200, maxLossLeft: 547.5 });
+  });
+
+  it('MLL se hýbe s realizovaným P&L dne (ranní hotovost se během dne nemění)', () => {
+    const morning = rithmicAccountMoney({ name: 'TEST015', closedPnl: 0, problem: null, fees: 0, cash: 50005.5, minBalance: 48005.5 });
+    const after = rithmicAccountMoney({ name: 'TEST015', closedPnl: 1102.5, problem: null, fees: 5, cash: 50005.5, minBalance: 48005.5 });
+    expect(morning.maxLossLeft).toBe(2000);
+    expect(after.maxLossLeft).toBe(3097.5);
   });
 
   it('neznámé hodnoty chybí, nikdy nula; bez poplatků zůstane P&L bez poplatků a MLL se nepočítá', () => {
@@ -63,8 +72,9 @@ describe('peníze účtu v liště LIVE (jen zobrazení)', () => {
       accounts: [{ ...base, closedPnl: -100, fees: 10, cash: 48759, minBalance: 48000, lossLimit: 1200 }],
       system: 'LucidTrading', viewAccount: 'LFE050-TEST012',
     })!;
-    // Realizováno −110 po poplatcích, otevřeno −50: DLL 1200 − 110 − 50 = 1040; MLL 759 − 10 − 50 = 699.
-    expect(liveBarRiskLeft(data, 'LFE050-TEST012', -50)).toEqual({ dll: 1040, mll: 699 });
+    // Realizováno −110 po poplatcích, otevřeno −50: MLL 48 759 − 110 − 48 000 − 50 = 599; DLL by bylo 1200 − 160 = 1040,
+    // ale nikdy víc než MLL → 599.
+    expect(liveBarRiskLeft(data, 'LFE050-TEST012', -50)).toEqual({ dll: 599, mll: 599 });
     expect(liveBarRiskLeft(data, 'neznámý', -50)).toEqual({ dll: null, mll: null });
   });
 });
@@ -91,8 +101,24 @@ describe('záložka Kopírka dostane peníze všech účtů (jen zobrazení)', (
       ],
     });
     // Leader: P&L a poplatky z tepu (čerstvější); zůstatek a MLL po poplatcích tepu.
-    expect(view.accounts.L).toMatchObject({ realizedToday: -110, balance: 48749, dailyLossLimit: 1200, drawdownLeft: 749 });
-    expect(view.accounts.F).toMatchObject({ realizedToday: 48, balance: 50003.5, dailyLossLimit: 1200, drawdownLeft: 1998 });
+    expect(view.accounts.L).toMatchObject({ realizedToday: -110, feesToday: 10, balance: 48649, dailyLossLimit: 1200, drawdownLeft: 649 });
+    expect(view.accounts.F).toMatchObject({ realizedToday: 48, feesToday: 2, balance: 50053.5, dailyLossLimit: 1200, drawdownLeft: 2048 });
     expect(view.accounts.X).toMatchObject({ realizedToday: null, balance: null, dailyLossLimit: null, drawdownLeft: null });
+  });
+});
+
+describe('DLL nikdy větší než MLL (jen zobrazení)', () => {
+  it('lišta LIVE i kopírka omezí denní rezervu rezervou do MLL', async () => {
+    const data = rithmicAccountsBarData({
+      accounts: [{ name: 'T', closedPnl: 0, problem: null, fees: 0, cash: 48759, minBalance: 48000, lossLimit: 1200 }],
+      system: 'LucidTrading', viewAccount: 'T',
+    })!;
+    // MLL 759 < DLL 1200 → DLL zbývá jen 759.
+    expect(liveBarRiskLeft(data, 'T', null)).toEqual({ dll: 759, mll: 759 });
+    const { copierRisk } = await import('../lib/rithmicCopierView');
+    const account = { id: 'T', name: 'T', firm: 'x', balance: 48759, realizedToday: 0, dailyLossLimit: 1200, drawdownLeft: 759, drawdownMax: null, position: null, status: 'active' as const, copyOn: true, ratio: 1, maxContracts: null, latencyMs: null };
+    expect(copierRisk(account, null, 2)).toEqual({ ddLeft: 759, dllLeft: 759 });
+    // Se ziskem dne roste denní rezerva (měří se od ranního zůstatku), MLL ji dál omezuje.
+    expect(copierRisk({ ...account, realizedToday: 300, drawdownLeft: 2500 }, null, 2)).toEqual({ ddLeft: 2500, dllLeft: 1500 });
   });
 });

@@ -42,6 +42,8 @@ export interface CopierAccount {
   latencyMs: number | null;
   /** Neshoda pozice: broker hlásí jiné množství, než kopírka čekala. */
   brokerQuantity?: number;
+  /** Poplatky dne odečtené v `realizedToday` (Rithmic 3. 12.); chybí = neznámé. Jen zobrazení. */
+  feesToday?: number | null;
 }
 
 export interface CopierGroup {
@@ -99,8 +101,9 @@ export function copierRisk(account: CopierAccount, price: number | null, pointVa
   const ddLeft = account.drawdownLeft == null ? null : Math.max(0, account.drawdownLeft + open);
   if (account.status === 'breached') return { ddLeft: 0, dllLeft: 0 };
   if (account.dailyLossLimit == null) return { ddLeft, dllLeft: null };
+  // Denní limit se měří od ranního zůstatku (RMS `loss_limit` na P&L dne): zisk dne rezervu zvětší (jako lišta LIVE).
   const day = (account.realizedToday ?? 0) + open;
-  const dll = Math.max(0, account.dailyLossLimit + Math.min(0, day));
+  const dll = Math.max(0, account.dailyLossLimit + day);
   return { ddLeft, dllLeft: ddLeft == null ? dll : Math.min(dll, ddLeft) };
 }
 
@@ -205,7 +208,7 @@ export const COPIER_COLUMNS: Array<{ key: CopierColumnKey; label: string; width:
   { key: 'open', label: 'Otevřený P&L', width: 88, right: true },
   { key: 'sl', label: 'SL', width: 78, right: true },
   { key: 'tp', label: 'TP', width: 78, right: true },
-  { key: 'dd', label: 'Rezerva DD', width: 86, right: true, sort: 'dd' },
+  { key: 'dd', label: 'MLL zbývá', width: 86, right: true, sort: 'dd' },
   { key: 'ratio', label: 'Násobek', width: 62, right: true },
   { key: 'latency', label: 'Rychlost kopie', width: 88, right: true },
   { key: 'limit', label: 'Strop', width: 60, right: true },
@@ -215,8 +218,8 @@ export const COPIER_COLUMNS: Array<{ key: CopierColumnKey; label: string; width:
 export type CopierStripKey = 'day' | 'open' | 'sltp' | 'dll' | 'copy' | 'balance' | 'dd' | 'contracts';
 export const COPIER_STRIP: Array<{ key: CopierStripKey; label: string }> = [
   { key: 'day', label: 'Dnes' }, { key: 'open', label: 'Otevřeno' }, { key: 'sltp', label: 'SL / TP v USD' },
-  { key: 'dll', label: 'Nejbližší DLL' }, { key: 'copy', label: 'Kopíruje' }, { key: 'balance', label: 'Zůstatek' },
-  { key: 'dd', label: 'Nejmenší rezerva DD' }, { key: 'contracts', label: 'Kontraktů v pozici' },
+  { key: 'dll', label: 'Nejbližší DLL' }, { key: 'dd', label: 'Nejbližší MLL' }, { key: 'copy', label: 'Kopíruje' },
+  { key: 'balance', label: 'Zůstatek' }, { key: 'contracts', label: 'Kontraktů v pozici' },
 ];
 
 export interface CopierTableSettings {
@@ -229,11 +232,14 @@ export interface CopierTableSettings {
   redact: boolean;
   redactStart: number;
   redactEnd: number;
+  /** Verze uloženého nastavení (2 = 3. 12. 2026: do pruhu skupiny přibyl nejbližší MLL). */
+  version?: number;
 }
 export const COPIER_TABLE_DEFAULTS: CopierTableSettings = {
   order: COPIER_COLUMNS.map(c => c.key),
   hidden: ['latency', 'limit', 'link'],
-  strip: ['day', 'open', 'sltp', 'dll', 'copy'],
+  strip: ['day', 'open', 'sltp', 'dll', 'dd', 'copy'],
+  version: 2,
   sltp: 'sum', firm: true, dense: false, redact: false, redactStart: 3, redactEnd: 3,
 };
 export const COPIER_TABLE_STORAGE_KEY = 'at:copier:table';
@@ -249,10 +255,17 @@ export function parseCopierTableSettings(raw: unknown): CopierTableSettings {
   const order = list<CopierColumnKey>(r.order, cols) ?? [...d.order];
   for (const c of COPIER_COLUMNS) if (!order.includes(c.key)) order.push(c.key);
   const num = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(12, Math.round(v))) : def);
+  const strip = list<CopierStripKey>(r.strip, strips) ?? [...d.strip];
+  // Starší uložené nastavení (bez verze) dostane jednou nejbližší MLL hned za DLL; pak už rozhoduje uživatel.
+  if (!(typeof r.version === 'number' && r.version >= 2) && !strip.includes('dd')) {
+    const at = strip.indexOf('dll');
+    strip.splice(at < 0 ? strip.length : at + 1, 0, 'dd');
+  }
   return {
     order,
     hidden: list<CopierColumnKey>(r.hidden, cols) ?? [...d.hidden],
-    strip: list<CopierStripKey>(r.strip, strips) ?? [...d.strip],
+    strip,
+    version: 2,
     sltp: r.sltp === 'avg' ? 'avg' : 'sum',
     firm: typeof r.firm === 'boolean' ? r.firm : d.firm,
     dense: typeof r.dense === 'boolean' ? r.dense : d.dense,
@@ -294,7 +307,7 @@ export function rithmicCopierViewFromService(input: {
   const closed = typeof input.closedPnl === 'number' && Number.isFinite(input.closedPnl) ? input.closedPnl : null;
   const money = rithmicMoneyOf({ ...(input.money ?? {}), closedPnl: closed, ...(input.fees !== undefined ? { fees: input.fees } : {}) });
   const account: CopierAccount = {
-    id: name, name, firm: input.system?.trim() || 'Rithmic', balance: money.balance,
+    id: name, name, firm: input.system?.trim() || 'Rithmic', balance: money.balance, feesToday: money.feesToday,
     realizedToday: money.realizedToday,
     dailyLossLimit: money.dailyLossLimit, drawdownLeft: money.maxLossLeft, drawdownMax: null,
     position: p && p.quantity > 0 && p.entry != null ? { side: p.side, quantity: p.quantity, averagePrice: p.entry, stop: p.stop, target: p.target } : null,
@@ -320,6 +333,8 @@ export function rithmicCopierViewFromStatus(status: import('../services/rithmic/
   chartFees?: number | null;
   /** Peníze všech účtů přihlášení ze služby (3. 12. 2026): P&L, poplatky, hotovost, MLL, DLL — jen zobrazení. */
   serviceAccounts?: ReadonlyArray<RithmicMoneySource & { name: string }>;
+  /** Vlastní názvy účtů z lišty LIVE (tužka) — jen zobrazení; příkazy nesou dál číslo účtu (`id`). */
+  aliases?: Readonly<Record<string, string>>;
 }): CopierView {
   const moneyByName = new Map((input.serviceAccounts ?? []).map((item) => [item.name, item]));
   const accounts: Record<string, CopierAccount> = {};
@@ -347,8 +362,8 @@ export function rithmicCopierViewFromStatus(status: import('../services/rithmic/
       ...(chart ? { closedPnl: input.chartClosedPnl as number, ...(input.chartFees !== undefined ? { fees: input.chartFees } : {}) } : {}),
     });
     accounts[item.account] = {
-      id: item.account, name: item.account, firm: input.system ?? 'Rithmic',
-      balance: money.balance,
+      id: item.account, name: input.aliases?.[item.account]?.trim() || item.account, firm: input.system ?? 'Rithmic',
+      balance: money.balance, feesToday: money.feesToday,
       realizedToday: money.realizedToday,
       dailyLossLimit: money.dailyLossLimit, drawdownLeft: money.maxLossLeft,
       // Celou šíři MLL Rithmic neposílá (jen hranici) — ukazatel ji nehádá.

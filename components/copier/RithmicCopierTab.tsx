@@ -3,7 +3,8 @@
 // vypnout, zastavit, skupiny, zavřít). Rozhoduje vždy služba (brány zapnutí, INV-ARM-01); obrazovka jen zobrazuje.
 // Bez čerstvého stavu (15 s) se zapnutí ani změna skupin nepošlou, brzdy ano (INV-FRESH-03, INV-UI-02).
 // Bez kopírky ve službě: jen tvůj účet jako leader (jako dřív).
-import React, { Suspense, lazy, useMemo, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useMemo, useState } from 'react';
+import { readLiveAccountAliases, subscribeLiveAccountAliases } from '../../lib/liveAccountAliases';
 import { useRithmicLocalTrading } from '../../hooks/useRithmicLocalTrading';
 import { rithmicLocalAuth, rithmicLocalUrl } from '../../lib/rithmicLocalLink';
 import { rithmicCopierViewFromService, rithmicCopierViewFromStatus, type CopierGate } from '../../lib/rithmicCopierView';
@@ -40,6 +41,9 @@ const RithmicCopierTab: React.FC<{ open: boolean; narrow: boolean; isDark: boole
   const [problem, setProblem] = useState<string | null>(null);
   const setDemo = (next: CopierDemoScenario | null) => { setDemoState(next); try { if (next) window.localStorage.setItem(DEMO_KEY, next); else window.localStorage.removeItem(DEMO_KEY); } catch { /* jen tato záložka */ } };
   const trading = useRithmicLocalTrading({ url, enabled: open && url != null && demo == null, auth });
+  // Vlastní názvy účtů z lišty LIVE (jen zobrazení; příkazy nesou číslo účtu).
+  const [aliases, setAliases] = useState<Record<string, string>>(() => readLiveAccountAliases());
+  useEffect(() => subscribeLiveAccountAliases(setAliases), []);
   const summary = trading.position?.summary?.kind === 'position' ? trading.position.summary : null;
   const positionKnown = trading.link === 'open' && trading.helloFresh && trading.state != null && trading.position?.issueKind !== 'unknown';
   const status = trading.link === 'open' ? trading.copier?.status ?? null : null;
@@ -56,7 +60,8 @@ const RithmicCopierTab: React.FC<{ open: boolean; narrow: boolean; isDark: boole
     ...(trading.accountClosedFees !== undefined ? { chartFees: trading.silent ? null : trading.accountClosedFees } : {}),
     // Peníze ostatních účtů ze seznamu služby (jen zobrazení); bez odezvy služby se neukazují.
     serviceAccounts: trading.silent ? [] : trading.serviceAccounts,
-  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts]);
+    aliases,
+  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, aliases]);
 
   const actions = useMemo<CopierActions>(() => {
     if (!status) return NO_SERVICE_ACTIONS;

@@ -101,7 +101,7 @@ export function CopierGroupStrip({ view, group, settings, onSettings, settingsOp
           if (key === 'dll') return <span key={key} title="Nejbližší denní limit ve skupině">DLL <b className={`cp-num ${sum.nearestDll && sum.nearestDll.left <= 0 ? 'cp-loss' : ''}`}>{!sum.nearestDll ? '—' : sum.nearestDll.left <= 0 ? 'vyčerpán' : plainUsd(sum.nearestDll.left)}</b></span>;
           if (key === 'copy') return <span key={key}>Kopíruje <b className="cp-num">{sum.copying}/{sum.enabled}</b></span>;
           if (key === 'balance') return <span key={key}>Zůstatek <b className="cp-num">{plainUsd(sum.balance)}</b></span>;
-          if (key === 'dd') return <span key={key} title="Nejmenší rezerva DD ve skupině">DD <b className="cp-num">{sum.minDd ? plainUsd(sum.minDd.left) : '—'}</b></span>;
+          if (key === 'dd') return <span key={key} title="Nejbližší MLL ve skupině — nejmenší rezerva do hranice likvidace účtu (včetně otevřené pozice)">MLL <b className={`cp-num ${sum.minDd && sum.minDd.left <= 0 ? 'cp-loss' : ''}`}>{sum.minDd ? plainUsd(sum.minDd.left) : '—'}</b></span>;
           return <span key={key}>Pozice <b className="cp-num">{sum.contracts ? `${sum.contracts} MNQ` : '—'}</b></span>;
         })}
       </div>
@@ -528,7 +528,7 @@ export function CopierFollowerTable({ view, group, settings, edit, selectedId, o
     switch (k) {
       case 'balance': return <b className="cp-num">{plainUsd(a.balance == null ? null : a.balance + o)}</b>;
       case 'position': return <span className={`cp-num${a.brokerQuantity != null ? ' cp-loss' : ''}`}>{a.brokerQuantity != null ? `${posText(a)} ≠ ${a.position?.quantity ?? 0}` : posText(a)}</span>;
-      case 'day': { const d = copierDayPnl(a, view.price, view.pointValue); return <b className={`cp-num ${tone(d)}`}>{usdText(d)}</b>; }
+      case 'day': { const d = copierDayPnl(a, view.price, view.pointValue); return <b className={`cp-num ${tone(d)}`} title={a.feesToday != null ? `Po poplatcích ${usdText(-a.feesToday)} (jako u propky)` : undefined}>{usdText(d)}</b>; }
       case 'dll': return <b className={`cp-num ${warn(r.dllLeft, a.dailyLossLimit)}`}>{r.dllLeft == null ? '—' : r.dllLeft <= 0 ? 'vyčerpán' : plainUsd(r.dllLeft)}</b>;
       case 'open': return <b className={`cp-num ${a.position ? tone(o) : 'cp-mut'}`}>{a.position ? usdText(o) : '—'}</b>;
       case 'sl': return !a.position ? <span className="cp-mut">—</span> : a.position.stop == null ? <span className="cp-chip r">chybí</span> : <><span className="cp-num cp-loss">{fmtPrice(a.position.stop)}</span><small className={`cp-num ${tone(v?.sl ?? null)}`}>{usdText(v?.sl ?? null)}</small></>;
@@ -538,9 +538,12 @@ export function CopierFollowerTable({ view, group, settings, edit, selectedId, o
       case 'latency': return <span className="cp-num">{a.copyOn && a.status === 'active' && a.latencyMs != null ? `${a.latencyMs} ms` : '—'}</span>;
       case 'limit': return <span className={`cp-num${a.maxContracts == null ? ' cp-mut' : ''}`}>{limitText(a.maxContracts)}</span>;
       case 'link': return <span className="cp-mut">Rithmic · Mac</span>;
-      default: return statusChip(a, armed);
+      default: return a.id === group.leaderId ? <span className="cp-chip" title="Leader skupiny — podle něj se kopíruje">leader</span> : statusChip(a, armed);
     }
   };
+  // Leader jako první řádek (3. 12. 2026): jeho zůstatek, P&L, DLL a MLL jsou stejně důležité jako followerů. Do filtrů
+  // a hromadného výběru nepatří (kopírování se zapíná jen followerům).
+  const leaderRow = leader && filter === 'all' && (!q || `${leader.name} ${leader.firm}`.toLowerCase().includes(q.toLowerCase())) ? leader : null;
   return (
     <>
       {edit && <div className="cp-fth">
@@ -559,6 +562,14 @@ export function CopierFollowerTable({ view, group, settings, edit, selectedId, o
           <span>Zap.</span><span data-sort onClick={() => setSort(s => (s === 'name' ? null : 'name'))}>Účet{sort === 'name' ? ' ▾' : ''}</span>
           {cols.map(c => <span key={c.key} className={c.right ? 'r' : ''} {...(c.sort ? { 'data-sort': true, onClick: () => setSort(s => (s === c.sort ? null : c.sort!)) } : {})}>{c.label}{c.sort ? (sort === c.sort ? ' ▴' : ' ↕') : ''}</span>)}
         </div>
+        {leaderRow && (
+          <div key={`leader-${leaderRow.id}`} data-cp-row={leaderRow.id} data-cp-leader-row className={`cp-fr${selectedId === leaderRow.id ? ' sel' : ''}${leaderRow.status === 'breached' ? ' dead' : ''}${copierUnprotected(leaderRow) ? ' noprot' : ''}`} style={{ gridTemplateColumns: grid }} onClick={() => onOpen(leaderRow.id)}>
+            {edit && <span />}
+            <span className="cp-chip" title="Leader skupiny" style={{ justifySelf: 'start', padding: '0 5px', fontSize: 10 }}>L</span>
+            <span className="nm"><b><FirmDot firm={leaderRow.firm} />{shownName(leaderRow, settings)}</b>{settings.firm && <small>{leaderRow.firm} · leader</small>}</span>
+            {cols.map(c => <span key={c.key} className={c.right ? 'r' : ''}>{cell(leaderRow, c.key)}</span>)}
+          </div>
+        )}
         {rows.length ? rows.map(a => (
           <div key={a.id} data-cp-row={a.id} className={`cp-fr${selectedId === a.id ? ' sel' : ''}${a.status === 'breached' ? ' dead' : ''}${copierUnprotected(a) ? ' noprot' : ''}`} style={{ gridTemplateColumns: grid }} onClick={() => onOpen(a.id)}>
             {edit && <span className={`cp-ck${sel.has(a.id) ? ' on' : ''}`} onClick={(e) => { e.stopPropagation(); setSel(s => { const n = new Set(s); if (n.has(a.id)) n.delete(a.id); else n.add(a.id); return n; }); }}>{sel.has(a.id) ? '✓' : ''}</span>}
@@ -599,10 +610,10 @@ export function CopierAccountDetail({ view, group, id, settings, asSheet, onClos
         <small>{leader?.position?.stop != null ? `SL ${fmtPrice(leader.position.stop)}${leader.position.target != null ? ` · TP ${fmtPrice(leader.position.target)}` : ''} · ` : ''}jen ochranné příkazy, pozici nemění</small></div>}
       <div className="cp-bal"><div><small>Zůstatek</small><b className="cp-num">{plainUsd(a.balance == null ? null : a.balance + o)}</b></div></div>
       <div className="cp-edg">
-        <div><small>Denní P&L</small><b className={`cp-num ${tone(d)}`}>{usdText(d)}</b><em>{a.realizedToday == null ? 'realizované zatím nepřišlo' : `realizováno ${usdText(a.realizedToday)}`}</em></div>
+        <div><small>Denní P&L</small><b className={`cp-num ${tone(d)}`}>{usdText(d)}</b><em>{a.realizedToday == null ? 'realizované zatím nepřišlo' : `realizováno ${usdText(a.realizedToday)}${a.feesToday != null ? ` · po poplatcích ${usdText(-a.feesToday)}` : ''}`}</em></div>
         <div><small>Otevřený P&L</small><b className={`cp-num ${a.position ? tone(o) : ''}`}>{a.position ? usdText(o) : '—'}</b><em>{a.position ? `${posText(a)} @ ${fmtPrice(a.position.averagePrice)}` : 'bez pozice'}</em></div>
         <div><small>DLL zbývá</small><b className="cp-num">{r.dllLeft == null ? '—' : r.dllLeft <= 0 ? 'vyčerpán' : plainUsd(r.dllLeft)}</b>{bar(r.dllLeft, a.dailyLossLimit, 'linear-gradient(90deg,var(--cp-warn),var(--cp-win))')}<em>{a.dailyLossLimit == null ? 'bez denního limitu' : `limit ${plainUsd(a.dailyLossLimit)}`}</em></div>
-        <div><small>Rezerva DD</small><b className="cp-num">{r.ddLeft == null ? '—' : plainUsd(r.ddLeft)}</b>{bar(r.ddLeft, a.drawdownMax, 'linear-gradient(90deg,var(--cp-warn),var(--cp-accent))')}<em>{a.drawdownMax == null ? '—' : `trailing ${plainUsd(a.drawdownMax)}`}</em></div>
+        <div><small>MLL zbývá</small><b className={`cp-num ${r.ddLeft != null && r.ddLeft <= 0 ? 'cp-loss' : ''}`}>{r.ddLeft == null ? '—' : plainUsd(r.ddLeft)}</b>{bar(r.ddLeft, a.drawdownMax, 'linear-gradient(90deg,var(--cp-warn),var(--cp-accent))')}<em>{a.drawdownMax == null ? (r.ddLeft == null ? 'hranice likvidace neznámá' : 'do hranice likvidace účtu') : `trailing ${plainUsd(a.drawdownMax)}`}</em></div>
         <div><small>SL / TP</small><b className="cp-num">{!a.position ? '—' : naked ? <span className="cp-loss">chybí</span> : <><span className={tone(v?.sl ?? null)}>{usdText(v?.sl ?? null)}</span> / <span className={tone(v?.tp ?? null)}>{usdText(v?.tp ?? null)}</span></>}</b>
           <em>{!a.position ? 'nic čekajícího' : naked ? 'pozice bez ochrany' : `${fmtPrice(a.position.stop!)} / ${a.position.target != null ? fmtPrice(a.position.target) : '—'}`}</em></div>
         <div><small>Kopie</small><b className="cp-num">{isLead ? 'leader' : a.copyOn && a.status === 'active' && a.latencyMs != null ? `${a.latencyMs} ms` : '—'}</b><em>{isLead ? 'zdroj obchodů' : slip != null ? `skluz ${slip >= 0 ? '+' : '−'}${Math.abs(slip).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} b` : 'čeká na obchod'}</em></div>

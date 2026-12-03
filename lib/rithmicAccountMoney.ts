@@ -17,10 +17,11 @@ export interface RithmicMoneySource {
 }
 
 /**
- * Obsahuje `cash_on_hand` od Lucidu už poplatky dne? Neověřeno (Rithmic `rms_account_commission` neposílá,
- * poplatky dopočítáváme ze sazby). Do ověření se odečítají — rezerva MLL i zůstatek vyjdou spíš menší než větší.
+ * Ověřeno z `[rithmic-diag] pnl` 3. 12. 2026 (Lucid): `cash_on_hand` je RANNÍ hotovost — během dne se nemění;
+ * `account_balance` = ranní hotovost + uzavřený P&L − poplatky + otevřený P&L (TEST015: 50 005,50 + 1 102,50 − 5 =
+ * 51 103); `day_pnl` = uzavřený − poplatky + otevřený; `min_account_balance` (MLL) se během dne nemění.
+ * Zůstatek bez pozice = ranní hotovost + realizované po poplatcích; rezerva MLL = zůstatek − hranice.
  */
-export const RITHMIC_CASH_INCLUDES_FEES = false;
 
 export interface RithmicMoney {
   /** Realizovaný P&L dne PO poplatcích; bez známých poplatků = bez nich; null = neznámý. */
@@ -31,7 +32,7 @@ export interface RithmicMoney {
   dailyLossLimit: number | null;
   /** Rezerva do hranice likvidace (MLL) BEZ otevřené pozice; null = neznámá. */
   maxLossLeft: number | null;
-  /** Zůstatek bez otevřené pozice (hotovost, po poplatcích); null = neznámý. */
+  /** Zůstatek bez otevřené pozice (ranní hotovost + realizované dne po poplatcích); null = neznámý. */
   balance: number | null;
 }
 
@@ -45,12 +46,14 @@ export function rithmicMoneyOf(item: RithmicMoneySource): RithmicMoney {
   const cash = num(item.cash);
   const floor = num(item.minBalance);
   const loss = num(item.lossLimit);
-  const feesOut = RITHMIC_CASH_INCLUDES_FEES ? 0 : fees;
+  const realizedToday = closed === null ? null : fees === null ? closed : cents(closed - fees);
+  // Bez známých poplatků by zůstatek i rezerva vyšly větší, než jsou — pak se neukazují (nikdy optimisticky).
+  const balance = cash !== null && closed !== null && fees !== null ? cents(cash + closed - fees) : null;
   return {
-    realizedToday: closed === null ? null : fees === null ? closed : cents(closed - fees),
+    realizedToday,
     feesToday: closed !== null && fees !== null ? fees : null,
     dailyLossLimit: loss !== null && loss > 0 ? loss : null,
-    maxLossLeft: cash !== null && floor !== null && floor > 0 && feesOut !== null ? cents(cash - floor - feesOut) : null,
-    balance: cash !== null && feesOut !== null ? cents(cash - feesOut) : null,
+    maxLossLeft: balance !== null && floor !== null && floor > 0 ? cents(balance - floor) : null,
+    balance,
   };
 }

@@ -163,8 +163,10 @@ export function liveBarRiskLeft(data: LiveAccountBarData, accountId: string, tra
   const account = data.accounts.find(item => item.id === accountId);
   if (!account) return { dll: null, mll: null };
   const open = liveBarOpenPnl(data, accountId, tradedOpenPnl);
-  const dll = account.dailyLossLimit == null || account.realizedToday === null ? null : account.dailyLossLimit + account.realizedToday + open;
   const mll = account.maxLossLeft == null ? null : account.maxLossLeft + open;
+  const dayLeft = account.dailyLossLimit == null || account.realizedToday === null ? null : account.dailyLossLimit + account.realizedToday + open;
+  // Denní limit nikdy nedovolí víc, než zbývá do MLL (likvidace účtu přijde dřív) — stejně jako čára DLL v grafu a kopírka.
+  const dll = dayLeft === null ? null : mll === null ? dayLeft : Math.min(dayLeft, mll);
   return { dll, mll };
 }
 /** Skupina kopírky, jak ji posílá služba (jen to, co lišta potřebuje). */
