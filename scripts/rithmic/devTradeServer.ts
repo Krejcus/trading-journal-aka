@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { readOnlyViolation } from '../../services/rithmic/readOnlyGuard';
 import { scopeProblem, type DeviceScope } from '../../services/rithmic/devicePairing';
 import { createDeviceGateway, fileDeviceStore } from '../../services/rithmic/deviceGateway';
-import { RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery } from '../../services/rithmic/rmsQueryBudget';
+import { RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, peekRmsBudget, rmsBudgetBlockText, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery } from '../../services/rithmic/rmsQueryBudget';
 import { liveConsentAccounts, liveConsentPhrase, liveTradingConsentProblem, type LiveTradingConsent } from '../../services/rithmic/liveTradingConsent';
 import WebSocket, { WebSocketServer } from 'ws';
 import { RITHMIC_ACCOUNT_ID_BASE, RithmicAccountRegistry, type RithmicAccountRegistryEntry } from '../../services/rithmic/rithmicAccountRegistry';
@@ -65,7 +65,7 @@ const READ_JOB = READ_ONLY && process.env.RITHMIC_READ_JOB === '1';
  * Stálá obchodní služba pod launchd (install-rithmic-service.sh nastaví proměnnou; fáze 2 v3.1, F). Politika obnovy:
  * odmítnuté přihlášení, zastavený adaptér (vynucené odhlášení, vyčerpané okno) a 3 nepovedené starty v řadě = trvalá
  * blokace do ruční instalace (kód 0, launchd nerestartuje); jinak kód 1 a launchd za 30 s zkusí znovu. Automatika
- * čerpá jen rezervu čtení (300/400 dotazů týdně, 12/20 přihlášení za hodinu) — zbytek zůstává ručnímu zavírání.
+ * čerpá jen strop služby (400 ze 450 dotazů týdně, 12/20 přihlášení za hodinu) — zbytek zůstává ručnímu zavírání.
  */
 const SERVICE_JOB = process.argv.includes('--always-trading') && process.env.RITHMIC_SERVICE_JOB === '1';
 const serviceHoldFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'service-manual-start-required');
@@ -544,17 +544,31 @@ async function main(): Promise<void> {
   /** Oznámení změny účtu od Rithmicu po účtech (čas posledního) — limity čte jen účet, kterého se týká (§27 bod 10). */
   const accountSignals = new Map<string, number>();
   const budgetFile = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-' + Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url') + '.json');
+  /**
+   * Týdenní strop TOHOTO běhu. Čtení i stálá služba (běží pořád) mají nižší strop než ruční režim — rozdíl patří ručnímu
+   * zavírání (`lucid.sh zavirani` po zastavení služby). Stálá služba obsluhuje všechny účty a kopírku, proto má víc
+   * než čtení (3. 12. 2026: se stropem čtení došel rozpočet ve středu a kopírka nešla zapnout).
+   */
+  const weeklyCap = READ_ONLY ? RMS_READ_ONLY_WEEKLY_CAP : SERVICE_JOB ? RMS_SERVICE_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;
+  /** Rezervy, jejichž vyčerpání už log ohlásil (každá zvlášť; uvolní je až úspěšné čtení se stejnou nebo vyšší rezervou). */
+  const reserveWarned = new Set<number>();
+  let budgetWriteWarned = false;
   /** Zapíše jeden dotaz do trvalého rozpočtu; false = strop vyčerpán nebo stav nejde uložit (pak se nečte). */
   const spendBudget = (reserve = 0): boolean => {
     let stored: unknown = undefined;
     try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
-    // Čtení (běží pořád) má nižší strop — zbytek týdne patří obchodu a zavírání. `reserve` = čtení ostatních účtů
-    // a „Načíst účty“ nechají rezervu pro přihlášení a výchozí účet (§27 bod 10).
-    const spent = spendRmsQuery(stored, Date.now(), (READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP) - reserve);
+    // `reserve` = čtení limitů a „Načíst účty“ nechají spodek stropu pro přihlášení (a čtení ostatních účtů i pro
+    // výchozí účet, §27 bod 10).
+    const spent = spendRmsQuery(stored, Date.now(), weeklyCap - reserve);
     if (!spent.allowed) {
-      if (reserve > 0) return false;
-      if (!budgetWarned) console.error(`[limity] Týdenní strop ${READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP} dotazů na účty a limity u Rithmicu je vyčerpán (nebo jeho záznam ${budgetFile} nejde přečíst) — limity se už nečtou a služba se po výpadku sama nepřihlásí; nové vstupy odmítne, až limity zestárnou.`);
+      if (reserve > 0) {
+        // Dřív mlčelo: 3. 12. 2026 kopírka nešla zapnout a v logu nebylo proč.
+        if (!reserveWarned.has(reserve)) console.error(`[limity] Rozpočet dotazů pro čtení limitů je vyčerpán (strop ${weeklyCap} týdně, rezerva ${reserve} pro přihlášení; nebo záznam ${budgetFile} nejde přečíst) — limity účtů se nečtou; účet bez čerstvých limitů nové vstupy odmítne a kopírku s ním nejde zapnout.`);
+        reserveWarned.add(reserve);
+        return false;
+      }
+      if (!budgetWarned) console.error(`[limity] Týdenní strop ${weeklyCap} dotazů na účty a limity u Rithmicu je vyčerpán (nebo jeho záznam ${budgetFile} nejde přečíst) — limity se už nečtou a služba se po výpadku sama nepřihlásí; nové vstupy odmítne, až limity zestárnou.`);
       budgetWarned = true;
       return false;
     }
@@ -562,7 +576,15 @@ async function main(): Promise<void> {
       mkdirSync(dirname(budgetFile), { recursive: true });
       writeFileSync(`${budgetFile}.tmp`, JSON.stringify(spent.state), { mode: 0o600 });
       renameSync(`${budgetFile}.tmp`, budgetFile);
-    } catch { return false; }
+    } catch (error) {
+      if (!budgetWriteWarned) console.error(`[limity] Rozpočet dotazů nejde uložit (${error instanceof Error ? error.message : String(error)}; ${budgetFile}) — bez záznamu se limity nečtou ani se služba nepřihlašuje.`);
+      budgetWriteWarned = true;
+      return false;
+    }
+    // Další vyčerpání (služba běží týdny) se ohlásí znovu — ale úspěch s nižší rezervou (přihlášení, výchozí účet)
+    // neodjistí hlášku pro vyšší rezervu, která vyčerpaná zůstává.
+    budgetWarned = false; budgetWriteWarned = false;
+    for (const warned of reserveWarned) if (warned <= reserve) reserveWarned.delete(warned);
     return true;
   };
   // Každé přihlášení k příkazům posílá dotaz na seznam účtů: hodinový strop proti kmitajícímu spojení + týdenní rozpočet.
@@ -582,7 +604,7 @@ async function main(): Promise<void> {
     if (!rmsLoginAllowed(recentLogins, now, loginCap).allowed) return `okno přihlášení k účtu (${loginCap}/h) je plné`;
     let stored: unknown = undefined;
     try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
-    if (!spendRmsQuery(stored, now, READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP).allowed) return 'týdenní rozpočet dotazů je vyčerpaný (nebo nečitelný)';
+    if (!spendRmsQuery(stored, now, weeklyCap).allowed) return 'týdenní rozpočet dotazů je vyčerpaný (nebo nečitelný)';
     return null;
   };
   /** Poslední odmítnutí přihlášení k účtu bylo kvůli rozpočtu / oknu (samo se uvolní), ne kvůli stavu. */
@@ -1137,7 +1159,7 @@ async function main(): Promise<void> {
       },
     },
   });
-  // Stálá služba: když by přihlášení k účtu stejně neprošlo (okno 12/h, týden 300), nepřihlašovat ani ceny a historii —
+  // Stálá služba: když by přihlášení k účtu stejně neprošlo (okno 12/h, týdenní strop služby), nepřihlašovat ani ceny a historii —
   // levné opakování by jinak každých 30 s spálilo dvě přihlášení a okno cen (critic 29. 11., 4. kolo, P2-2). Jen čtení.
   if (SERVICE_JOB) {
     const block = accountLoginPrecheck();
@@ -1371,6 +1393,18 @@ async function main(): Promise<void> {
   const LIMITS_WANTED_MS = 15 * 60_000;
   /** Rezerva týdenního stropu, kterou čtení ostatních účtů nesmí vzít (přihlášení, výchozí účet, „Načíst účty“). */
   const OTHER_ACCOUNTS_RESERVE = 60;
+  /** Rezerva čtení limitů: výchozí účet nechá spodek pro přihlášení, ostatní účty i pro výchozí účet. */
+  const limitsReserve = (isDefault: boolean): number => (isDefault ? RMS_DEFAULT_ACCOUNT_RESERVE : OTHER_ACCOUNTS_RESERVE);
+  /**
+   * Proč rozpočet teď čtení limitů účtu nedovolí — JEN text pro bránu zapnutí a log. Nic neutrácí a nic neautorizuje:
+   * o čtení rozhoduje `spendBudget`, o zapnutí `limitsFor`.
+   */
+  const limitsBudgetProblem = (isDefault: boolean): string | null => {
+    let stored: unknown = undefined;
+    try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
+    return rmsBudgetBlockText(peekRmsBudget(stored, Date.now(), weeklyCap - limitsReserve(isDefault)));
+  };
   async function refreshLimits() {
     // Jen čtení: limity pro příkazy nejsou potřeba a každé čtení stojí dotaz z týdenního rozpočtu.
     if (READ_ONLY || !broker.isConnected()) return;
@@ -1398,7 +1432,7 @@ async function main(): Promise<void> {
     slot.attemptAt = Date.now();
     slot.attemptOk = false;
     slot.attemptEpoch = epochNow;
-    if (!spendBudget(isDefault ? 0 : OTHER_ACCOUNTS_RESERVE)) return;
+    if (!spendBudget(limitsReserve(isDefault))) return;
     slot.loading = true;
     try {
       const limits = await broker.readQuantityLimits(account, product);
@@ -1826,7 +1860,13 @@ async function main(): Promise<void> {
       accountBusy: (name) => {
         if (refreshingAccounts) return 'služba právě načítá účty';
         if ((soloActive.get(name) ?? 0) > 0) return 'na účtu právě běží samostatný příkaz';
-        if (ALL_ACCOUNTS && !limitsFor(name)) { wantLimits(name); void refreshLimits(); return 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli'; }
+        if (ALL_ACCOUNTS && !limitsFor(name)) {
+          // Pravdivý důvod (jen text, brána blokuje stejně): vyčerpaný rozpočet se „za chvíli“ neuvolní. Nahlédnutí PŘED
+          // vyžádáním čtení (to utrácí hned) a ne u čtení, které právě letí — to by vypadalo jako vyčerpaný rozpočet.
+          const budget = limitSlots.get(name)?.loading ? null : limitsBudgetProblem(name === defaultName());
+          wantLimits(name); void refreshLimits();
+          return budget ?? 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli';
+        }
         return null;
       },
       symbols: () => [CONTRACT],
@@ -1923,12 +1963,15 @@ async function main(): Promise<void> {
       const stored = JSON.parse(readFileSync(budgetFile, 'utf8'));
       const logins: unknown = JSON.parse(readFileSync(loginWindowFile, 'utf8'));
       if (!Array.isArray(logins) || !logins.every(Number.isFinite)) return false;
-      // Nástupce stálé služby běží pod launchd se stropy rezervy (300/týden, 12/h) — počítat proti NIM, ne proti
-      // výchozím 400/20 (Codex 29. 11., 3. kolo, P1-5; critic P2-3). Dva dotazy: seznam účtů + první čtení limitů.
-      const weeklyCap = ALWAYS ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;
-      const first = spendRmsQuery(stored, now, weeklyCap);
+      // Nástupce stálé služby běží pod launchd se stropy služby (400/týden, 12/h) — počítat proti NIM, ne proti ručním
+      // 450/20 (Codex 29. 11., 3. kolo, P1-5; critic P2-3). Podle `ALWAYS`, ne podle stropu TOHOTO běhu: i ruční běh
+      // `--always-trading` předává launchd službě (critic 3. 12.). Dva dotazy: seznam účtů + jedno čtení limitů. Čtení
+      // výchozího účtu má navíc vlastní rezervu: těsně pod stropem se nástupce přihlásí, ale jeho limity už nepřečte
+      // (stejně jako by je neobnovil předchůdce) — vstupy pak stojí, zavírání ne.
+      const successorWeeklyCap = ALWAYS ? RMS_SERVICE_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;
+      const first = spendRmsQuery(stored, now, successorWeeklyCap);
       return successorBudgetOk({
-        now, weeklyAllowedTwice: first.allowed && spendRmsQuery(first.state, now, weeklyCap).allowed,
+        now, weeklyAllowedTwice: first.allowed && spendRmsQuery(first.state, now, successorWeeklyCap).allowed,
         recentAccountLogins: logins as number[], accountLoginCap: ALWAYS ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP,
         // Nástupce se musí přihlásit i ke cenám a historii (dvě přihlášení ve vlastním okně) — Codex 29. 11., v3 P1-7.
         // Okno cen a historie z DISKU (nástupce startuje z něj; nečitelné = žádné předání).
@@ -1962,8 +2005,19 @@ async function main(): Promise<void> {
         if (READ_ONLY) throw new Error('účet je připojený jen pro čtení');
         if (typeof command.groupId !== 'string') throw new Error('chybí skupina');
         const armed = active.arm(command.groupId, typeof command.expectRevision === 'number' ? command.expectRevision : undefined);
-        if (!armed.ok) return { armed: false, blockers: (armed as { blockers: string[] }).blockers, status: active.status() };
+        if (!armed.ok) {
+          const blockers = (armed as { blockers: string[] }).blockers;
+          // Odmítnutí do logu (3. 12. 2026: zapnutí nešlo a v logu nebylo proč).
+          console.log(`[kopírka] zapnutí odmítnuto (${who}): ${blockers.join(' · ')}`);
+          return { armed: false, blockers, status: active.status() };
+        }
         console.log(`[kopírka] zapnuto (${who})`);
+        // Zapnuto s vyčerpaným rozpočtem čtení: limity účtů skupiny už nejde obnovit — po zestárnutí nové vstupy stojí.
+        // Jen log — po úspěšném zapnutí nesmí nic z toho skončit chybou příkazu.
+        try {
+          const budget = limitsBudgetProblem(false);
+          if (budget) console.log(`[limity] POZOR: kopírka je zapnutá, ale ${budget} — načtené limity vydrží nejvýš ${RMS_LIMITS_MAX_AGE_MS / 3_600_000} h od načtení, pak nové vstupy stojí`);
+        } catch { /* jen log */ }
         return { armed: true, status: active.status() };
       }
       case 'copier-groups': {

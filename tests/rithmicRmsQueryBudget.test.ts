@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  RMS_LIMITS_MAX_AGE_MS, RMS_LIMITS_RECONNECT_MIN_MS, RMS_LIMITS_REFRESH_MS, RMS_LIMITS_RETRY_MS, RMS_QUERY_WEEKLY_CAP,
-  RMS_LOGINS_PER_HOUR_CAP, rmsBudgetWeek, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery,
+  RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LIMITS_RECONNECT_MIN_MS, RMS_LIMITS_REFRESH_MS, RMS_LIMITS_RETRY_MS, RMS_QUERY_WEEKLY_CAP,
+  RMS_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, peekRmsBudget, rmsBudgetBlockText, rmsBudgetWeek, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery,
 } from '../services/rithmic/rmsQueryBudget';
 
 // 18. 11. 2026 v 1:40 Rithmic vypnul uživatele: služba četla limity účtu každých 5 s a vyčerpala tvrdý limit
@@ -107,7 +107,7 @@ describe('rozpočet dotazů na limity účtu (RMS)', () => {
     // Pořadí: rozestup → zápis pokusu → rozpočet (ostatní účty s rezervou) → teprve pak dotaz na Rithmic.
     const due = server.indexOf('if (!rmsLimitsReadDue(');
     const mark = server.indexOf('slot.attemptAt = Date.now();');
-    const budget = server.indexOf('if (!spendBudget(isDefault ? 0 : OTHER_ACCOUNTS_RESERVE)) return;');
+    const budget = server.indexOf('if (!spendBudget(limitsReserve(isDefault))) return;');
     const query = server.indexOf('await broker.readQuantityLimits(account, product)');
     expect(due).toBeGreaterThan(0);
     expect(mark).toBeGreaterThan(due);
@@ -120,5 +120,84 @@ describe('rozpočet dotazů na limity účtu (RMS)', () => {
     // Přihlášení jde do téhož rozpočtu a záznam leží mimo worktree.
     expect(server).toMatch(/createRithmicBroker\(\{\n    loginAllowed,/);
     expect(server).toMatch(/join\(userInfo\(\)\.homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic', 'rms-query-budget-'/);
+  });
+});
+
+// 3. 12. 2026: stálá služba se 7 účty vyčerpala strop čtení (300) ve středu → limity účtů skupin se nenačetly a
+// kopírka nešla zapnout; brána hlásila „zkus za chvíli“ a log mlčel.
+describe('stropy režimů a nahlédnutí do rozpočtu (3. 12. 2026)', () => {
+  const OTHER = 60; // OTHER_ACCOUNTS_RESERVE ve službě
+  const week = rmsBudgetWeek(T0);
+
+  it('čtení ≤ služba < ruční režim (rozdíl = rezerva ručního zavírání); i nejvyšší strop ×4 se vejde pod 2000', () => {
+    expect(RMS_READ_ONLY_WEEKLY_CAP).toBeLessThanOrEqual(RMS_SERVICE_WEEKLY_CAP);
+    expect(RMS_SERVICE_WEEKLY_CAP).toBeLessThan(RMS_QUERY_WEEKLY_CAP);
+    expect(RMS_QUERY_WEEKLY_CAP - RMS_SERVICE_WEEKLY_CAP).toBeGreaterThanOrEqual(50);
+    expect(Math.max(RMS_QUERY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, RMS_READ_ONLY_WEEKLY_CAP) * 4).toBeLessThan(2000);
+    // rezervy čtení nechají kladný prostor a výchozí účet nechá něco přihlášením
+    expect(RMS_READ_ONLY_WEEKLY_CAP - OTHER).toBeGreaterThan(0);
+    expect(RMS_DEFAULT_ACCOUNT_RESERVE).toBeGreaterThan(0);
+    expect(RMS_DEFAULT_ACCOUNT_RESERVE).toBeLessThan(OTHER);
+  });
+
+  it('stav z 3. 12. (278): se stropem čtení ostatní účty nečtou, se stropem služby ano', () => {
+    const stored = { week, count: 278 };
+    expect(spendRmsQuery(stored, T0, RMS_READ_ONLY_WEEKLY_CAP - OTHER).allowed).toBe(false);
+    expect(spendRmsQuery(stored, T0, RMS_SERVICE_WEEKLY_CAP - OTHER).allowed).toBe(true);
+  });
+
+  it('nahlédnutí neutrácí a shoduje se s utracením: hranice 339/340 s rezervou a 399/400 bez ní', () => {
+    for (const [count, cap] of [[339, RMS_SERVICE_WEEKLY_CAP - OTHER], [340, RMS_SERVICE_WEEKLY_CAP - OTHER], [399, RMS_SERVICE_WEEKLY_CAP], [400, RMS_SERVICE_WEEKLY_CAP]] as const) {
+      const stored = { week, count };
+      const peek = peekRmsBudget(stored, T0, cap);
+      expect(peek.kind === 'ok').toBe(spendRmsQuery(stored, T0, cap).allowed);
+      expect(stored).toEqual({ week, count });
+    }
+    expect(peekRmsBudget({ week, count: 339 }, T0, 340)).toEqual({ kind: 'ok', count: 339, cap: 340 });
+    expect(peekRmsBudget({ week, count: 340 }, T0, 340)).toEqual({ kind: 'exhausted', count: 340, cap: 340, resetAt: Date.UTC(2026, 10, 23) });
+  });
+
+  it('chybějící záznam = nula; starý týden = nula; nečitelný záznam je JINÝ stav než vyčerpaný (sám se neuvolní)', () => {
+    expect(peekRmsBudget(undefined, T0, 340)).toEqual({ kind: 'ok', count: 0, cap: 340 });
+    expect(peekRmsBudget({ week: '2026-11-09', count: 999 }, T0, 340)).toEqual({ kind: 'ok', count: 0, cap: 340 });
+    for (const broken of [null, '', 'unreadable', { week, count: -1 }, { week: 'x', count: 1 }, { count: 5 }]) {
+      expect(peekRmsBudget(broken, T0, 340)).toEqual({ kind: 'unreadable' });
+      expect(spendRmsQuery(broken, T0, 340).allowed).toBe(false);
+    }
+  });
+
+  it('záznam z budoucího týdne (posunuté hodiny) se nenuluje: pod stropem čte, vyčerpaný neslibuje pondělí', () => {
+    expect(peekRmsBudget({ week: '2026-11-30', count: 10 }, T0, 340)).toEqual({ kind: 'ok', count: 10, cap: 340 });
+    expect(spendRmsQuery({ week: '2026-11-30', count: 10 }, T0, 340).allowed).toBe(true);
+    expect(peekRmsBudget({ week: '2026-11-30', count: 340 }, T0, 340)).toEqual({ kind: 'future-week', week: '2026-11-30', count: 340, cap: 340 });
+    expect(spendRmsQuery({ week: '2026-11-30', count: 340 }, T0, 340).allowed).toBe(false);
+  });
+
+  it('text důvodu: pravdivý počet a strop; „nový týden“ jen u skutečně vyčerpaného rozpočtu', () => {
+    expect(rmsBudgetBlockText({ kind: 'ok', count: 1, cap: 340 })).toBeNull();
+    const exhausted = rmsBudgetBlockText(peekRmsBudget({ week, count: 341 }, T0, 340))!;
+    expect(exhausted).toContain('stav 341, čtení limitů tohoto účtu jen do 340');
+    expect(exhausted).toContain('pondělí 00:00 UTC');
+    const unreadable = rmsBudgetBlockText({ kind: 'unreadable' })!;
+    expect(unreadable).toContain('nejde přečíst');
+    expect(unreadable).not.toContain('pondělí');
+    const future = rmsBudgetBlockText(peekRmsBudget({ week: '2026-11-30', count: 340 }, T0, 340))!;
+    expect(future).toContain('z budoucího týdne');
+    expect(future).not.toContain('pondělí');
+  });
+
+  it('spouštěč: odmítnuté čtení i selhání zápisu se ohlásí (jednou za vyčerpání), odmítnuté zapnutí jde do logu', () => {
+    const server = readFileSync(new URL('../scripts/rithmic/devTradeServer.ts', import.meta.url), 'utf8');
+    expect(server).toContain('if (!reserveWarned.has(reserve)) console.error(`[limity] Rozpočet dotazů pro čtení limitů je vyčerpán');
+    expect(server).toContain('if (!budgetWriteWarned) console.error(`[limity] Rozpočet dotazů nejde uložit');
+    expect(server).toContain('budgetWarned = false; budgetWriteWarned = false;');
+    // úspěch s nižší rezervou neodjistí hlášku pro vyšší (stále vyčerpanou) rezervu
+    expect(server).toContain('for (const warned of reserveWarned) if (warned <= reserve) reserveWarned.delete(warned);');
+    // rezerva ostatních účtů, se kterou počítají testy výše
+    expect(server).toContain('const OTHER_ACCOUNTS_RESERVE = 60;');
+    expect(server).toContain("console.log(`[kopírka] zapnutí odmítnuto (${who}): ${blockers.join(' · ')}`);");
+    expect(server).toContain('const budget = limitsBudgetProblem(false);');
+    // hodinový strop přihlášení služby se nezměnil
+    expect(server.match(/const loginCap = READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;/g)?.length).toBe(2);
   });
 });

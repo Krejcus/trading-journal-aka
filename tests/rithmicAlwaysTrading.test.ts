@@ -113,7 +113,10 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     // nečitelná blokace = blokace
     expect(server).toContain("const reason = holdState(() => readFileSync(serviceHoldFile, 'utf8')) ?? installMarkActive();");
     expect(server).toContain('const loginCap = READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;');
-    expect(server).toContain('READ_ONLY || SERVICE_JOB ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP');
+    // týdenní strop: čtení 300, stálá služba 400, ruční režim 450 (rezerva ručního zavírání) — jedna hodnota pro utracení i předběžnou kontrolu
+    expect(server).toContain('const weeklyCap = READ_ONLY ? RMS_READ_ONLY_WEEKLY_CAP : SERVICE_JOB ? RMS_SERVICE_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;');
+    expect(server).toContain('const spent = spendRmsQuery(stored, Date.now(), weeklyCap - reserve);');
+    expect(server).toContain("if (!spendRmsQuery(stored, now, weeklyCap).allowed) return 'týdenní rozpočet dotazů je vyčerpaný (nebo nečitelný)';");
 
   });
   it('instalátor: jen kanonický čistý checkout, účet z lucid.env, výchozí strop 3 a SL povinný, nahradí čtení', () => {
@@ -189,7 +192,10 @@ describe('řízené předání v2 (fáze 2 v3.1, G)', () => {
     expect(server).toContain('if (!checkingRestart && pid === process.pid && bound && mayHandOff(true)) {');
     expect(server).toContain('maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {})');
     expect(server).toContain("recentPlantLogins: (() => { const stored: unknown = JSON.parse(readFileSync(plantWindowFile, 'utf8'));");
-    expect(server).toContain('const weeklyCap = ALWAYS ? RMS_READ_ONLY_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;');
+    // nástupce = launchd služba se stropem služby, i když předává ruční běh `--always-trading` (ne strop TOHOTO běhu)
+    expect(server).toContain('const successorWeeklyCap = ALWAYS ? RMS_SERVICE_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;');
+    expect(server).toContain('const first = spendRmsQuery(stored, now, successorWeeklyCap);');
+    expect(server).toContain('weeklyAllowedTwice: first.allowed && spendRmsQuery(first.state, now, successorWeeklyCap).allowed,');
   });
   it('klient: úspěch jen s výslovným accepted, koncem procesu a záznamem běhu ended-clean téhož runId', () => {
     expect(client).toContain("if (message.accepted === true && state === 'commit') return finish({ pid, runId, accepted: true });");
@@ -323,7 +329,18 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
   });
   it('limity: každý obchodovaný účet své (strop rms); bez limitů členů skupiny kopírka nejde zapnout; stav RMS zatím jen log', () => {
     expect(server).toContain('...(ALL_ACCOUNTS ? { quantityLimits: () => { if (account !== undefined) wantLimits(account); return limitsFor(account); } }');
-    expect(server).toContain("if (ALL_ACCOUNTS && !limitsFor(name)) { wantLimits(name); void refreshLimits(); return 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli'; }");
+    // brána blokuje vždy, když limity nejsou; důvod rozpočtu je jen text — nahlédnutí před vyžádáním čtení a ne u čtení v letu
+    const busy = server.slice(server.indexOf('if (ALL_ACCOUNTS && !limitsFor(name)) {'));
+    const peek = busy.indexOf('const budget = limitSlots.get(name)?.loading ? null : limitsBudgetProblem(name === defaultName());');
+    const want = busy.indexOf('wantLimits(name); void refreshLimits();');
+    const out = busy.indexOf("return budget ?? 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli';");
+    expect(peek).toBeGreaterThan(0);
+    expect(want).toBeGreaterThan(peek);
+    expect(out).toBeGreaterThan(want);
+    expect(out).toBeLessThan(400 + peek);
+    // text rozpočtu počítá se STEJNOU rezervou jako čtení a nic neutrácí
+    expect(server).toContain('return rmsBudgetBlockText(peekRmsBudget(stored, Date.now(), weeklyCap - limitsReserve(isDefault)));');
+    expect(server).toContain('const limitsReserve = (isDefault: boolean): number => (isDefault ? RMS_DEFAULT_ACCOUNT_RESERVE : OTHER_ACCOUNTS_RESERVE);');
     expect(server).toContain('console.log(`[limity] ${name}: stav účtu u Rithmicu „${status ?? \'neuveden\'}“`);');
     expect(server).not.toContain('accountStatusProblem');
   });

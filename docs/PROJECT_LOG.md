@@ -288,6 +288,20 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: kopírka Rithmic nešla zapnout — vyčerpaný rozpočet dotazů RMS; strop stálé služby 300 → 400 — PŘIPRAVENO ve větvi `fix/rithmic-service-budget-20261203`, NENASAZENO
+
+- **Problém:** 3. 12. ráno ARM obou skupin odmítnut hláškou „limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli“, v logu služby nic. Týdenní rozpočet dotazů (`rms-query-budget-….json`) stál na 278. Stálá služba měla strop čtení 300 a čtení limitů jiného než výchozího účtu nechává rezervu 60 → ostatní účty četly jen do 240. Limity (platnost 7 h, jen pro aktuální přihlášení) účtů skupin TEST012–017 se tedy nenačetly a brána `accountBusy` blokovala až do pondělního resetu.
+- **Proč rozpočet došel:** strop 300 vznikl pro jeden účet; od 1. 12. služba čte 7 účtů (po 6 h a po každém přihlášení), za 4 dny 11 startů služby a ukončený výchozí účet TEST001 čte na každé oznámení změny účtu. Přesný rozpad z logu nejde doložit (starší řádky bez času).
+- **Oprava (rychlá, dnešní):**
+  - stropy: čtení 300 (beze změny), **stálá služba 400** (`RMS_SERVICE_WEEKLY_CAP`), **ruční režim 450** (`RMS_QUERY_WEEKLY_CAP`, dřív 400) — rozdíl 50 je rezerva pro nouzové `lucid.sh zavirani` po zastavení služby; hodinové stropy přihlášení beze změny;
+  - čtení limitů výchozího účtu nechává 20 pro přihlášení (`RMS_DEFAULT_ACCOUNT_RESERVE`), ostatní účty dál 60;
+  - předání nástupci počítá proti stropu služby podle `ALWAYS`, ne podle stropu běžícího procesu;
+  - brána zapnutí říká pravý důvod (vyčerpaný rozpočet se stavem a hranicí / nečitelný záznam / záznam z budoucího týdne) — jen text, blokuje stejně; nahlédnutí neutrácí;
+  - log: vyčerpaná rezerva čtení, selhání zápisu rozpočtu, každé odmítnuté zapnutí s důvody, zapnutí s vyčerpaným rozpočtem.
+- **Invarianty:** INV-ARM-01 (soubor bran beze změny), INV-DEFAULT-02, INV-RISK-01 (limity dál ≤ 7 h a per přihlášení), INV-BRAKE-01/03 a INV-TRAD-09 (rezerva ručního zavírání zůstává), INV-UI-01/03. `copier-design-critic`: návrh — varianta bez ruční rezervy OPRAVIT PŘED COMMITEM, s rezervou OK S VÝHRADAMI; hotový diff OK S VÝHRADAMI (výhrady zapracovány).
+- **Známé / odloženo do plného řešení:** méně dotazů (číst po přihlášení a na oznámení, ne po 6 h; dotaz 304 jednou pro všechny účty; nečíst ukončený výchozí účet), ukazatel rozpočtu v appce, historie týdnů (čas nulování čítače u Rithmicu je NEOVĚŘENÝ — 450 týdně stojí na předpokladu týdenního nulování), `--close-only` čte limity z nouzové rezervy, brána ARM nehlídá zbývající platnost limitů. Do pondělí zbývá ostatním účtům ~58 čtení sdílených s TEST001 — vyhnout se opakovaným restartům.
+- **Ověření:** tsc 0, 4656 testů zelených. Proti brokerovi neověřeno; nasazení = přeinstalace služby (Filip, bez pozice), nejlépe jednou instalací s větví diagnostiky účtů `feat/rithmic-account-diag-20261203`.
+
 ### 2026-12-03 — Claude: ekonomické zprávy v LIVE grafu (PC) — NASAZENO 3. 12. (web)
 
 - **Proč:** Filip chce vidět plánované zprávy přímo v grafu, aby nešel do obchodu těsně před NFP apod.
