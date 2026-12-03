@@ -288,7 +288,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-03 — Claude: vlastní zvuky a volba tónů stejné na PC i v telefonu — POSTAVENO ve větvi, NENASAZENO (čeká migrace)
+### 2026-12-03 — Claude: vlastní zvuky a volba tónů stejné na PC i v telefonu — NASAZENO 3. 12. (migrace 20261203130208, web + iPhone a7d9ef94)
 
 - **Proč:** Filip chce zvuky „synchronní“. Dosud ležely vlastní soubory jen v IndexedDB zařízení a volba tónů
   (vyplnění / SL / TP) v localStorage; čistá reinstalace iPhonu je mazala (3. 12. dvakrát).
@@ -302,9 +302,10 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - **Telefon:** list alertu nově nabízí vlastní zvuky a tlačítko + pro nahrání.
 - **Limit iOS beze změny:** v oznámení při zavřené appce hraje výchozí zvuk (vlastní soubor nejde přibalit).
 - **Změna pravidla:** test dřív hlídal, že `priceAlertSounds` nesahá na síť; teď smí jen do tohoto bucketu a tabulky.
-- **Neověřeno:** skutečná synchronizace mezi zařízeními — tabulky v produkci ještě nejsou.
+- **Neověřeno:** skutečný přenos mezi zařízeními — po nasazení jsou tabulky i bucket prázdné, první zvuky se
+  nahrají, až Filip otevře LIVE na PC. Migrace šla přes Supabase konektor (CLI uvízlo na systémovém okně macOS).
 
-### 2026-12-03 — Claude: telefon — kříž po klepnutí na alert už nezmizel — OPRAVENO ve větvi, NENASAZENO
+### 2026-12-03 — Claude: telefon — kříž po klepnutí na alert už nezmizel — NASAZENO 3. 12. (web + iPhone a7d9ef94)
 
 - **Příznak (Filip):** klepnutí na alert nebo na jeho úpravu rozsvítí v telefonním grafu kříž, který už nezmizí.
 - **Příčina (mechanismus reprodukován v telefonní simulaci, ne na zařízení):** po klepnutí prstem prohlížeč dodatečně
