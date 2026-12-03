@@ -288,7 +288,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-03 — Claude: ekonomické zprávy v LIVE grafu (PC) — POSTAVENO ve větvi `claude/live-news-20261203`, NENASAZENO
+### 2026-12-03 — Claude: ekonomické zprávy v LIVE grafu (PC) — NASAZENO 3. 12. (web)
 
 - **Proč:** Filip chce vidět plánované zprávy přímo v grafu, aby nešel do obchodu těsně před NFP apod.
 - **Zdroj:** týdenní soubor Forex Factory (`nfs.faireconomy.media/ff_calendar_thisweek.json`) — zdarma, neoficiální,
@@ -305,6 +305,8 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   rozestup (živá svíčka ho jinak zkreslí).
 - **Náhled:** `live-news-sim` (port 4204); `?zpravy=sim` jen ve vývojovém serveru dá smyšlený rozvrh kolem „teď“,
   bez něj zkušební server čte skutečný týden.
+- **Ověření:** celá sada 4649 testů, typy a build před pushem; produkční `/api/news-calendar` vrací tento týden
+  (23 událostí USD). V přihlášené produkční appce okem neověřeno. iPhone to nemá (telefonní graf vrstvu nekreslí).
 - **Chybí:** telefon, cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
 
 ### 2026-12-03 — Claude: kříž v LIVE na PC ujížděl při nové svíčce — NASAZENO 3. 12. (web)

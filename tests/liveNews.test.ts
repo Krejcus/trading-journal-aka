@@ -44,7 +44,7 @@ describe('kalendář Forex Factory', () => {
 
 describe('zprávy v grafu', () => {
   const now = Date.parse('2026-12-04T13:18:00Z');
-  const events = [event('adp', now - 38 * 60_000, 'medium'), event('nfp', now + 12 * 60_000, 'high', 'NFP'), event('mzdy', now + 12 * 60_000, 'high'), event('plyn', now + 20 * 60_000, 'low')];
+  const events = [event('adp', now - 38 * 60_000, 'medium'), event('mzdy', now + 12 * 60_000, 'high'), event('nfp', now + 12 * 60_000, 'high', 'NFP'), event('plyn', now + 20 * 60_000, 'low')];
 
   it('zprávy ve stejnou minutu tvoří jednu značku s nejvyšším dopadem', () => {
     const groups = groupNews(events);
@@ -53,7 +53,7 @@ describe('zprávy v grafu', () => {
   });
 
   it('filtr podle důležitosti', () => {
-    expect(filterNews(events, 'high').map(item => item.id)).toEqual(['nfp', 'mzdy']);
+    expect(filterNews(events, 'high').map(item => item.id)).toEqual(['mzdy', 'nfp']);
     expect(filterNews(events, 'medium')).toHaveLength(3);
     expect(filterNews(events, 'all')).toHaveLength(4);
   });

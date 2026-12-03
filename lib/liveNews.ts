@@ -27,6 +27,10 @@ export interface NewsGroup {
 
 const RANK: Record<NewsImpact, number> = { high: 2, medium: 1, low: 0 };
 
+/** Při stejném dopadu vede značku hlavní číslo vydání (NFP před mzdami, CPI před jádrovým CPI…). */
+const LEAD = ['NFP', 'CPI', 'Sazby Fed', 'FOMC', 'PCE', 'HDP', 'PPI', 'Maloobchod'];
+const lead = (event: NewsEvent) => { const index = LEAD.indexOf(event.short); return index < 0 ? LEAD.length : index; };
+
 export function groupNews(events: readonly NewsEvent[]): NewsGroup[] {
   const map = new Map<number, NewsEvent[]>();
   for (const event of events) {
@@ -34,7 +38,7 @@ export function groupNews(events: readonly NewsEvent[]): NewsGroup[] {
     map.set(minute, [...(map.get(minute) ?? []), event]);
   }
   return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([at, list]) => {
-    const sorted = [...list].sort((a, b) => RANK[b.impact] - RANK[a.impact]);
+    const sorted = [...list].sort((a, b) => RANK[b.impact] - RANK[a.impact] || lead(a) - lead(b));
     return { key: String(at), at, impact: sorted[0]!.impact, short: sorted[0]!.short, events: sorted };
   });
 }
