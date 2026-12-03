@@ -34,26 +34,32 @@ const rgba = (hex: string, alpha: number) => {
   return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${alpha})`;
 };
 
-/** Pozice čar sleduje graf po snímcích (posun, zoom i autoscale s novou cenou). */
+/**
+ * Pozice čar sleduje graf (posun, zoom i autoscale s novou cenou). Výkon (3. 12. 2026): dřív běžela nekonečná smyčka
+ * snímků, která v každém snímku četla rozložení stránky (clientWidth/Height). Teď se přepočet naplánuje jen při
+ * kreslení grafu a při změně velikosti; velikost grafu se čte jen v ResizeObserveru.
+ */
 function usePaneTracking(api: ChartViewApi | null, prices: readonly number[]) {
   const [layout, setLayout] = useState<{ ys: (number | null)[]; paneWidth: number; paneHeight: number; scaleWidth: number }>({ ys: [], paneWidth: 0, paneHeight: 0, scaleWidth: 64 });
   const pricesRef = useRef(prices);
   pricesRef.current = prices;
-  // Bez upozornění žádná smyčka po snímcích (na PC je vrstva připojená pořád).
+  const pricesKey = prices.join(',');
+  const kickRef = useRef<() => void>(() => {});
+  // Bez upozornění žádné sledování (na PC je vrstva připojená pořád).
   const anyPrice = prices.length > 0;
   useEffect(() => {
     if (!api || !anyPrice) return undefined;
     let frame = 0;
     let last = '';
-    const tick = () => {
-      frame = window.requestAnimationFrame(tick);
+    let size = { width: 0, height: 0 };
+    const update = () => {
+      frame = 0;
       try {
         const chart = api.controller.getChart();
         const series = api.controller.getSeries();
-        const element = chart.chartElement();
         const scaleWidth = chart.priceScale('right').width();
-        const width = element.clientWidth - scaleWidth;
-        const height = element.clientHeight - chart.timeScale().height();
+        const width = size.width - scaleWidth;
+        const height = size.height - chart.timeScale().height();
         const ys = pricesRef.current.map(price => {
           const y = series.priceToCoordinate(price);
           return y == null ? null : Math.round(y * 2) / 2;
@@ -62,9 +68,21 @@ function usePaneTracking(api: ChartViewApi | null, prices: readonly number[]) {
         if (key !== last) { last = key; setLayout({ ys, paneWidth: width, paneHeight: height, scaleWidth }); }
       } catch { /* graf se přepíná */ }
     };
-    frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
+    const schedule = () => { if (!frame) frame = window.requestAnimationFrame(update); };
+    kickRef.current = schedule;
+    let observer: ResizeObserver | null = null;
+    try {
+      const element = api.controller.getChart().chartElement();
+      size = { width: element.clientWidth, height: element.clientHeight };
+      observer = new ResizeObserver(() => { size = { width: element.clientWidth, height: element.clientHeight }; schedule(); });
+      observer.observe(element);
+    } catch { /* graf se přepíná */ }
+    const stopPaint = subscribeChartPaint(api, schedule);
+    schedule();
+    return () => { kickRef.current = () => {}; window.cancelAnimationFrame(frame); observer?.disconnect(); stopPaint(); };
   }, [anyPrice, api]);
+  // Jiné ceny (nový alert, tažení) → přepočet hned, i když se graf nehýbe.
+  useEffect(() => { kickRef.current(); }, [pricesKey]);
   return layout;
 }
 

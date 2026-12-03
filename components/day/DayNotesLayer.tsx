@@ -161,11 +161,33 @@ export default function DayNotesLayer({ chartApi, containerRef, barTimes, interv
   }, [geometry]);
 
   // ── Polohy v DOM ───────────────────────────────────────────────────────
+  // Výkon (3. 12. 2026): `sync` běží i uvnitř kreslení grafu (každý tick, pohyb kříže) — tam se jen zapisuje styl.
+  // Poloha grafu v kontejneru a šířky bublin se měří mimo kreslení (po renderu Reactu a při změně velikosti).
+  const measuredRef = useRef<{ offsetX: number; offsetY: number; widths: Map<string, number> } | null>(null);
+  const lastLinesRef = useRef('');
+  const measure = useCallback(() => {
+    const layer = layerRef.current;
+    const full = geometry();
+    if (!layer || !full) { measuredRef.current = null; return; }
+    const widths = new Map<string, number>();
+    layer.querySelectorAll<HTMLElement>('[data-day-bubble]').forEach((bubble) => {
+      const id = bubble.getAttribute('data-day-bubble');
+      if (id) widths.set(id, bubble.offsetWidth);
+    });
+    measuredRef.current = { offsetX: full.offsetX, offsetY: full.offsetY, widths };
+  }, [geometry]);
   const sync = useCallback(() => {
     const layer = layerRef.current;
     const svg = svgRef.current;
     if (!layer || !svg) return;
-    const geo = geometry();
+    const measured = measuredRef.current;
+    let geo: Geometry | null = null;
+    if (chartApi && measured) {
+      try {
+        const chart = chartApi.controller.getChart();
+        geo = { chart, series: chartApi.controller.getSeries(), offsetX: measured.offsetX, offsetY: measured.offsetY, paneWidth: chart.timeScale().width(), paneHeight: chart.paneSize(0).height, box: null as never };
+      } catch { geo = null; }
+    }
     const lines: string[] = [];
     const place = (selector: string, x: number | null, y: number | null) => {
       const element = layer.querySelector<HTMLElement>(selector);
@@ -180,7 +202,7 @@ export default function DayNotesLayer({ chartApi, containerRef, barTimes, interv
       place(`[data-day-pin="${pin.id}"]`, x, y);
       place(`[data-day-bubble="${pin.id}"]`, x, y);
       const bubble = layer.querySelector<HTMLElement>(`[data-day-bubble="${pin.id}"]`);
-      if (bubble && geo && x != null) bubble.style.transform = bubbleTransform(x, bubble.offsetWidth, geo.offsetX, geo.offsetX + geo.paneWidth);
+      if (bubble && geo && x != null) bubble.style.transform = bubbleTransform(x, measured?.widths.get(pin.id) ?? 0, geo.offsetX, geo.offsetX + geo.paneWidth);
       if (geo && x != null && y != null && pin.rayFrom != null) {
         const from = xOf(geo, pin.rayFrom);
         const left = Math.max(geo.offsetX, Math.min(x, from ?? geo.offsetX));
@@ -227,10 +249,13 @@ export default function DayNotesLayer({ chartApi, containerRef, barTimes, interv
         if (x != null) { element.style.left = `${x}px`; element.style.top = `${geo.offsetY}px`; element.style.height = `${geo.paneHeight}px`; }
       }
     }
-    svg.innerHTML = lines.join('');
-  }, [geometry, xOf, yOf]);
+    const html = lines.join('');
+    if (html !== lastLinesRef.current) { svg.innerHTML = html; lastLinesRef.current = html; }
+  }, [chartApi, xOf, yOf]);
   const syncRef = useRef(sync);
   syncRef.current = sync;
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
 
   useEffect(() => {
     if (!chartApi) return;
@@ -239,16 +264,18 @@ export default function DayNotesLayer({ chartApi, containerRef, barTimes, interv
     const primitive: ISeriesPrimitive<Time> = { attached: () => schedule(), updateAllViews: schedule, paneViews: () => [{ renderer: () => ({ draw: () => { syncRef.current(); } }) }] as never };
     let series: ReturnType<ChartViewApi['controller']['getSeries']> | null = null;
     try { series = chartApi.controller.getSeries(); series.attachPrimitive(primitive); } catch { series = null; }
-    const observer = new ResizeObserver(schedule);
+    const remeasure = () => { measureRef.current(); schedule(); };
+    const observer = new ResizeObserver(remeasure);
     if (containerRef.current) observer.observe(containerRef.current);
-    schedule();
+    try { observer.observe(chartApi.controller.getChart().chartElement()); } catch { /* graf se přepíná */ }
+    remeasure();
     return () => {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
       try { series?.detachPrimitive(primitive); } catch { /* graf je pryč */ }
     };
   }, [chartApi, containerRef]);
-  useLayoutEffect(() => { sync(); });
+  useLayoutEffect(() => { measure(); sync(); });
 
   // Esc zruší umisťování.
   useEffect(() => {

@@ -8,7 +8,7 @@
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 /** Označení buildu pro porovnání před/po — při každé změně výkonu grafu se zvýší. */
-export const LIVE_PERF_BUILD = 'baseline-20261203';
+export const LIVE_PERF_BUILD = 'plynulost-20261204';
 
 const STORAGE_KEY = 'at:live:mereni:v1';
 const MAX_ROWS = 1500;

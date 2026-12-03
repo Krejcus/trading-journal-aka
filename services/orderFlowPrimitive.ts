@@ -334,6 +334,61 @@ export function createOrderFlowPrimitives(inputs: OrderFlowLayerInputs): OrderFl
     if (pulsed.size > 4_000) { pulsed.clear(); pulseStart.clear(); }
   };
 
+  // ── Pulz nových bublin ve VLASTNÍ vrstvě (výkon, 3. 12. 2026) ──
+  // Dřív pulz překresloval celý graf 60× za sekundu (`requestUpdate` kreslí všechny vrstvy grafu i DOM vrstvy nad ním),
+  // a na NY Open pulzovalo skoro pořád. Teď graf kreslí bublinu hned v plné velikosti a rozbíhající se kroužek kreslí
+  // malé samostatné plátno nad grafem — jen dokud nějaký kroužek běží. Data bublin se nemění.
+  type LivePulse = { price: number; bucket: number; color: string; radius: number; started: number };
+  const livePulses = new Map<string, LivePulse>();
+  let pulseCanvas: HTMLCanvasElement | null = null;
+  let pulseFrame: number | null = null;
+  const pulseLayer = (): CanvasRenderingContext2D | null => {
+    if (disposed) return null;
+    try {
+      const host = chart.chartElement();
+      if (!pulseCanvas || pulseCanvas.parentElement !== host) {
+        pulseCanvas?.remove();
+        pulseCanvas = document.createElement('canvas');
+        pulseCanvas.setAttribute('data-orderflow-pulse', '');
+        pulseCanvas.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:3';
+        if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
+        host.appendChild(pulseCanvas);
+      }
+      const left = chart.priceScale('left').width();
+      const width = chart.timeScale().width();
+      const height = chart.paneSize(0).height;
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, Math.round(width * dpr)), h = Math.max(1, Math.round(height * dpr));
+      if (pulseCanvas.width !== w || pulseCanvas.height !== h) { pulseCanvas.width = w; pulseCanvas.height = h; }
+      pulseCanvas.style.left = `${left}px`;
+      pulseCanvas.style.width = `${width}px`; pulseCanvas.style.height = `${height}px`;
+      const context = pulseCanvas.getContext('2d');
+      context?.setTransform(dpr, 0, 0, dpr, 0, 0);
+      return context;
+    } catch { return null; }
+  };
+  const drawPulses = (): void => {
+    pulseFrame = null;
+    const context = pulseLayer();
+    if (!context || !pulseCanvas) return;
+    const width = pulseCanvas.width, height = pulseCanvas.height;
+    context.save(); context.setTransform(1, 0, 0, 1, 0, 0); context.clearRect(0, 0, width, height); context.restore();
+    if (!inputs.showBubbles()) { livePulses.clear(); return; }
+    const now = performance.now();
+    for (const [id, pulse] of livePulses) {
+      const age = now - pulse.started;
+      if (age >= PULSE_MS) { livePulses.delete(id); continue; }
+      const x = chart.timeScale().timeToCoordinate(pulse.bucket as UTCTimestamp);
+      const y = series.priceToCoordinate(pulse.price);
+      if (x === null || y === null) continue;
+      const q = age / PULSE_MS;
+      context.strokeStyle = rgba(pulse.color, 0.85 * (1 - q)); context.lineWidth = 2;
+      context.beginPath(); context.arc(x, y, pulse.radius + 3 + q * 18, 0, Math.PI * 2); context.stroke();
+    }
+    if (livePulses.size > 0) pulseFrame = requestAnimationFrame(drawPulses);
+  };
+  const startPulses = (): void => { if (pulseFrame === null && !disposed) pulseFrame = requestAnimationFrame(drawPulses); };
+
   const bubbleRenderer: IPrimitivePaneRenderer = {
     draw: (target) => {
       target.useMediaCoordinateSpace(({ context, mediaSize }) => {
@@ -361,12 +416,11 @@ export function createOrderFlowPrimitives(inputs: OrderFlowLayerInputs): OrderFl
           const color = trade.side > 0 ? settings.buyColor : settings.sellColor;
           const started = pulseStart.get(trade.id);
           const age = started === undefined ? Infinity : now - started;
-          const radius = orderFlowBubbleRadius(trade.size, minSize, settings.scale) * (age < 220 ? 0.55 + 0.45 * age / 220 : 1);
+          const radius = orderFlowBubbleRadius(trade.size, minSize, settings.scale);
           if (age < PULSE_MS) {
+            // Kroužek nového obchodu kreslí samostatná vrstva (bez překreslování grafu).
             pulsing = true;
-            const q = age / PULSE_MS;
-            context.strokeStyle = rgba(color, 0.85 * (1 - q)); context.lineWidth = 2;
-            context.beginPath(); context.arc(x, y, radius + 3 + q * 18, 0, Math.PI * 2); context.stroke();
+            if (!livePulses.has(trade.id)) livePulses.set(trade.id, { price: trade.price * store.tickSize, bucket, color, radius, started: started! });
           } else if (started !== undefined) pulseStart.delete(trade.id);
           context.fillStyle = rgba(color, fill); context.beginPath(); context.arc(x, y, radius, 0, Math.PI * 2); context.fill();
           context.strokeStyle = rgba(color, 0.95); context.lineWidth = 1; context.stroke();
@@ -382,14 +436,25 @@ export function createOrderFlowPrimitives(inputs: OrderFlowLayerInputs): OrderFl
           }
         }
         context.restore();
-        if (pulsing) invalidate();
+        if (pulsing) startPulses();
       });
     },
   };
 
   // Data dál tečou i při indikátorech skrytých podle timeframu — překreslovat kvůli nim graf nemá smysl.
   const anythingShown = (): boolean => inputs.showBubbles() || inputs.showProfile() || (inputs.ranges?.().length ?? 0) > 0;
-  const unsubscribe = store.subscribe(() => { if (!anythingShown()) return; notePulses(); invalidate(); });
+  // Nová data order flow překreslí graf nejvýš ~15× za sekundu (na NY Open chodí desítky dávek za sekundu a každé
+  // překreslení kreslí celý graf). Data se nezahazují — další překreslení ukáže vše, co mezitím přišlo.
+  const DATA_REDRAW_MS = 66;
+  let dataTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastDataRedraw = -Infinity;
+  const dataChanged = (): void => {
+    if (disposed || dataTimer !== null) return;
+    const wait = DATA_REDRAW_MS - (performance.now() - lastDataRedraw);
+    const run = () => { dataTimer = null; lastDataRedraw = performance.now(); invalidate(); };
+    if (wait <= 0) run(); else dataTimer = setTimeout(run, wait);
+  };
+  const unsubscribe = store.subscribe(() => { if (!anythingShown()) return; notePulses(); dataChanged(); });
   notePulses();
 
   const profileViews = [{ zOrder: () => 'bottom' as const, renderer: () => profileRenderer }];
@@ -412,6 +477,9 @@ export function createOrderFlowPrimitives(inputs: OrderFlowLayerInputs): OrderFl
       disposed = true;
       unsubscribe();
       if (frame !== null) cancelAnimationFrame(frame);
+      if (pulseFrame !== null) cancelAnimationFrame(pulseFrame);
+      if (dataTimer !== null) clearTimeout(dataTimer);
+      pulseFrame = null; livePulses.clear(); pulseCanvas?.remove(); pulseCanvas = null;
       frame = null; requestProfile = null; requestBubbles = null;
     },
   };

@@ -134,13 +134,41 @@ export default function ChartNotesLayer({ chartApi, containerRef, notes, barTime
   }, []);
 
   // ── Poloha v DOM při každém překreslení grafu ──────────────────────────
+  // Výkon (3. 12. 2026): kreslení grafu běží při každém ticku a pohybu kříže. V něm se jen ZAPISUJE styl;
+  // rozložení stránky (poloha grafu v kontejneru, velikost bublin) se měří mimo kreslení — po renderu Reactu
+  // a při změně velikosti — a drží se v paměti. Dřív se měřilo v každém kreslení u každé poznámky.
+  const measuredRef = useRef<{ offsetX: number; offsetY: number; sizes: Map<string, { hw: number; hh: number }> } | null>(null);
+  const lastLinesRef = useRef('');
+  const measure = useCallback(() => {
+    const layer = layerRef.current;
+    const geo = geometry();
+    if (!layer || !geo) { measuredRef.current = null; return; }
+    const sizes = new Map<string, { hw: number; hh: number }>();
+    layer.querySelectorAll<HTMLElement>('[data-note-bubble]').forEach((bubble) => {
+      const id = bubble.getAttribute('data-note-bubble');
+      if (id) sizes.set(id, { hw: bubble.offsetWidth / 2, hh: bubble.offsetHeight / 2 });
+    });
+    measuredRef.current = { offsetX: geo.offsetX, offsetY: geo.offsetY, sizes };
+  }, [geometry]);
   const sync = useCallback(() => {
     const layer = layerRef.current;
     const svg = svgRef.current;
-    const geo = geometry();
     if (!layer || !svg) return;
-    const lines: string[] = [];
     const items = placingRef.current ? [...shownRef.current, { id: PLACING_ID, ...placingRef.current, text: '' }] : shownRef.current;
+    if (items.length === 0) {
+      if (lastLinesRef.current !== '') { svg.innerHTML = ''; lastLinesRef.current = ''; }
+      return;
+    }
+    const measured = measuredRef.current;
+    let geo: NonNullable<ReturnType<typeof geometry>> | null = null;
+    if (chartApi && measured) {
+      try {
+        const chart = chartApi.controller.getChart();
+        const timeScale = chart.timeScale();
+        geo = { chart, series: chartApi.controller.getSeries(), timeScale, offsetX: measured.offsetX, offsetY: measured.offsetY, paneWidth: timeScale.width(), paneHeight: chart.paneSize(0).height, box: null as never };
+      } catch { geo = null; }
+    }
+    const lines: string[] = [];
     for (const note of items) {
       const anchor = layer.querySelector<HTMLElement>(`[data-note-anchor="${note.id}"]`);
       const bubble = layer.querySelector<HTMLElement>(`[data-note-bubble="${note.id}"]`);
@@ -152,23 +180,27 @@ export default function ChartNotesLayer({ chartApi, containerRef, notes, barTime
       if (bubble) {
         bubble.style.left = `${bx}px`; bubble.style.top = `${by}px`;
         // Čára končí na okraji bubliny, ne v jejím středu.
-        const hw = bubble.offsetWidth / 2, hh = bubble.offsetHeight / 2;
-        const ratio = Math.min(hw / Math.max(1, Math.abs(bx - at.x)), hh / Math.max(1, Math.abs(by - at.y)));
+        const size = measured?.sizes.get(note.id) ?? { hw: 0, hh: 0 };
+        const ratio = Math.min(size.hw / Math.max(1, Math.abs(bx - at.x)), size.hh / Math.max(1, Math.abs(by - at.y)));
         const t = Math.max(0, Math.min(1, 1 - ratio));
         if (t > 0) lines.push(`<line x1="${at.x}" y1="${at.y}" x2="${at.x + (bx - at.x) * t}" y2="${at.y + (by - at.y) * t}" />`);
       }
     }
-    svg.innerHTML = lines.join('');
-  }, [anchorXY, geometry]);
+    const html = lines.join('');
+    if (html !== lastLinesRef.current) { svg.innerHTML = html; lastLinesRef.current = html; }
+  }, [anchorXY, chartApi, geometry]);
   const syncRef = useRef(sync);
   syncRef.current = sync;
+  const measureRef = useRef(measure);
+  measureRef.current = measure;
 
   useEffect(() => {
     if (!chartApi) return;
     let frame = 0;
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; syncRef.current(); }); };
-    // Prázdný primitiv: knihovna ho volá při každém překreslení (posun, zoom,
-    // změna cenové osy, nová svíčka) — přesně tehdy se poznámky posunou.
+    const remeasure = () => { measureRef.current(); schedule(); };
+    // Primitiv: knihovna ho volá při každém překreslení (posun, zoom, změna cenové osy, nová svíčka) — přesně
+    // tehdy se poznámky posunou (jen zápis stylu, bez měření rozložení).
     const primitive: ISeriesPrimitive<Time> = {
       attached: (_param: SeriesAttachedParameter<Time>) => schedule(),
       updateAllViews: schedule,
@@ -179,16 +211,18 @@ export default function ChartNotesLayer({ chartApi, containerRef, notes, barTime
       series = chartApi.controller.getSeries();
       series.attachPrimitive(primitive);
     } catch { series = null; }
-    const observer = new ResizeObserver(schedule);
+    const observer = new ResizeObserver(remeasure);
     if (containerRef.current) observer.observe(containerRef.current);
-    schedule();
+    try { observer.observe(chartApi.controller.getChart().chartElement()); } catch { /* graf se přepíná */ }
+    remeasure();
     return () => {
       window.cancelAnimationFrame(frame);
       observer.disconnect();
       try { series?.detachPrimitive(primitive); } catch { /* graf už je pryč */ }
     };
   }, [chartApi, containerRef]);
-  useLayoutEffect(() => { sync(); });
+  // Po renderu Reactu (nová poznámka, změna textu, psaní) se rozložení změří znovu a poznámky se umístí.
+  useLayoutEffect(() => { measure(); sync(); });
 
   // ── Přidání: bod → bublina jede za myší → klik → psaní ────────────────
   const startPlacing = useCallback((clientX: number, clientY: number) => {
