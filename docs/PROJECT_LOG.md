@@ -288,7 +288,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — OPRAVENO ve větvi, NENASAZENO
+### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone opravu nemá)
 
 - **Příznak:** žlutá hláška „Zdroj nepotvrdil celé požadované období historie“ v LIVE grafu, která nezmizela.
 - **Příčina (doloženo logy):** graf se při otevření ptal na starší historii, dokud držel jen čerstvé svíčky a týden ze
