@@ -2,7 +2,7 @@ import { closeSync, constants, mkdirSync, mkdtempSync, openSync, symlinkSync, wr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { spendRmsQuery, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, rmsBudgetWeek } from '../services/rithmic/rmsQueryBudget';
+import { spendRmsQuery, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_SERVICE_WEEKLY_CAP, rmsBudgetWeek } from '../services/rithmic/rmsQueryBudget';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../services/rithmic/serviceRecovery';
 import { accountWriteProblem, envValue, installedAccountOf, parseLucidEnv, planInstallConfig } from '../services/rithmic/tradingConfig';
 import { changeTradingHalt, haltInstanceTag, nodeReadFile, readTradingHalt, withHaltLock } from '../services/rithmic/tradingHalt';
@@ -54,16 +54,17 @@ describe('politika obnovy stálé služby (critic P2-1/P2-2, Codex 3. kolo)', ()
 describe('rezerva nástupce při předání = stropy nástupce (Codex P1-5, critic P2-3)', () => {
   const now = Date.UTC(2026, 10, 29, 12);
   const week = rmsBudgetWeek(now);
-  const twice = (count: number) => { const first = spendRmsQuery({ week, count }, now, RMS_READ_ONLY_WEEKLY_CAP); return first.allowed && spendRmsQuery(first.state, now, RMS_READ_ONLY_WEEKLY_CAP).allowed; };
+  const twice = (count: number) => { const first = spendRmsQuery({ week, count }, now, RMS_SERVICE_WEEKLY_CAP); return first.allowed && spendRmsQuery(first.state, now, RMS_SERVICE_WEEKLY_CAP).allowed; };
   const ok = (count: number, logins: number, plants: number) => successorBudgetOk({
     now, weeklyAllowedTwice: twice(count),
     recentAccountLogins: Array.from({ length: logins }, (_, i) => now - i * 1_000), accountLoginCap: RMS_READ_ONLY_LOGINS_PER_HOUR_CAP,
     recentPlantLogins: Array.from({ length: plants }, (_, i) => now - i * 1_000), plantLoginCap: 24,
   });
-  it('týden: 298 projde, 299 už ne (přihlášení + první čtení limitů)', () => {
-    expect(ok(298, 0, 0)).toBe(true);
-    expect(ok(299, 0, 0)).toBe(false);
-    expect(ok(300, 0, 0)).toBe(false);
+  it('týden: 398 projde, 399 už ne (přihlášení + jedno čtení) — proti stropu služby, ne ručnímu', () => {
+    expect(RMS_SERVICE_WEEKLY_CAP).toBe(400);
+    expect(ok(398, 0, 0)).toBe(true);
+    expect(ok(399, 0, 0)).toBe(false);
+    expect(ok(400, 0, 0)).toBe(false);
   });
   it('hodina: 11 přihlášení projde, 12 ne; ceny a historie: 22 projde, 23 ne', () => {
     expect(ok(0, 11, 0)).toBe(true);

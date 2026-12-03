@@ -20,6 +20,14 @@ const server = await createServer({
     // Kořen zkušebního serveru by načetl celou appku (bez PWA pluginu spadne) — přesměrovat na zkušební stránku.
     name: 'qa-root-redirect', configureServer(dev) {
       dev.middlewares.use((req, res, next) => {
+        // Kalendář zpráv jako na Vercelu (api/news-calendar.ts), ať jde na zkušební stránce vidět skutečný týden.
+        if (req.url === '/api/news-calendar') {
+          void dev.ssrLoadModule('/server/newsCalendar.ts').then(module => module.loadNewsCalendar()).then(events => {
+            res.setHeader('Content-Type', 'application/json');
+            res.end(JSON.stringify({ events, fetchedAt: Date.now(), source: 'forexfactory' }));
+          }).catch(() => { res.statusCode = 502; res.end('{"error":"calendar-unavailable"}'); });
+          return;
+        }
         if (req.url !== '/' && req.url !== '/index.html') return next();
         const target = simulate ? '/tests/qa/rithmic-simulation.html' : process.env.RITHMIC_QA_PORT ? '/tests/qa/rithmic-copier.html?service=1&port=3321' : '/tests/qa/rithmic-live.html';
         res.statusCode = 302;

@@ -24,7 +24,11 @@
  */
 export interface RmsQueryBudgetState { week: string; count: number }
 
-export const RMS_QUERY_WEEKLY_CAP = 400;
+/**
+ * Ruční režim (`lucid.sh`, i nouzové `zavirani` po zastavení stálé služby): celkový týdenní strop. Musí zůstat NAD
+ * stropem stálé služby — rozdíl je rezerva pro ruční zavírání, kterou automatika nesmí vyjíst (3. 12. 2026).
+ */
+export const RMS_QUERY_WEEKLY_CAP = 450;
 /** Nejvýš tolik přihlášení k příkazům za hodinu (kmitající spojení); pak se adaptér zastaví. */
 export const RMS_LOGINS_PER_HOUR_CAP = 20;
 /**
@@ -32,6 +36,14 @@ export const RMS_LOGINS_PER_HOUR_CAP = 20;
  * a přihlášení za hodinu. Zbytek zůstává pro obchod a zavírání (28. 11. 2026, oponentura).
  */
 export const RMS_READ_ONLY_WEEKLY_CAP = 300;
+/**
+ * Stálá obchodní služba (launchd): obsluhuje všechny účty přihlášení a kopírku, takže strop čtení (300, nastavený
+ * pro jeden účet) nestačil — 3. 12. 2026 došel ve středu a kopírka nešla zapnout (limity účtů skupin se nenačetly).
+ * Pořád pod ručním stropem: zbytek patří ručnímu zavírání.
+ */
+export const RMS_SERVICE_WEEKLY_CAP = 400;
+/** Čtení limitů výchozího účtu nechá spodek stropu pro přihlášení (opakované neúspěšné čtení nesmí vyjíst vše). */
+export const RMS_DEFAULT_ACCOUNT_RESERVE = 20;
 export const RMS_READ_ONLY_LOGINS_PER_HOUR_CAP = 12;
 export const RMS_LIMITS_REFRESH_MS = 6 * 60 * 60_000;
 export const RMS_LIMITS_RETRY_MS = 5 * 60_000;
@@ -80,4 +92,31 @@ export function rmsLimitsReadDue(input: { now: number; lastAttemptAt: number | n
 export function rmsLoginAllowed(recent: readonly number[], now: number, cap: number = RMS_LOGINS_PER_HOUR_CAP): { allowed: boolean; recent: number[] } {
   const kept = recent.filter((at) => now - at < 3_600_000);
   return kept.length >= cap ? { allowed: false, recent: kept } : { allowed: true, recent: [...kept, now] };
+}
+
+/** Nahlédnutí do rozpočtu BEZ utracení — jen pro text důvodu (nic neautorizuje; rozhoduje dál `spendRmsQuery`). */
+export type RmsBudgetPeek =
+  | { kind: 'ok'; count: number; cap: number }
+  /** Strop tohoto týdne je vyčerpaný; uvolní se v `resetAt` (pondělí 00:00 UTC). */
+  | { kind: 'exhausted'; count: number; cap: number; resetAt: number }
+  /** Záznam nejde přečíst = neznámý počet = nečte se; sám se neuvolní (ani novým týdnem). */
+  | { kind: 'unreadable' }
+  /** Vyčerpaný záznam z budoucího týdne (posunuté hodiny): nový týden ho nevynuluje. */
+  | { kind: 'future-week'; week: string; count: number; cap: number };
+
+export function peekRmsBudget(stored: unknown, now: number, cap: number): RmsBudgetPeek {
+  const week = rmsBudgetWeek(now);
+  if (stored !== undefined && !valid(stored)) return { kind: 'unreadable' };
+  const current = valid(stored) && stored.week >= week ? stored.count : 0;
+  if (current < cap) return { kind: 'ok', count: current, cap };
+  if (valid(stored) && stored.week > week) return { kind: 'future-week', week: stored.week, count: current, cap };
+  return { kind: 'exhausted', count: current, cap, resetAt: Date.parse(`${week}T00:00:00Z`) + 7 * 86_400_000 };
+}
+
+/** Proč teď limity účtu NEJDOU načíst kvůli rozpočtu (text pro bránu zapnutí a log); null = rozpočet čtení dovolí. */
+export function rmsBudgetBlockText(peek: RmsBudgetPeek): string | null {
+  if (peek.kind === 'ok') return null;
+  if (peek.kind === 'unreadable') return 'záznam rozpočtu dotazů u Rithmicu nejde přečíst — limity účtu se nečtou, dokud se soubor neopraví (sám se neuvolní)';
+  if (peek.kind === 'future-week') return `záznam rozpočtu dotazů u Rithmicu je z budoucího týdne (${peek.week}, posunuté hodiny?) a je vyčerpaný (stav ${peek.count}, čtení limitů tohoto účtu jen do ${peek.cap}) — limity účtu se nečtou, dokud se soubor neopraví`;
+  return `týdenní rozpočet dotazů na limity u Rithmicu je vyčerpaný (stav ${peek.count}, čtení limitů tohoto účtu jen do ${peek.cap}) — limity účtu nejde načíst; uvolní se s novým týdnem (pondělí 00:00 UTC)`;
 }
