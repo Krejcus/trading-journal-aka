@@ -1,6 +1,7 @@
 // Části obrazovky kopírky Rithmic (příprava 22. 11. 2026). JEN ZOBRAZENÍ + volání callbacků; o zapnutí,
 // zápisech u brokera a riziku rozhoduje služba (jádro kopírky), ne tyto komponenty (INV-UI-*).
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Crown } from 'lucide-react';
 import {
   COPIER_COLUMNS, COPIER_STRIP, COPIER_TABLE_DEFAULTS, copierDayPnl, copierGroupSummary, copierOpenPnl, copierRedact, copierRisk,
   copierSltpUsd, copierTileKind, copierUnprotected, plainUsd, usdText,
@@ -538,7 +539,7 @@ export function CopierFollowerTable({ view, group, settings, edit, selectedId, o
       case 'latency': return <span className="cp-num">{a.copyOn && a.status === 'active' && a.latencyMs != null ? `${a.latencyMs} ms` : '—'}</span>;
       case 'limit': return <span className={`cp-num${a.maxContracts == null ? ' cp-mut' : ''}`}>{limitText(a.maxContracts)}</span>;
       case 'link': return <span className="cp-mut">Rithmic · Mac</span>;
-      default: return a.id === group.leaderId ? <span className="cp-chip" title="Leader skupiny — podle něj se kopíruje">leader</span> : statusChip(a, armed);
+      default: return a.id === group.leaderId ? <span className="cp-chip" title="Leader skupiny — podle něj se kopíruje" style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: '#f5b83d' }}><Crown size={11} strokeWidth={2.6} />leader</span> : statusChip(a, armed);
     }
   };
   // Leader jako první řádek (3. 12. 2026): jeho zůstatek, P&L, DLL a MLL jsou stejně důležité jako followerů. Do filtrů
@@ -565,7 +566,7 @@ export function CopierFollowerTable({ view, group, settings, edit, selectedId, o
         {leaderRow && (
           <div key={`leader-${leaderRow.id}`} data-cp-row={leaderRow.id} data-cp-leader-row className={`cp-fr${selectedId === leaderRow.id ? ' sel' : ''}${leaderRow.status === 'breached' ? ' dead' : ''}${copierUnprotected(leaderRow) ? ' noprot' : ''}`} style={{ gridTemplateColumns: grid }} onClick={() => onOpen(leaderRow.id)}>
             {edit && <span />}
-            <span className="cp-chip" title="Leader skupiny" style={{ justifySelf: 'start', padding: '0 5px', fontSize: 10 }}>L</span>
+            <span title="Leader skupiny — podle něj se kopíruje" aria-label="Leader skupiny" data-cp-leader-crown style={{ justifySelf: 'start', display: 'grid', placeItems: 'center', width: 26, color: '#f5b83d' }}><Crown size={15} strokeWidth={2.4} /></span>
             <span className="nm"><b><FirmDot firm={leaderRow.firm} />{shownName(leaderRow, settings)}</b>{settings.firm && <small>{leaderRow.firm} · leader</small>}</span>
             {cols.map(c => <span key={c.key} className={c.right ? 'r' : ''}>{cell(leaderRow, c.key)}</span>)}
           </div>
