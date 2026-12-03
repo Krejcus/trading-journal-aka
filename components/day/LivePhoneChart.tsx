@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { liveScreenContext, startLiveSmoothnessMeter } from '../../lib/liveSmoothnessMeter';
 import type { SessionConfig, Trade } from '../../types';
 import DayFullscreenChart from './DayFullscreenChart';
 import { useDayController } from './useDayController';
@@ -188,6 +189,8 @@ export default function LivePhoneChart({ trades, allTrades, sessions, isDark, on
   } : dayCtl), [dayCtl, marketSlot?.data, marketSlot?.appHistory]); // eslint-disable-line react-hooks/exhaustive-deps
   const measuredExposureIds = useRef(new Set<string>());
   const exposurePaintFrames = useRef(new Set<number>());
+  // Měření plynulosti grafu (jen měření, nic nemění).
+  useEffect(() => startLiveSmoothnessMeter(liveScreenContext), []);
   useEffect(() => () => {
     for (const frame of exposurePaintFrames.current) window.cancelAnimationFrame(frame);
     exposurePaintFrames.current.clear();

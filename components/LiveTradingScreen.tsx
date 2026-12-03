@@ -1,5 +1,6 @@
 import { withPositionBoxAcknowledgement } from '../services/positionBoxHandoff';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { liveScreenContext, startLiveSmoothnessMeter } from '../lib/liveSmoothnessMeter';
 import { createPortal } from 'react-dom';
 import { AudioLines, SlidersHorizontal, PanelRightClose, PanelRightOpen, Power, Volume2, VolumeX, X } from 'lucide-react';
 import type { Trade } from '../types';
@@ -366,6 +367,8 @@ const LiveTradingScreen: React.FC<Props> = ({
 }) => {
   const now = useMinuteNow();
   const day = chartMarketDay(pragueDayKey(now));
+  // Měření plynulosti grafu (jen měření, nic nemění).
+  useEffect(() => startLiveSmoothnessMeter(liveScreenContext), []);
   const soloAccountLabel = solo?.label ?? null;
   // Brána zobrazení událostí a × pozice: v režimu jednoho účtu ji dává místní služba, ne kopírka.
   const actionsAvailable = solo ? solo.available : copier.available;
