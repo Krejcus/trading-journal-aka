@@ -1,5 +1,5 @@
 // Ekonomické zprávy v LIVE grafu — JEN ZOBRAZENÍ. Nic odsud nesmí povolit, zablokovat ani odeslat příkaz (INV-UI-*).
-// Náhled (3. 12. 2026): data jsou zatím jen simulovaná (`?zpravy=sim`), skutečný zdroj (kalendář Forex Factory) přijde později.
+// Data: týdenní kalendář Forex Factory přes /api/news-calendar (services/liveNewsFeed.ts); `?zpravy=sim` ve vývoji dá smyšlený rozvrh.
 
 export type NewsImpact = 'high' | 'medium' | 'low';
 
@@ -78,6 +78,7 @@ export function simulatedNews(now: number): NewsEvent[] {
   ];
 }
 
+/** Smyšlený rozvrh jen ve vývojovém serveru (zkušební stránka), nikdy v produkčním buildu. */
 export function newsSimulationRequested(): boolean {
-  try { return new URLSearchParams(window.location.search).has('zpravy'); } catch { return false; }
+  try { return import.meta.env.DEV === true && new URLSearchParams(window.location.search).get('zpravy') === 'sim'; } catch { return false; }
 }

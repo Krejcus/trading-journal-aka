@@ -3,14 +3,20 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import { Newspaper } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
+import { getLiveNewsFeed, subscribeLiveNewsFeed } from '../services/liveNewsFeed';
 import { filterNews, groupNews, impactLabel, newsSimulationRequested, nextNewsWarning, simulatedNews, type NewsEvent, type NewsGroup, type NewsImpact, type NewsWarning } from '../lib/liveNews';
 
 const COLOR: Record<NewsImpact, string> = { high: '#f43f5e', medium: '#f59e0b', low: '#64748b' };
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
 
-/** Zprávy pro graf. Zatím jen simulace (`?zpravy=sim`); bez ní prázdno. */
+const NO_FEED = () => () => {};
+const NO_EVENTS: NewsEvent[] = [];
+
+/** Zprávy pro graf: týdenní kalendář ze serveru; `?zpravy=sim` dá smyšlený rozvrh kolem „teď“ (jen náhled vzhledu). */
 export function useLiveNews(): { groups: NewsGroup[]; warning: NewsWarning | null } {
-  const [events] = useState<NewsEvent[]>(() => (newsSimulationRequested() ? simulatedNews(Date.now()) : []));
+  const [simulated] = useState<NewsEvent[] | null>(() => (newsSimulationRequested() ? simulatedNews(Date.now()) : null));
+  const feed = useSyncExternalStore(simulated ? NO_FEED : subscribeLiveNewsFeed, simulated ? () => NO_EVENTS : () => getLiveNewsFeed().events);
+  const events = simulated ?? feed;
   const level = useSyncExternalStore(subscribeLiveChartAutomation, getLiveChartAutomation, getLiveChartAutomation).newsImpact;
   const groups = useMemo(() => groupNews(filterNews(events, level)), [events, level]);
   const [now, setNow] = useState(() => Date.now());
@@ -23,6 +29,20 @@ export function useLiveNews(): { groups: NewsGroup[]; warning: NewsWarning | nul
   return { groups, warning };
 }
 
+/** Krok svíček = nejčastější rozestup posledních svíček (živá svíčka ani mezera po přestávce ho nezkreslí). */
+function barStep(bars: readonly { ts: number }[]): number | null {
+  const counts = new Map<number, number>();
+  let best: number | null = null;
+  for (let i = bars.length - 1; i > 0 && i > bars.length - 25; i -= 1) {
+    const diff = bars[i]!.ts - bars[i - 1]!.ts;
+    if (diff <= 0) continue;
+    const count = (counts.get(diff) ?? 0) + 1;
+    counts.set(diff, count);
+    if (best === null || count > counts.get(best)!) best = diff;
+  }
+  return best;
+}
+
 /** Souřadnice času na ose — i v budoucnosti za poslední svíčkou (dopočet podle kroku svíček). */
 function timeX(api: ChartViewApi, atMs: number): number | null {
   const bars = api.controller.getBars();
@@ -33,9 +53,10 @@ function timeX(api: ChartViewApi, atMs: number): number | null {
   if (lastIndex === null) return null;
   let logical: number;
   if (atMs >= last.ts) {
-    let step = Infinity;
-    for (let i = bars.length - 1; i > 0 && i > bars.length - 12; i -= 1) step = Math.min(step, bars[i]!.ts - bars[i - 1]!.ts);
-    if (!Number.isFinite(step) || step <= 0) return null;
+    const step = barStep(bars);
+    if (step === null) return null;
+    // Budoucí část osy grafu běží spojitě po kroku svíček (přestávku burzy nepřeskakuje) — značka musí sedět
+    // pod stejným časem, jaký osa ukazuje. Po přestávce se poloha srovná sama podle nových svíček.
     logical = lastIndex + (atMs - last.ts) / step;
   } else {
     if (atMs < bars[0]!.ts) return null;
@@ -63,11 +84,11 @@ function ImpactBadge({ impact, color, isDark, time, name, more = 0 }: { impact: 
         boxShadow: `0 0 0 3px ${color}1f, 0 2px 6px rgba(0,0,0,${isDark ? 0.45 : 0.14}), inset 0 1px 0 rgba(255,255,255,${isDark ? 0.08 : 0.7})`,
       }}
     >
-      <svg width="13" height="12" viewBox="0 0 13 12" aria-hidden="true">
+      {!name && <svg width="13" height="12" viewBox="0 0 13 12" aria-hidden="true">
         {[0, 1, 2].map(bar => (
           <rect key={bar} x={bar * 4.6} y={8 - bar * 3.5} width="3.2" height={4 + bar * 3.5} rx="1.1" fill={color} opacity={bar < filled ? 1 : 0.22} />
         ))}
-      </svg>
+      </svg>}
       {time && <span className={`font-mono text-[10.5px] font-semibold tabular-nums ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>{time}</span>}
       {name && <span className={`text-[11px] font-extrabold tracking-[0.01em] ${isDark ? 'text-slate-100' : 'text-slate-800'}`}>{name}</span>}
       {more > 0 && <span className="rounded-[4px] px-1 text-[9.5px] font-extrabold leading-[14px]" style={{ background: `${color}2e`, color }}>+{more}</span>}

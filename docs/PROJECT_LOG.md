@@ -288,6 +288,25 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: ekonomické zprávy v LIVE grafu (PC) — POSTAVENO ve větvi `claude/live-news-20261203`, NENASAZENO
+
+- **Proč:** Filip chce vidět plánované zprávy přímo v grafu, aby nešel do obchodu těsně před NFP apod.
+- **Zdroj:** týdenní soubor Forex Factory (`nfs.faireconomy.media/ff_calendar_thisweek.json`) — zdarma, neoficiální,
+  jen aktuální týden (soubor na příští týden vrací 404), bez skutečných hodnot po vydání. Čte ho `api/news-calendar.ts`
+  (jen USD, hodinová cache na CDN → pár desítek dotazů na zdroj denně, žádný cron, žádná tabulka). Appka si poslední
+  známý týden drží v zařízení (`at:live:news-calendar`), výpadek zdroje značky nesmaže.
+- **Co je vidět:** svislé čárkované čáry v čase zprávy (i v budoucnu za poslední svíčkou), značka u osy (štítek s časem /
+  jen název / ikonka se sloupky dopadu / tečka), karta po najetí (odhad / minule), odpočet v liště 30 min předem,
+  pruh nad objednávkou 15 min předem. Nastavení v „Automatika grafu“: čáry zap/vyp, filtr důležitosti, vzhled značky.
+- **Jen zobrazení (INV-UI):** nic z toho příkaz neblokuje ani nepovoluje; jádro kopírky se nedotklo.
+- **Pasti:** poloha značky se zapisuje přímo do stylu při změně rozsahu grafu (přes stav Reactu byla o snímek pozadu).
+  Budoucí část osy grafu běží spojitě po kroku svíček a přestávku burzy nepřeskakuje — značka se řídí stejným
+  výpočtem, aby seděla pod časem na ose; po přestávce se srovná podle nových svíček. Krok svíček = nejčastější
+  rozestup (živá svíčka ho jinak zkreslí).
+- **Náhled:** `live-news-sim` (port 4204); `?zpravy=sim` jen ve vývojovém serveru dá smyšlený rozvrh kolem „teď“,
+  bez něj zkušební server čte skutečný týden.
+- **Chybí:** telefon, cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
+
 ### 2026-12-03 — Claude: kříž v LIVE na PC ujížděl při nové svíčce — NASAZENO 3. 12. (web)
 
 - Příčina: LIVE graf při nové svíčce dojíždí k odstupu 10 svíček plynulým
