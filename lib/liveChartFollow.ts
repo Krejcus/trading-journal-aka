@@ -68,14 +68,33 @@ const reducedMotion = () => typeof window === 'undefined'
   || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
+ * Myš (ne prst) stojí nad grafem. Kříž na PC se přichytává ke svíčce pod
+ * myší; při plynulém posunu pod ním svíčky projíždějí a kříž ujíždí a
+ * přeskakuje (Filip 3. 12.). Proto se pak posouvá naráz jako v TradingView:
+ * o celé svíčky, takže kříž zůstane na místě a změní se jen čas na ose.
+ * Kořen grafu (`data-total-bars`) zahrnuje i vrstvy nad plátnem (čáry příkazů).
+ */
+export function mouseOverChart(element: HTMLElement): boolean {
+  try {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return false;
+    if (typeof element.matches !== 'function') return false;
+    const root = typeof element.closest === 'function' ? element.closest('[data-total-bars]') : null;
+    return element.matches(':hover') || (root?.matches(':hover') ?? false);
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Posun pravého okraje o `shift` barů. Plynulý jde po přírůstcích — nová
  * svíčka uprostřed posunu mění základ odsazení (knihovna ho hned vyrovná)
  * a absolutní cíl by pak poskočil o bar. Chycení grafu myší nebo kolečko
- * posun zastaví.
+ * posun zastaví. S myší nad grafem posun naráz (`mouseOverChart`).
  */
 function glideBy(chart: Chart, shift: number): void {
   const timeScale = chart.timeScale();
-  if (reducedMotion() || shift > GLIDE_MAX_BARS) {
+  if (reducedMotion() || shift > GLIDE_MAX_BARS || mouseOverChart(chart.chartElement())) {
     timeScale.scrollToPosition(timeScale.scrollPosition() + shift, false);
     return;
   }

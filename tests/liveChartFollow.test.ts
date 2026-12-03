@@ -219,6 +219,39 @@ describe('followLiveEdge', () => {
       expect(chart.element.listeners()).toBe(0);
     });
 
+    it('s myší nad grafem posun naráz, ať kříž pod myší neujíždí (PC)', () => {
+      const chart = fakeChart(100, { from: 20, to: 99 + 10 });
+      const hoverWindow = window as unknown as { matchMedia: (query: string) => { matches: boolean } };
+      hoverWindow.matchMedia = (query: string) => ({ matches: query.includes('hover: hover') });
+      Object.assign(chart.element, { matches: (selector: string) => selector === ':hover', closest: () => null });
+      const memory: LiveFollowMemory = new WeakMap();
+      followLiveEdge(chart.api, '1m', memory, notHeld);
+      chart.push();
+      followLiveEdge(chart.api, '1m', memory, notHeld);
+      tick.run(chart);
+      expect(chart.gap()).toBe(LIVE_FOLLOW_GAP_BARS);
+      expect(chart.element.listeners()).toBe(0);
+      expect(tick.pending()).toBe(0);
+    });
+
+    it('myš mimo graf nebo dotykové zařízení posouvá dál plynule', () => {
+      for (const [hoverDevice, hovered] of [[true, false], [false, true]] as const) {
+        const chart = fakeChart(100, { from: 20, to: 99 + 10 });
+        const hoverWindow = window as unknown as { matchMedia: (query: string) => { matches: boolean } };
+        hoverWindow.matchMedia = (query: string) => ({ matches: hoverDevice && query.includes('hover: hover') });
+        Object.assign(chart.element, { matches: (selector: string) => hovered && selector === ':hover', closest: () => null });
+        const memory: LiveFollowMemory = new WeakMap();
+        followLiveEdge(chart.api, '1m', memory, notHeld);
+        chart.push();
+        followLiveEdge(chart.api, '1m', memory, notHeld);
+        tick.run(chart);
+        expect(chart.gap()).toBeLessThan(LIVE_FOLLOW_GAP_BARS);
+        expect(tick.pending()).toBe(1);
+        tick.run(chart, 30);
+        expect(chart.gap()).toBeCloseTo(LIVE_FOLLOW_GAP_BARS, 9);
+      }
+    });
+
     it('dohnání po skryté kartě skočí rovnou, bez animace', () => {
       const chart = fakeChart(100, { from: 20, to: 99 + 10 });
       const memory: LiveFollowMemory = new WeakMap();
