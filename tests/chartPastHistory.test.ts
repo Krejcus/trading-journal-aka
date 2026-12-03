@@ -72,3 +72,26 @@ describe('shared deep-history read model', () => {
     }
   });
 });
+
+describe('období, které zdroj historie ještě nevydal', () => {
+  it('konec mladší než 24 hodin se neposílá, starší ano', async () => {
+    const { historyNotYetPublished } = await import('../services/chartPastHistory');
+    const now = Date.parse('2026-12-03T09:10:00Z');
+    expect(historyNotYetPublished(now - 3 * 3600_000, now)).toBe(true);
+    expect(historyNotYetPublished(now - 24 * 3600_000, now)).toBe(true);
+    expect(historyNotYetPublished(now - 25 * 3600_000, now)).toBe(false);
+  });
+  it('chyba dotažení jde smazat, když už neplatí (řada grafu se prodloužila)', async () => {
+    const failing = vi.fn(async () => { throw new Error('Zdroj nepotvrdil celé požadované období historie.'); });
+    const store = createChartPastHistory('MNQ.v.0', 'ohlcv-1m', failing);
+    await store.ensure(base, base + 3600000).catch(() => undefined);
+    expect(store.getSnapshot().error).toContain('nepotvrdil');
+    const seen = vi.fn();
+    store.subscribe(seen);
+    store.clearError();
+    expect(store.getSnapshot().error).toBeNull();
+    expect(seen).toHaveBeenCalledTimes(1);
+    store.clearError();
+    expect(seen).toHaveBeenCalledTimes(1);
+  });
+});
