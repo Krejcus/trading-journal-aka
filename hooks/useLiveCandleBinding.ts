@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { noteLiveChartUpdate, noteTickToPaint } from '../lib/liveSmoothnessMeter';
 import type { Bar } from '@getcandlekit/charts';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { LIVE_CANDLE_MAX_GAP_SEC, planLiveCandleUpdate, type LiveCandleFeed } from '../lib/liveCandleFeed';
@@ -317,6 +318,7 @@ export function useLiveCandleBinding(
       frame = 0;
       let updated = false;
       for (const target of targetsRef.current) updated = applyLiveCandle(feed, target, drawnByController, LIVE_CANDLE_REVERT_GRACE_MS) || updated;
+      if (updated) noteLiveChartUpdate();
       const appliedAt = performance.now();
       if (updated && appliedAt - lastPaintMetricAt >= 500) {
         lastPaintMetricAt = appliedAt;
@@ -324,6 +326,7 @@ export function useLiveCandleBinding(
         metricFrame = window.requestAnimationFrame(() => {
           metricFrame = 0;
           perfDuration('live:chart:tick-to-paint', performance.now() - startedAt);
+          noteTickToPaint(performance.now() - startedAt);
         });
       }
       scheduleFollow();
