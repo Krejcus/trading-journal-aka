@@ -3320,3 +3320,51 @@ describe('místní služba: příznak nohy bracketu bez vazby na vstup (2. 12. 2
     } finally { u.broker.stop(); }
   });
 });
+
+describe('místní služba: u víc kusů žádné samotné TP bez SL, když je výměna za pár vypnutá (3. 12. 2026)', () => {
+  const off = { maxQuantity: 10, maxPosition: 10, positionSettleMs: 20, protectiveGraceMs: 60, multiPairSwap: false, pendingAdd: false, entrySplit: false, bareAdd: true };
+  const market5 = { orderType: 'Market', limitPrice: undefined, stopPrice: undefined, targetPrice: undefined, quantity: 5 };
+  const pid = () => `p${Math.random().toString(36).slice(2, 10)}`;
+  async function open5(config: Record<string, unknown> = off) {
+    const t = await setup({ config });
+    expect((await t.run(entry(market5))).ok).toBe(true);
+    await flush(); await sleep(60);
+    const order = [...t.server.orders.values()].find((item) => item.status === 'open')!;
+    t.server.fill(order.basketId, 7000);
+    await sleep(200);
+    expect(t.exec.state().positions).toMatchObject([{ netQuantity: 5 }]);
+    return t;
+  }
+
+  it('samotné TP k pozici 5 ks bez SL neodejde a řekne proč; SL jde, TP potom neodejde, pozice má SL', async () => {
+    const t = await open5();
+    const frames = t.frames();
+    expect(await t.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'target', price: 7010 }))
+      .toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/nejdřív SL/) });
+    expect(t.frames()).toBe(frames);
+    expect(await t.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'stop', price: 6980 })).toMatchObject({ ok: true });
+    await sleep(150);
+    expect(t.exec.state().orders.filter((o) => o.status === 'working').map((o) => o.role)).toEqual(['stop']);
+    t.broker.stop();
+  });
+
+  it('vstup 5 ks jen s TP neodejde; se SL i TP odejde', async () => {
+    const t = await setup({ config: off });
+    expect(await t.run(entry({ ...market5, targetPrice: 7010 }))).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/jen spolu se SL/) });
+    expect((await t.run(entry({ ...market5, targetPrice: 7010, stopPrice: 6980 }))).ok).toBe(true);
+    t.broker.stop();
+  });
+
+  it('1 kus a zapnutá výměna za pár: samotné TP jde jako dřív', async () => {
+    const one = await setup({ config: off });
+    expect((await one.run(entry({ ...market5, quantity: 1 }))).ok).toBe(true);
+    await flush(); await sleep(60);
+    one.server.fill([...one.server.orders.values()].find((item) => item.status === 'open')!.basketId, 7000);
+    await sleep(200);
+    expect(await one.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'target', price: 7010 })).toMatchObject({ ok: true });
+    one.broker.stop();
+    const swap = await open5({ ...off, multiPairSwap: true });
+    expect(await swap.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'target', price: 7010 })).toMatchObject({ ok: true });
+    swap.broker.stop();
+  });
+});
