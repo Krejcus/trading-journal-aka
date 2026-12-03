@@ -345,6 +345,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   karta na klepnutí. iPhone nainstalován z místního commitu 18a3a9b2 (čistá reinstalace). Web s touto částí čeká na push.
 - **Oprava polohy:** `logicalToCoordinate` umí jen celé indexy (pro necelý vrací 0) → zpráva uvnitř svíčky (14:30 na
   1h grafu) skákala na levý okraj; teď se dopočítává mezi sousedními svíčkami. Chyba je v produkci do pushe 18a3a9b2.
+- **Štítek u pravého okraje** (nejbližší zpráva mimo záběr) Filip nechce ani na PC — odebrán úplně (3. 12.).
 - **Chybí:** cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
 
 ### 2026-12-03 — Claude: kříž v LIVE na PC ujížděl při nové svíčce — NASAZENO 3. 12. (web)

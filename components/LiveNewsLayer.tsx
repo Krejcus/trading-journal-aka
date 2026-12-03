@@ -104,11 +104,10 @@ function ImpactBadge({ impact, color, isDark, time, name, more = 0 }: { impact: 
   );
 }
 
-/** `phone`: bez štítku u pravého okraje (zprávy jen tam, kde v grafu opravdu jsou) a karta na klepnutí místo najetí. */
+/** Zprávy se kreslí jen tam, kde je jejich čas na ose vidět (žádný štítek u okraje). `phone`: značky nahoře a karta na klepnutí. */
 export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: ChartViewApi | null; groups: readonly NewsGroup[]; isDark: boolean; phone?: boolean }) {
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [hover, setHover] = useState<string | null>(null);
-  const [aheadKey, setAheadKey] = useState<string | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const settings = useSyncExternalStore(subscribeLiveChartAutomation, getLiveChartAutomation, getLiveChartAutomation);
   const marker = settings.newsMarker;
@@ -129,7 +128,6 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
     if (!api || !any) return undefined;
     let frame = 0;
     let lastSize = '';
-    let lastAhead: string | null = null;
     const place = () => {
       try {
         const chart = api.controller.getChart();
@@ -138,9 +136,6 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
         const height = element.clientHeight - chart.timeScale().height();
         const sizeKey = `${width}|${height}`;
         if (sizeKey !== lastSize) { lastSize = sizeKey; setSize({ width, height }); }
-        const current = Date.now();
-        let ahead: string | null = null;
-        let futureSeen = false;
         // Štítky, které by se překryly, jdou o řádek výš (pořadí podle času).
         const rowRight: number[] = [];
         for (const group of groupsRef.current) {
@@ -163,12 +158,7 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
               }
             }
           }
-          if (group.at >= current - 60_000 && group.impact !== 'low' && !futureSeen) {
-            futureSeen = true;
-            if (x == null || x > width) ahead = group.key;
-          }
         }
-        if (ahead !== lastAhead) { lastAhead = ahead; setAheadKey(ahead); }
       } catch { /* graf se přepíná */ }
     };
     const tick = () => { frame = window.requestAnimationFrame(tick); place(); };
@@ -189,15 +179,8 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
     return () => window.removeEventListener('pointerdown', close, true);
   }, [phone, hover]);
   if (!api || !any || size.width <= 0) return null;
-  const ahead = aheadKey && !phone ? groups.find(group => group.key === aheadKey) ?? null : null;
   return (
     <div style={{ position: 'absolute', left: 0, top: 0, width: size.width, height: size.height, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }} data-live-news>
-      {ahead && (
-        <div data-live-news-ahead style={{ position: 'absolute', right: 6, bottom: 6 }} className="flex items-center gap-1">
-          <ImpactBadge impact={ahead.impact} color={COLOR[ahead.impact]} isDark={isDark} time={hhmm(ahead.at)} name={ahead.short} more={ahead.events.length - 1} />
-          <span className="text-[13px] font-extrabold leading-none" style={{ color: COLOR[ahead.impact] }}>›</span>
-        </div>
-      )}
       {groups.map(group => {
         const past = group.at < now - 60_000;
         const color = past ? '#64748b' : COLOR[group.impact];
