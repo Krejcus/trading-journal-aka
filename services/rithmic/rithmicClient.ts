@@ -157,6 +157,19 @@ export interface RithmicAccountPnl {
   closedPnl: number | null;
   dayPnl: number | null;
   netQuantity: number | null;
+  /**
+   * Jen diagnostika (3. 12.): poplatky a hranice účtu, jak je pošle Rithmic. Lucid ukazuje P&L po poplatcích
+   * (−1220 proti −1184 z `closed_position_pnl`) a ukončený účet hlásí RMS dál jako „active“ — tahle pole mají
+   * ukázat, jestli to jde poznat. Nic z nich zatím nerozhoduje.
+   */
+  diag?: {
+    commission: number | null;
+    fillBuyQty: number | null;
+    fillSellQty: number | null;
+    minAccountBalance: number | null;
+    cashOnHand: number | null;
+    percentMaxLoss: number | null;
+  };
   receivedAt: number;
 }
 
@@ -869,6 +882,14 @@ export class RithmicClient {
           closedPnl: num(f.closed_position_pnl),
           dayPnl: num(f.day_pnl),
           netQuantity: num(f.net_quantity),
+          diag: {
+            commission: num(f.rms_account_commission),
+            fillBuyQty: num(f.fill_buy_qty),
+            fillSellQty: num(f.fill_sell_qty),
+            minAccountBalance: num(f.min_account_balance),
+            cashOnHand: num(f.cash_on_hand),
+            percentMaxLoss: num(f.percent_maximum_allowable_loss),
+          },
           receivedAt,
         });
         return;
