@@ -340,7 +340,12 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   bez něj zkušební server čte skutečný týden.
 - **Ověření:** celá sada 4649 testů, typy a build před pushem; produkční `/api/news-calendar` vrací tento týden
   (23 událostí USD). V přihlášené produkční appce okem neověřeno. iPhone to nemá (telefonní graf vrstvu nekreslí).
-- **Chybí:** telefon, cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
+- **Telefon (3. 12. odpoledne):** značky i v telefonním grafu (`LivePhoneChart`), podle Filipa BEZ štítku u pravého
+  okraje a bez odpočtu — zprávy jen tam, kde v grafu opravdu jsou; značky nahoře (dole je kryje lišta Prodat/Koupit),
+  karta na klepnutí. iPhone nainstalován z místního commitu 18a3a9b2 (čistá reinstalace). Web s touto částí čeká na push.
+- **Oprava polohy:** `logicalToCoordinate` umí jen celé indexy (pro necelý vrací 0) → zpráva uvnitř svíčky (14:30 na
+  1h grafu) skákala na levý okraj; teď se dopočítává mezi sousedními svíčkami. Chyba je v produkci do pushe 18a3a9b2.
+- **Chybí:** cinknutí před zprávou, jiné měny než USD, živé headlines (zdarma spolehlivě nejsou).
 
 ### 2026-12-03 — Claude: kříž v LIVE na PC ujížděl při nové svíčce — NASAZENO 3. 12. (web)
 
