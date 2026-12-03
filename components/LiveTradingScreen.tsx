@@ -74,6 +74,7 @@ import type { BareLeaderTrade } from '../lib/manualBareClose';
 import { useLiveFillAnnounceMode, useLiveFillAnnouncer } from '../hooks/useLiveFillAnnouncer';
 import { useLivePositionBoxFollow } from '../hooks/useLivePositionBoxFollow';
 import LiveChartAutomationSettings, { LiveBoxFollowPane } from './LiveChartAutomationSettings';
+import { startLiveSoundSync } from '../services/liveSoundSettingsSync';
 import { LiveNewsChip, LiveNewsLines, LiveNewsTicketNote, useLiveNews } from './LiveNewsLayer';
 import { LIVE_FILL_ANNOUNCE_LABELS, LIVE_FILL_ANNOUNCE_MODES } from '../lib/liveFillAnnouncer';
 import { previewSymbolFromChartSource } from '../lib/leaderEntryPreview';
@@ -879,6 +880,8 @@ const LiveTradingScreen: React.FC<Props> = ({
   });
   // Ekonomické zprávy: jen zobrazení (čáry, odpočet, pruh nad objednávkou) — příkaz nikdy neblokují ani nepovolují.
   const news = useLiveNews();
+  // Vlastní zvuky a volba tónů stejné na všech zařízeních (jen zvuk, příkazů se netýká).
+  useEffect(() => { startLiveSoundSync(); }, []);
   // Vrstva okna grafu je jediné místo, které zná `api` každého okna.
   const basePriceAlertBridge = priceAlerts.bridge;
   const priceAlertBridge = useMemo(() => ({

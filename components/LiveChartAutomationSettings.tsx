@@ -9,6 +9,7 @@ import { liveFillAudio } from '../services/liveFillAudio';
 import {
   addCustomAlertSound,
   listCustomAlertSounds,
+  watchCustomAlertSounds,
   playAlertTone,
   type CustomAlertSound,
 } from '../services/priceAlertSounds';
@@ -24,11 +25,7 @@ const LiveChartAutomationSettings: React.FC<{ isDark: boolean }> = ({ isDark }) 
   const uploadFor = useRef<ToneKey>('fillTone');
   const fileRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    let alive = true;
-    void listCustomAlertSounds().then(items => { if (alive) setCustoms(items); });
-    return () => { alive = false; };
-  }, []);
+  useEffect(() => watchCustomAlertSounds(setCustoms), []);
 
   const line = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(15,23,42,0.14)';
   const muted = isDark ? '#94a3b8' : '#64748b';
@@ -142,7 +139,7 @@ const LiveChartAutomationSettings: React.FC<{ isDark: boolean }> = ({ isDark }) 
       {toneRow('slTone', 'Zásah SL')}
       {toneRow('tpTone', 'Zásah TP')}
       <p style={{ margin: '2px 0 0', fontSize: 11.5, color: problem ? '#ef4444' : muted }}>
-        {problem ?? 'Podle plnění u brokera, jen s otevřeným grafem. Vybraný zvuk nahradí Tón i Hlas. Vlastní zvuky jsou jen v tomto zařízení.'}
+        {problem ?? 'Podle plnění u brokera, jen s otevřeným grafem. Vybraný zvuk nahradí Tón i Hlas. Vlastní zvuky a jejich volba jsou stejné na PC i v telefonu.'}
       </p>
       <input
         ref={fileRef}

@@ -14,7 +14,8 @@ import { clickedOrderType } from '../../lib/liveOrderTicket';
 import SheetGrip from './SheetGrip';
 import AlertFireEffect from '../AlertFireEffect';
 import { ALERT_TONE_GROUPS, DEFAULT_ALERT_TONE } from '../../lib/priceAlertTones';
-import { playAlertTone } from '../../services/priceAlertSounds';
+import { addCustomAlertSound, playAlertTone, watchCustomAlertSounds, type CustomAlertSound } from '../../services/priceAlertSounds';
+import { customToneId, customToneValue } from '../../lib/priceAlertTones';
 
 /**
  * Upozornění na cenu v LIVE grafu telefonu (náhled EkQateEvNCynqk8rLyQUrr):
@@ -336,6 +337,20 @@ export function LivePhoneAlertSheet({ alert, market, onSave, onDelete, onClose }
   const set = (patch: Partial<PriceAlert>) => setDraft(current => ({ ...current, ...patch }));
   const distance = market == null ? null : draft.price - market;
   const anyChannel = draft.channels.phone || draft.channels.voice || draft.channels.pc;
+  // Vlastní zvuky: stejné jako na PC (synchronizují se přes účet).
+  const [customs, setCustoms] = useState<CustomAlertSound[]>([]);
+  const [soundProblem, setSoundProblem] = useState<string | null>(null);
+  const soundFileRef = useRef<HTMLInputElement>(null);
+  useEffect(() => watchCustomAlertSounds(setCustoms), []);
+  const chooseTone = (tone: string) => { setSoundProblem(null); set({ channels: { ...draft.channels, tone } }); void playAlertTone(tone); };
+  const uploadSound = async (file: File | undefined) => {
+    if (!file) return;
+    const result = await addCustomAlertSound(file);
+    if ('error' in result) { setSoundProblem(result.error); return; }
+    chooseTone(customToneValue(result.sound.id));
+  };
+  const toneNow = draft.channels.tone ?? DEFAULT_ALERT_TONE;
+  const customMissing = customToneId(toneNow) != null && !customs.some(item => item.id === customToneId(toneNow));
   return (
     <Sheet label="Upozornění" onClose={onClose}>
       <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', padding: '2px 16px 6px' }}>
@@ -372,12 +387,29 @@ export function LivePhoneAlertSheet({ alert, market, onSave, onDelete, onClose }
           {draft.channels.sound && (
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '8px 0', borderBottom: '1px solid var(--dj-line)', fontSize: 13.5 }}>
               <div>Který zvuk<small style={{ display: 'block', fontSize: 11, color: 'var(--dj-muted)' }}>výběr ho rovnou přehraje</small></div>
-              <select aria-label="Zvuk upozornění" value={draft.channels.tone ?? DEFAULT_ALERT_TONE}
-                onChange={event => { set({ channels: { ...draft.channels, tone: event.target.value } }); void playAlertTone(event.target.value); }}
-                style={{ flex: 'none', maxWidth: 170, height: 34, borderRadius: 9, border: '1px solid var(--dj-line)', background: 'rgba(255,255,255,.06)', color: 'var(--dj-text)', padding: '0 8px', fontSize: 13 }}>
+              <div style={{ display: 'flex', flex: 'none', gap: 6 }}>
+              <select aria-label="Zvuk upozornění" value={toneNow}
+                onChange={event => chooseTone(event.target.value)}
+                style={{ flex: 'none', maxWidth: 150, height: 34, borderRadius: 9, border: '1px solid var(--dj-line)', background: 'rgba(255,255,255,.06)', color: 'var(--dj-text)', padding: '0 8px', fontSize: 13 }}>
+                {(customs.length > 0 || customMissing) && (
+                  <optgroup label="Vlastní">
+                    {customs.map(item => <option key={item.id} value={customToneValue(item.id)}>{item.name}</option>)}
+                    {customMissing && <option value={toneNow}>Vlastní zvuk (načítá se)</option>}
+                  </optgroup>
+                )}
                 {ALERT_TONE_GROUPS.map(group => <optgroup key={group.name} label={group.name}>{group.tones.map(tone => <option key={tone.id} value={tone.id}>{tone.name}</option>)}</optgroup>)}
               </select>
+              <button type="button" aria-label="Nahrát vlastní zvuk" title="Nahrát vlastní zvuk" onClick={() => soundFileRef.current?.click()}
+                style={{ width: 34, height: 34, flex: 'none', borderRadius: 9, border: '1px solid var(--dj-line)', background: 'rgba(255,255,255,.06)', color: 'var(--dj-text)', fontSize: 18, lineHeight: 1 }}>+</button>
+              <input ref={soundFileRef} type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a" style={{ display: 'none' }} aria-label="Soubor se zvukem"
+                onChange={event => { void uploadSound(event.target.files?.[0]); event.target.value = ''; }} />
+              </div>
             </div>
+          )}
+          {draft.channels.sound && (soundProblem || customToneId(toneNow) != null) && (
+            <p style={{ margin: '6px 0 0', fontSize: 11.5, color: soundProblem ? '#ef4444' : 'var(--dj-muted)' }}>
+              {soundProblem ?? 'Vlastní zvuk zahraje při otevřené appce; oznámení při zavřené appce má výchozí zvuk iPhonu.'}
+            </p>
           )}
         </div>
       </Field>

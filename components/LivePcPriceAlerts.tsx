@@ -13,7 +13,7 @@ import type { TradeToast } from '../lib/liveTradeToasts';
 import { ALERT_FIRE_MS } from '../lib/alertFireEffect';
 import { alertVoiceText, speakAlertText } from '../services/alertVoice';
 import { liveFillAudio } from '../services/liveFillAudio';
-import { addCustomAlertSound, getAlertSoundVolume, listCustomAlertSounds, playAlertTone, removeCustomAlertSound, setAlertSoundVolume, type CustomAlertSound } from '../services/priceAlertSounds';
+import { addCustomAlertSound, getAlertSoundVolume, listCustomAlertSounds, watchCustomAlertSounds, playAlertTone, removeCustomAlertSound, setAlertSoundVolume, type CustomAlertSound } from '../services/priceAlertSounds';
 import { ALERT_TONE_GROUPS, DEFAULT_ALERT_TONE, alertToneName, customToneId, customToneValue } from '../lib/priceAlertTones';
 import { useFreshPriceAlertEvents, usePriceAlertStore } from '../services/priceAlertStoreHook';
 
@@ -342,7 +342,7 @@ function SoundPicker({ isDark, sound, tone, onChange }: {
   const [position, setPosition] = useState({ left: 0, top: 0, maxHeight: 320 });
   const buttonRef = useRef<HTMLButtonElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  useEffect(() => { void listCustomAlertSounds().then(setCustoms); }, []);
+  useEffect(() => watchCustomAlertSounds(setCustoms), []);
   useLayoutEffect(() => {
     if (!open || !buttonRef.current) return;
     const rect = buttonRef.current.getBoundingClientRect();

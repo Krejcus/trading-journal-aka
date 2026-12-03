@@ -288,6 +288,22 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: vlastní zvuky a volba tónů stejné na PC i v telefonu — POSTAVENO ve větvi, NENASAZENO (čeká migrace)
+
+- **Proč:** Filip chce zvuky „synchronní“. Dosud ležely vlastní soubory jen v IndexedDB zařízení a volba tónů
+  (vyplnění / SL / TP) v localStorage; čistá reinstalace iPhonu je mazala (3. 12. dvakrát).
+- **Jak:** soukromý bucket `alert-sounds` (složka = uživatel) + tabulka `alert_sound_files` (seznam) +
+  `live_sound_settings` (volba tří tónů). Migrace `20261203130000_live_sound_sync.sql`, RLS jen vlastní řádky.
+  IndexedDB zůstává místní kopií (hraje hned a bez sítě). `lib/alertSoundSyncPlan.ts` rozhoduje, co stáhnout,
+  nahrát a smazat; smazání si zařízení pamatuje („náhrobek“), dokud ho server nepotvrdí.
+- **Pravidla:** zvuk z doby před synchronizací se nahraje (nic se nemaže); zvuk smazaný jinde zmizí i tady; alert
+  s vlastním tónem z jiného zařízení si soubor dotáhne (přehrání nečeká déle než 2,5 s, jinak záložní tón).
+  Hlasitost a zapnutí zvuku zůstávají na zařízení. Tón alertu byl synchronní už dřív (je v datech alertu).
+- **Telefon:** list alertu nově nabízí vlastní zvuky a tlačítko + pro nahrání.
+- **Limit iOS beze změny:** v oznámení při zavřené appce hraje výchozí zvuk (vlastní soubor nejde přibalit).
+- **Změna pravidla:** test dřív hlídal, že `priceAlertSounds` nesahá na síť; teď smí jen do tohoto bucketu a tabulky.
+- **Neověřeno:** skutečná synchronizace mezi zařízeními — tabulky v produkci ještě nejsou.
+
 ### 2026-12-03 — Claude: telefon — kříž po klepnutí na alert už nezmizel — OPRAVENO ve větvi, NENASAZENO
 
 - **Příznak (Filip):** klepnutí na alert nebo na jeho úpravu rozsvítí v telefonním grafu kříž, který už nezmizí.

@@ -43,6 +43,7 @@ import { exitTouchCrosshair } from '../../services/chartTouchCrosshair';
 import { hideExactCrosshairOverlays } from '../../services/chartCrosshairPrecision';
 import { LivePhoneAlertLines, LivePhoneAlertList, LivePhoneAlertSheet, LivePhoneAlertsButton, LivePhoneCrosshairPlus, LivePhonePlusSheet } from './LivePhoneAlerts';
 import { LiveNewsLines, useLiveNews } from '../LiveNewsLayer';
+import { startLiveSoundSync } from '../../services/liveSoundSettingsSync';
 import { alertTitle, movedAlert, newPriceAlert, priceAlertEventTitle, type PriceAlert } from '../../lib/priceAlerts';
 import { PRICE_ALERT_REARM_EVENT, useFreshPriceAlertEvents, usePriceAlertStore } from '../../services/priceAlertStoreHook';
 import { isNativeBuild } from '../../utils/runtimeConfig';
@@ -507,6 +508,7 @@ export default function LivePhoneChart({ trades, allTrades, sessions, isDark, on
     .map(event => ({ id: event.id, alertId: event.alertId, at: event.at, price: event.level })), [slots.alertEvents, alertState.events]);
   const [selectedAlert, setSelectedAlert] = useState<string | null>(null);
   const news = useLiveNews();
+  useEffect(() => { startLiveSoundSync(); }, []);
   const [editAlert, setEditAlert] = useState<string | null>(null);
   const [alertList, setAlertList] = useState(false);
   const [plus, setPlus] = useState<number | null>(null);

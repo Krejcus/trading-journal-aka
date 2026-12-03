@@ -277,8 +277,12 @@ describe('upozornění na cenu na PC', () => {
     expect(customSoundProblem({ ...file, name: 'a.pdf', type: 'application/pdf' }, 0)).toMatch(/zvukový/);
     expect(customSoundProblem({ ...file, size: CUSTOM_SOUND_MAX_BYTES + 1 }, 0)).toMatch(/1 MB/);
     expect(customSoundProblem(file, CUSTOM_SOUND_MAX_COUNT)).toMatch(/Nejvýš/);
-    // Soubory jsou jen v zařízení: žádný upload na server.
-    expect(read('services/priceAlertSounds.ts')).not.toMatch(/supabase|fetch\(/);
+    // Od 3. 12. 2026 se vlastní zvuky synchronizují mezi zařízeními (Filip): jen do soukromého bucketu uživatele
+    // a jeho tabulky, žádná jiná síť (fetch, serverové funkce).
+    const sounds = read('services/priceAlertSounds.ts');
+    expect(sounds).toMatch(/const BUCKET = 'alert-sounds'/);
+    expect(sounds).toMatch(/const TABLE = 'alert_sound_files'/);
+    expect(sounds).not.toMatch(/fetch\(|functions\.invoke/);
   });
 
   it('barva z palety a tón přežijí čištění; nesmysl spadne na výchozí', () => {
