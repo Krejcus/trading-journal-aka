@@ -29,6 +29,7 @@ dist-ssr
 .npm-cache
 .npm-local
 .npm-sandbox
+.npm-final
 
 # Large backup files
 backups/
