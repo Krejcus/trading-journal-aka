@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { subscribeChartPaint } from '../lib/chartPaintSync';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { orderLineLabelParts, type BacktestChartOrderLine, type BacktestChartOrderLineKind } from '../services/backtestOrderLines';
 import type { ChartOrderLineLabels } from '../services/chartSettings';
@@ -429,6 +430,8 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       schedule();
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(rangeHandler);
+    // Svislý posun, tah cenové osy a automatické měřítko rozsah času nemění — čáry se polohují v kreslení grafu.
+    const stopPaintSync = subscribeChartPaint(api, rangeHandler);
     const observer = new ResizeObserver(schedule);
     if (rootRef.current?.parentElement) observer.observe(rootRef.current.parentElement);
     window.addEventListener('pointermove', schedule, true);
@@ -440,6 +443,7 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       if (frame) window.cancelAnimationFrame(frame);
       observer.disconnect();
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(rangeHandler);
+      stopPaintSync();
       window.removeEventListener('pointermove', schedule, true);
       window.removeEventListener('wheel', schedule, true);
     };

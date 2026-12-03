@@ -1,4 +1,5 @@
 import { readCrosshairPrice } from '../../services/chartTouchCrosshair';
+import { subscribeChartPaint } from '../../lib/chartPaintSync';
 import { EXACT_CROSSHAIR_SYNC_EVENT, type ExactCrosshairSyncDetail } from '../../services/chartCrosshairPrecision';
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell, X } from 'lucide-react';
@@ -86,6 +87,23 @@ export function LivePhoneAlertLines({ api, alerts, selectedId, flashIds, mouse =
   // Při tažení se kreslí cena pod prstem; uložená cena (`alert.price`) zůstává do puštění.
   const shownPrice = (alert: PriceAlert) => (drag?.id === alert.id ? drag.price : alert.price);
   const { ys, paneWidth, paneHeight, scaleWidth } = usePaneTracking(api, alerts.map(shownPrice));
+  // Poloha čar ve stejném snímku jako graf (stav Reactu výš jen dorovná stejné hodnoty o snímek později).
+  const paintAlertsRef = useRef<{ alerts: readonly PriceAlert[]; price: (alert: PriceAlert) => number }>({ alerts, price: shownPrice });
+  paintAlertsRef.current = { alerts, price: shownPrice };
+  useEffect(() => {
+    if (!api) return undefined;
+    return subscribeChartPaint(api, () => {
+      const root = rootRef.current;
+      if (!root) return;
+      const series = api.controller.getSeries();
+      for (const alert of paintAlertsRef.current.alerts) {
+        const element = root.querySelector<HTMLElement>(`[data-alert-line="${CSS.escape(alert.id)}"]`);
+        if (!element) continue;
+        const y = series.priceToCoordinate(paintAlertsRef.current.price(alert));
+        if (y != null) element.style.top = `${Math.round(y * 2) / 2}px`;
+      }
+    });
+  }, [api]);
   const pressRef = useRef<{ id: string; y0: number; moved: boolean } | null>(null);
   const lastTapRef = useRef<{ id: string; at: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);

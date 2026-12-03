@@ -288,7 +288,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-03 — Claude: Kopírka — leader v tabulce, MLL zbývá, poplatky, vlastní názvy; oprava MLL z Rithmicu — NENASAZENO
+### 2026-12-03 — Claude: Kopírka — leader v tabulce, MLL zbývá, poplatky, vlastní názvy, čipy v telefonu; oprava MLL z Rithmicu — NASAZENO 3. 12. (web + iPhone)
 
 - Ověřeno z `[rithmic-diag] pnl` (Lucid, 3. 12.): `cash_on_hand` = RANNÍ hotovost (během dne se nemění),
   `account_balance` = ranní hotovost + uzavřený − poplatky + otevřený, `day_pnl` = uzavřený − poplatky + otevřený,
@@ -299,8 +299,27 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - Kopírka: leader první řádek tabulky (bez přepínače, čip „leader“), sloupec „MLL zbývá“ (dřív „Rezerva DD“),
   v pruhu skupiny „MLL“ hned za DLL (nastavení v2 ho jednou doplní), nápověda „po poplatcích“ u denního P&L,
   vlastní názvy účtů z lišty LIVE. Jen zobrazení (INV-UI-01/03).
+- Telefon: řádky účtů s čipy (`CopierPhoneAccountRow`) — leader první s korunkou, velký denní P&L po poplatcích,
+  čipy pozice / DLL / MLL (žlutě pod 25 %, červeně pod 10 % limitu), proužek vlevo = stav; dlaždice jen u skupin
+  nad 4 followery. Náhled `docs/reviews/img/kopirka-telefon-cipy-20261203.jpg` (v Documents, neverzováno).
 
 ### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone opravu nemá)
+
+### 2026-12-03 — Claude: čáry příkazů, alerty a poznámky „plavaly“ za grafem — NASAZENO 3. 12. (web + iPhone 3bfe97e1)
+
+- **Příznak (Filip):** při posunu grafu nejsou pozice, čekající limit, alerty a další značky přilepené, jen graf dohánějí.
+- **Příčina:** DOM vrstvy nad grafem se polohovaly přes stav Reactu nebo až v dalším `requestAnimationFrame`. Čáry
+  příkazů měly přímé polohování jen na změnu rozsahu ČASU; svislý posun, tah cenové osy a automatické měřítko šly
+  přes `pointermove` → rAF → setState, tedy o snímek až dva později. Alerty (`usePaneTracking`) jen přes stav.
+- **Oprava:** `lib/chartPaintSync.ts` — primitiv série, který knihovna volá při každé změně i při kreslení plátna;
+  v něm se poloha zapíše rovnou do stylu. Napojeno: čáry příkazů (pozice, limit, SL/TP), alerty, zprávy, poznámky
+  v grafu deníku i dne. Stav Reactu dál jen dorovnává stejné hodnoty. Jen zobrazení, žádná změna příkazů.
+- **Měření (lokální simulace, tah cenové osy ve 12 krocích, čára návrhu příkazu):** před opravou poloha zaostala
+  v 5 krocích z 5 se změnou polohy, po opravě v 0 z 12 (poloha platí už v téže úloze jako událost).
+- **Nativně kreslené věci** (position box, šipky plnění, čáry DLL/MLL, order flow) byly v pořádku — kreslí je graf sám.
+- **Neověřeno:** alerty a poznámky okem (v simulaci nejsou), skutečný účet, iPhone.
+
+### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone z 3bfe97e1)
 
 - **Příznak:** žlutá hláška „Zdroj nepotvrdil celé požadované období historie“ v LIVE grafu, která nezmizela.
 - **Příčina (doloženo logy):** graf se při otevření ptal na starší historii, dokud držel jen čerstvé svíčky a týden ze
