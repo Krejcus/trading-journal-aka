@@ -1,6 +1,6 @@
 // Značky ekonomických zpráv v LIVE grafu — JEN ZOBRAZENÍ (svislé čáry, štítky, odpočet). Nic tu neautorizuje příkaz.
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Megaphone, Newspaper } from 'lucide-react';
+import { Newspaper } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
 import { filterNews, groupNews, impactLabel, newsSimulationRequested, nextNewsWarning, simulatedNews, type NewsEvent, type NewsGroup, type NewsImpact, type NewsWarning } from '../lib/liveNews';
@@ -51,73 +51,131 @@ function timeX(api: ChartViewApi, atMs: number): number | null {
   return x == null ? null : Math.round(x * 2) / 2;
 }
 
+/** Síla dopadu jako tři sloupky (1–3 plné) ve skleněném odznaku. */
+function ImpactBadge({ impact, color, isDark }: { impact: NewsImpact; color: string; isDark: boolean }) {
+  const filled = impact === 'high' ? 3 : impact === 'medium' ? 2 : 1;
+  return (
+    <span
+      className="grid h-[22px] w-[24px] place-items-center rounded-[7px]"
+      style={{
+        background: isDark ? 'rgba(15,22,34,0.94)' : 'rgba(255,255,255,0.96)',
+        border: `1px solid ${color}99`,
+        boxShadow: `0 0 0 3px ${color}1f, 0 2px 6px rgba(0,0,0,${isDark ? 0.45 : 0.14}), inset 0 1px 0 rgba(255,255,255,${isDark ? 0.08 : 0.7})`,
+      }}
+    >
+      <svg width="13" height="12" viewBox="0 0 13 12" aria-hidden="true">
+        {[0, 1, 2].map(bar => (
+          <rect key={bar} x={bar * 4.6} y={8 - bar * 3.5} width="3.2" height={4 + bar * 3.5} rx="1.1" fill={color} opacity={bar < filled ? 1 : 0.22} />
+        ))}
+      </svg>
+    </span>
+  );
+}
+
 export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | null; groups: readonly NewsGroup[]; isDark: boolean }) {
-  const [layout, setLayout] = useState<{ xs: (number | null)[]; width: number; height: number }>({ xs: [], width: 0, height: 0 });
+  const [size, setSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [hover, setHover] = useState<string | null>(null);
+  const [aheadKey, setAheadKey] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const settings = useSyncExternalStore(subscribeLiveChartAutomation, getLiveChartAutomation, getLiveChartAutomation);
   const marker = settings.newsMarker;
-  const [now, setNow] = useState(() => Date.now());
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
+  const nodes = useRef(new Map<string, HTMLDivElement>());
+  const xs = useRef(new Map<string, number>());
   const any = groups.length > 0;
+  useEffect(() => {
+    if (!any) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 5_000);
+    return () => window.clearInterval(timer);
+  }, [any]);
+  // Poloha se zapisuje přímo do stylu ve stejném snímku, ve kterém se graf posune — přes stav Reactu by
+  // značky byly o snímek pozadu a při rychlém tahu by za grafem „plavaly“.
   useEffect(() => {
     if (!api || !any) return undefined;
     let frame = 0;
-    let last = '';
-    const tick = () => {
-      frame = window.requestAnimationFrame(tick);
+    let lastSize = '';
+    let lastAhead: string | null = null;
+    const place = () => {
       try {
         const chart = api.controller.getChart();
         const element = chart.chartElement();
         const width = element.clientWidth - chart.priceScale('right').width();
         const height = element.clientHeight - chart.timeScale().height();
-        const xs = groupsRef.current.map(group => timeX(api, group.at));
-        const key = `${width}|${height}|${xs.join(',')}`;
-        if (key !== last) { last = key; setLayout({ xs, width, height }); setNow(Date.now()); }
+        const sizeKey = `${width}|${height}`;
+        if (sizeKey !== lastSize) { lastSize = sizeKey; setSize({ width, height }); }
+        const current = Date.now();
+        let ahead: string | null = null;
+        let futureSeen = false;
+        for (const group of groupsRef.current) {
+          const x = timeX(api, group.at);
+          const node = nodes.current.get(group.key);
+          const visible = x != null && x >= 0 && x <= width;
+          if (x != null) xs.current.set(group.key, x); else xs.current.delete(group.key);
+          if (node) {
+            if (visible) { node.style.transform = `translate3d(${x}px,0,0)`; node.style.visibility = 'visible'; }
+            else node.style.visibility = 'hidden';
+          }
+          if (group.at >= current - 60_000 && group.impact !== 'low' && !futureSeen) {
+            futureSeen = true;
+            if (x == null || x > width) ahead = group.key;
+          }
+        }
+        if (ahead !== lastAhead) { lastAhead = ahead; setAheadKey(ahead); }
       } catch { /* graf se přepíná */ }
     };
+    const tick = () => { frame = window.requestAnimationFrame(tick); place(); };
     frame = window.requestAnimationFrame(tick);
-    return () => window.cancelAnimationFrame(frame);
+    // Posun a zoom hlásí graf hned — značka se přepíše ještě před vykreslením snímku.
+    let unsubscribe: (() => void) | null = null;
+    try {
+      const timeScale = api.controller.getChart().timeScale();
+      timeScale.subscribeVisibleLogicalRangeChange(place);
+      unsubscribe = () => timeScale.unsubscribeVisibleLogicalRangeChange(place);
+    } catch { /* graf se přepíná */ }
+    return () => { window.cancelAnimationFrame(frame); try { unsubscribe?.(); } catch { /* graf už není */ } };
   }, [any, api]);
-  if (!api || !any || layout.width <= 0) return null;
-  // Nejbližší budoucí zpráva mimo záběr vpravo: štítek u pravého okraje, ať o ní graf nemlčí.
-  const aheadIndex = groups.findIndex((group, index) => group.at >= now - 60_000 && group.impact !== 'low' && (layout.xs[index] ?? Infinity) > layout.width);
-  const ahead = aheadIndex >= 0 && !groups.some((group, index) => index < aheadIndex && group.at >= now - 60_000 && group.impact !== 'low') ? groups[aheadIndex]! : null;
+  if (!api || !any || size.width <= 0) return null;
+  const ahead = aheadKey ? groups.find(group => group.key === aheadKey) ?? null : null;
   return (
-    <div style={{ position: 'absolute', left: 0, top: 0, width: layout.width, height: layout.height, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }} data-live-news>
+    <div style={{ position: 'absolute', left: 0, top: 0, width: size.width, height: size.height, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }} data-live-news>
       {ahead && (
         <div data-live-news-ahead style={{ position: 'absolute', right: 6, bottom: 6, background: COLOR[ahead.impact] }}
           className="whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold leading-4 text-white shadow-sm">
           {hhmm(ahead.at)} {ahead.short}{ahead.events.length > 1 ? ` +${ahead.events.length - 1}` : ''} ›
         </div>
       )}
-      {groups.map((group, index) => {
-        const x = layout.xs[index];
-        if (x == null || x < 0 || x > layout.width) return null;
+      {groups.map(group => {
         const past = group.at < now - 60_000;
         const color = past ? '#64748b' : COLOR[group.impact];
         const open = hover === group.key;
-        const labelLeft = Math.max(4, Math.min(layout.width - 4, x));
-        const cardLeft = Math.max(8, Math.min(layout.width - 268, x - 130));
+        const x = xs.current.get(group.key) ?? 0;
+        // Karta se drží v okně grafu i u okraje (posun se počítá v okamžiku najetí).
+        const cardShift = Math.max(8 - x, Math.min(size.width - 268 - x, -130));
         return (
-          <React.Fragment key={group.key}>
-            {settings.newsLines && <div style={{ position: 'absolute', left: x, top: 0, height: layout.height, borderLeft: `1px dashed ${color}`, opacity: past ? 0.45 : 0.85 }} data-live-news-line={group.key} />}
+          <div
+            key={group.key}
+            ref={node => { if (node) nodes.current.set(group.key, node); else nodes.current.delete(group.key); }}
+            data-live-news-group={group.key}
+            style={{ position: 'absolute', left: 0, top: 0, width: 0, height: size.height, visibility: 'hidden', willChange: 'transform' }}
+          >
+            {settings.newsLines && <div style={{ position: 'absolute', left: 0, top: 0, height: '100%', borderLeft: `1px dashed ${color}`, opacity: past ? 0.45 : 0.85 }} data-live-news-line={group.key} />}
             <div
               data-live-news-label={group.key}
               onMouseEnter={() => setHover(group.key)}
               onMouseLeave={() => setHover(current => (current === group.key ? null : current))}
-              style={{ position: 'absolute', left: labelLeft, bottom: marker === 'dot' ? 3 : 6, transform: 'translateX(-50%)', pointerEvents: 'auto', background: color, opacity: past ? 0.7 : 1 }}
+              style={{ position: 'absolute', left: 0, bottom: marker === 'dot' ? 3 : 6, transform: 'translateX(-50%)', pointerEvents: 'auto', opacity: past ? 0.7 : 1, ...(marker === 'icon' ? {} : { background: color }) }}
               className={marker === 'dot' ? 'h-[9px] w-[9px] cursor-default rounded-full shadow-sm ring-2 ring-black/30'
-                : marker === 'icon' ? 'grid h-[20px] w-[20px] cursor-default place-items-center rounded-full text-white shadow-sm'
+                : marker === 'icon' ? 'cursor-default'
                 : 'cursor-default whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold leading-4 text-white shadow-sm'}
             >
-              {marker === 'dot' ? null : marker === 'icon' ? <Megaphone size={11} strokeWidth={2.6} />
+              {marker === 'dot' ? null : marker === 'icon' ? <ImpactBadge impact={group.impact} color={color} isDark={isDark} />
                 : marker === 'short' ? group.short
                 : <>{hhmm(group.at)} {group.short}{group.events.length > 1 ? ` +${group.events.length - 1}` : ''}</>}
             </div>
             {open && (
               <div
-                style={{ position: 'absolute', left: cardLeft, bottom: 34, width: 260 }}
+                style={{ position: 'absolute', left: cardShift, bottom: 36, width: 260 }}
                 className={`rounded-lg border px-3 py-2 text-[11.5px] shadow-xl ${isDark ? 'border-white/15 bg-[#131a26] text-slate-200' : 'border-slate-200 bg-white text-slate-700'}`}
               >
                 <div className="mb-1 flex items-center gap-1.5 font-extrabold">
@@ -133,7 +191,7 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
                 <div className={`mt-1 text-[10px] ${isDark ? 'text-slate-500' : 'text-slate-400'}`}>odhad / minule</div>
               </div>
             )}
-          </React.Fragment>
+          </div>
         );
       })}
     </div>
