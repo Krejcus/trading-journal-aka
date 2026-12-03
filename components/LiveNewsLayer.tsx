@@ -101,7 +101,6 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
         const cardLeft = Math.max(8, Math.min(layout.width - 268, x - 130));
         return (
           <React.Fragment key={group.key}>
-            {settings.newsLines && !past && group.impact === 'high' && <div style={{ position: 'absolute', left: x - 10, top: 0, width: 20, height: layout.height, background: color, opacity: 0.07 }} />}
             {settings.newsLines && <div style={{ position: 'absolute', left: x, top: 0, height: layout.height, borderLeft: `1px dashed ${color}`, opacity: past ? 0.45 : 0.85 }} data-live-news-line={group.key} />}
             <div
               data-live-news-label={group.key}
