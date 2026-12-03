@@ -14,10 +14,16 @@ export interface LiveChartAutomation {
   limitDll: boolean;
   /** Čára max loss (MLL, trailing drawdown) v grafu, když je otevřená pozice. */
   limitMll: boolean;
+  /** Svislé čáry ekonomických zpráv v grafu (značky na ose zůstávají). Jen zobrazení. */
+  newsLines: boolean;
+  /** Které zprávy ukazovat: všechny, střední a vysoký dopad, jen vysoký. */
+  newsImpact: 'all' | 'medium' | 'high';
+  /** Vzhled značky zprávy u časové osy. */
+  newsMarker: 'label' | 'short' | 'icon' | 'dot';
 }
 
 export const LIVE_CHART_AUTOMATION_KEY = 'at:live:chart-automation';
-const DEFAULTS: LiveChartAutomation = { boxFollow: true, fillTone: null, slTone: null, tpTone: null, limitDll: true, limitMll: true };
+const DEFAULTS: LiveChartAutomation = { boxFollow: true, fillTone: null, slTone: null, tpTone: null, limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label' };
 
 export function parseLiveChartAutomation(raw: string | null | undefined): LiveChartAutomation {
   if (!raw) return DEFAULTS;
@@ -30,6 +36,9 @@ export function parseLiveChartAutomation(raw: string | null | undefined): LiveCh
       tpTone: isAlertTone(value?.tpTone) ? value.tpTone : null,
       limitDll: value?.limitDll !== false,
       limitMll: value?.limitMll !== false,
+      newsLines: value?.newsLines !== false,
+      newsImpact: value?.newsImpact === 'all' || value?.newsImpact === 'high' ? value.newsImpact : 'medium',
+      newsMarker: value?.newsMarker === 'short' || value?.newsMarker === 'icon' || value?.newsMarker === 'dot' ? value.newsMarker : 'label',
     };
   } catch {
     return DEFAULTS;

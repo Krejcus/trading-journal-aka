@@ -112,6 +112,32 @@ const LiveChartAutomationSettings: React.FC<{ isDark: boolean }> = ({ isDark }) 
       <p style={{ margin: '0 0 8px', fontSize: 11.5, color: muted }}>
         Cena, kde by otevřená pozice narazila na denní limit (DLL) nebo max loss (MLL). Posouvá se s počtem kusů a průměrem.
       </p>
+      <label style={{ ...row, cursor: 'pointer' }}>
+        <span style={label}>Čáry zpráv v grafu</span>
+        <input type="checkbox" checked={settings.newsLines} onChange={event => setLiveChartAutomation({ newsLines: event.target.checked })} style={{ width: 18, height: 18 }} />
+      </label>
+      <div style={row}>
+        <span style={label}>Které zprávy</span>
+        <select aria-label="Které zprávy ukazovat" value={settings.newsImpact} onChange={event => setLiveChartAutomation({ newsImpact: event.target.value as typeof settings.newsImpact })}
+          style={{ width: 150, height: 32, borderRadius: 8, border: `1px solid ${line}`, background: 'transparent', color: 'inherit', fontSize: 12.5, padding: '0 6px' }}>
+          <option value="high">Jen červené</option>
+          <option value="medium">Červené a žluté</option>
+          <option value="all">Všechny</option>
+        </select>
+      </div>
+      <div style={row}>
+        <span style={label}>Značka zprávy na ose</span>
+        <select aria-label="Značka zprávy na ose" value={settings.newsMarker} onChange={event => setLiveChartAutomation({ newsMarker: event.target.value as typeof settings.newsMarker })}
+          style={{ width: 150, height: 32, borderRadius: 8, border: `1px solid ${line}`, background: 'transparent', color: 'inherit', fontSize: 12.5, padding: '0 6px' }}>
+          <option value="label">Štítek s časem</option>
+          <option value="short">Jen název</option>
+          <option value="icon">Ikonka</option>
+          <option value="dot">Tečka</option>
+        </select>
+      </div>
+      <p style={{ margin: '0 0 8px', fontSize: 11.5, color: muted }}>
+        Ekonomické zprávy jsou jen zobrazení. Podrobnosti po najetí myší na značku.
+      </p>
       {toneRow('fillTone', 'Vyplnění')}
       {toneRow('slTone', 'Zásah SL')}
       {toneRow('tpTone', 'Zásah TP')}

@@ -1,8 +1,9 @@
 // Značky ekonomických zpráv v LIVE grafu — JEN ZOBRAZENÍ (svislé čáry, štítky, odpočet). Nic tu neautorizuje příkaz.
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Newspaper } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Megaphone, Newspaper } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
-import { groupNews, impactLabel, newsSimulationRequested, nextNewsWarning, simulatedNews, type NewsEvent, type NewsGroup, type NewsImpact, type NewsWarning } from '../lib/liveNews';
+import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
+import { filterNews, groupNews, impactLabel, newsSimulationRequested, nextNewsWarning, simulatedNews, type NewsEvent, type NewsGroup, type NewsImpact, type NewsWarning } from '../lib/liveNews';
 
 const COLOR: Record<NewsImpact, string> = { high: '#f43f5e', medium: '#f59e0b', low: '#64748b' };
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
@@ -10,7 +11,8 @@ const hhmm = (ms: number) => new Date(ms).toLocaleTimeString('cs-CZ', { hour: '2
 /** Zprávy pro graf. Zatím jen simulace (`?zpravy=sim`); bez ní prázdno. */
 export function useLiveNews(): { groups: NewsGroup[]; warning: NewsWarning | null } {
   const [events] = useState<NewsEvent[]>(() => (newsSimulationRequested() ? simulatedNews(Date.now()) : []));
-  const groups = useMemo(() => groupNews(events), [events]);
+  const level = useSyncExternalStore(subscribeLiveChartAutomation, getLiveChartAutomation, getLiveChartAutomation).newsImpact;
+  const groups = useMemo(() => groupNews(filterNews(events, level)), [events, level]);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (groups.length === 0) return undefined;
@@ -52,6 +54,8 @@ function timeX(api: ChartViewApi, atMs: number): number | null {
 export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | null; groups: readonly NewsGroup[]; isDark: boolean }) {
   const [layout, setLayout] = useState<{ xs: (number | null)[]; width: number; height: number }>({ xs: [], width: 0, height: 0 });
   const [hover, setHover] = useState<string | null>(null);
+  const settings = useSyncExternalStore(subscribeLiveChartAutomation, getLiveChartAutomation, getLiveChartAutomation);
+  const marker = settings.newsMarker;
   const [now, setNow] = useState(() => Date.now());
   const groupsRef = useRef(groups);
   groupsRef.current = groups;
@@ -97,16 +101,20 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
         const cardLeft = Math.max(8, Math.min(layout.width - 268, x - 130));
         return (
           <React.Fragment key={group.key}>
-            {!past && group.impact === 'high' && <div style={{ position: 'absolute', left: x - 10, top: 0, width: 20, height: layout.height, background: color, opacity: 0.07 }} />}
-            <div style={{ position: 'absolute', left: x, top: 0, height: layout.height, borderLeft: `1px dashed ${color}`, opacity: past ? 0.45 : 0.85 }} data-live-news-line={group.key} />
+            {settings.newsLines && !past && group.impact === 'high' && <div style={{ position: 'absolute', left: x - 10, top: 0, width: 20, height: layout.height, background: color, opacity: 0.07 }} />}
+            {settings.newsLines && <div style={{ position: 'absolute', left: x, top: 0, height: layout.height, borderLeft: `1px dashed ${color}`, opacity: past ? 0.45 : 0.85 }} data-live-news-line={group.key} />}
             <div
               data-live-news-label={group.key}
               onMouseEnter={() => setHover(group.key)}
               onMouseLeave={() => setHover(current => (current === group.key ? null : current))}
-              style={{ position: 'absolute', left: labelLeft, bottom: 6, transform: 'translateX(-50%)', pointerEvents: 'auto', background: color, opacity: past ? 0.7 : 1 }}
-              className="cursor-default whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold leading-4 text-white shadow-sm"
+              style={{ position: 'absolute', left: labelLeft, bottom: marker === 'dot' ? 3 : 6, transform: 'translateX(-50%)', pointerEvents: 'auto', background: color, opacity: past ? 0.7 : 1 }}
+              className={marker === 'dot' ? 'h-[9px] w-[9px] cursor-default rounded-full shadow-sm ring-2 ring-black/30'
+                : marker === 'icon' ? 'grid h-[20px] w-[20px] cursor-default place-items-center rounded-full text-white shadow-sm'
+                : 'cursor-default whitespace-nowrap rounded-md px-1.5 py-0.5 font-mono text-[10.5px] font-extrabold leading-4 text-white shadow-sm'}
             >
-              {hhmm(group.at)} {group.short}{group.events.length > 1 ? ` +${group.events.length - 1}` : ''}
+              {marker === 'dot' ? null : marker === 'icon' ? <Megaphone size={11} strokeWidth={2.6} />
+                : marker === 'short' ? group.short
+                : <>{hhmm(group.at)} {group.short}{group.events.length > 1 ? ` +${group.events.length - 1}` : ''}</>}
             </div>
             {open && (
               <div

@@ -54,6 +54,12 @@ export function nextNewsWarning(groups: readonly NewsGroup[], now: number, ahead
   return { group, minutes, label: minutes === 0 ? `${group.short} právě teď` : `${group.short} za ${minutes} min` };
 }
 
+/** Filtr podle důležitosti z nastavení. */
+export function filterNews(events: readonly NewsEvent[], level: 'all' | 'medium' | 'high'): NewsEvent[] {
+  const min = level === 'high' ? 2 : level === 'medium' ? 1 : 0;
+  return events.filter(event => RANK[event.impact] >= min);
+}
+
 export const impactLabel = (impact: NewsImpact) => (impact === 'high' ? 'vysoký dopad' : impact === 'medium' ? 'střední dopad' : 'nízký dopad');
 
 /** Smyšlený rozvrh kolem „teď“ — jen pro náhled vzhledu. */
@@ -67,6 +73,7 @@ export function simulatedNews(now: number): NewsEvent[] {
     event('sim-nfp', 12, 'high', 'NFP', 'Non-Farm Employment Change', '92K', '165K'),
     event('sim-unemp', 12, 'high', 'Nezaměstnanost', 'Unemployment Rate', '4.1%', '4.1%'),
     event('sim-ahe', 12, 'high', 'Mzdy', 'Average Hourly Earnings m/m', '0.3%', '0.4%'),
+    event('sim-gas', 24, 'low', 'Zásoby plynu', 'Natural Gas Storage', '-12B', '-2B'),
     event('sim-uom', 42, 'medium', 'UoM', 'Prelim UoM Consumer Sentiment', '53.4', '51.0'),
   ];
 }
