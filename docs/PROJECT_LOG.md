@@ -288,6 +288,11 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 16:00 — Claude: sekání grafu při LIVE obchodování — zprávy v grafu žraly CPU (PR, čeká na nasazení)
+- Příčina: `LiveNewsLines` (zprávy z 3. 12. ráno) měla nekonečnou `requestAnimationFrame` smyčku a v každém snímku i při každém kreslení grafu (tick) zapisovala styl a hned četla `offsetWidth` štítků → vynucený přepočet rozložení celé stránky × počet zpráv × 60+ za sekundu. Záložka AlphaTrade trvale 105–125 % CPU na 8 GB Macu (k tomu swap a Antigravity ~80 % CPU).
+- Oprava: smyčka zrušena; poloha jen při kreslení grafu, změně rozsahu a ResizeObserveru; velikost a šířky štítků se měří jednou po renderu Reactu (useLayoutEffect), v kreslení grafu se rozložení nečte; styl se zapisuje jen při změně.
+- Ověřeno: syntaxe, izolovaný typecheck souboru, `tests/liveNews.test.ts` 9/9. **Neověřeno** v prohlížeči (Filip obchodoval, nechtěl jsem zatěžovat Mac dalším dev serverem).
+
 ### 2026-12-03 — Claude: vlastní zvuky a volba tónů stejné na PC i v telefonu — NASAZENO 3. 12. (migrace 20261203130208, web + iPhone a7d9ef94)
 
 - **Proč:** Filip chce zvuky „synchronní“. Dosud ležely vlastní soubory jen v IndexedDB zařízení a volba tónů
