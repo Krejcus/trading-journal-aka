@@ -293,7 +293,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - **Proč:** Filip chce zvuky „synchronní“. Dosud ležely vlastní soubory jen v IndexedDB zařízení a volba tónů
   (vyplnění / SL / TP) v localStorage; čistá reinstalace iPhonu je mazala (3. 12. dvakrát).
 - **Jak:** soukromý bucket `alert-sounds` (složka = uživatel) + tabulka `alert_sound_files` (seznam) +
-  `live_sound_settings` (volba tří tónů). Migrace `20261203130000_live_sound_sync.sql`, RLS jen vlastní řádky.
+  `live_sound_settings` (volba tří tónů). Migrace `20261203130208_live_sound_sync.sql`, RLS jen vlastní řádky.
   IndexedDB zůstává místní kopií (hraje hned a bez sítě). `lib/alertSoundSyncPlan.ts` rozhoduje, co stáhnout,
   nahrát a smazat; smazání si zařízení pamatuje („náhrobek“), dokud ho server nepotvrdí.
 - **Pravidla:** zvuk z doby před synchronizací se nahraje (nic se nemaže); zvuk smazaný jinde zmizí i tady; alert
