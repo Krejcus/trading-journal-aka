@@ -79,6 +79,35 @@ describe('chart workspace synchronization', () => {
     expect(left.timeScale.unsubscribeVisibleTimeRangeChange).toHaveBeenCalledOnce();
   });
 
+  it('nepřepisuje kříž grafu, nad kterým stojí myš (ozvěna z jiného timeframe)', async () => {
+    vi.stubGlobal('window', { matchMedia: (query: string) => ({ matches: query.includes('hover: hover') }) });
+    try {
+      const left = fakeChartApi({ from: 100, to: 200 });
+      const right = fakeChartApi({ from: 100, to: 200 });
+      Object.assign(left.chartElement, { matches: (selector: string) => selector === ':hover', closest: () => null });
+      const leftExact: Array<number | null> = [];
+      left.chartElement.addEventListener(EXACT_CROSSHAIR_SYNC_EVENT, event => {
+        leftExact.push((event as CustomEvent<ExactCrosshairSyncDetail>).detail.time);
+      });
+      installChartWorkspaceSync(new Map([
+        ['left', { chartApi: left.api, candles: [candle(120, 10), candle(180, 20)] }],
+        ['right', { chartApi: right.api, candles: [candle(120, 30), candle(180, 40)] }],
+      ]), { crosshair: true, time: false, dateRange: false });
+
+      left.crosshairHandlers[0]({ time: 175, point: { x: 4, y: 5 } });
+      expect(right.chart.setCrosshairPosition).toHaveBeenCalledOnce();
+      await Promise.resolve();
+      // Pravý graf (bez myši) ohlásí kříž nastavený odtud — zpátky do levého se nesmí vrátit.
+      right.crosshairHandlers[0]({ time: 120, point: { x: 4, y: 5 } });
+      right.crosshairHandlers[0]({});
+      expect(left.chart.setCrosshairPosition).not.toHaveBeenCalled();
+      expect(left.chart.clearCrosshairPosition).not.toHaveBeenCalled();
+      expect(leftExact).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('does not attach disabled synchronization channels', () => {
     const left = fakeChartApi();
     const right = fakeChartApi();

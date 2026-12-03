@@ -102,3 +102,23 @@ export const hideExactCrosshairOverlays = (root: ParentNode = document): void =>
     '[data-exact-crosshair-line],[data-exact-crosshair-horizontal-line],[data-exact-crosshair-time-label],[data-exact-crosshair-price-label]',
   ).forEach(element => { element.style.opacity = '0'; });
 };
+
+/**
+ * Myš (ne prst) stojí nad grafem. Kříž takového grafu patří myši (Filip 3. 12.):
+ * - LIVE posun při nové svíčce jde naráz (`lib/liveChartFollow.ts`), jinak by
+ *   pod křížem projížděly svíčky a kříž ujížděl a přeskakoval;
+ * - synchronizace kříže z jiného grafu ho nepřepisuje, jinak se čas vrácený
+ *   z grafu s jiným timeframe (5m → začátek pětiminutovky) přetahoval s myší.
+ * Kořen grafu (`data-total-bars`) zahrnuje i vrstvy nad plátnem (čáry příkazů).
+ */
+export function mouseOverChart(element: HTMLElement): boolean {
+  try {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+    if (!window.matchMedia('(hover: hover) and (pointer: fine)').matches) return false;
+    if (typeof element.matches !== 'function') return false;
+    const root = typeof element.closest === 'function' ? element.closest('[data-total-bars]') : null;
+    return element.matches(':hover') || (root?.matches(':hover') ?? false);
+  } catch {
+    return false;
+  }
+}

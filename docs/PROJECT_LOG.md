@@ -300,10 +300,21 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   nebo jeho kořenem `[data-total-bars]` → posun naráz o celé svíčky jako
   TradingView, kříž zůstane stát a změní se jen čas na ose. Telefon a myš
   mimo graf posouvají dál plynule.
+- Dva grafy (Filip 3. 12., levý 1m blbnul, pravý 5m ne): synchronizace kříže
+  dělala ozvěnu — tick v levém poslal čas do pravého (`setCrosshairPosition`),
+  pravý ho zaokrouhlil na začátek pětiminutovky a jeho událost (už mimo
+  `crosshairSyncing` mikroúlohu) ho vrátila do levého přes myš → kříž s
+  každým tickem přeskakoval o svíčku. Oprava: `mouseOverChart` (přesunuto do
+  `services/chartCrosshairPrecision.ts`) — `chartWorkspaceSync` graf s myší
+  nepřepisuje a `handleExactCrosshairSync` ho ignoruje. Simulace: 20 s bez
+  přeskoku (dřív každý tick).
 - Neověřeno na ostrém LIVE grafu; pokud kříž skáče i mezi novými svíčkami
   (při běžných ticích), je to jiná příčina. Pozorováno v simulaci: při nové
-  svíčce jeden zápis popisku času s jiným časem a za 4 ms zpět (nejspíš se
-  nevykreslí) — nevyšetřeno.
+  svíčce popisek času projde např. 08:36 → 08:37 → 08:43 → 08:37 během
+  ~60 ms; všechny zápisy z `crosshairMove` knihovny, tj. časová osa grafu
+  je na 1–2 snímky jinde (nejspíš krátký návrat výchozího pravého okraje
+  6 svíček nebo osa budoucnosti `futureAxisTimes`, která se posune až s
+  React daty). Existovalo i před touto změnou — nevyšetřeno do konce.
 
 ### 2026-12-02 — Claude: kopírka Rithmic — falešný „cizí příkaz“ u dílčího vyplnění (noha bez vazby) — NASAZENO 2. 12. (služba 386c0a19; web + iPhone 59574ca4)
 

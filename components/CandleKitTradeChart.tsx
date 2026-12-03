@@ -248,6 +248,7 @@ import {
   exactCrosshairPoint,
   exactCrosshairPriceLabelTop,
   exactCrosshairX,
+  mouseOverChart,
   snapCrosshairXToBar,
   type ExactCrosshairSyncDetail,
 } from '../services/chartCrosshairPrecision';
@@ -4544,6 +4545,8 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     };
     refreshExactCrosshairRef.current = refreshExactCrosshair;
     const handleExactCrosshairSync = (event: Event) => {
+      // Myš nad tímhle grafem: kříž kreslí ona, synchronizace z jiného grafu ne.
+      if (exactPointerClientRef.current && mouseOverChart(exactSyncTarget)) return;
       const { time, price } = (event as CustomEvent<ExactCrosshairSyncDetail>).detail;
       if (time === null) {
         hideExactCrosshair();

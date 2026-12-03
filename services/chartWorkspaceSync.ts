@@ -2,7 +2,7 @@ import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { IChartApi, Time, UTCTimestamp } from 'lightweight-charts';
 import { timeframeMinutes, type MarketCandle, type MarketTimeframe } from './marketData';
 import { roundNqMnqPriceToTick } from './chartPriceTick';
-import { dispatchExactCrosshairSync } from './chartCrosshairPrecision';
+import { dispatchExactCrosshairSync, mouseOverChart } from './chartCrosshairPrecision';
 
 export interface ChartWorkspaceSyncSettings {
   symbol: boolean;
@@ -128,6 +128,9 @@ export const installChartWorkspaceSync = (
         controls.forEach(([targetId, target]) => {
           if (targetId === sourceId || !target.chartApi) return;
           const targetChart = target.chartApi.controller.getChart();
+          // Graf s myší má vlastní kříž; přepsaný by se s ní přetahoval a jeho
+          // ozvěna by se vrátila sem (viz `mouseOverChart`).
+          if (mouseOverChart(targetChart.chartElement())) return;
           if (typeof param.time !== 'number' || !param.point) {
             targetChart.clearCrosshairPosition();
             dispatchExactCrosshairSync(targetChart.chartElement(), null);
