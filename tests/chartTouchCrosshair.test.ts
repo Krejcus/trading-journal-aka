@@ -94,3 +94,40 @@ describe('chartTouchCrosshair', () => {
     expect(readCrosshairPrice({ dataset: { atCrosshairPrice: 'x' } } as unknown as HTMLElement)).toBeNull();
   });
 });
+
+describe('myší dozvuk klepnutí prstem', () => {
+  it('krátce po dotyku se myší události ke grafu nepustí, později a po skutečné myši ano', async () => {
+    const { installCompatMouseGuard, COMPAT_MOUSE_WINDOW_MS } = await import('../services/chartTouchCrosshair');
+    const chart = new EventTarget();
+    const doc = new EventTarget();
+    let clock = 1_000_000;
+    const remove = installCompatMouseGuard(chart as never, doc as never, () => clock);
+    const seen: string[] = [];
+    chart.addEventListener('mousemove', () => seen.push('move'));
+    chart.addEventListener('mouseleave', () => seen.push('leave'));
+    const pointer = (type: string, pointerType: string) => Object.assign(new Event(type), { pointerType });
+
+    chart.dispatchEvent(new Event('mousemove'));
+    expect(seen).toEqual(['move']);
+
+    doc.dispatchEvent(pointer('pointerdown', 'mouse'));
+    chart.dispatchEvent(new Event('mousemove'));
+    expect(seen).toEqual(['move', 'move']);
+
+    doc.dispatchEvent(pointer('pointerup', 'touch'));
+    clock += 300;
+    chart.dispatchEvent(new Event('mousemove'));
+    chart.dispatchEvent(new Event('mouseleave'));
+    expect(seen).toEqual(['move', 'move', 'leave']);
+
+    clock += COMPAT_MOUSE_WINDOW_MS + 1;
+    chart.dispatchEvent(new Event('mousemove'));
+    expect(seen).toEqual(['move', 'move', 'leave', 'move']);
+
+    doc.dispatchEvent(new Event('touchend'));
+    remove();
+    chart.dispatchEvent(new Event('mousemove'));
+    expect(seen.at(-1)).toBe('move');
+    expect(seen).toHaveLength(5);
+  });
+});

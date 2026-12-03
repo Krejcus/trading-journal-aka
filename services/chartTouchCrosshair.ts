@@ -95,6 +95,41 @@ export const installTouchCancelRepair = (chartElement: HTMLElement): (() => void
   return () => chartElement.removeEventListener('touchcancel', handler, { capture: true });
 };
 
+/** Jak dlouho po dotyku se „myší“ události pokládají za dozvuk téhož klepnutí. */
+export const COMPAT_MOUSE_WINDOW_MS = 1_500;
+const GUARDED_MOUSE_EVENTS = ['mouseenter', 'mouseover', 'mousemove', 'mousedown', 'mouseup'] as const;
+const TOUCH_SIGNALS = ['touchstart', 'touchend', 'pointerdown', 'pointerup'] as const;
+
+/**
+ * Prohlížeč po klepnutí prstem dodatečně pošle „myší“ události (mousemove, mousedown…) prvku, který je v tu chvíli
+ * pod prstem. Dotyk přímo do grafu si knihovna ohlídá sama, ale klepnutí na vrstvu NAD grafem (čára nebo zvonek
+ * upozornění, tlačítko v listu, který se mezitím zavřel) skončí těmito událostmi na plátně grafu: knihovna je vezme
+ * jako najetí myší, rozsvítí kříž — a na telefonu ho už nic nezhasne (myš nikdy „neodjede“, klepnutí do grafu ho
+ * jen přesune). Proto se myší události krátce po dotyku ke grafu nepustí. Skutečná myš (iPad s trackpadem) projde.
+ */
+export const installCompatMouseGuard = (
+  chartElement: Pick<HTMLElement, 'addEventListener' | 'removeEventListener'>,
+  doc: Pick<Document, 'addEventListener' | 'removeEventListener'> = document,
+  now: () => number = () => Date.now(),
+): (() => void) => {
+  let lastTouchAt = -Infinity;
+  const onTouch = (event: Event) => {
+    const pointerType = (event as PointerEvent).pointerType;
+    if (event.type.startsWith('pointer') && pointerType !== 'touch' && pointerType !== 'pen') return;
+    lastTouchAt = now();
+  };
+  const onMouse = (event: Event) => {
+    if (now() - lastTouchAt > COMPAT_MOUSE_WINDOW_MS) return;
+    event.stopImmediatePropagation();
+  };
+  TOUCH_SIGNALS.forEach(type => doc.addEventListener(type, onTouch, { capture: true, passive: true }));
+  GUARDED_MOUSE_EVENTS.forEach(type => chartElement.addEventListener(type, onMouse, { capture: true }));
+  return () => {
+    TOUCH_SIGNALS.forEach(type => doc.removeEventListener(type, onTouch, { capture: true }));
+    GUARDED_MOUSE_EVENTS.forEach(type => chartElement.removeEventListener(type, onMouse, { capture: true }));
+  };
+};
+
 /** Prvek, na který se smí klepnout, aniž kříž zmizí (plus u kříže). */
 export const CROSSHAIR_KEEP_ATTRIBUTE = 'data-crosshair-keep';
 

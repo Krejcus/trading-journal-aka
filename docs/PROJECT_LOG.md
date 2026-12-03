@@ -288,6 +288,23 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: telefon — kříž po klepnutí na alert už nezmizel — OPRAVENO ve větvi, NENASAZENO
+
+- **Příznak (Filip):** klepnutí na alert nebo na jeho úpravu rozsvítí v telefonním grafu kříž, který už nezmizí.
+- **Příčina (mechanismus reprodukován v telefonní simulaci, ne na zařízení):** po klepnutí prstem prohlížeč dodatečně
+  pošle „myší“ události prvku pod prstem. Dotyk přímo do grafu si knihovna ohlídá, ale klepnutí na vrstvu NAD grafem
+  (zvonek/čára alertu, tlačítko listu, který se mezitím zavřel) skončí těmito událostmi na plátně → knihovna to vezme
+  jako najetí myší a rozsvítí kříž. Na telefonu ho pak nic nezhasne: myš „neodjede“ a klepnutí do grafu ho nezruší
+  (v simulaci: myší událost → kříž svítí i po klepnutí do grafu a po 3 s).
+- **Oprava:** `installCompatMouseGuard` (services/chartTouchCrosshair.ts) — 1,5 s po dotyku se myší události ke grafu
+  nepustí; skutečná myš (iPad s trackpadem) projde. Jen telefonní rozvržení grafu.
+- **Alerty — kontrola 3. 12.:** služba hlídá a hlásí, APNs odchází do ~0,5 s od spuštění (dnes 3 spuštění, vše `sent`).
+  Kanál `web` končí `web-push-removed` (web push je zrušený, jen šum v outboxu). Po čisté reinstalaci zůstávají staré
+  tokeny zařízení aktivní, dokud je Apple neoznačí `Unregistered` — každé spuštění se posílá na 3 tokeny.
+- **Vlastní zvuky na telefonu:** u vyplnění / SL / TP jdou nahrát (⋯ → nastavení grafu, tlačítko +). U alertů telefonní
+  list nabízí jen vestavěné tóny; nahrání je jen v dialogu na PC. Vlastní zvuk nikdy nezahraje v oznámení při zavřené
+  appce (iOS umí jen zvuky přibalené v appce → `default`). Čistá reinstalace vlastní zvuky v telefonu maže.
+
 ### 2026-12-03 — Claude: Kopírka — leader v tabulce, MLL zbývá, poplatky, vlastní názvy, čipy v telefonu; oprava MLL z Rithmicu — NASAZENO 3. 12. (web + iPhone)
 
 - Ověřeno z `[rithmic-diag] pnl` (Lucid, 3. 12.): `cash_on_hand` = RANNÍ hotovost (během dne se nemění),
@@ -302,8 +319,6 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - Telefon: řádky účtů s čipy (`CopierPhoneAccountRow`) — leader první s korunkou, velký denní P&L po poplatcích,
   čipy pozice / DLL / MLL (žlutě pod 25 %, červeně pod 10 % limitu), proužek vlevo = stav; dlaždice jen u skupin
   nad 4 followery. Náhled `docs/reviews/img/kopirka-telefon-cipy-20261203.jpg` (v Documents, neverzováno).
-
-### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone opravu nemá)
 
 ### 2026-12-03 — Claude: čáry příkazů, alerty a poznámky „plavaly“ za grafem — NASAZENO 3. 12. (web + iPhone 3bfe97e1)
 

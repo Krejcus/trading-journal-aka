@@ -88,7 +88,7 @@ import {
   subscribeDrawingLayer,
   windowDrawings,
 } from '../services/chartDrawingLayer';
-import { CROSSHAIR_PRICE_DATASET, exitTouchCrosshair, installTouchCancelRepair, tapEndsTouchCrosshair } from '../services/chartTouchCrosshair';
+import { CROSSHAIR_PRICE_DATASET, exitTouchCrosshair, installCompatMouseGuard, installTouchCancelRepair, tapEndsTouchCrosshair } from '../services/chartTouchCrosshair';
 import {
   emptyOverlayArtifacts,
   releaseOverlayArtifacts,
@@ -5501,6 +5501,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     let element: HTMLElement;
     try { chart = api.controller.getChart(); element = chart.chartElement(); } catch { return undefined; }
     const removeRepair = installTouchCancelRepair(element);
+    const removeMouseGuard = installCompatMouseGuard(element);
     const exit = () => { if (touchCrosshairShownRef.current) exitTouchCrosshair(chart); };
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'mouse') return;
@@ -5511,6 +5512,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     document.addEventListener('visibilitychange', onVisibility);
     return () => {
       removeRepair();
+      removeMouseGuard();
       document.removeEventListener('pointerdown', onPointerDown, { capture: true });
       document.removeEventListener('visibilitychange', onVisibility);
     };
