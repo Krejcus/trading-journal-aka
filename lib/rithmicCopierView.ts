@@ -1,6 +1,7 @@
 // Obrazovka kopírky pro Rithmic (příprava, 22. 11. 2026): datový model a výpočty pro zobrazení.
 // JEN ZOBRAZENÍ: nic odtud neposílá příkazy ani nerozhoduje o riziku. Brány zapnutí tady jen ukazují,
 // co by služba kontrolovala; skutečné ARM / DISARM a zápisy u brokera patří do jádra kopírky ve službě.
+import { rithmicMoneyOf, type RithmicMoneySource } from './rithmicAccountMoney';
 
 export type CopierAccountStatus = 'active' | 'dll-locked' | 'breached' | 'unverifiable';
 export type CopierGroupState = 'armed' | 'disarmed' | 'halted' | 'kill';
@@ -283,14 +284,19 @@ export function rithmicCopierViewFromService(input: {
   price: number | null;
   pointValue: number | null;
   maxContracts: number;
+  /** Peníze účtu ze seznamu služby a poplatky z tepu (3. 12. 2026) — jen zobrazení. */
+  money?: RithmicMoneySource | null;
+  fees?: number | null;
 }): CopierView | null {
   const name = input.accountName?.trim();
   if (!name || !input.positionKnown) return null;
   const p = input.position;
+  const closed = typeof input.closedPnl === 'number' && Number.isFinite(input.closedPnl) ? input.closedPnl : null;
+  const money = rithmicMoneyOf({ ...(input.money ?? {}), closedPnl: closed, ...(input.fees !== undefined ? { fees: input.fees } : {}) });
   const account: CopierAccount = {
-    id: name, name, firm: input.system?.trim() || 'Rithmic', balance: null,
-    realizedToday: typeof input.closedPnl === 'number' && Number.isFinite(input.closedPnl) ? input.closedPnl : null,
-    dailyLossLimit: null, drawdownLeft: null, drawdownMax: null,
+    id: name, name, firm: input.system?.trim() || 'Rithmic', balance: money.balance,
+    realizedToday: money.realizedToday,
+    dailyLossLimit: money.dailyLossLimit, drawdownLeft: money.maxLossLeft, drawdownMax: null,
     position: p && p.quantity > 0 && p.entry != null ? { side: p.side, quantity: p.quantity, averagePrice: p.entry, stop: p.stop, target: p.target } : null,
     status: 'active', copyOn: true, ratio: 1, maxContracts: Math.max(0, input.maxContracts), latencyMs: null,
   };
@@ -308,9 +314,14 @@ export function rithmicCopierViewFromService(input: {
  */
 export function rithmicCopierViewFromStatus(status: import('../services/rithmic/copier/rithmicCopier').CopierStatus, input: {
   system: string | null; symbol: string | null; price: number | null; pointValue: number | null;
-  /** Realizovaný P&L účtu grafu z PnL streamu (jen zobrazení); ostatní účty ho zatím nemají. */
+  /** Realizovaný P&L účtu grafu z PnL streamu (jen zobrazení; čerstvější než seznam účtů). */
   chartClosedPnl: number | null | undefined;
+  /** Poplatky dne účtu grafu z tepu; undefined = služba je neposílá. */
+  chartFees?: number | null;
+  /** Peníze všech účtů přihlášení ze služby (3. 12. 2026): P&L, poplatky, hotovost, MLL, DLL — jen zobrazení. */
+  serviceAccounts?: ReadonlyArray<RithmicMoneySource & { name: string }>;
 }): CopierView {
+  const moneyByName = new Map((input.serviceAccounts ?? []).map((item) => [item.name, item]));
   const accounts: Record<string, CopierAccount> = {};
   const latency = new Map((status.lastFanout?.results ?? []).filter((item) => item.ms !== undefined).map((item) => [item.account, item.ms as number]));
   for (const item of status.accounts) {
@@ -328,11 +339,20 @@ export function rithmicCopierViewFromStatus(status: import('../services/rithmic/
       const prices = legs.map((order) => order.price as number);
       return role === 'stop' ? (long ? Math.min(...prices) : Math.max(...prices)) : (long ? Math.min(...prices) : Math.max(...prices));
     };
+    // Účet grafu: uzavřený P&L (a poplatky) z tepu, je čerstvější; ostatní účty ze seznamu účtů služby.
+    const listed = moneyByName.get(item.account);
+    const chart = item.account === status.chartAccount && typeof input.chartClosedPnl === 'number';
+    const money = rithmicMoneyOf({
+      ...(listed ?? { closedPnl: null }),
+      ...(chart ? { closedPnl: input.chartClosedPnl as number, ...(input.chartFees !== undefined ? { fees: input.chartFees } : {}) } : {}),
+    });
     accounts[item.account] = {
       id: item.account, name: item.account, firm: input.system ?? 'Rithmic',
-      balance: null,
-      realizedToday: item.account === status.chartAccount && typeof input.chartClosedPnl === 'number' ? input.chartClosedPnl : null,
-      dailyLossLimit: null, drawdownLeft: null, drawdownMax: null,
+      balance: money.balance,
+      realizedToday: money.realizedToday,
+      dailyLossLimit: money.dailyLossLimit, drawdownLeft: money.maxLossLeft,
+      // Celou šíři MLL Rithmic neposílá (jen hranici) — ukazatel ji nehádá.
+      drawdownMax: null,
       position: held ? { side: long ? 'long' : 'short', quantity: Math.abs(held.netQuantity), averagePrice: held.averagePrice ?? Number.NaN, stop: pick('stop'), target: pick('target') } : null,
       status: item.available && item.connected && !item.blocked ? 'active' : 'unverifiable',
       copyOn: item.role === 'leader' ? true : item.role === 'follower' ? item.enabled : false,

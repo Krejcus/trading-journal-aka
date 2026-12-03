@@ -48,10 +48,15 @@ const RithmicCopierTab: React.FC<{ open: boolean; narrow: boolean; isDark: boole
     accountName: trading.accountName, system: trading.system, closedPnl: trading.silent ? null : trading.accountClosedPnl, positionKnown,
     position: summary ? { side: summary.side, quantity: summary.quantity, entry: summary.entry, stop: summary.stop, target: summary.target } : null,
     price: trading.price, pointValue: trading.pointValue, maxContracts: trading.maxContracts,
-  }), [trading.accountName, trading.system, trading.accountClosedPnl, trading.silent, positionKnown, summary?.side, summary?.quantity, summary?.entry, summary?.stop, summary?.target, trading.price, trading.pointValue, trading.maxContracts]); // eslint-disable-line react-hooks/exhaustive-deps
+    money: trading.silent ? null : trading.serviceAccounts.find((item) => item.name === trading.accountName) ?? null,
+    ...(trading.accountClosedFees !== undefined ? { fees: trading.silent ? null : trading.accountClosedFees } : {}),
+  }), [trading.accountName, trading.system, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, trading.silent, positionKnown, summary?.side, summary?.quantity, summary?.entry, summary?.stop, summary?.target, trading.price, trading.pointValue, trading.maxContracts]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusView = useMemo(() => (status ? rithmicCopierViewFromStatus(status, {
     system: trading.system, symbol: trading.symbol || null, price: trading.price, pointValue: trading.pointValue, chartClosedPnl: trading.silent ? null : trading.accountClosedPnl,
-  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountClosedPnl]);
+    ...(trading.accountClosedFees !== undefined ? { chartFees: trading.silent ? null : trading.accountClosedFees } : {}),
+    // Peníze ostatních účtů ze seznamu služby (jen zobrazení); bez odezvy služby se neukazují.
+    serviceAccounts: trading.silent ? [] : trading.serviceAccounts,
+  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts]);
 
   const actions = useMemo<CopierActions>(() => {
     if (!status) return NO_SERVICE_ACTIONS;

@@ -15,6 +15,7 @@ import {
   setLiveAccountAlias,
   subscribeLiveAccountAliases,
 } from '../lib/liveAccountAliases';
+import { rithmicMoneyOf } from '../lib/rithmicAccountMoney';
 
 export type LiveBarAccountStatus = 'active' | 'dll-locked' | 'breached' | 'unverifiable';
 
@@ -146,32 +147,14 @@ export interface RithmicServiceAccount {
   fees?: number | null; cash?: number | null; minBalance?: number | null; lossLimit?: number | null;
 }
 
-/**
- * Obsahuje `cash_on_hand` od Lucidu už poplatky dne? Neověřeno (3. 12. 2026: Rithmic `rms_account_commission`
- * neposílá, poplatky dopočítáváme ze sazby). Do ověření se odečítají — rezerva MLL se pak ukáže spíš menší než větší.
- */
-const RITHMIC_CASH_INCLUDES_FEES = false;
-
-/**
- * Peníze účtu Rithmicu pro lištu — JEN zobrazení (INV-UI-01/03), nic z toho nepovoluje příkaz:
- * - realizovaný P&L dne PO poplatcích (Lucid ukazuje po poplatcích: 2. 12. −1220 proti −1184 bez nich);
- * - DLL = `loss_limit`; rezerva MLL = hotovost bez pozice − hranice likvidace (− poplatky, dokud není ověřeno, že je hotovost obsahuje).
- * Neznámá hodnota chybí, nikdy se nenahrazuje nulou.
- */
+/** Peníze účtu Rithmicu pro lištu (výpočet sdílený s kopírkou) — jen zobrazení. */
 export function rithmicAccountMoney(item: RithmicServiceAccount): Pick<LiveBarAccount, 'realizedToday' | 'dailyLossLimit' | 'maxLossLeft' | 'feesToday'> {
-  const num = (value: number | null | undefined): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
-  const closed = num(item.closedPnl);
-  const fees = num(item.fees);
-  const cash = num(item.cash);
-  const floor = num(item.minBalance);
-  const loss = num(item.lossLimit);
-  const realizedToday = closed === null ? null : fees === null ? closed : Math.round((closed - fees) * 100) / 100;
-  const feesOut = RITHMIC_CASH_INCLUDES_FEES ? 0 : fees;
+  const money = rithmicMoneyOf(item);
   return {
-    realizedToday,
-    ...(closed !== null && fees !== null ? { feesToday: fees } : {}),
-    ...(loss !== null && loss > 0 ? { dailyLossLimit: loss } : {}),
-    ...(cash !== null && floor !== null && floor > 0 && feesOut !== null ? { maxLossLeft: Math.round((cash - floor - feesOut) * 100) / 100 } : {}),
+    realizedToday: money.realizedToday,
+    ...(money.feesToday !== null ? { feesToday: money.feesToday } : {}),
+    ...(money.dailyLossLimit !== null ? { dailyLossLimit: money.dailyLossLimit } : {}),
+    ...(money.maxLossLeft !== null ? { maxLossLeft: money.maxLossLeft } : {}),
   };
 }
 

@@ -68,3 +68,31 @@ describe('peníze účtu v liště LIVE (jen zobrazení)', () => {
     expect(liveBarRiskLeft(data, 'neznámý', -50)).toEqual({ dll: null, mll: null });
   });
 });
+
+describe('záložka Kopírka dostane peníze všech účtů (jen zobrazení)', () => {
+  it('zůstatek, P&L po poplatcích, DLL a MLL u leadera i followera; účet bez dat zůstane „—“', async () => {
+    const { rithmicCopierViewFromStatus } = await import('../lib/rithmicCopierView');
+    const account = (name: string, role: 'leader' | 'follower') => ({
+      account: name, role, groupId: 'g', multiplier: 1, maxContracts: null, enabled: true, available: true, connected: true,
+      blocked: null, consent: null, position: [], orders: [], episode: null,
+    });
+    const status = {
+      startedAt: 1, seq: 1, at: 1, mode: 'disarmed', armedGroupId: null, armedUntil: null, generation: 1, incident: null, incidentCount: 0,
+      configRevision: 1, unknownWrites: 0, dayLockUntil: null, chartAccount: 'L', episode: null, lastFanout: null, lastDisarm: null,
+      groups: [{ id: 'g', name: 'Hlavní', leader: 'L', followers: [{ account: 'F', multiplier: 1, maxContracts: null, enabled: true }, { account: 'X', multiplier: 1, maxContracts: null, enabled: true }] }],
+      accounts: [account('L', 'leader'), account('F', 'follower'), account('X', 'follower')],
+    } as unknown as import('../services/rithmic/copier/rithmicCopier').CopierStatus;
+    const view = rithmicCopierViewFromStatus(status, {
+      system: 'LucidTrading', symbol: 'MNQZ6', price: null, pointValue: 2,
+      chartClosedPnl: -100, chartFees: 10,
+      serviceAccounts: [
+        { name: 'L', closedPnl: -90, fees: 5, cash: 48759, minBalance: 48000, lossLimit: 1200 },
+        { name: 'F', closedPnl: 50, fees: 2, cash: 50005.5, minBalance: 48005.5, lossLimit: 1200 },
+      ],
+    });
+    // Leader: P&L a poplatky z tepu (čerstvější); zůstatek a MLL po poplatcích tepu.
+    expect(view.accounts.L).toMatchObject({ realizedToday: -110, balance: 48749, dailyLossLimit: 1200, drawdownLeft: 749 });
+    expect(view.accounts.F).toMatchObject({ realizedToday: 48, balance: 50003.5, dailyLossLimit: 1200, drawdownLeft: 1998 });
+    expect(view.accounts.X).toMatchObject({ realizedToday: null, balance: null, dailyLossLimit: null, drawdownLeft: null });
+  });
+});
