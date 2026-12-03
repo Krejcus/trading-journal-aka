@@ -190,7 +190,7 @@ export interface RithmicBrokerPort extends BrokerPort {
   accountIds(): number[];
   accountName(accountId: number): string | null;
   /** Limity RMS účtu; `accountStatus` = stav účtu z téhož čtení (řádek 304, malými písmeny; null = Rithmic ho neposlal). */
-  readQuantityLimits(accountId: number, product: string): Promise<(RithmicQuantityLimits & { accountStatus?: string | null; rmsDiag?: string | null }) | null>;
+  readQuantityLimits(accountId: number, product: string): Promise<(RithmicQuantityLimits & { accountStatus?: string | null }) | null>;
   /**
    * „Načíst účty“ (§27 bod 10): jeden dotaz na seznam účtů (302). Liší-li se od přihlášení, adaptér se odpojí a přihlásí
    * znovu (nový účet dostane číslo a instanci). Bez změny nic.
@@ -649,25 +649,11 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     });
   }
 
-  /** Diagnostika poplatků a hranic účtu (jen log, při změně — tj. po vyplnění, ne s každou cenou). */
-  const pnlDiagSeen = new Map<string, string>();
-  function logAccountPnlDiag(pnl: RithmicAccountPnl): void {
-    const d = pnl.diag;
-    if (!d) return;
-    const money = (value: number | null) => (value === null ? '—' : value.toFixed(2));
-    // Zůstatek může nést otevřený P&L (mění se s cenou) — klíč jen z toho, co se mění vyplněním.
-    const key = [d.commission, d.fillBuyQty, d.fillSellQty, d.minAccountBalance, pnl.closedPnl].join('|');
-    if (pnlDiagSeen.get(pnl.accountId) === key) return;
-    pnlDiagSeen.set(pnl.accountId, key);
-    console.log(`[účet-pnl] ${pnl.accountId}: zůstatek ${money(pnl.accountBalance)} · uzavřené ${money(pnl.closedPnl)} · den ${money(pnl.dayPnl)} · poplatky ${money(d.commission)} · vyplněno ${d.fillBuyQty ?? '—'}/${d.fillSellQty ?? '—'} · min. zůstatek ${money(d.minAccountBalance)} · hotovost ${money(d.cashOnHand)} · % max. ztráty ${d.percentMaxLoss ?? '—'}`);
-  }
-
   function handleAccountPnl(source: RithmicClient, pnl: RithmicAccountPnl): void {
     if (client !== source) return;
     const account = numberByText.get(pnl.accountId);
     if (account === undefined) return;
     accountPnl.set(account, pnl);
-    logAccountPnlDiag(pnl);
     if (pnl.netQuantity !== null) accountNet.set(account, pnl.netQuantity);
     if (pnl.isSnapshot && positionCollector && positionCollector.account === account) positionCollector.accountRow = true;
   }
@@ -1749,13 +1735,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       if (!limits) return null;
       const statusRow = accountRows.find((row) => row.account_id === name);
       const accountStatus = typeof statusRow?.status === 'string' && statusRow.status.trim() ? statusRow.status.trim().toLowerCase() : null;
-      // Jen diagnostika (3. 12.): pravidla RMS účtu, jak je nastavil Lucid — ukončený účet hlásí status dál „active“.
-      const text = (value: unknown) => (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean' ? String(value) : '—');
-      const rmsDiag = statusRow
-        ? ['algorithm', 'auto_liquidate', 'auto_liquidate_criteria', 'auto_liquidate_threshold', 'auto_liquidate_max_min_account_balance', 'disable_on_auto_liquidate', 'loss_limit', 'min_account_balance', 'default_commission', 'check_min_account_balance']
-          .map((field) => `${field}=${text(statusRow[field])}`).join(' ')
-        : null;
-      return { ...limits, accountStatus, rmsDiag };
+      return { ...limits, accountStatus };
     },
     async refreshAccountList(beforeReconnect) {
       const active = activeClient();

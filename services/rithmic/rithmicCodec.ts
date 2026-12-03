@@ -9,6 +9,7 @@ import * as protobufNs from 'protobufjs/light';
 import { RITHMIC_PROTO_JSON } from './proto/rithmicProtoJson';
 import { RITHMIC_TEMPLATES } from './proto/rithmicTemplates';
 import { RITHMIC_PROTO_EXTRA } from './proto/rithmicProtoExtra';
+import { rithmicWireFields } from './rithmicAccountDiag';
 
 type ProtobufModule = typeof import('protobufjs/light');
 const protobuf: ProtobufModule =
@@ -22,6 +23,8 @@ export interface RithmicMessage {
   /** Název typu v balíčku rti; null u šablony, kterou tabulka nezná. */
   name: string | null;
   fields: RithmicFields;
+  /** Jen šablona 358: všechna pole z protobufu včetně těch, která schéma nezná (diagnostika, `rithmicAccountDiag`). */
+  wire?: RithmicFields;
 }
 
 const root = protobuf.Root.fromJSON(RITHMIC_PROTO_JSON as protobufNs.INamespace);
@@ -119,7 +122,7 @@ function decodeBody(body: Uint8Array): RithmicMessage {
     defaults: false,
     arrays: false,
   }) as RithmicFields;
-  return { templateId, name: type.name, fields };
+  return { templateId, name: type.name, fields, ...(templateId === 358 ? { wire: rithmicWireFields(body) } : {}) };
 }
 
 /** Jedna WebSocket zpráva může nést jeden i víc rámců. */

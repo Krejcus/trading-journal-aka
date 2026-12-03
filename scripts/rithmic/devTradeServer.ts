@@ -1386,7 +1386,6 @@ async function main(): Promise<void> {
       : first ? [first] : [];
     for (const name of names) await refreshLimitsOf(name, name === first, product);
   }
-  const rmsDiagSeen = new Map<string, string>();
   async function refreshLimitsOf(name: string, isDefault: boolean, product: string) {
     const slot = slotOf(name);
     // -1/undefined = účet přihlášení nevidí → nic nečíst (žádný dotaz z rozpočtu, critic S4).
@@ -1408,12 +1407,6 @@ async function main(): Promise<void> {
         const status = limits.accountStatus ?? null;
         if (status !== slot.status) console.log(`[limity] ${name}: stav účtu u Rithmicu „${status ?? 'neuveden'}“`);
         slot.status = status;
-        // Jen diagnostika (3. 12.): pravidla RMS účtu při změně — má ukázat, jak poznat účet ukončený Lucidem.
-        const rmsDiag = limits.rmsDiag ?? null;
-        if (rmsDiag && rmsDiag !== rmsDiagSeen.get(name)) {
-          rmsDiagSeen.set(name, rmsDiag);
-          console.log(`[limity] ${name}: RMS ${rmsDiag}`);
-        }
       }
       slot.rmsEpoch = epochNow;
       slot.rmsAt = Date.now();

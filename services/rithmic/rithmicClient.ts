@@ -3,6 +3,7 @@
  * brackety, snímky stavu, ceny a P&L. Jen tenká typovaná vrstva — žádná
  * obchodní logika, žádné opakování, žádné automatické obnovení spojení.
  */
+import { logRithmicDiag } from './rithmicAccountDiag';
 import { rithmicEnum, rithmicEnumName, rithmicStrings, type RithmicFields, type RithmicMessage } from './rithmicCodec';
 import {
   RITHMIC_INFRA,
@@ -157,19 +158,6 @@ export interface RithmicAccountPnl {
   closedPnl: number | null;
   dayPnl: number | null;
   netQuantity: number | null;
-  /**
-   * Jen diagnostika (3. 12.): poplatky a hranice účtu, jak je pošle Rithmic. Lucid ukazuje P&L po poplatcích
-   * (−1220 proti −1184 z `closed_position_pnl`) a ukončený účet hlásí RMS dál jako „active“ — tahle pole mají
-   * ukázat, jestli to jde poznat. Nic z nich zatím nerozhoduje.
-   */
-  diag?: {
-    commission: number | null;
-    fillBuyQty: number | null;
-    fillSellQty: number | null;
-    minAccountBalance: number | null;
-    cashOnHand: number | null;
-    percentMaxLoss: number | null;
-  };
   receivedAt: number;
 }
 
@@ -350,6 +338,10 @@ export class RithmicClient {
       this.userType = plant.identity.userType;
     }
     const accounts = await plant.request(302, { user_type: this.userType });
+    // Diagnostika (jen log): seznam účtů nese i loss_limit a hranici auto-likvidace.
+    for (const row of [...accounts.rows, ...(accounts.terminal ? [accounts.terminal] : [])]) {
+      if (str(row.fields.account_id)) logRithmicDiag('účet', str(row.fields.account_id), row.fields);
+    }
     const listed: RithmicAccount[] = [...accounts.rows, ...(accounts.terminal ? [accounts.terminal] : [])]
       .filter((m) => str(m.fields.account_id) !== '')
       .map((m) => ({
@@ -368,6 +360,9 @@ export class RithmicClient {
     // Až po kontrole: neplatný seznam nesmí zůstat v paměti a propouštět události.
     this.accounts = listed;
     const routes = await plant.request(310, { subscribe_for_updates: true });
+    for (const row of [...routes.rows, ...(routes.terminal ? [routes.terminal] : [])]) {
+      if (str(row.fields.trade_route)) logRithmicDiag(`trasa ${str(row.fields.exchange)}`, str(row.fields.trade_route), row.fields);
+    }
     this.tradeRoutes = [...routes.rows, ...(routes.terminal ? [routes.terminal] : [])]
       .filter((m) => str(m.fields.trade_route) !== '')
       .map((m) => ({
@@ -753,12 +748,18 @@ export class RithmicClient {
   /** Surové RMS nastavení účtů (limity, stav, auto-likvidace). */
   async accountRmsInfo(): Promise<RithmicFields[]> {
     const response = await this.plant('order').request(304, { user_type: this.userType });
-    return [...response.rows, ...(response.terminal ? [response.terminal] : [])].map((m) => m.fields);
+    const rows = [...response.rows, ...(response.terminal ? [response.terminal] : [])].map((m) => m.fields);
+    // Diagnostika (jen log): pravidla RMS účtu — auto-likvidace, loss_limit, min. zůstatek, default_commission.
+    for (const row of rows) if (str(row.account_id)) logRithmicDiag('rms-účet', str(row.account_id), row);
+    return rows;
   }
 
   async productRmsInfo(accountId: string): Promise<RithmicFields[]> {
     const response = await this.plant('order').request(306, this.accountFields(accountId));
-    return [...response.rows, ...(response.terminal ? [response.terminal] : [])].map(m => m.fields);
+    const rows = [...response.rows, ...(response.terminal ? [response.terminal] : [])].map(m => m.fields);
+    // Diagnostika (jen log): pravidla RMS po nástrojích — commission_fill_rate = poplatek za vyplnění.
+    for (const row of rows) if (str(row.product_code)) logRithmicDiag(`rms-produkt ${str(row.product_code)}`, accountId, row);
+    return rows;
   }
 
   async frontMonthContract(symbol: string, exchange: string): Promise<string | null> {
@@ -825,6 +826,8 @@ export class RithmicClient {
         events.onOrderUpdate?.(orderUpdate('exchange', message, receivedAt));
         return;
       case 358:
+        // Diagnostika (jen log): celé oznámení změny účtu — může nést stav účtu (ukončený Lucidem).
+        logRithmicDiag('358', str(f.account_id), message.wire ?? f);
         events.onAccountUpdate?.({ accountId: str(f.account_id), receivedAt });
         return;
       case 353:
@@ -874,6 +877,8 @@ export class RithmicClient {
         return;
       case 451:
         if (!this.trustedAccount(f, 'P&L účtu')) return;
+        // Diagnostika (jen log, při změně mimo pole hýbající se s cenou): poplatky, vyplněné kusy, min. zůstatek.
+        logRithmicDiag('pnl', str(f.account_id), f);
         events.onAccountPnl?.({
           accountId: str(f.account_id),
           isSnapshot: f.is_snapshot === true,
@@ -882,14 +887,6 @@ export class RithmicClient {
           closedPnl: num(f.closed_position_pnl),
           dayPnl: num(f.day_pnl),
           netQuantity: num(f.net_quantity),
-          diag: {
-            commission: num(f.rms_account_commission),
-            fillBuyQty: num(f.fill_buy_qty),
-            fillSellQty: num(f.fill_sell_qty),
-            minAccountBalance: num(f.min_account_balance),
-            cashOnHand: num(f.cash_on_hand),
-            percentMaxLoss: num(f.percent_maximum_allowable_loss),
-          },
           receivedAt,
         });
         return;
