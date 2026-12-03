@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import { Newspaper } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
+import { subscribeChartPaint } from '../lib/chartPaintSync';
 import { getLiveNewsFeed, subscribeLiveNewsFeed } from '../services/liveNewsFeed';
 import { filterNews, groupNews, impactLabel, newsSimulationRequested, nextNewsWarning, simulatedNews, type NewsEvent, type NewsGroup, type NewsImpact, type NewsWarning } from '../lib/liveNews';
 
@@ -164,13 +165,14 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
     const tick = () => { frame = window.requestAnimationFrame(tick); place(); };
     frame = window.requestAnimationFrame(tick);
     // Posun a zoom hlásí graf hned — značka se přepíše ještě před vykreslením snímku.
+    const stopPaintSync = subscribeChartPaint(api, place);
     let unsubscribe: (() => void) | null = null;
     try {
       const timeScale = api.controller.getChart().timeScale();
       timeScale.subscribeVisibleLogicalRangeChange(place);
       unsubscribe = () => timeScale.unsubscribeVisibleLogicalRangeChange(place);
     } catch { /* graf se přepíná */ }
-    return () => { window.cancelAnimationFrame(frame); try { unsubscribe?.(); } catch { /* graf už není */ } };
+    return () => { window.cancelAnimationFrame(frame); stopPaintSync(); try { unsubscribe?.(); } catch { /* graf už není */ } };
   }, [any, api]);
   useEffect(() => {
     if (!phone || !hover) return undefined;

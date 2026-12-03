@@ -236,7 +236,7 @@ export default function DayNotesLayer({ chartApi, containerRef, barTimes, interv
     if (!chartApi) return;
     let frame = 0;
     const schedule = () => { if (!frame) frame = window.requestAnimationFrame(() => { frame = 0; syncRef.current(); }); };
-    const primitive: ISeriesPrimitive<Time> = { attached: () => schedule(), updateAllViews: schedule, paneViews: () => [] };
+    const primitive: ISeriesPrimitive<Time> = { attached: () => schedule(), updateAllViews: schedule, paneViews: () => [{ renderer: () => ({ draw: () => { syncRef.current(); } }) }] as never };
     let series: ReturnType<ChartViewApi['controller']['getSeries']> | null = null;
     try { series = chartApi.controller.getSeries(); series.attachPrimitive(primitive); } catch { series = null; }
     const observer = new ResizeObserver(schedule);

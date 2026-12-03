@@ -172,7 +172,7 @@ export default function ChartNotesLayer({ chartApi, containerRef, notes, barTime
     const primitive: ISeriesPrimitive<Time> = {
       attached: (_param: SeriesAttachedParameter<Time>) => schedule(),
       updateAllViews: schedule,
-      paneViews: () => [],
+      paneViews: () => [{ renderer: () => ({ draw: () => { syncRef.current(); } }) }] as never,
     };
     let series: ReturnType<ChartViewApi['controller']['getSeries']> | null = null;
     try {
