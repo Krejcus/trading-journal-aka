@@ -68,8 +68,16 @@ function timeX(api: ChartViewApi, atMs: number): number | null {
     }
     logical = lastIndex - (bars.length - 1 - lo);
   }
-  const x = timeScale.logicalToCoordinate(logical as never);
-  return x == null ? null : Math.round(x * 2) / 2;
+  // `logicalToCoordinate` umí jen celé indexy (pro necelý vrací 0) — čas uvnitř svíčky se dopočítá mezi sousedy.
+  const base = Math.floor(logical);
+  const left = timeScale.logicalToCoordinate(base as never);
+  if (left == null) return null;
+  const fraction = logical - base;
+  if (fraction === 0) return Math.round(left * 2) / 2;
+  const right = timeScale.logicalToCoordinate((base + 1) as never);
+  if (right == null) return null;
+  const x = left + (right - left) * fraction;
+  return Math.round(x * 2) / 2;
 }
 
 /** Síla dopadu jako tři sloupky (1–3 plné) ve skleněném odznaku. */
@@ -96,7 +104,8 @@ function ImpactBadge({ impact, color, isDark, time, name, more = 0 }: { impact: 
   );
 }
 
-export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | null; groups: readonly NewsGroup[]; isDark: boolean }) {
+/** `phone`: bez štítku u pravého okraje (zprávy jen tam, kde v grafu opravdu jsou) a karta na klepnutí místo najetí. */
+export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: ChartViewApi | null; groups: readonly NewsGroup[]; isDark: boolean; phone?: boolean }) {
   const [size, setSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
   const [hover, setHover] = useState<string | null>(null);
   const [aheadKey, setAheadKey] = useState<string | null>(null);
@@ -150,7 +159,7 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
               rowRight[row] = x + half;
               if (rows.current.get(group.key) !== row) {
                 rows.current.set(group.key, row);
-                label.style.marginBottom = `${row * 26}px`;
+                label.style.setProperty('--news-row', String(row));
               }
             }
           }
@@ -173,8 +182,14 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
     } catch { /* graf se přepíná */ }
     return () => { window.cancelAnimationFrame(frame); try { unsubscribe?.(); } catch { /* graf už není */ } };
   }, [any, api]);
+  useEffect(() => {
+    if (!phone || !hover) return undefined;
+    const close = (event: PointerEvent) => { if (!(event.target as Element | null)?.closest?.('[data-live-news-label]')) setHover(null); };
+    window.addEventListener('pointerdown', close, true);
+    return () => window.removeEventListener('pointerdown', close, true);
+  }, [phone, hover]);
   if (!api || !any || size.width <= 0) return null;
-  const ahead = aheadKey ? groups.find(group => group.key === aheadKey) ?? null : null;
+  const ahead = aheadKey && !phone ? groups.find(group => group.key === aheadKey) ?? null : null;
   return (
     <div style={{ position: 'absolute', left: 0, top: 0, width: size.width, height: size.height, pointerEvents: 'none', overflow: 'hidden', zIndex: 12 }} data-live-news>
       {ahead && (
@@ -200,9 +215,10 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
             {settings.newsLines && <div style={{ position: 'absolute', left: 0, top: 0, height: '100%', borderLeft: `1px dashed ${color}`, opacity: past ? 0.45 : 0.85 }} data-live-news-line={group.key} />}
             <div
               data-live-news-label={group.key}
-              onMouseEnter={() => setHover(group.key)}
-              onMouseLeave={() => setHover(current => (current === group.key ? null : current))}
-              style={{ position: 'absolute', left: 0, bottom: marker === 'dot' ? 3 : 6, transform: 'translateX(-50%)', pointerEvents: 'auto', opacity: past ? 0.7 : 1, ...(marker === 'dot' ? { background: color } : {}) }}
+              {...(phone
+                ? { onClick: () => setHover(current => (current === group.key ? null : group.key)) }
+                : { onMouseEnter: () => setHover(group.key), onMouseLeave: () => setHover(current => (current === group.key ? null : current)) })}
+              style={{ position: 'absolute', left: 0, ...(phone ? { top: 'calc(58px + var(--news-row, 0) * 26px)' } : { bottom: `calc(${marker === 'dot' ? 3 : 6}px + var(--news-row, 0) * 26px)` }), transform: 'translateX(-50%)', pointerEvents: 'auto', opacity: past ? 0.7 : 1, ...(marker === 'dot' ? { background: color } : {}) }}
               className={marker === 'dot' ? 'h-[9px] w-[9px] cursor-default rounded-full shadow-sm ring-2 ring-black/30'
                 : 'cursor-default'}
             >
@@ -212,7 +228,7 @@ export function LiveNewsLines({ api, groups, isDark }: { api: ChartViewApi | nul
             </div>
             {open && (
               <div
-                style={{ position: 'absolute', left: cardShift, bottom: 36 + (rows.current.get(group.key) ?? 0) * 26, width: 260 }}
+                style={{ position: 'absolute', left: cardShift, ...(phone ? { top: 88 + (rows.current.get(group.key) ?? 0) * 26 } : { bottom: 36 + (rows.current.get(group.key) ?? 0) * 26 }), width: 260 }}
                 className={`rounded-lg border px-3 py-2 text-[11.5px] shadow-xl ${isDark ? 'border-white/15 bg-[#131a26] text-slate-200' : 'border-slate-200 bg-white text-slate-700'}`}
               >
                 <div className="mb-1 flex items-center gap-1.5 font-extrabold">
