@@ -288,7 +288,24 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-02 — Claude: kopírka Rithmic — falešný „cizí příkaz“ u dílčího vyplnění (noha bez vazby) — NENASAZENO
+### 2026-12-03 — Claude: kříž v LIVE na PC ujížděl při nové svíčce — NASAZENO 3. 12. (web)
+
+- Příčina: LIVE graf při nové svíčce dojíždí k odstupu 10 svíček plynulým
+  posunem (`lib/liveChartFollow.ts`, 240 ms). Kříž na PC stojí na pixelu
+  myši a přichytává se ke svíčce pod ní, takže během posunu ujížděl a
+  přeskakoval (v simulaci LIVE 470–476 px, čas 08:05 → 08:08 při stojící
+  myši). Oprava kříže od Gemini (a1b77525, přepočet při ticích) tohle
+  nepokrývala; Backtest posun nemá, proto tam chyba nebyla vidět.
+- Oprava: `mouseOverChart` — myš (hover: hover, pointer: fine) nad grafem
+  nebo jeho kořenem `[data-total-bars]` → posun naráz o celé svíčky jako
+  TradingView, kříž zůstane stát a změní se jen čas na ose. Telefon a myš
+  mimo graf posouvají dál plynule.
+- Neověřeno na ostrém LIVE grafu; pokud kříž skáče i mezi novými svíčkami
+  (při běžných ticích), je to jiná příčina. Pozorováno v simulaci: při nové
+  svíčce jeden zápis popisku času s jiným časem a za 4 ms zpět (nejspíš se
+  nevykreslí) — nevyšetřeno.
+
+### 2026-12-02 — Claude: kopírka Rithmic — falešný „cizí příkaz“ u dílčího vyplnění (noha bez vazby) — NASAZENO 2. 12. (služba 386c0a19; web + iPhone 59574ca4)
 
 - **Problém:** 2. 12. 15:59:05Z se leader TEST015 (Sell 4 se serverovým bracketem) vyplnil ve 4 dílčích plněních. Rithmic po každém založil pár SL+TP a nová noha přišla nejdřív jako `ORDER_RCVD_FROM_CLNT` bez `originalBasketId` (typ `BRACKET:TARGET_AND_STOP_STATIC`, bez značky). Vazba dorazila až další zprávou, 0–28 ms později (80 noh v žurnálech 26. 11.–2. 12.). Kopírka v té mezeře vyhlásila `leader-foreign-order` a vypnula se. Follower by v tom případě dostal `follower-foreign` a už by se sám nezavřel.
 - **Oprava:** LocalExec značí `bracketLegUnlinked` u zpráv s typem `BRACKET:*_STATIC`, bez značky a bez vazby. Kopírka (`legCandidate`) dá takové noze 1 s na spárování, ale jen s kontextem:
@@ -305,7 +322,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
   - konec dne při kandidátovi dořeší až `closeAfterLeader`;
   - `cancel` nohy leadera při rozdělených nohách followera = skip (starší mezera).
 
-### 2026-12-02 — Claude: ceny MNQ bez BBO + cena pro příkazy podle účelu (Rithmic) — NENASAZENO
+### 2026-12-02 — Claude: ceny MNQ bez BBO + cena pro příkazy podle účelu (Rithmic) — NASAZENO 2. 12. (služba 94cd8fc4; web + iPhone 59574ca4)
 
 - **Problém:** při otevření US (15:30) se svíčka na desítky sekund zastavovala. Měření ve `service.log`: cena burza → Mac p50 10–15 s, max 33 s (stejně i v jiný den). Mac to nebyl: fronta TCP 0, CPU ~16 %, Wi-Fi −30 dBm, ping na bránu 20–30 ms. Spojení cen (rprotocol-de) přeneslo jen ~0,5–0,9 MB/s a ~96 % zpráv MNQ bylo BBO (obchodů ~276/s z ~6 700 zpráv/s).
 - **Oprava (kostra od kolegy, dokončil Claude):** MNQ se odebírá jen s obchody (`subscribeMarketData(..., 1)`, NQ už tak bylo). Do `service.log` přibyl čas (UTC), nejdelší mezera mezi obchody a zpoždění smyčky Node.
