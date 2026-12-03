@@ -288,7 +288,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
-### 2026-12-03 — Claude: čáry příkazů, alerty a poznámky „plavaly“ za grafem — OPRAVENO ve větvi, NENASAZENO
+### 2026-12-03 — Claude: čáry příkazů, alerty a poznámky „plavaly“ za grafem — NASAZENO 3. 12. (web + iPhone 3bfe97e1)
 
 - **Příznak (Filip):** při posunu grafu nejsou pozice, čekající limit, alerty a další značky přilepené, jen graf dohánějí.
 - **Příčina:** DOM vrstvy nad grafem se polohovaly přes stav Reactu nebo až v dalším `requestAnimationFrame`. Čáry
@@ -302,7 +302,7 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - **Nativně kreslené věci** (position box, šipky plnění, čáry DLL/MLL, order flow) byly v pořádku — kreslí je graf sám.
 - **Neověřeno:** alerty a poznámky okem (v simulaci nejsou), skutečný účet, iPhone.
 
-### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone opravu nemá)
+### 2026-12-03 — Claude: hláška „Starší historie není dostupná“ svítila v LIVE trvale — NASAZENO 3. 12. (web c001a2e2; iPhone z 3bfe97e1)
 
 - **Příznak:** žlutá hláška „Zdroj nepotvrdil celé požadované období historie“ v LIVE grafu, která nezmizela.
 - **Příčina (doloženo logy):** graf se při otevření ptal na starší historii, dokud držel jen čerstvé svíčky a týden ze
