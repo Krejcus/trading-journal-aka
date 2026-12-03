@@ -74,6 +74,7 @@ import type { BareLeaderTrade } from '../lib/manualBareClose';
 import { useLiveFillAnnounceMode, useLiveFillAnnouncer } from '../hooks/useLiveFillAnnouncer';
 import { useLivePositionBoxFollow } from '../hooks/useLivePositionBoxFollow';
 import LiveChartAutomationSettings, { LiveBoxFollowPane } from './LiveChartAutomationSettings';
+import { LiveNewsChip, LiveNewsLines, LiveNewsTicketNote, useLiveNews } from './LiveNewsLayer';
 import { LIVE_FILL_ANNOUNCE_LABELS, LIVE_FILL_ANNOUNCE_MODES } from '../lib/liveFillAnnouncer';
 import { previewSymbolFromChartSource } from '../lib/leaderEntryPreview';
 import { LIVE_ATTACH_SENT_HOLD_MS, liveAttachDefaults, liveAttachIntent, liveAttachMarket, liveInstantBareOrder, liveTicketBarePosition, type LiveAttachInput, type LiveBareEntryRecord } from '../lib/liveBareEntry';
@@ -876,16 +877,19 @@ const LiveTradingScreen: React.FC<Props> = ({
     target: String(targetKey),
     events: shownEvents,
   });
+  // Ekonomické zprávy: jen zobrazení (čáry, odpočet, pruh nad objednávkou) — příkaz nikdy neblokují ani nepovolují.
+  const news = useLiveNews();
   // Vrstva okna grafu je jediné místo, které zná `api` každého okna.
   const basePriceAlertBridge = priceAlerts.bridge;
   const priceAlertBridge = useMemo(() => ({
     ...basePriceAlertBridge,
     renderLines: (api: Parameters<typeof basePriceAlertBridge.renderLines>[0], dark: boolean) => <>
       <LiveBoxFollowPane api={api} register={registerBoxFollow} />
+      <LiveNewsLines api={api} groups={news.groups} isDark={dark} />
       {alertsOff ? null : basePriceAlertBridge.renderLines(api, dark)}
     </>,
     ...(alertsOff ? { quickAdd: () => undefined, move: () => undefined, remove: () => undefined, openEdit: () => undefined } : {}),
-  }), [basePriceAlertBridge, registerBoxFollow, alertsOff]); // eslint-disable-line react-hooks/exhaustive-deps
+  }), [basePriceAlertBridge, registerBoxFollow, alertsOff, news.groups]); // eslint-disable-line react-hooks/exhaustive-deps
   const liveOrderEntry = useMemo<LiveOrderEntryBridge>(() => ({
     executionInstrument: ROOT,
     externalMarketData: marketData != null && solo?.historyFromApp !== true,
@@ -1145,6 +1149,7 @@ const LiveTradingScreen: React.FC<Props> = ({
         {workerChip && !solo && <button type="button" onClick={() => onNavigate('overview')} title={workerChip.title} className={`flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold ${TONE[workerChip.tone].ring}`}>
           <i className={`h-[7px] w-[7px] rounded-full ${TONE[workerChip.tone].dot}`} />Worker <b className={TONE[workerChip.tone].text}>{workerChip.value}</b>
         </button>}
+        <LiveNewsChip warning={news.warning} />
         {accountBar && <LiveAccountBar data={accountBar} openPnl={shownOpenPnl} isDark={isDark} />}
         {/* S výběrem účtu v liště (21. 11.) zůstává ze štítku jen stav spojení, a to jen když je co hlásit. */}
         {accountBar && solo?.statusNote && <span data-solo-status title={soloAccountLabel ?? undefined}
@@ -1328,7 +1333,9 @@ const LiveTradingScreen: React.FC<Props> = ({
         {/* Přilepený ke grafu; zavřený zůstává připojený (bez šířky, inert),
             aby otevření i zavření mohlo plynule animovat. */}
         <div className={`live-chart-ticket-dock ${ticketOpen && !chartReplay ? 'is-open' : ''}`} inert={!ticketOpen || chartReplay} aria-hidden={!ticketOpen || chartReplay || undefined}>
-        <aside className="live-chart-ticket h-full w-[304px]">
+        <aside className="live-chart-ticket flex h-full w-[304px] flex-col">
+          <LiveNewsTicketNote warning={news.warning} isDark={isDark} />
+          <div className="min-h-0 flex-1">
           <LiveOrderTicket
             soloLabel={soloAccountLabel}
             limitsLabel={solo?.limitsLabel}
@@ -1389,6 +1396,7 @@ const LiveTradingScreen: React.FC<Props> = ({
             }}
             onClose={() => setTicketOpen(false)}
           />
+          </div>
         </aside>
         </div>
       </div>
