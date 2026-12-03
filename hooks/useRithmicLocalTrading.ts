@@ -53,10 +53,24 @@ const parseHalt = (raw: unknown): RithmicTradingHalt | null => {
   return value && typeof value.halted === 'boolean' && typeof value.generation === 'number' ? { halted: value.halted, generation: value.generation, reason: typeof value.reason === 'string' ? value.reason : null } : null;
 };
 /** Účet přihlášení, jak ho posílá služba (§26/§27, jen zobrazení v liště). */
-export interface RithmicServiceAccountInfo { name: string; closedPnl: number | null; problem: string | null }
+/**
+ * Účet přihlášení, jak ho posílá služba. Peníze (3. 12. 2026) jsou JEN zobrazení (INV-UI-01/03): poplatky dne,
+ * hotovost bez pozice, hranice likvidace (MLL) a denní limit (DLL) z Rithmicu; chybí = starší služba nebo neznámé.
+ */
+export interface RithmicServiceAccountInfo {
+  name: string; closedPnl: number | null; problem: string | null;
+  fees?: number | null; cash?: number | null; minBalance?: number | null; lossLimit?: number | null;
+}
+const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isArray(raw) ? raw : [])
-  .filter((item): item is { name: string; closedPnl?: unknown; problem?: unknown } => !!item && typeof (item as { name?: unknown }).name === 'string')
-  .map((item) => ({ name: item.name, closedPnl: typeof item.closedPnl === 'number' && Number.isFinite(item.closedPnl) ? item.closedPnl : null, problem: typeof item.problem === 'string' ? item.problem : null }));
+  .filter((item): item is Record<string, unknown> & { name: string } => !!item && typeof (item as { name?: unknown }).name === 'string')
+  .map((item) => ({
+    name: item.name, closedPnl: finite(item.closedPnl), problem: typeof item.problem === 'string' ? item.problem : null,
+    ...('fees' in item ? { fees: finite(item.fees) } : {}),
+    ...('cash' in item ? { cash: finite(item.cash) } : {}),
+    ...('minBalance' in item ? { minBalance: finite(item.minBalance) } : {}),
+    ...('lossLimit' in item ? { lossLimit: finite(item.lossLimit) } : {}),
+  }));
 /** Účet, který si obsluha vybrala v liště (po zařízení a systému) — jen zobrazení; služba pohled ověří a příkaz znovu. */
 const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
 const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
@@ -228,6 +242,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const [limits, setLimits] = useState<Limits | null>(null);
   /** Realizovaný P&L účtu z PnL streamu Rithmicu — JEN zobrazení (lišta grafu), nikdy brána ani limit. */
   const [closedPnl, setClosedPnl] = useState<number | null | undefined>(undefined);
+  // Poplatky dne účtu pohledu z tepu (jen zobrazení); undefined = služba je neposílá.
+  const [closedFees, setClosedFees] = useState<number | null | undefined>(undefined);
   // Kopírka ve službě (29. 11. 2026): stav jen pro zobrazení a pro rozhodnutí, ZDA nabídnout zapnutí — rozhoduje služba.
   // Řazení podle startu služby a pořadí (INV-FRESH-02); `copierAt` = kdy přišel (čerstvost 15 s, INV-FRESH-03).
   const [copier, setCopier] = useState<{ status: CopierStatus; at: number } | null>(null);
@@ -506,8 +522,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             setFeedLive(message.feed === true && Date.now() - lastMarketAt.current <= 30_000);
             // Realizovaný P&L dne (jen zobrazení v liště). Starší služba ho neposílá → zůstane undefined („—“).
             if ('pnl' in message) {
-              const closed = (message.pnl as { closed?: unknown } | null)?.closed;
-              setClosedPnl(typeof closed === 'number' && Number.isFinite(closed) ? closed : null);
+              const pnl = message.pnl as { closed?: unknown; fees?: unknown } | null;
+              setClosedPnl(typeof pnl?.closed === 'number' && Number.isFinite(pnl.closed) ? pnl.closed : null);
+              setClosedFees(pnl && 'fees' in pnl ? (typeof pnl.fees === 'number' && Number.isFinite(pnl.fees) ? pnl.fees : null) : undefined);
             }
           } else if (message.type === 'accounts') {
             setServiceAccounts(parseAccounts(message.accounts));
@@ -1167,7 +1184,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     reducible, reduceOne,
     authFailed,
     link, system: hello?.system ?? null, symbol, price, state, events, position, marketData,
-    available, helloFresh, readOnly, limits, maxContracts, accountName: hello?.account, accountClosedPnl: closedPnl, commandInFlight: commandSlow, closeOnly: hello?.closeOnly, liveAccount: hello?.live === true, workingOrders: orders.filter((order) => order.status === 'working' && order.role === 'other' && !hideOwnExit(order, state?.blocked)).length, entryReady, entryBlockedReason, silent,
+    available, helloFresh, readOnly, limits, maxContracts, accountName: hello?.account, accountClosedPnl: closedPnl, accountClosedFees: closedFees, commandInFlight: commandSlow, closeOnly: hello?.closeOnly, liveAccount: hello?.live === true, workingOrders: orders.filter((order) => order.status === 'working' && order.role === 'other' && !hideOwnExit(order, state?.blocked)).length, entryReady, entryBlockedReason, silent,
     /** Je co zavírat nebo se to neví: pozice, pracující příkaz, nebo stav není znám. Jen pro nabídku brzdy. */
     mayHaveExposure: state === null || net != null || orders.some(order => order.status === 'working'), uncertain, dismissUncertain: clearUncertain, closeNow, tickSize: hello?.tickSize ?? null, pointValue: hello?.pointValue ?? null,
     averagePrice: net?.averagePrice ?? null,

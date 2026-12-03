@@ -1472,13 +1472,19 @@ async function main(): Promise<void> {
   const tradingBlockedFor = (name: string | null | undefined): string | null => alwaysSnapshot(targetOf(name)).problem;
   const closeBlockedFor = (name: string | null | undefined): string | null => (installedAccount ? accountWriteProblem(installedAccount, sessionAccounts(), targetOf(name)) : null);
   /** Účty přihlášení pro lištu LIVE (jen zobrazení): bez „všech účtů“ jen výchozí účet. */
-  const accountsList = (): Array<{ name: string; closedPnl: number | null; problem: string | null }> => {
+  /** Peníze účtu pro lištu (3. 12.): poplatky dne, hotovost bez pozice, hranice likvidace, denní limit — JEN zobrazení. */
+  type AccountMoneyView = { fees: number | null; cash: number | null; minBalance: number | null; lossLimit: number | null };
+  const moneyOf = (id: number | undefined): AccountMoneyView | null => {
+    const money = id === undefined || id < 0 ? null : broker.accountMoney?.(id) ?? null;
+    return money ? { fees: money.fees, cash: money.cash, minBalance: money.minBalance, lossLimit: money.lossLimit } : null;
+  };
+  const accountsList = (): Array<{ name: string; closedPnl: number | null; problem: string | null } & Partial<AccountMoneyView>> => {
     const first = defaultName();
     const names = ALL_ACCOUNTS ? accountNames().filter((name) => execFor(name) !== null) : first ? [first] : [];
     return names.map((name) => {
       const id = name === first ? chartId() : idOfName(name);
       const pnl = id === undefined || id < 0 ? null : broker.accountClosedPnl?.(id) ?? null;
-      return { name, closedPnl: typeof pnl?.closedPnl === 'number' ? pnl.closedPnl : null, problem: closeBlockedFor(name) };
+      return { name, closedPnl: typeof pnl?.closedPnl === 'number' ? pnl.closedPnl : null, problem: closeBlockedFor(name), ...(moneyOf(id) ?? {}) };
     });
   };
   // Značka rozdělané výměny ochrany ZVLÁŠŤ pro každý účet (oponentura N3); účet grafu si nechává původní soubor.
@@ -1653,7 +1659,8 @@ async function main(): Promise<void> {
     broadcastByView((name) => {
       const id = name === defaultName() ? chartId() : idOfName(name);
       const pnl = id === undefined || id < 0 ? null : broker.accountClosedPnl?.(id) ?? null;
-      return { type: 'beat', at, feed, pnl: pnl ? { closed: pnl.closedPnl, at: pnl.at } : null };
+      const fees = moneyOf(id)?.fees;
+      return { type: 'beat', at, feed, pnl: pnl ? { closed: pnl.closedPnl, at: pnl.at, ...(fees !== undefined ? { fees } : {}) } : null };
     });
     // Seznam účtů přihlášení (lišta LIVE) jen při změně.
     const list = accountsList();

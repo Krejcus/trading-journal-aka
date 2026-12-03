@@ -53,6 +53,7 @@ import {
   type RithmicPlantName,
 } from './rithmicClient';
 import type { RithmicCloseInfo, RithmicCredentials, RithmicSocketFactory } from './rithmicPlant';
+import { accountFees, commissionRates, productOfSymbol, type SymbolFills } from './accountMoney';
 import { RithmicProtection, memoryProtectionStore, type BracketState, type FlattenRecord, type ProtectionStore } from './rithmicProtection';
 
 /** Systémy bez skutečných peněz. Cokoli jiného je `live`. (Na Paper běží i prop účty.) */
@@ -227,6 +228,11 @@ export interface RithmicBrokerPort extends BrokerPort {
    * v liště grafu. Nic se podle něj nerozhoduje (žádné brány, limity ani příkazy). Null = zatím nepřišel.
    */
   accountClosedPnl?(accountId: number): { closedPnl: number | null; at: number } | null;
+  /**
+   * Peníze účtu pro lištu LIVE (3. 12. 2026) — JEN zobrazení, nic se podle nich nerozhoduje: uzavřený P&L, poplatky
+   * dne (sazba RMS × vyplněné kusy; null = nejde spočítat), hotovost bez pozice, hranice likvidace (MLL) a denní limit.
+   */
+  accountMoney?(accountId: number): { closedPnl: number | null; fees: number | null; cash: number | null; minBalance: number | null; lossLimit: number | null; at: number } | null;
   placeBracket(request: BrokerBracketRequest): Promise<BrokerBracketAck>;
   /**
    * Dva výstupní příkazy svázané burzou (OCO): SL (Stop) a TP (Limit) na stejné množství. Vyplnění nebo
@@ -258,6 +264,10 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   let sessionIdentity = '';
   const book = new RithmicOrderBook({ accountNumber: (id) => numberByText.get(id) ?? null, now });
   const accountPnl = new Map<number, RithmicAccountPnl>();
+  // Jen zobrazení (lišta LIVE): vyplněné kusy dne po symbolu, sazby poplatků a denní limit z RMS.
+  const symbolFills = new Map<number, Map<string, SymbolFills>>();
+  const feeRates = new Map<number, Map<string, number>>();
+  const rmsLossLimit = new Map<number, number>();
   /**
    * Poslední VÝSLOVNÉ množství za celý účet ze zprávy P&L (451). Dílčí zpráva bez pole ho nesmaže — jinak by mezi
    * přípravou předání a jeho potvrzením (nebo při ukončení) zmizel rozpor „účet má pozici, kontrakty nulu“
@@ -612,6 +622,11 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     if (client !== source) return;
     const account = numberByText.get(position.accountId);
     if (account === undefined || !position.symbol) return;
+    if (position.fillBuyQty != null || position.fillSellQty != null) {
+      const fills = symbolFills.get(account) ?? new Map<string, SymbolFills>();
+      fills.set(position.symbol, { product: position.productCode?.trim().toUpperCase() || productOfSymbol(position.symbol), filled: (position.fillBuyQty ?? 0) + (position.fillSellQty ?? 0) });
+      symbolFills.set(account, fills);
+    }
     // Neznámé množství se zapíše hned; průkazné ho smaže jen živá zpráva — snímek až po úplném ověření (readPositions).
     if (position.netQuantity === null) unknownQuantity.add(`${account}:${position.symbol}`);
     else if (!position.isSnapshot) unknownQuantity.delete(`${account}:${position.symbol}`);
@@ -1734,6 +1749,11 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       const limits = identity ? quantityLimits(name, product, accountRows, productRows, identity) : null;
       if (!limits) return null;
       const statusRow = accountRows.find((row) => row.account_id === name);
+      // Jen zobrazení: sazby poplatků a denní limit z téhož čtení (žádný dotaz navíc).
+      const rates = commissionRates(productRows);
+      if (rates.size) feeRates.set(account, rates);
+      const lossLimit = Number(statusRow?.loss_limit);
+      if (Number.isFinite(lossLimit) && lossLimit > 0) rmsLossLimit.set(account, lossLimit);
       const accountStatus = typeof statusRow?.status === 'string' && statusRow.status.trim() ? statusRow.status.trim().toLowerCase() : null;
       return { ...limits, accountStatus };
     },
@@ -1851,6 +1871,22 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     accountClosedPnl: (account) => {
       const pnl = accountPnl.get(account);
       return pnl ? { closedPnl: pnl.closedPnl, at: pnl.receivedAt } : null;
+    },
+    accountMoney: (account) => {
+      const pnl = accountPnl.get(account);
+      if (!pnl) return null;
+      const fallback = [...feeRates.values()].find((rates) => rates.size > 0) ?? null;
+      const text = textByNumber.get(account);
+      const listed = text === undefined ? null : client?.accounts.find((item) => item.accountId === text)?.lossLimit ?? null;
+      const lossLimit = rmsLossLimit.get(account) ?? (typeof listed === 'number' && listed > 0 ? listed : null);
+      return {
+        closedPnl: pnl.closedPnl,
+        fees: accountFees([...(symbolFills.get(account)?.values() ?? [])], feeRates.get(account), fallback),
+        cash: pnl.cashOnHand ?? null,
+        minBalance: pnl.minAccountBalance ?? null,
+        lossLimit,
+        at: pnl.receivedAt,
+      };
     },
     hasPendingWrites(account, symbol) {
       const key = `${account}:${symbol}`;

@@ -11,6 +11,8 @@ interface TradingForBar {
   accountName?: string | null;
   system: string | null;
   accountClosedPnl: number | null | undefined;
+  /** Poplatky dne účtu pohledu z tepu; undefined = služba je neposílá. Jen zobrazení. */
+  accountClosedFees?: number | null | undefined;
   silent: boolean;
   serviceAccounts: RithmicServiceAccountInfo[];
   accountViews: boolean;
@@ -37,13 +39,15 @@ function RefreshAccountsButton({ refresh }: { refresh: TradingForBar['refreshAcc
 
 export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData | null {
   const [groupId, setGroupId] = useState<string | null>(null);
-  const { accountName, system, accountClosedPnl, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, localAdmin } = trading;
+  const { accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, localAdmin } = trading;
   const copier = trading.copier?.status ?? null;
   return useMemo(() => {
     const closed = silent ? null : accountClosedPnl;
     if (!accountViews) return rithmicAccountBarData({ accountName, system, closedPnl: closed });
     // P&L dne účtu pohledu z tepu (čerstvější), ostatní ze seznamu účtů.
-    const accounts = serviceAccounts.map((item) => (item.name === accountName ? { ...item, closedPnl: typeof closed === 'number' ? closed : item.closedPnl } : item));
+    const accounts = serviceAccounts.map((item) => (item.name === accountName
+      ? { ...item, closedPnl: typeof closed === 'number' ? closed : item.closedPnl, ...(typeof closed === 'number' && accountClosedFees !== undefined ? { fees: silent ? null : accountClosedFees } : {}) }
+      : item));
     const base = rithmicAccountsBarData({ accounts, system, viewAccount: accountName, groups: copier?.groups ?? [], armedGroupId: copier?.armedGroupId ?? null, killed: copier?.mode === 'kill' });
     if (!base) return null;
     const group = groupId ? base.groups.find((item) => item.id === groupId && item.leaderId === accountName) ?? null : null;
@@ -63,5 +67,5 @@ export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData
       },
       ...(localAdmin ? { footer: <RefreshAccountsButton refresh={refreshAccounts} /> } : {}),
     } satisfies LiveAccountBarData;
-  }, [accountName, system, accountClosedPnl, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, copier, localAdmin, groupId]);
+  }, [accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, copier, localAdmin, groupId]);
 }

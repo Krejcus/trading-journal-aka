@@ -29,6 +29,8 @@ export interface LiveBarAccount {
   dailyLossLimit?: number;
   /** Rezerva do max loss (trailing DD) v USD BEZ otevřené pozice; chybí = neznámá. */
   maxLossLeft?: number;
+  /** Poplatky dne v USD, už odečtené v `realizedToday` (Rithmic 3. 12.); chybí = neznámé nebo neodečtené. */
+  feesToday?: number;
 }
 
 export interface LiveBarGroupFollower {
@@ -138,7 +140,50 @@ export function rithmicAccountBarData(input: { accountName: string | null | unde
 /** Text lišty, když služba žádný účet pohledu neuvádí (§27). */
 export const RITHMIC_PICK_ACCOUNT = 'Vyber účet';
 /** Účet přihlášení Rithmicu, jak ho posílá služba (§26). */
-export interface RithmicServiceAccount { name: string; closedPnl: number | null; problem: string | null }
+export interface RithmicServiceAccount {
+  name: string; closedPnl: number | null; problem: string | null;
+  /** Peníze účtu z Rithmicu (3. 12. 2026) — jen zobrazení: poplatky dne, hotovost bez pozice, hranice MLL, DLL. */
+  fees?: number | null; cash?: number | null; minBalance?: number | null; lossLimit?: number | null;
+}
+
+/**
+ * Obsahuje `cash_on_hand` od Lucidu už poplatky dne? Neověřeno (3. 12. 2026: Rithmic `rms_account_commission`
+ * neposílá, poplatky dopočítáváme ze sazby). Do ověření se odečítají — rezerva MLL se pak ukáže spíš menší než větší.
+ */
+const RITHMIC_CASH_INCLUDES_FEES = false;
+
+/**
+ * Peníze účtu Rithmicu pro lištu — JEN zobrazení (INV-UI-01/03), nic z toho nepovoluje příkaz:
+ * - realizovaný P&L dne PO poplatcích (Lucid ukazuje po poplatcích: 2. 12. −1220 proti −1184 bez nich);
+ * - DLL = `loss_limit`; rezerva MLL = hotovost bez pozice − hranice likvidace (− poplatky, dokud není ověřeno, že je hotovost obsahuje).
+ * Neznámá hodnota chybí, nikdy se nenahrazuje nulou.
+ */
+export function rithmicAccountMoney(item: RithmicServiceAccount): Pick<LiveBarAccount, 'realizedToday' | 'dailyLossLimit' | 'maxLossLeft' | 'feesToday'> {
+  const num = (value: number | null | undefined): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+  const closed = num(item.closedPnl);
+  const fees = num(item.fees);
+  const cash = num(item.cash);
+  const floor = num(item.minBalance);
+  const loss = num(item.lossLimit);
+  const realizedToday = closed === null ? null : fees === null ? closed : Math.round((closed - fees) * 100) / 100;
+  const feesOut = RITHMIC_CASH_INCLUDES_FEES ? 0 : fees;
+  return {
+    realizedToday,
+    ...(closed !== null && fees !== null ? { feesToday: fees } : {}),
+    ...(loss !== null && loss > 0 ? { dailyLossLimit: loss } : {}),
+    ...(cash !== null && floor !== null && floor > 0 && feesOut !== null ? { maxLossLeft: Math.round((cash - floor - feesOut) * 100) / 100 } : {}),
+  };
+}
+
+/** Kolik zbývá do DLL a MLL včetně otevřené pozice (jen zobrazení); null = neznámé. */
+export function liveBarRiskLeft(data: LiveAccountBarData, accountId: string, tradedOpenPnl: number | null): { dll: number | null; mll: number | null } {
+  const account = data.accounts.find(item => item.id === accountId);
+  if (!account) return { dll: null, mll: null };
+  const open = liveBarOpenPnl(data, accountId, tradedOpenPnl);
+  const dll = account.dailyLossLimit == null || account.realizedToday === null ? null : account.dailyLossLimit + account.realizedToday + open;
+  const mll = account.maxLossLeft == null ? null : account.maxLossLeft + open;
+  return { dll, mll };
+}
 /** Skupina kopírky, jak ji posílá služba (jen to, co lišta potřebuje). */
 export interface RithmicServiceGroup { id: string; name: string; leader: string; followers: ReadonlyArray<{ account: string; multiplier: number; enabled: boolean }> }
 
@@ -161,7 +206,7 @@ export function rithmicAccountsBarData(input: {
     tradedAccountId: view,
     accounts: input.accounts.map(item => ({
       id: item.name, name: item.name, firm,
-      realizedToday: typeof item.closedPnl === 'number' && Number.isFinite(item.closedPnl) ? item.closedPnl : null,
+      ...rithmicAccountMoney(item),
       ...(item.problem ? { status: 'unverifiable' as const } : {}),
     })),
     groups: (input.groups ?? []).filter(group => known.has(group.leader)).map(group => ({
@@ -183,6 +228,16 @@ export function liveBarGroupOf(data: LiveAccountBarData, accountId: string): Liv
   return data.groups.find(item => item.leaderId === accountId || item.followers.some(f => f.accountId === accountId)) ?? null;
 }
 
+/** Rezerva do limitu: „759“ bez znaménka; pod nulou „0“ (limit je pryč). */
+const left = (value: number | null) => (value === null ? '—' : Math.max(0, Math.round(value)).toLocaleString('cs-CZ'));
+/** Rezerva pod čtvrtinu limitu = žlutě, pod desetinu = červeně; jen barva, nic se tím nerozhoduje. */
+const leftTone = (value: number | null, limit: number | null | undefined) => {
+  if (value === null) return '';
+  const base = limit && limit > 0 ? limit : null;
+  if (value <= 0 || (base !== null && value < base * 0.1)) return 'text-rose-500';
+  if (base !== null && value < base * 0.25) return 'text-amber-500';
+  return '';
+};
 const usd = (value: number | null) => (value === null ? '— USD' : `${value >= 0 ? '+' : '−'}${Math.abs(Math.round(value)).toLocaleString('cs-CZ')} USD`);
 const tone = (value: number | null) => (value === null ? 'text-slate-500' : value >= 0 ? 'text-emerald-500' : 'text-rose-500');
 const STATE_DOT: Record<LiveBarGroupState, string> = { ARMED: 'bg-emerald-500', DISARMED: 'bg-amber-500', HALTED: 'bg-rose-500', KILL: 'bg-rose-500' };
@@ -328,6 +383,7 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
           {showFirmHeaders && <div className={`flex items-center px-2 pb-1 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.08em] ${muted}`}>{firm}<span className="ml-auto">{list.length}</span></div>}
           {list.map(item => {
             const day = liveBarAccountDay(data, item.id, openPnl);
+            const risk = liveBarRiskLeft(data, item.id, openPnl);
             const dead = item.status === 'breached';
             const on = selection.kind === 'account' && selection.id === item.id;
             const customName = aliases[item.id];
@@ -359,7 +415,13 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
                 <span className="min-w-0 flex-1"><b className="block truncate text-[12.5px]">{customName || item.name}</b>
                   {subtitleParts.length > 0 && <span className={`block truncate text-[11px] ${muted}`}>{subtitleParts.join(' · ')}</span>}</span>
                 <span className="flex flex-col items-end gap-0.5">
-                  <b className={`font-mono text-[12px] ${tone(day)}`}>{usd(day)}</b>
+                  <b className={`font-mono text-[12px] ${tone(day)}`} title={item.feesToday != null ? `Po poplatcích ${usd(-item.feesToday)}` : undefined}>{usd(day)}</b>
+                  {(risk.mll !== null || risk.dll !== null) && <span className={`whitespace-nowrap font-mono text-[10px] ${muted}`} data-live-bar-risk-left={item.id}
+                    title="Kolik zbývá do limitů propky včetně otevřené pozice (Rithmic): MLL = max. ztráta účtu, DLL = denní limit">
+                    {risk.mll !== null && <>MLL <b className={leftTone(risk.mll, null)}>{left(risk.mll)}</b></>}
+                    {risk.mll !== null && risk.dll !== null && ' · '}
+                    {risk.dll !== null && <>DLL <b className={leftTone(risk.dll, item.dailyLossLimit)}>{left(risk.dll)}</b></>}
+                  </span>}
                   {item.status && STATUS_TEXT[item.status] && <span className={`rounded px-1.5 text-[9.5px] font-extrabold ${item.status === 'dll-locked' ? 'bg-amber-500/15 text-amber-500' : 'bg-rose-500/15 text-rose-500'}`}>{STATUS_TEXT[item.status]}</span>}
                 </span>
               </button>
@@ -413,7 +475,7 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
           <b className={`mt-0.5 whitespace-nowrap font-mono text-[12px] font-extrabold ${tone(shownOpen)}`}>{usd(shownOpen)}</b>
         </span>}
       </span>}
-      {!compact && <span className={chip} title={`P&L dne účtu ${shownAccount?.name ?? ''}: realizované + otevřené`} data-live-bar-account-pnl>
+      {!compact && <span className={chip} title={`P&L dne účtu ${shownAccount?.name ?? ''}: realizované${shownAccount?.feesToday != null ? ` po poplatcích (${usd(-shownAccount.feesToday)})` : ''} + otevřené`} data-live-bar-account-pnl>
         <span className={muted}>{selectedGroup ? 'Leader dnes' : 'Dnes'}</span>
         <b className={`font-mono font-extrabold ${tone(accountDay)}`}>{usd(accountDay)}</b>
       </span>}

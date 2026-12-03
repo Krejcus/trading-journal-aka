@@ -288,6 +288,25 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 — Claude: skutečné peníze účtu z Rithmicu (P&L po poplatcích, MLL/DLL) + účet 01 ukončen — služba 371b9105 NASAZENA, peníze NENASAZENO
+
+- Diagnostika `[rithmic-diag]` (fc2a91cb, jen log) + oprava rozpočtu RMS z jiné session (ce882994, strop služby 400)
+  nasazeny jednou instalací 3. 12. ~10:05 jako `release/20261203-service` (371b9105). Předání stará služba
+  odmítala → `--uninstall` + instalace načisto (Filip potvrdil flat).
+- Zjištěno z Rithmicu (Lucid): poplatky `rms_account_commission` NEPOSÍLÁ; sazba je v RMS 306 po produktu
+  `commission_fill_rate` (MNQ/MES 0,50, NQ/ES 1,75 USD za vyplněný kus); 450 nese vyplněné kusy dne po
+  instrumentu. MLL = `min_account_balance` (451/304; TEST012 48 000 při hotovosti 48 759), DLL = `loss_limit`
+  1200 (302/304), auto-likvidace zapnutá. Ukončený účet RMS hlásí dál „active“ — Lucid ho ODEBERE ze seznamu
+  účtů přihlášení (302). Účet 01 `LFE025-7UG73SJ2-TEST001` zmizel 3. 12. → služba pro něj nainstalovaná stála
+  („nové vstupy STOJÍ“, ani zavření z appky) → `LUCID_ACCOUNT` v lucid.env = `LFE050-3PB7Y34E-TEST012`, reinstall.
+- Peníze v liště (větev `feat/rithmic-account-money-20261203`, NENASAZENO): služba posílá v seznamu účtů
+  `fees` (Σ kusy × sazba, null když chybí sazba — netipuje nulu), `cash`, `minBalance`, `lossLimit`; tep účtu
+  pohledu nese `fees`. Appka: „Dnes“ = uzavřený P&L PO poplatcích + otevřený; v řádcích účtů „MLL x · DLL y“
+  (zbývá vč. otevřené pozice); čáry DLL/MLL v grafu dostanou data. MLL = hotovost − hranice − poplatky
+  (`RITHMIC_CASH_INCLUDES_FEES = false`, neověřeno, zda Lucid poplatky do `cash_on_hand` promítá průběžně —
+  ověřit z `[rithmic-diag] pnl` po obchodu a případně přepnout). Vše jen zobrazení (INV-UI-01/03), nic
+  nevstupuje do bran vstupu, kopírky ani day locku; `listAccountRiskSnapshots` beze změny.
+
 ### 2026-12-03 — Claude: kopírka Rithmic nešla zapnout — vyčerpaný rozpočet dotazů RMS; strop stálé služby 300 → 400 — PŘIPRAVENO ve větvi `fix/rithmic-service-budget-20261203`, NENASAZENO
 
 - **Problém:** 3. 12. ráno ARM obou skupin odmítnut hláškou „limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli“, v logu služby nic. Týdenní rozpočet dotazů (`rms-query-budget-….json`) stál na 278. Stálá služba měla strop čtení 300 a čtení limitů jiného než výchozího účtu nechává rezervu 60 → ostatní účty četly jen do 240. Limity (platnost 7 h, jen pro aktuální přihlášení) účtů skupin TEST012–017 se tedy nenačetly a brána `accountBusy` blokovala až do pondělního resetu.

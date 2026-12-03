@@ -28,6 +28,8 @@ export interface RithmicAccount {
   ibId: string;
   accountId: string;
   accountName: string;
+  /** Denní limit ztráty propky (DLL) ze seznamu účtů (302 `loss_limit`); null = neposlán. Jen zobrazení. */
+  lossLimit?: number | null;
 }
 
 export interface RithmicOrderRequest {
@@ -147,6 +149,10 @@ export interface RithmicInstrumentPosition {
   avgOpenFillPrice: number | null;
   openPnl: number | null;
   closedPnl: number | null;
+  /** Kód produktu (MNQ…) a vyplněné kusy dne — jen pro poplatky v liště (zobrazení). */
+  productCode?: string;
+  fillBuyQty?: number | null;
+  fillSellQty?: number | null;
   receivedAt: number;
 }
 
@@ -158,6 +164,9 @@ export interface RithmicAccountPnl {
   closedPnl: number | null;
   dayPnl: number | null;
   netQuantity: number | null;
+  /** Hotovost bez otevřené pozice a hranice likvidace (MLL) — jen zobrazení v liště. */
+  cashOnHand?: number | null;
+  minAccountBalance?: number | null;
   receivedAt: number;
 }
 
@@ -349,6 +358,7 @@ export class RithmicClient {
         ibId: str(m.fields.ib_id),
         accountId: str(m.fields.account_id),
         accountName: str(m.fields.account_name),
+        lossLimit: num(m.fields.loss_limit),
       }));
     const seen = new Set<string>();
     for (const account of listed) {
@@ -742,6 +752,7 @@ export class RithmicClient {
         ibId: str(m.fields.ib_id),
         accountId: str(m.fields.account_id),
         accountName: str(m.fields.account_name),
+        lossLimit: num(m.fields.loss_limit),
       }));
   }
 
@@ -872,6 +883,9 @@ export class RithmicClient {
           avgOpenFillPrice: num(f.avg_open_fill_price),
           openPnl: num(f.open_position_pnl) ?? num(f.day_open_pnl),
           closedPnl: num(f.closed_position_pnl) ?? num(f.day_closed_pnl),
+          productCode: str(f.product_code),
+          fillBuyQty: num(f.fill_buy_qty),
+          fillSellQty: num(f.fill_sell_qty),
           receivedAt,
         });
         return;
@@ -887,6 +901,8 @@ export class RithmicClient {
           closedPnl: num(f.closed_position_pnl),
           dayPnl: num(f.day_pnl),
           netQuantity: num(f.net_quantity),
+          cashOnHand: num(f.cash_on_hand),
+          minAccountBalance: num(f.min_account_balance),
           receivedAt,
         });
         return;
