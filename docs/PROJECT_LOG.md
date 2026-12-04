@@ -288,6 +288,25 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-04 — Claude: kresby mezi grafy layoutu, záložkami a zařízeními okamžitě — NENASAZENO (větev `claude/project-thread-d67i5e`)
+
+- **Proč:** Filip chce kresby „synchronní instantně“. V deníku/LIVE (zapnutá vrstva
+  `chart_drawings`) šly panely layoutu jen přes vrstvu: oznámení s pevným zpožděním 60 ms
+  a v každém panelu srovnání + import celého okna; rozkreslená kresba se v ostatních
+  panelech neukázala vůbec (až po dokončení). Jiná záložka/okno téhož zařízení čekala na
+  cestu přes server; odeslání na server čekalo 0,3 s po poslední úpravě a při dlouhém
+  tahu vůbec.
+- **Co:** (1) `installWorkspaceDrawingSync(..., { structural: false })` při zapnuté vrstvě
+  zrcadlí mezi panely jen náhled rozkreslené kresby a tah bodů (do panelů, které kresbu
+  mají); přidání/mazání/styl dál jen vrstva — plný import by se s ní tloukl. (2) Vrstva
+  oznamuje změny v nejbližším snímku (rAF + 32ms pojistka) a s výčtem změněných id;
+  `applyLayerChangesInPlace` v grafu posune body na místě, jinak plné srovnání po staru.
+  (3) BroadcastChannel mezi záložkami (příjemce řádek neodesílá; `peer` řádek starší
+  verze ze serveru nepřepíše). (4) Odeslání 150 ms, při tahu nejpozději po 600 ms.
+- **Kvalita dat beze změny:** vrstva zůstává jediný zdroj pravdy, pravidlo „novější
+  `editedAt` vyhrává“ platí i pro záložky, náhledy jsou `auto-` a do vrstvy nejdou.
+- **Neověřeno:** ve skutečném prohlížeči se dvěma panely / dvěma záložkami / telefonem.
+
 ### 2026-12-03 — Claude: vlastní zvuky a volba tónů stejné na PC i v telefonu — NASAZENO 3. 12. (migrace 20261203130208, web + iPhone a7d9ef94)
 
 - **Proč:** Filip chce zvuky „synchronní“. Dosud ležely vlastní soubory jen v IndexedDB zařízení a volba tónů

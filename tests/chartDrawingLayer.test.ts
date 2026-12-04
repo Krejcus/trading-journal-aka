@@ -233,15 +233,87 @@ describe('vrstva kreseb — synchronizace se serverem', () => {
     carry_forward: false, drawing: line(id), edited_at: editedAt, deleted_at: null, updated_at: editedAt, ...extra,
   });
 
-  it('kresba odchází na server do půl vteřiny po úpravě', async () => {
+  it('kresba odchází na server do 150 ms po úpravě', async () => {
     const layer = await start();
     const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
     kv.get();
     kv.set('x', JSON.stringify([line('dw_fast')]));
-    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(100);
     expect(server.rows.has('dw_fast')).toBe(false);
-    await vi.advanceTimersByTimeAsync(300);
+    await vi.advanceTimersByTimeAsync(60);
     expect(server.rows.has('dw_fast')).toBe(true);
+  });
+
+  it('dlouhé tažení se na server posílá průběžně, ne až po puštění', async () => {
+    const layer = await start();
+    const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    kv.get();
+    // Tah: úprava každých 50 ms po dobu 1,5 s — debounce by nikdy nedoběhl.
+    for (let step = 0; step < 30; step += 1) {
+      kv.set('x', JSON.stringify([line('dw_drag', T, 29_500 + step)]));
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    const pushes = server.upserts.filter(batch => batch.some(row => row.id === 'dw_drag')).length;
+    expect(pushes).toBeGreaterThanOrEqual(2);
+    expect(pushes).toBeLessThanOrEqual(4);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((server.rows.get('dw_drag')?.drawing as { points: Array<{ price: number }> }).points[0].price).toBe(29_529);
+  });
+
+  it('oznámení nese id změněných kreseb; čtení ze serveru oznámí změnu všeho', async () => {
+    const layer = await start();
+    const heard: Array<ReadonlySet<string> | null> = [];
+    layer.subscribeDrawingLayer(changed => { heard.push(changed ? new Set(changed) : null); });
+    const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    kv.get();
+    kv.set('x', JSON.stringify([line('dw_a'), line('dw_b')]));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(heard[0]).toEqual(new Set(['dw_a', 'dw_b']));
+  });
+
+  it('úprava z jiné záložky se ukáže hned, server ji nepřepíše starší verzí a záložka ji neodesílá', async () => {
+    const layer = await start();
+    server.rows.set('dw_tab', serverRow('dw_tab', '2026-10-17T07:59:00.000Z'));
+    const moved = { ...layer.rowForDrawing(line('dw_tab', T, 29_600), Date.parse('2026-10-17T08:00:05.000Z')), dirty: false };
+    layer.applyPeerRows(USER, [moved]);
+    expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_600);
+    // Minutové čtení vrátí starší řádek — místní novější z vedlejší záložky zůstane.
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_600);
+    expect(server.upserts.flat().some(row => row.id === 'dw_tab')).toBe(false);
+    // Starší úprava z jiné záložky novější nepřepíše; cizí účet se ignoruje.
+    layer.applyPeerRows(USER, [{ ...moved, drawing: line('dw_tab', T, 1), editedAt: moved.editedAt - 1 }]);
+    layer.applyPeerRows('jiny-ucet', [{ ...moved, drawing: line('dw_tab', T, 2), editedAt: moved.editedAt + 10 }]);
+    expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_600);
+  });
+
+  it('změna jen bodů se v grafu posune na místě; nová kresba nebo jiný styl chtějí plné srovnání', async () => {
+    const layer = await start();
+    const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    kv.get();
+    kv.set('x', JSON.stringify([line('dw_a', T, 29_700)]));
+    const shown = new Map([['dw_a', line('dw_a', T, 29_500)]]);
+    const engine = {
+      getById: (id: string) => shown.get(id),
+      setPoints: vi.fn((id: string, points: Array<{ time: number; price: number }>) => { shown.set(id, { ...shown.get(id)!, points }); }),
+    };
+    const window = { fromDay: '2026-10-15', toDay: '2026-10-15' };
+    expect(layer.applyLayerChangesInPlace(engine, new Set(['dw_a']), window)).toBe('done');
+    expect(engine.setPoints).toHaveBeenCalledTimes(1);
+    expect(shown.get('dw_a')!.points[0].price).toBe(29_700);
+    // Podruhé už není co dělat.
+    expect(layer.applyLayerChangesInPlace(engine, new Set(['dw_a']), window)).toBe('done');
+    expect(engine.setPoints).toHaveBeenCalledTimes(1);
+    // Kresba mimo okno grafu i mimo engine: nic.
+    expect(layer.applyLayerChangesInPlace(engine, new Set(['dw_nikde']), window)).toBe('done');
+    // Nová kresba, kterou graf nemá → plné srovnání.
+    kv.set('x', JSON.stringify([line('dw_a', T, 29_700), line('dw_new')]));
+    expect(layer.applyLayerChangesInPlace(engine, new Set(['dw_new']), window)).toBe('full');
+    // Jiný styl → plné srovnání.
+    kv.set('x', JSON.stringify([{ ...line('dw_a', T, 29_700), style: { ...line('dw_a').style, color: '#ff0000' } }, line('dw_new')]));
+    expect(layer.applyLayerChangesInPlace(engine, new Set(['dw_a']), window)).toBe('full');
+    // Engine bez setPoints → plné srovnání.
+    expect(layer.applyLayerChangesInPlace({}, new Set(['dw_a']), window)).toBe('full');
   });
 
   it('oznámení ze serveru ukáže kresbu z jiného zařízení hned, bez čekání na minutové čtení', async () => {

@@ -265,3 +265,43 @@ describe('rychlá cesta pro tažení', () => {
     cleanup();
   });
 });
+
+describe('panely se sdílenou vrstvou kreseb (structural: false)', () => {
+  const now = (flush: () => void) => { flush(); return () => undefined; };
+
+  it('neslévá ani neimportuje celé sady — přidání a mazání nechá na vrstvě', () => {
+    const first = engine([drawing('a')]);
+    const second = engine([]);
+    const cleanup = installWorkspaceDrawingSync([first, second], now, { structural: false });
+    expect(second.getDrawings()).toEqual([]);
+    first.mutate([drawing('a'), drawing('b')]);
+    first.mutate([drawing('b')]);
+    expect(second.import).not.toHaveBeenCalled();
+    expect(second.getDrawings()).toEqual([]);
+    cleanup();
+  });
+
+  it('rozkreslenou kresbu ukáže v ostatních panelech hned', () => {
+    const first = engine([]);
+    const second = engine([]);
+    const cleanup = installWorkspaceDrawingSync([first, second], now, { structural: false });
+    first.setDraft(drawing('rozkreslena', 200));
+    expect(second.getById(DRAFT_PREVIEW_ID)?.points[0].price).toBe(200);
+    first.setDraft(null);
+    expect(second.getById(DRAFT_PREVIEW_ID)).toBeUndefined();
+    cleanup();
+  });
+
+  it('tah bodů posune kresbu jen v panelech, které ji mají', () => {
+    const first = engine([drawing('a', 100)]);
+    const second = engine([drawing('a', 100)]);
+    const narrow = engine([]);
+    const cleanup = installWorkspaceDrawingSync([first, second, narrow], now, { structural: false });
+    first.mutate([drawing('a', 150)]);
+    expect(second.getById('a')?.points[0].price).toBe(150);
+    expect(second.import).not.toHaveBeenCalled();
+    expect(narrow.setPoints).not.toHaveBeenCalled();
+    expect(narrow.getDrawings()).toEqual([]);
+    cleanup();
+  });
+});
