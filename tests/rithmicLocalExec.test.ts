@@ -2096,13 +2096,14 @@ describe('místní služba: posun, incidenty, stav', () => {
     t.broker.stop();
   });
 
-  it('posun čekajícího vstupu s ochranou: jen 1 kontrakt, jen s cenou služby, ne přes trh', async () => {
+  it('posun čekajícího vstupu s ochranou: víc kusů jen daleko od trhu, jen s cenou služby, ne přes trh', async () => {
     const t = await setup();
     const two = await t.run(entry({ quantity: 2 }));
     await flush();
     const twoId = (two as { result: { orderId: string } }).result.orderId;
     const before = t.server.orders.get(twoId)!.price;
-    expect(await t.run({ op: 'move', orderId: twoId, price: 6985 })).toMatchObject({ ok: false, sent: false });
+    // 2 kusy: nová cena 4 kroky od trhu → neodejde (mohl by se částečně vyplnit během změny; od 4. 12. dál než 8 kroků jde)
+    expect(await t.run({ op: 'move', orderId: twoId, price: 6999 })).toMatchObject({ ok: false, sent: false });
     await t.run({ op: 'cancel', orderId: twoId });
     await sleep(60);
     const one = await t.run(entry());
@@ -3366,5 +3367,46 @@ describe('místní služba: u víc kusů žádné samotné TP bez SL, když je v
     const swap = await open5({ ...off, multiPairSwap: true });
     expect(await swap.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'target', price: 7010 })).toMatchObject({ ok: true });
     swap.broker.stop();
+  });
+});
+
+describe('místní služba: uvolněné pojistky (4. 12. 2026)', () => {
+  const cfg = { maxQuantity: 10, maxPosition: 10, positionSettleMs: 20, protectiveGraceMs: 60, maxProtectionTicks: 800, maxTargetTicks: 2000 };
+  const pid = () => `p${Math.random().toString(36).slice(2, 10)}`;
+
+  it('TP smí 2000 ticků od vstupu, SL jen 800; výchozí bez nastavení dál 400', async () => {
+    const t = await setup({ config: cfg });
+    expect(await t.run(entry({ orderType: 'Market', limitPrice: undefined, stopPrice: 6980, targetPrice: 7000 + 1500 * 0.25 }))).toMatchObject({ ok: true });
+    expect(await t.run(entry({ orderType: 'Market', limitPrice: undefined, stopPrice: 7000 - 900 * 0.25, targetPrice: 7010 })))
+      .toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/SL je 900 ticků/) });
+    expect(await t.run(entry({ orderType: 'Market', limitPrice: undefined, stopPrice: 6980, targetPrice: 7000 + 2100 * 0.25 })))
+      .toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/TP je 2100 ticků/) });
+    t.broker.stop();
+    const old = await setup({ config: { maxQuantity: 10, maxPosition: 10 } });
+    expect(await old.run(entry({ orderType: 'Market', limitPrice: undefined, stopPrice: 6980, targetPrice: 7000 + 500 * 0.25 })))
+      .toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/TP je 500 ticků/) });
+    old.broker.stop();
+  });
+
+  it('samostatné TP daleko od trhu projde, SL dál než 800 ticků ne', async () => {
+    const t = await setup({ config: cfg });
+    expect((await t.run(entry({ orderType: 'Market', limitPrice: undefined, stopPrice: undefined, targetPrice: undefined, quantity: 1 }))).ok).toBe(true);
+    await flush(); await sleep(60);
+    t.server.fill([...t.server.orders.values()].find((item) => item.status === 'open')!.basketId, 7000);
+    await sleep(200);
+    expect(await t.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'stop', price: 7000 - 900 * 0.25 })).toMatchObject({ ok: false, sent: false });
+    expect(await t.run({ op: 'protect', clientId: pid(), symbol: 'ESZ6', kind: 'target', price: 7000 + 1800 * 0.25 })).toMatchObject({ ok: true });
+    t.broker.stop();
+  });
+
+  it('posun čekajícího Limitu se SL/TP u víc kusů: daleko od trhu projde, blízko trhu neodejde', async () => {
+    const t = await setup({ config: cfg });
+    const placed = await t.run(entry({ quantity: 3, limitPrice: 6990, stopPrice: 6980, targetPrice: 7010 }));
+    expect(placed.ok).toBe(true);
+    await flush(); await sleep(60);
+    const id = (placed as { result: { orderId: string } }).result.orderId;
+    expect(await t.run({ op: 'move', orderId: id, price: 6985 })).toMatchObject({ ok: true });
+    expect(await t.run({ op: 'move', orderId: id, price: 6999 })).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/trh je blízko ceny vstupu/) });
+    t.broker.stop();
   });
 });
