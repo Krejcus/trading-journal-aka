@@ -1508,6 +1508,11 @@ export class LocalExec {
           const stopPrice = command.stopPrice as number | undefined;
           const targetPrice = command.targetPrice as number | undefined;
           if (live && this.config.liveTrading!.requireStop && stopPrice === undefined) refuse('na skutečném účtu musí mít každý vstup SL');
+          // Slepá ulička (3. 12. 2026): víc kusů jen s TP a bez výměny za pár → SL už k pozici přidat nejde (výměna TP za
+          // svázaný pár je u víc kusů vypnutá). Pozice by zůstala bez SL. Proto u víc kusů TP jen spolu se SL.
+          if (quantity > 1 && targetPrice !== undefined && stopPrice === undefined && reduceOnly !== true && this.config.multiPairSwap !== true) {
+            refuse('u víc kusů zadej TP jen spolu se SL — samotné TP by pak SL nepustilo (výměna SL/TP za pár je na tomto účtu vypnutá)');
+          }
           const server = this.config.serverPrice?.(symbol, reduceOnly ? 'protect' : 'entry') ?? null;
           const maxDrift = this.config.maxReferenceDriftTicks ?? 20;
           let reference: number;
@@ -1905,6 +1910,12 @@ export class LocalExec {
           // Druhá noha k pozici, která už má JEDNU samostatnou ochranu opačného druhu: původní se zruší a obě se
           // zadají znovu jako svázaný pár (OCO) — vyplnění jedné pak druhou zruší burza. Jiný tvar = odmítnout.
           const exitSide: OrderSide = net > 0 ? 'Sell' : 'Buy';
+          // Slepá ulička (3. 12. 2026): samotné TP u víc kusů bez SL → SL by pak přidat nešlo (výměna za pár je vypnutá) a
+          // pozice by zůstala bez SL. TP smí jen k pozici, kterou už nějaký SL kryje; jinak nejdřív SL.
+          if (kind === 'target' && quantity > 1 && this.config.multiPairSwap !== true
+            && !working.some((order) => order.orderType === 'Stop' && order.side === exitSide)) {
+            refuse('u víc kusů přidej nejdřív SL — k samotnému TP by se SL už přidat nedal (výměna SL/TP za pár je na tomto účtu vypnutá)');
+          }
           const lone = working.length === 1 ? working[0] : null;
           // Druhá noha k ochraně ZE VSTUPU (vstup odešel jen se SL nebo jen s TP, 26. 11. 2026): jediný otevřený vstup
           // s ochranou, plně vyplněný, a jeho jediná noha opačného druhu kryje celou pozici. Noha se uvolní (adaptér
