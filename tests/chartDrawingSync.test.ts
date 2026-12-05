@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Drawing } from '@getcandlekit/charts';
 import { DRAFT_PREVIEW_ID, installWorkspaceDrawingSync } from '../services/chartDrawingSync';
+import { runExternalDrawingApply } from '../lib/drawingApplyGuard';
 
 const drawing = (id: string, price = 100): Drawing => ({
   id,
@@ -302,6 +303,23 @@ describe('panely se sdílenou vrstvou kreseb (structural: false)', () => {
     expect(second.import).not.toHaveBeenCalled();
     expect(narrow.setPoints).not.toHaveBeenCalled();
     expect(narrow.getDrawings()).toEqual([]);
+    cleanup();
+  });
+});
+
+describe('ozvěna při rychlém tažení', () => {
+  const now = (flush: () => void) => { flush(); return () => undefined; };
+
+  it('změnu, kterou do panelu zapsala vrstva, nezrcadlí zpět do taženého panelu', () => {
+    const dragged = engine([drawing('box', 100)]);
+    const other = engine([drawing('box', 100)]);
+    const cleanup = installWorkspaceDrawingSync([dragged, other], now, { structural: false });
+    dragged.mutate([drawing('box', 150)]);
+    expect(other.getById('box')?.points[0].price).toBe(150);
+    dragged.mutate([drawing('box', 180)]);
+    // Vrstva doručí do druhého panelu svou (starší) polohu.
+    runExternalDrawingApply(() => other.setPoints('box', drawing('box', 150).points));
+    expect(dragged.getById('box')?.points[0].price).toBe(180);
     cleanup();
   });
 });

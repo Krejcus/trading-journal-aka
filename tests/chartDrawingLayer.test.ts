@@ -287,6 +287,30 @@ describe('vrstva kreseb — synchronizace se serverem', () => {
     expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_600);
   });
 
+  it('změnu zapsanou zrcadlením nebo vrstvou graf znovu nezapíše (žádná ozvěna staré polohy)', async () => {
+    const layer = await start();
+    const { runExternalDrawingApply } = await import('../lib/drawingApplyGuard');
+    const source = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    const mirror = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    source.get();
+    mirror.get();
+    source.set('x', JSON.stringify([line('dw_box', T, 29_500)]));
+    source.set('x', JSON.stringify([line('dw_box', T, 29_520)]));
+    // Druhý panel dostal zrcadlením starší polohu — vrstva ji nesmí převzít.
+    runExternalDrawingApply(() => mirror.set('x', JSON.stringify([line('dw_box', T, 29_500)])));
+    expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_520);
+  });
+
+  it('dvě úpravy v téže milisekundě mají rostoucí čas úpravy — odpověď serveru novější nepřepíše', async () => {
+    const layer = await start();
+    const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    kv.get();
+    kv.set('x', JSON.stringify([line('dw_ms', T, 1)]));
+    const first = layer.drawingLayerRow('dw_ms')!.editedAt;
+    kv.set('x', JSON.stringify([line('dw_ms', T, 2)]));
+    expect(layer.drawingLayerRow('dw_ms')!.editedAt).toBeGreaterThan(first);
+  });
+
   it('změna jen bodů se v grafu posune na místě; nová kresba nebo jiný styl chtějí plné srovnání', async () => {
     const layer = await start();
     const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');

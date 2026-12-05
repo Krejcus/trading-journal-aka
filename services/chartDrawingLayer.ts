@@ -2,6 +2,7 @@ import { supabase } from './supabase';
 import { normalizeDrawingForLayer, type StoredDrawingLike } from './chartAnnotationMigration';
 import { wallClockToUnix } from './replayGoTo';
 import { stableStringify } from '../lib/stableJson';
+import { externalDrawingApplyActive, runExternalDrawingApply } from '../lib/drawingApplyGuard';
 
 /**
  * Kresby v grafech deníku jako jedna vrstva podle trhu a času (tabulka
@@ -241,6 +242,7 @@ let notifyCancel: (() => void) | null = null;
 let pendingChanged: Set<string> | null = new Set();
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
 let pushPendingSince: number | null = null;
+let lastEditedAt = 0;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let backoffMs = 0;
 
@@ -345,7 +347,7 @@ export const applyLayerChangesInPlace = (
     if (stableStringify({ ...shown, points: [] }) !== stableStringify({ ...normalizeDrawingForLayer(stored), points: [] })) return 'full';
     moves.push([id, stored.points.map(point => ({ time: point.time, price: point.price }))]);
   }
-  moves.forEach(([id, points]) => engine.setPoints!(id, points));
+  runExternalDrawingApply(() => moves.forEach(([id, points]) => engine.setPoints!(id, points)));
   return 'done';
 };
 
@@ -465,7 +467,11 @@ export const applyWindowExport = (
   // Odhlášený (nebo ještě nepřihlášený) graf do vrstvy nezapisuje.
   if (!userId) return [];
   const deletedRows = new Map(Object.values(cache.rows).filter(row => row.deletedAt !== null).map(row => [row.id, row]));
-  const { upserts, deletions } = diffWindowExport(windowRowsOf(fromDay, toDay), exported, Date.now(), known, deletedRows, loadedAt, revivable);
+  // Čas úpravy vždy roste: dvě úpravy v téže milisekundě by měly stejný
+  // `editedAt` a odpověď serveru na starší z nich by novější přepsala.
+  const now = Math.max(Date.now(), lastEditedAt + 1);
+  lastEditedAt = now;
+  const { upserts, deletions } = diffWindowExport(windowRowsOf(fromDay, toDay), exported, now, known, deletedRows, loadedAt, revivable);
   applyRows([...upserts, ...deletions]);
   return deletions.map(row => row.id);
 };
@@ -497,6 +503,12 @@ export const drawingLayerKV = (fromDay: string, toDay: string) => {
       const manual = manualOf(parsed);
       if (manual === lastManual) return;
       lastManual = manual;
+      // Změnu zapsalo zrcadlení z jiného panelu nebo sama vrstva — vrstva ji už
+      // má (nebo novější). Zapsat ji znovu by vrátilo starší polohu tažené kresby.
+      if (externalDrawingApplyActive()) {
+        known = new Set(parsed.filter(isLayerDrawing).map(drawing => drawing.id));
+        return;
+      }
       applyWindowExport(fromDay, toDay, parsed, known, loadedAt, selfDeleted).forEach(id => selfDeleted.add(id));
       known = new Set(parsed.filter(isLayerDrawing).map(drawing => drawing.id));
     },

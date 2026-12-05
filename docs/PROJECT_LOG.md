@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-05 — Claude: rychlé tažení kresby se sekalo a uskakovalo (ozvěna mezi panely) — NENASAZENO
+
+- **Příznak (Filip):** při rychlém přesouvání boxu (position tool) se kresba po chvíli zasekla,
+  uskočila a jela dál, opakovaně.
+- **Příčina:** od PR 41 jdou body tažené kresby do ostatních panelů dvěma cestami (přímé
+  zrcadlení + vrstva). Změnu, kterou do panelu zapsala vrstva, bralo zrcadlení jako úpravu
+  uživatele a poslalo ji zpět do taženého panelu — se starší polohou. Totéž přes `kv.set`
+  ostatních panelů do vrstvy. Navíc dvě úpravy v jedné ms měly stejný `editedAt`.
+- **Oprava:** `lib/drawingApplyGuard.ts` označí zápisy zrcadlení/vrstvy; ty se nezapisují do
+  vrstvy ani nezrcadlí dál. Graf, ve kterém uživatel táhne/kreslí (`controller.drag`,
+  `getDraft`), změny z vrstvy odloží na po puštění. `editedAt` vždy roste.
+- **Neověřeno** ve skutečném prohlížeči.
+
 ### 2026-12-05 — Claude: rozpočet dotazů RMS — méně čtení + ukazatel v appce; peníze účtu ověřené z logu — služba NENASAZENA (čeká na restart po schválení)
 
 - **Kam rozpočet mizel (log Macu 30. 11.–5. 12., stav 314/400):** 15 startů služby (každý přihlášení + čtení limitů),
