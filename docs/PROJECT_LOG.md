@@ -288,6 +288,12 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 
 ## Deník
 
+### 2026-12-03 16:00 — Claude: sekání grafu při LIVE obchodování — zprávy v grafu žraly CPU (PR, čeká na nasazení)
+- Příčina: `LiveNewsLines` (zprávy z 3. 12. ráno) měla nekonečnou `requestAnimationFrame` smyčku a v každém snímku i při každém kreslení grafu (tick) zapisovala styl a hned četla `offsetWidth` štítků → vynucený přepočet rozložení celé stránky × počet zpráv × 60+ za sekundu. Záložka AlphaTrade trvale 105–125 % CPU na 8 GB Macu (k tomu swap a Antigravity ~80 % CPU).
+- Oprava: smyčka zrušena; poloha jen při kreslení grafu, změně rozsahu a ResizeObserveru; velikost a šířky štítků se měří jednou po renderu Reactu (useLayoutEffect), v kreslení grafu se rozložení nečte; styl se zapisuje jen při změně.
+- Ověřeno: syntaxe, izolovaný typecheck souboru, `tests/liveNews.test.ts` 9/9. **Neověřeno** v prohlížeči (Filip obchodoval, nechtěl jsem zatěžovat Mac dalším dev serverem).
+- 22:30 doplněno do stejného PR (jen kreslení, data beze změny): poznámky v grafu (`ChartNotesLayer`, `DayNotesLayer`) už v kreslení grafu neměří rozložení stránky (poloha a velikost bublin se měří po renderu a při změně velikosti, SVG čar se přepisuje jen při změně); cenové alerty (`LivePhoneAlerts`) bez nekonečné smyčky snímků (přepočet jen při kreslení grafu a změně velikosti); order flow: kroužek pulzu nových bublin kreslí samostatné plátno nad grafem (dřív pulz překresloval celý graf 60×/s), bublina se kreslí hned v plné velikosti (zrušen 220ms nárůst), nová data order flow překreslí graf nejvýš ~15×/s.
+- Měření před/po: `lib/liveSmoothnessMeter.ts` (PR „perf/live-meter“) zapisuje po minutách fps, zaseknutí 50/100 ms, dlouhé úlohy, tick → vykreslení a počet živých aktualizací do `live_perf_samples`; build „baseline-20261203“ vs. „plynulost-20261204“.
 ### 2026-12-04 — Claude: kresby mezi grafy layoutu, záložkami a zařízeními okamžitě — NENASAZENO (větev `claude/project-thread-d67i5e`)
 
 - **Proč:** Filip chce kresby „synchronní instantně“. V deníku/LIVE (zapnutá vrstva

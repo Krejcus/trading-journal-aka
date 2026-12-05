@@ -1,5 +1,5 @@
 // Značky ekonomických zpráv v LIVE grafu — JEN ZOBRAZENÍ (svislé čáry, štítky, odpočet). Nic tu neautorizuje příkaz.
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Newspaper } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
@@ -125,18 +125,28 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
   }, [any]);
   // Poloha se zapisuje přímo do stylu ve stejném snímku, ve kterém se graf posune — přes stav Reactu by
   // značky byly o snímek pozadu a při rychlém tahu by za grafem „plavaly“.
+  // Výkon: žádná nekonečná smyčka snímků a žádné čtení rozložení stránky v kreslení grafu. Poloha se přepočítá
+  // jen při kreslení grafu (tick, posun, zoom), změně rozsahu a změně velikosti; šířky štítků se měří jednou
+  // (po vykreslení Reactem) a drží se v paměti. Zápis do stylu jen při skutečné změně.
+  const labelWidths = useRef(new Map<string, number>());
+  const placeRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!api || !any) return undefined;
-    let frame = 0;
     let lastSize = '';
-    const place = () => {
+    let box = { width: 0, height: 0 };
+    const shown = new Map<string, number | null>();
+    const measureBox = () => {
       try {
         const chart = api.controller.getChart();
         const element = chart.chartElement();
-        const width = element.clientWidth - chart.priceScale('right').width();
-        const height = element.clientHeight - chart.timeScale().height();
-        const sizeKey = `${width}|${height}`;
-        if (sizeKey !== lastSize) { lastSize = sizeKey; setSize({ width, height }); }
+        box = { width: element.clientWidth - chart.priceScale('right').width(), height: element.clientHeight - chart.timeScale().height() };
+        const sizeKey = `${box.width}|${box.height}`;
+        if (sizeKey !== lastSize) { lastSize = sizeKey; setSize(box); }
+      } catch { /* graf se přepíná */ }
+    };
+    const place = () => {
+      try {
+        const width = box.width;
         // Štítky, které by se překryly, jdou o řádek výš (pořadí podle času).
         const rowRight: number[] = [];
         for (const group of groupsRef.current) {
@@ -144,36 +154,53 @@ export function LiveNewsLines({ api, groups, isDark, phone = false }: { api: Cha
           const node = nodes.current.get(group.key);
           const visible = x != null && x >= 0 && x <= width;
           if (x != null) xs.current.set(group.key, x); else xs.current.delete(group.key);
-          if (node) {
+          if (!node) continue;
+          const nextShown = visible ? x : null;
+          if (shown.get(group.key) !== nextShown || !shown.has(group.key)) {
+            shown.set(group.key, nextShown);
             if (visible) { node.style.transform = `translate3d(${x}px,0,0)`; node.style.visibility = 'visible'; }
             else node.style.visibility = 'hidden';
-            const label = visible ? node.querySelector<HTMLElement>('[data-live-news-label]') : null;
-            if (label && x != null) {
-              const half = label.offsetWidth / 2;
-              let row = 0;
-              while (row < 3 && (rowRight[row] ?? -Infinity) + 4 > x - half) row += 1;
-              rowRight[row] = x + half;
-              if (rows.current.get(group.key) !== row) {
-                rows.current.set(group.key, row);
-                label.style.setProperty('--news-row', String(row));
-              }
-            }
+          }
+          if (!visible || x == null) continue;
+          const half = (labelWidths.current.get(group.key) ?? 0) / 2;
+          let row = 0;
+          while (row < 3 && (rowRight[row] ?? -Infinity) + 4 > x - half) row += 1;
+          rowRight[row] = x + half;
+          if (rows.current.get(group.key) !== row) {
+            rows.current.set(group.key, row);
+            node.querySelector<HTMLElement>('[data-live-news-label]')?.style.setProperty('--news-row', String(row));
           }
         }
       } catch { /* graf se přepíná */ }
     };
-    const tick = () => { frame = window.requestAnimationFrame(tick); place(); };
-    frame = window.requestAnimationFrame(tick);
-    // Posun a zoom hlásí graf hned — značka se přepíše ještě před vykreslením snímku.
+    placeRef.current = () => { shown.clear(); place(); };
+    measureBox();
+    place();
+    // Kreslení grafu (tick, posun, zoom, tah osy) — značka se přepíše ještě před vykreslením snímku.
     const stopPaintSync = subscribeChartPaint(api, place);
     let unsubscribe: (() => void) | null = null;
+    let observer: ResizeObserver | null = null;
     try {
-      const timeScale = api.controller.getChart().timeScale();
+      const chart = api.controller.getChart();
+      const timeScale = chart.timeScale();
       timeScale.subscribeVisibleLogicalRangeChange(place);
       unsubscribe = () => timeScale.unsubscribeVisibleLogicalRangeChange(place);
+      observer = new ResizeObserver(() => { measureBox(); place(); });
+      observer.observe(chart.chartElement());
     } catch { /* graf se přepíná */ }
-    return () => { window.cancelAnimationFrame(frame); stopPaintSync(); try { unsubscribe?.(); } catch { /* graf už není */ } };
+    return () => { placeRef.current = () => {}; observer?.disconnect(); stopPaintSync(); try { unsubscribe?.(); } catch { /* graf už není */ } };
   }, [any, api]);
+  // Po vykreslení Reactem (nové zprávy, jiný vzhled značky, nová velikost) se šířky štítků změří jednou
+  // a značky se umístí znovu — mimo kreslení grafu, takže čtení rozložení nic nebrzdí.
+  useLayoutEffect(() => {
+    labelWidths.current.clear();
+    for (const [key, node] of nodes.current) {
+      const label = node.querySelector<HTMLElement>('[data-live-news-label]');
+      if (label) labelWidths.current.set(key, label.offsetWidth);
+    }
+    rows.current.clear();
+    placeRef.current();
+  }, [groups, marker, size.width, size.height, isDark, settings.newsLines]);
   useEffect(() => {
     if (!phone || !hover) return undefined;
     const close = (event: PointerEvent) => { if (!(event.target as Element | null)?.closest?.('[data-live-news-label]')) setHover(null); };
