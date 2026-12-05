@@ -35,8 +35,12 @@ jobs:
       - name: Instalace závislostí
         run: npm ci --no-audit --no-fund
 
+      # Celý typecheck se blíží výchozímu 2GB heapu Node (lokálně ~1,9 GB),
+      # proto větší limit; runner má 7 GB RAM.
       - name: Typecheck
         run: npm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
 
       - name: Testy
         run: npm test
