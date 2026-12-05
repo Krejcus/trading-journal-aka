@@ -78,6 +78,7 @@ import {
   type NasdaqFuturesRoot,
 } from '../services/chartInstrumentLegend';
 import { registerLiveLegend } from '../lib/liveLegend';
+import { throttleIndicatorTicks } from '../lib/indicatorTickThrottle';
 import { runExternalDrawingApply } from '../lib/drawingApplyGuard';
 import { thinPriceAxisLabels } from '../services/chartPriceAxisLabels';
 import { useKeepInViewport } from '../hooks/useKeepInViewport';
@@ -3080,7 +3081,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   });
   const previousOverlayRebuildRef = useRef(overlayRebuildSignature);
   const internalIndicatorController = useMemo(
-    () => showIndicatorPicker ? new IndicatorController(createBuiltinRegistry()) : null,
+    () => showIndicatorPicker ? throttleIndicatorTicks(new IndicatorController(createBuiltinRegistry())) : null,
     [showIndicatorPicker],
   );
   const indicatorController = suppliedIndicatorController ?? internalIndicatorController;
