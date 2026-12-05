@@ -10,7 +10,7 @@ Návrh, nic z toho není postavené. Ověřený dnešní stav je v sekci Dnes, s
   ho jen installer (`--manual-entry-max-contracts`), pilot ho při startu přepíše a vzdálená změna skupiny
   ho nepřevezme. Protokol (relay i worker) pouští nejvýš 50 (`LEADER_ENTRY_MAX_QUANTITY`).
 - **Limit propky z brokera nejde přečíst:** `/userAccountPositionLimit/deps` vrátil 0 položek pro
-  Tradeify i Lucid (`docs/TRADOVATE_RISK_LIMITS_CAPABILITY_20260903.md`). `RiskCategory` jsme nečetli,
+  Tradeify i Lucid (`docs/archive/tradovate/TRADOVATE_RISK_LIMITS_CAPABILITY_20260903.md`). `RiskCategory` jsme nečetli,
   dostupnost přes OAuth je NEOVĚŘENÁ. Jediný signál je odmítnutí „maximum position limit has been met“.
 - **Strop followera už existuje:** `maxContracts` na followerovi (ručně, během dne jen zpřísnit).
   Náhled ho kontroluje (`max-contracts`).

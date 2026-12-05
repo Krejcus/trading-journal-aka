@@ -19,7 +19,7 @@ Doporučené pořadí: F6 → F4 → F5-A → F7-A → (C1–C3, C7) → F1 → 
 
 ## 1. Potvrzená pravidla (beze změny)
 
-- **Lucid ↔ Tradeify zůstává blokované.** Platí `docs/COPIER_PROPSHIELD_REVIEW_20260831.md` §0: Tradeify FTA §6.6 zakazuje použití napříč firmami a platí do písemného potvrzení Tradeify. Žádná položka tohoto návrhu nepřidává cestu, která by spojila účty různých firem v jedné skupině. F1/F2 se stavějí výhradně pro skupiny jedné firmy, případně pro DEMO.
+- **Lucid ↔ Tradeify zůstává blokované.** Platí `docs/archive/tradovate/COPIER_PROPSHIELD_REVIEW_20260831.md` §0: Tradeify FTA §6.6 zakazuje použití napříč firmami a platí do písemného potvrzení Tradeify. Žádná položka tohoto návrhu nepřidává cestu, která by spojila účty různých firem v jedné skupině. F1/F2 se stavějí výhradně pro skupiny jedné firmy, případně pro DEMO.
 - **Za ARMED jdou pravidla followerů jen zpřísnit.** `assertTightenOnly` (`services/copierRuntimeController.ts:5587`), `isWeakerRiskConfig` (`lib/copierRiskConfig.ts:118`, followeři `:237–268`) a relay `relayNeedsTightenOnly` (`server/tradovateCopierCommandRelay.ts:~684`) zůstávají beze změny. Nová pole z tohoto návrhu se do pravidla zařazují takto:
   - `copyRequiresProtection` (F7): true → false je zmírnění,
   - `symbolMap` (F3): přidání mapování je zmírnění,

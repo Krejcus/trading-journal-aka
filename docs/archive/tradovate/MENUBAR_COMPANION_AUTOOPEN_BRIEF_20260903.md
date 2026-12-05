@@ -1,6 +1,6 @@
 # Zadání pro Codex: auto-otevření popoveru AlphaTrade Status při změně stavu
 
-Datum: 2026-09-03 · Spec: `docs/MENUBAR_COMPANION_SPEC_20260831.md` §11 (v1.4)
+Datum: 2026-09-03 · Spec: `docs/archive/tradovate/MENUBAR_COMPANION_SPEC_20260831.md` §11 (v1.4)
 
 ## Co postavit
 

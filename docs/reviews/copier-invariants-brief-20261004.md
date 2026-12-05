@@ -69,7 +69,7 @@ Oblasti (každou pokryj; přidej další, pokud existují):
   working orders, reconciliation, management-only, unconfirmed flat lots,
   day lock, trading window, cooldown, position check, eligibility, risk,
   shadow mode…) a proč každá existuje. Včetně nové přípravy ON/OFF
-  (`docs/COPIER_ARM_PREPARATION_20261004.md`): co přesně potvrzení
+  (`docs/archive/tradovate/COPIER_ARM_PREPARATION_20261004.md`): co přesně potvrzení
   připravenosti obsahuje, kdy se zneplatní, proč nevolá `reconcile()`.
 - **DISARM, kill switch, day lock** — jednosměrná západka, obcházení FIFO,
   doručení brzdy přes relay (`lastAgentRoute`), co se děje s otevřenými
