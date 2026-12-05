@@ -1,7 +1,7 @@
 # Review: příprava ON/OFF kopírky (`bd02de39`)
 
 Reviewer: Claude, 2026-10-04 · Autor změny: Codex · Pro: Codex (opravy), Filip (rozhodnutí)
-Podklad: `docs/COPIER_ARM_PREPARATION_20261004.md`, diff `6f9dd4d9..bd02de39`
+Podklad: `docs/archive/tradovate/COPIER_ARM_PREPARATION_20261004.md`, diff `6f9dd4d9..bd02de39`
 (`services/copierRuntimeController.ts`, `server/localCopierExecutionAgent.ts`,
 `components/LiveCopyTradeOverview.tsx`, testy).
 
