@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { readOnlyViolation } from '../../services/rithmic/readOnlyGuard';
 import { scopeProblem, type DeviceScope } from '../../services/rithmic/devicePairing';
 import { createDeviceGateway, fileDeviceStore } from '../../services/rithmic/deviceGateway';
-import { RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, peekRmsBudget, rmsBudgetBlockText, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery } from '../../services/rithmic/rmsQueryBudget';
+import { RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, RMS_LIMITS_BEFORE_OPEN_MIN, peekRmsBudget, recordRmsSpend, rmsLimitsExpiringSoon, rmsLimitsReadNames, rmsSignalAffectsLimits, rmsBudgetBlockText, rmsBudgetView, type RmsBudgetView, type RmsSpendKind, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery } from '../../services/rithmic/rmsQueryBudget';
 import { liveConsentAccounts, liveConsentPhrase, liveTradingConsentProblem, type LiveTradingConsent } from '../../services/rithmic/liveTradingConsent';
 import WebSocket, { WebSocketServer } from 'ws';
 import { RITHMIC_ACCOUNT_ID_BASE, RithmicAccountRegistry, type RithmicAccountRegistryEntry } from '../../services/rithmic/rithmicAccountRegistry';
@@ -553,8 +553,30 @@ async function main(): Promise<void> {
   /** Rezervy, jejichž vyčerpání už log ohlásil (každá zvlášť; uvolní je až úspěšné čtení se stejnou nebo vyšší rezervou). */
   const reserveWarned = new Set<number>();
   let budgetWriteWarned = false;
+  /**
+   * Historie po týdnech a druzích + ukazatel pro appku (5. 12. 2026) — jen zobrazení a log. Selhání historie nic
+   * neblokuje: rozpočet výše je jediný zdroj pravdy o tom, zda číst.
+   */
+  const historyFile = budgetFile.replace(/\.json$/, '-history.json');
+  const readJson = (file: string): unknown => {
+    try { return JSON.parse(readFileSync(file, 'utf8')); }
+    catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'unreadable'; }
+  };
+  // Čtení limitů ostatních účtů se zastaví o rezervu dřív (OTHER_ACCOUNTS_RESERVE, definovaná níž; volá se až za běhu).
+  const budgetViewNow = (): RmsBudgetView => ({ ...rmsBudgetView(readJson(budgetFile), readJson(historyFile), Date.now(), weeklyCap), otherAccountsStopAt: weeklyCap - OTHER_ACCOUNTS_RESERVE });
+  let budgetListener: (() => void) | null = null;
+  const noteBudgetSpend = (kind: RmsSpendKind): void => {
+    try {
+      const next = recordRmsSpend(readJson(historyFile), Date.now(), kind);
+      writeFileSync(`${historyFile}.tmp`, JSON.stringify(next), { mode: 0o600 });
+      renameSync(`${historyFile}.tmp`, historyFile);
+      const week = next[next.length - 1];
+      if (week && week.total % 25 === 0) console.log(`[limity] Rozpočet dotazů RMS tento týden: ${week.total} (přihlášení ${week.login}, limity ${week.limits}, účty ${week.accounts}); strop ${weeklyCap}`);
+      budgetListener?.();
+    } catch { /* jen zobrazení — nikdy nesmí shodit dotaz */ }
+  };
   /** Zapíše jeden dotaz do trvalého rozpočtu; false = strop vyčerpán nebo stav nejde uložit (pak se nečte). */
-  const spendBudget = (reserve = 0): boolean => {
+  const spendBudget = (kind: RmsSpendKind, reserve = 0): boolean => {
     let stored: unknown = undefined;
     try { stored = JSON.parse(readFileSync(budgetFile, 'utf8')); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') stored = 'unreadable'; }
@@ -585,6 +607,7 @@ async function main(): Promise<void> {
     // neodjistí hlášku pro vyšší rezervu, která vyčerpaná zůstává.
     budgetWarned = false; budgetWriteWarned = false;
     for (const warned of reserveWarned) if (warned <= reserve) reserveWarned.delete(warned);
+    noteBudgetSpend(kind);
     return true;
   };
   // Každé přihlášení k příkazům posílá dotaz na seznam účtů: hodinový strop proti kmitajícímu spojení + týdenní rozpočet.
@@ -617,7 +640,7 @@ async function main(): Promise<void> {
     try { writeFileSync(`${loginWindowFile}.tmp`, JSON.stringify(recentLogins), { mode: 0o600 }); renameSync(`${loginWindowFile}.tmp`, loginWindowFile); }
     catch (error) { console.error(`[limity] Počet přihlášení nejde uložit (${error instanceof Error ? error.message : String(error)}; ${loginWindowFile}) — bez záznamu se k Rithmicu nepřihlašuji.`); return false; }
     if (!hourly.allowed) { budgetRefused = true; console.error(`[limity] Víc než ${loginCap} přihlášení k Rithmicu za hodinu — adaptér se zastaví.`); return false; }
-    if (!spendBudget()) { budgetRefused = true; return false; }
+    if (!spendBudget('login')) { budgetRefused = true; return false; }
     accountLoginSpent = true;
     return true;
   };
@@ -699,11 +722,13 @@ async function main(): Promise<void> {
     haltOnLoginRejected: true,
     onOrderJournal: (entry) => { orderJournal.write('order', entry); try { noteNotifyLag(entry.update); } catch { /* jen měření */ } },
     // Odběr změn účtu: Rithmic sám pošle zprávu, když se účet změní → limity se přečtou znovu (ne dotazováním v čase).
-    onAccountUpdate: (account) => {
+    onAccountUpdate: (account, updateType) => {
       const name = account ?? (chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT ? chartAccountName : null);
-      if (name) accountSignals.set(name, Date.now());
       accountSignalCount += 1;
-      console.log(`[účet] Rithmic oznámil změnu účtu${name ? ` ${name}` : ''} (${accountSignalCount}×)${name && name === chartAccountName ? ' — limity přečtu znovu' : ''}`);
+      // Oznámení o příkazu (vstup se SL/TP) limity nemění — dřív každé spustilo nové čtení (5. 12. 2026).
+      if (!rmsSignalAffectsLimits(updateType)) return;
+      if (name) accountSignals.set(name, Date.now());
+      console.log(`[účet] Rithmic oznámil změnu účtu${name ? ` ${name}` : ''}${updateType ? ` (${updateType})` : ''} (${accountSignalCount}×)${name && name === chartAccountName ? ' — limity přečtu znovu' : ''}`);
     },
     // §27 bod 1: instance účtu, který přihlášení vidí poprvé, vznikne TEĎ (před výchozím stavem a incidenty).
     onAccounts: (names) => onAccountsHook?.(names),
@@ -952,6 +977,22 @@ async function main(): Promise<void> {
       if (message !== null) socket.send(JSON.stringify(message));
     }
   };
+  // Ukazatel rozpočtu dotazů RMS (jen zobrazení): po každém utraceném dotazu a jednou za minutu (nový týden, ruční
+  // `lucid.sh` utrácí ze stejného souboru) — klientům jen při změně.
+  let publishedBudget = '';
+  const publishBudget = (): void => {
+    // Služba jen pro čtení má vlastní (nižší) strop nad sdíleným souborem — ukazatel by mátl (oponentura 5. 12.).
+    if (READ_ONLY) return;
+    try {
+      const view = budgetViewNow();
+      const key = JSON.stringify(view);
+      if (key === publishedBudget) return;
+      publishedBudget = key;
+      broadcast({ type: 'rms-budget', budget: view });
+    } catch { /* jen zobrazení */ }
+  };
+  budgetListener = publishBudget;
+  setInterval(publishBudget, 60_000).unref();
   const publishedLimits = new WeakMap<WebSocket, string>();
   function publishLimits() {
     for (const socket of clients) {
@@ -1384,7 +1425,13 @@ async function main(): Promise<void> {
     const id = idOfName(name);
     return slot && id !== undefined && broker.isConnected() && broker.routeEpoch?.(id) === slot.rmsEpoch && Date.now() - slot.rmsAt < RMS_LIMITS_MAX_AGE_MS ? slot.rms : null;
   };
-  const effectiveLimits = () => limitsFor(defaultName());
+  // Ruční režim (jen výchozí účet): dotaz na limity je i žádost o ně — v zavřeném trhu se jinak nečtou (oponentura 5. 12.).
+  const effectiveLimits = () => { const name = defaultName(); if (name) wantLimits(name); return limitsFor(name); };
+  /** Načtené limity mají méně než hodinu platnosti (jen pro bránu zapnutí kopírky). */
+  const limitsExpiringSoon = (name: string): boolean => {
+    const slot = limitSlots.get(name);
+    return rmsLimitsExpiringSoon(slot && slot.rms ? slot.rmsAt : null, Date.now());
+  };
   /** Účet se čte (pohled, příkaz, kopírka): limity se načtou do 15 s a pak se drží čerstvé. */
   const wantLimits = (name: string): void => { slotOf(name).wantedAt = Date.now(); };
   // Stav účtu u RMS (§27 bod 4): hodnotu u Lucidu jsme NEMĚŘILI (critic 2. kolo, P3-8) — blokovat podle ní by mohlo
@@ -1406,8 +1453,10 @@ async function main(): Promise<void> {
     return rmsBudgetBlockText(peekRmsBudget(stored, Date.now(), weeklyCap - limitsReserve(isDefault)));
   };
   async function refreshLimits() {
-    // Jen čtení: limity pro příkazy nejsou potřeba a každé čtení stojí dotaz z týdenního rozpočtu.
-    if (READ_ONLY || !broker.isConnected()) return;
+    // Jen čtení: limity pro příkazy nejsou potřeba a každé čtení stojí dotaz z týdenního rozpočtu. Jen zavírání
+    // (`--close-only`, nouzové zavírání po zastavení služby) taky ne: nové vstupy nejdou a ochranu limity neblokují —
+    // čtení by vyjídalo nouzovou rezervu ručního režimu (5. 12. 2026).
+    if (READ_ONLY || CLOSE_ONLY || !broker.isConnected()) return;
     const product = typeof ref?.raw.product_code === 'string' ? ref.raw.product_code : CONTRACT.match(/^([A-Z0-9]+)[FGHJKMNQUVXZ]\d{1,2}$/)?.[1];
     if (!product) return;
     const first = defaultName();
@@ -1415,9 +1464,13 @@ async function main(): Promise<void> {
     const fan = copier?.fanoutLeader() ?? null;
     const fanGroup = fan ? copier!.status().groups.find((group) => group.id === fan.groupId) ?? null : null;
     const groupMembers = new Set(fanGroup ? [fanGroup.leader, ...fanGroup.followers.filter((follower) => follower.enabled).map((follower) => follower.account)] : []);
-    const names = ALL_ACCOUNTS
-      ? accountNames().filter((name) => name === first || groupMembers.has(name) || Date.now() - (limitSlots.get(name)?.wantedAt ?? 0) < LIMITS_WANTED_MS)
-      : first ? [first] : [];
+    const wanted = (name: string) => Date.now() - (limitSlots.get(name)?.wantedAt ?? 0) < LIMITS_WANTED_MS;
+    // Zavřený trh (víkend, denní přestávka) víc než 30 min před otevřením: žádné pojistné čtení ani čtení po přihlášení
+    // (restart služby o víkendu) — vstup tam stejně neprojde. Čte se jen účet, který si o limity právě řekl (vstup,
+    // zapnutí kopírky, pohled). Před otevřením se limity načtou jako dřív (5. 12. 2026, rozpočet dotazů RMS).
+    // Zkušební systém (simulovaný trh) se neomezuje.
+    const marketClosed = !IS_TEST_SYSTEM && historyPauseDeadline(Date.now(), RMS_LIMITS_BEFORE_OPEN_MIN) !== null;
+    const names = rmsLimitsReadNames({ names: ALL_ACCOUNTS ? accountNames() : first ? [first] : [], first, groupMembers, wanted, marketClosed });
     for (const name of names) await refreshLimitsOf(name, name === first, product);
   }
   async function refreshLimitsOf(name: string, isDefault: boolean, product: string) {
@@ -1432,7 +1485,7 @@ async function main(): Promise<void> {
     slot.attemptAt = Date.now();
     slot.attemptOk = false;
     slot.attemptEpoch = epochNow;
-    if (!spendBudget(limitsReserve(isDefault))) return;
+    if (!spendBudget('limits', limitsReserve(isDefault))) return;
     slot.loading = true;
     try {
       const limits = await broker.readQuantityLimits(account, product);
@@ -1877,6 +1930,13 @@ async function main(): Promise<void> {
           wantLimits(name); void refreshLimits();
           return budget ?? 'limity RMS účtu ještě nejsou načtené — zkus zapnout za chvíli';
         }
+        // Zapnutí s limity těsně před vypršením by kopie za chvíli zastavilo (limity starší než 7 h = vstup neodejde):
+        // poslední hodinu platnosti zapnutí počká na nové čtení (5. 12. 2026; jen přísnější, INV-ARM-01).
+        if (ALL_ACCOUNTS && limitsExpiringSoon(name)) {
+          const budget = limitSlots.get(name)?.loading ? null : limitsBudgetProblem(name === defaultName());
+          wantLimits(name); void refreshLimits();
+          return budget ?? 'limity RMS účtu brzy vyprší — načítám nové, zkus zapnout za chvíli';
+        }
         return null;
       },
       symbols: () => [CONTRACT],
@@ -2131,7 +2191,7 @@ async function main(): Promise<void> {
     // Identita podle účtu POHLEDU (§27 bod 8): účet, blokace, limity; `accounts` = účty přihlášení pro lištu.
     const hello = (bars: unknown[], at: number) => {
       const name = viewName(socket);
-      send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: name ?? broker.accountName(chartId()), accounts: accountsList(), defaultAccount: defaultName(), views: ALL_ACCOUNTS, limits: limitsFor(name), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+      send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: name ?? broker.accountName(chartId()), ...(READ_ONLY ? {} : { rmsBudget: budgetViewNow() }), accounts: accountsList(), defaultAccount: defaultName(), views: ALL_ACCOUNTS, limits: limitsFor(name), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
     };
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
@@ -2334,7 +2394,7 @@ async function main(): Promise<void> {
             const problem = refreshAccountsProblem();
             if (problem) throw new Error(problem);
             accountsRefreshedAt = Date.now();
-            if (!spendBudget(OTHER_ACCOUNTS_RESERVE)) throw new Error('týdenní rozpočet dotazů u Rithmicu nemá rezervu — účty se načtou při dalším přihlášení');
+            if (!spendBudget('accounts', OTHER_ACCOUNTS_RESERVE)) throw new Error('týdenní rozpočet dotazů u Rithmicu nemá rezervu — účty se načtou při dalším přihlášení');
             // Během načítání nic nového nezačne (příkazy i zapnutí kopírky odmítnuté); před odpojením znovu stejná
             // kontrola — příkaz, který mezitím doběhl, odpojení nepřeruší (critic P2-5).
             refreshingAccounts = true;

@@ -68,6 +68,9 @@ export const RITHMIC_PROTO_EXTRA: Record<string, unknown> = {
       fcm_id: { type: 'string', id: 154013 },
       ib_id: { type: 'string', id: 154014 },
       account_id: { type: 'string', id: 154008 },
+      // Druh změny (5. 12. 2026, změřeno z drátu: enter_bracket_order, update_exit_position_status,
+      // om_process_set_acct_code_rms_settings, set_fcm_multiple_liquidation_criteria). Jen pro rozhodnutí, zda číst limity.
+      update_type: { type: 'string', id: 154288 },
     },
   },
 };

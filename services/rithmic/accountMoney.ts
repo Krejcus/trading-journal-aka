@@ -3,9 +3,14 @@
  * nevstupuje do brány vstupu, kopírky ani day locku.
  *
  * Co posílá Lucid (diagnostika 3. 12., `[rithmic-diag]`):
- * - poplatky: `rms_account_commission` NEVYPLŇUJE; sazba je v RMS po produktu (306 `commission_fill_rate`,
- *   MNQ 0,50 · NQ 1,75 USD za vyplněný kus); vyplněné kusy dne posílá 450 po instrumentu (`fill_buy_qty`,
- *   `fill_sell_qty`, `product_code`) → poplatky = Σ kusy × sazba produktu;
+ * - poplatky: sazba je v RMS po produktu (306 `commission_fill_rate`, MNQ 0,50 · NQ 1,75 USD za vyplněný kus);
+ *   vyplněné kusy dne posílá 450 po instrumentu (`fill_buy_qty`, `fill_sell_qty`, `product_code`) → poplatky =
+ *   Σ kusy × sazba produktu. Ověřeno z logu 3. 12. (5. 12. 2026): TEST012 92 kusů × 0,50 = 46,00 = Lucidem posílané
+ *   `rms_account_commission` (451) a `closed_position_pnl` 434,50 − 46 = `day_closed_pnl` 388,50. Pole
+ *   `rms_account_commission` se plní průběžně, jen v prvním snímku po startu chybí — proto výpočet ze sazeb.
+ * - hotovost: `cash_on_hand` je ranní hotovost; při přechodu dne (~22:45 UTC) do ní Lucid připíše čistý výsledek
+ *   (uzavřený − poplatky), ověřeno 3.→4. 12. na 4 účtech. Ve 23:05 UTC posune `min_account_balance` (trailing MLL).
+ *   Zůstatek bez pozice = hotovost + uzavřený − poplatky tedy platí celý den (`lib/rithmicAccountMoney.ts`);
  * - MLL: `min_account_balance` (451) = hranice likvidace, `cash_on_hand` = hotovost bez otevřené pozice;
  * - DLL: `loss_limit` (seznam účtů 302 / RMS 304).
  */

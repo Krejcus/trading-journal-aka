@@ -81,6 +81,35 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-05 — Claude: rozpočet dotazů RMS — méně čtení + ukazatel v appce; peníze účtu ověřené z logu — služba NENASAZENA (čeká na restart po schválení)
+
+- **Kam rozpočet mizel (log Macu 30. 11.–5. 12., stav 314/400):** 15 startů služby (každý přihlášení + čtení limitů),
+  150 oznámení 358 „změna účtu“ — 63 z nich spustilo nové čtení výchozího účtu (nejvíc 1. 12. večer, ukončený TEST001).
+  Druhy 358 z drátu: `enter_bracket_order` a `update_exit_position_status` (každý vstup/výstup na každém účtu),
+  noční `om_process_set_acct_code_rms_settings` a `set_fcm_multiple_liquidation_criteria` (~23:05 UTC). Pojistné čtení
+  po 6 h běželo i o víkendu. Rozpad starších dnů přesně nejde (diagnostika 304 až od 3. 12.).
+- **Změny:**
+  - 358: `update_type` (id 154288, oficiální `UserAccountUpdate`) doplněn do schématu; přesně tyto dva typy o příkazech
+    limity nečtou, ostatní ano; rozestup čtení po oznámení 1 → 10 min (`RMS_LIMITS_SIGNAL_MIN_MS`). Vědomý kompromis:
+    skutečná změna limitu se do appky dostane až za 10 min, broker RMS ji vynutí hned (kopie by skončila incidentem).
+  - Zavřený trh (víc než 30 min před otevřením, čas Chicaga): žádné pojistné ani po přihlášení čtení, jen účet, který si
+    o limity řekl (vstup, zapnutí, pohled). Ruční režim teď limity při vstupu taky žádá. Rithmic Test bez omezení.
+  - `--close-only` limity nečte (vstupy tam nejdou, ochrana je nepotřebuje).
+  - Brána zapnutí kopírky: limity s < 1 h platnosti (stáří ≥ 6 h) = počká na nové čtení (jen přísnější).
+  - Ukazatel (jen zobrazení): služba posílá `rmsBudget` / `rms-budget` (stav, strop, nový týden, rozpad přihlášení /
+    limity / účty, minulý týden, hranice 340 pro followery); v liště LIVE pod seznamem účtů pruh „Dotazy RMS x/400“.
+    Historie po týdnech v `rms-query-budget-…-history.json` (jen zobrazení; rozpočet zůstává jediný zdroj pravdy).
+    Služba jen pro čtení ukazatel neposílá.
+- **Peníze účtu (ověřeno z `[rithmic-diag] pnl`, 3.→4. 12., 4 účty):** `rms_account_commission` Lucid POSÍLÁ průběžně
+  (jen v prvním snímku po startu chybí); 92 kusů × 0,50 = 46,00 = naše sazba z 306. Ranní `cash_on_hand` dalšího dne =
+  hotovost + uzavřený − poplatky (přes noc ~22:45 UTC), takže výpočet v `lib/rithmicAccountMoney.ts` platí celý den beze
+  změny. Ve 23:05 UTC posune Lucid `min_account_balance` (trailing MLL = zůstatek − 2000, jen nahoru).
+- **Invarianty:** INV-ARM-01 (přísnější), INV-RISK-01, INV-TRAD-05, INV-TRAD-09, INV-DEFAULT-02, INV-UI-01/03.
+  `copier-design-critic`: 1. kolo OPRAVIT PŘED COMMITEM (filtr 358 nečetl pole, moc široký, ruční režim, ukazatel v
+  jen-čtení, posluchač mimo try) → opraveno; 2. kolo OK S VÝHRADAMI (doporučené testy zapojení doplněny).
+- **Ověření:** tsc 0, vitest 4689 zelených (3 selhání jen prostředím: zsh/root, padají i na main), build OK.
+  Proti brokerovi neověřeno — projeví se až po restartu služby.
+
 ### 2026-12-05 — Claude: Klíče: pojistka v buildu a plán rotace (PR do main)
 - **Zjištění:** Groq už volá jen server (`server/voiceTranscription.ts`, `GROQ_API_KEY`
   Sensitive), `VITE_GROQ_API_KEY` ve Vercelu ani v kódu není. Ve Vercelu je jen

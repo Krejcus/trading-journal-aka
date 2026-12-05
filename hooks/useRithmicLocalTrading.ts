@@ -21,6 +21,7 @@ import { liveWorkingOrderView } from '../lib/liveWorkingOrderLines';
 import { liveExtraOrdersKey, type LiveExtraOrders } from '../lib/liveExtraOrderLines';
 import { RithmicPendingJournal, type PendingRithmicCommand } from '../lib/rithmicPendingJournal';
 import { RithmicLocalConnection } from '../lib/rithmicLocalConnection';
+import { parseRithmicRmsBudget, type RithmicRmsBudget } from '../lib/rithmicRmsBudget';
 import { orderFlowLink, type OrderFlowSession } from '../lib/orderFlowLink';
 import { liveChartFills, type LiveChartWorkingOrders } from './useLiveChartData';
 
@@ -75,7 +76,7 @@ const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isAr
 const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
 const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
 const storeView = (system: string, account: string | null): void => { try { if (account) window.localStorage.setItem(viewStorageKey(system), account); else window.localStorage.removeItem(viewStorageKey(system)); } catch { /* jen pohodlí */ } };
-interface Hello { /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
+interface Hello { rmsBudget?: unknown; /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; /** Čas příkazu ve službě (jen měření). */ serverMs?: number }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
@@ -233,6 +234,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const [tradingHalt, setTradingHalt] = useState<RithmicTradingHalt | null>(null);
   const [tradingBlocked, setTradingBlocked] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState<string | null>(null);
+  /** Týdenní rozpočet dotazů RMS — jen zobrazení; null = starší služba ho neposílá. */
+  const [rmsBudget, setRmsBudget] = useState<RithmicRmsBudget | null>(null);
   const [state, setState] = useState<LocalExecState | null>(null);
   const [price, setPrice] = useState<number | null>(null);
   const [link, setLink] = useState<RithmicLocalLinkState>(url ? 'connecting' : 'off');
@@ -457,6 +460,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             setTradingHalt(parseHalt(info.tradingHalt));
             setTradingBlocked(typeof info.tradingBlocked === 'string' ? info.tradingBlocked : null);
             setCloseBlocked(typeof info.closeBlocked === 'string' ? info.closeBlocked : null);
+            setRmsBudget(parseRithmicRmsBudget(info.rmsBudget));
             const bars = info.bars.map(candle);
             // Stejný zdroj → spojit se stávajícími svíčkami (po návratu do appky graf nepřeskočí); jiný → nahradit.
             const sameSource = candleScopeRef.current === marketScope;
@@ -516,6 +520,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             if ('closeBlocked' in message) setCloseBlocked(typeof message.closeBlocked === 'string' ? message.closeBlocked : null);
           } else if (message.type === 'trading-blocked') {
             setTradingBlocked(typeof message.tradingBlocked === 'string' ? message.tradingBlocked : null);
+          } else if (message.type === 'rms-budget') {
+            setRmsBudget(parseRithmicRmsBudget(message.budget));
           } else if (message.type === 'limits') {
             setLimits(message.limits as Limits | null);
           } else if (message.type === 'beat') {
@@ -1178,6 +1184,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked, changeTradingHalt,
     copier, sendCopier,
     /** Účty přihlášení a výběr účtu pohledu (§26/§27). `accountViews` = služba umí víc účtů. */
+    rmsBudget,
     serviceAccounts, accountViews: hello?.views === true, defaultAccount: hello?.defaultAccount ?? null, selectAccount, refreshAccounts,
     liveFills,
     legsRemovable,

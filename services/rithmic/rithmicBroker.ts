@@ -149,7 +149,7 @@ export interface RithmicBrokerConfig {
    * Rithmic oznámil změnu účtu (šablona 358) na spojení této relace. Jen signál: volající si limity přečte znovu
    * (se svým rozestupem a rozpočtem). Zpráva pro jiný účet, než má tato relace, se nepředává.
    */
-  onAccountUpdate?: (account: string | null) => void;
+  onAccountUpdate?: (account: string | null, updateType?: string) => void;
   /**
    * Seznam účtů přihlášení hned po očíslování, PŘED výchozím stavem a incidenty (§27 bod 1): volající v něm synchronně
    * vytvoří a připojí instanci pro účet, který vidí poprvé — jinak by prošvihla výchozí příkazy i incident z minula.
@@ -936,7 +936,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         onAccountUpdate: (update) => {
           if (client !== created) return;
           if (update.accountId && !created.accounts.some((account) => account.accountId === update.accountId)) return;
-          config.onAccountUpdate?.(update.accountId || null);
+          config.onAccountUpdate?.(update.accountId || null, update.updateType || undefined);
         },
         onInstrumentPosition: (position) => handlePosition(created, position),
         onAccountPnl: (pnl) => handleAccountPnl(created, pnl),
