@@ -32,11 +32,21 @@ updates:
           - "version-update:semver-minor"
           - "version-update:semver-major"
           - "version-update:semver-patch"
-  - package-ecosystem: "npm"
-    directory: "/extension"
-    schedule:
-      interval: "weekly"
-    open-pull-requests-limit: 3
+      # 0.x: minor bump je reálně breaking a kresby v grafu na něm stojí.
+      # Zvedat ručně s ověřením kreslení.
+      - dependency-name: "lightweight-charts-drawing"
+        update-types:
+          - "version-update:semver-minor"
+          - "version-update:semver-major"
+      # Velké skoky, které nejdou sloučit samostatně — dělat jako vědomý upgrade:
+      # @types/node drží runtime (Node 22), TypeScript 7 je nový nativní
+      # kompilátor, @vitejs/plugin-react 6 vyžaduje Vite 8.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "typescript"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "@vitejs/plugin-react"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
