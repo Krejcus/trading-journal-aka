@@ -39,17 +39,22 @@ fi
 # Instalátor je zapíše do konfigurace; změna followerů = změna rizika (potvrzení) a jde jen při klidné kopírce.
 # Všechny účty přihlášení (1. 12. 2026, §26): LUCID_ACCOUNTS=all v lucid.env (bez LUCID_FOLLOWERS) — obchodovat jde
 # každý účet, který přihlášení vidí, i nově koupený (objeví se po dalším přihlášení služby nebo po „Načíst účty“).
-MAXQ=""; SL=""; FEATURES=""
+MAXQ=""; SL=""; FEATURES=""; RISK_APPROVED=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --max-quantity) MAXQ="${2:-}"; shift 2 ;;
     --sl) SL="${2:-}"; shift 2 ;;
     --features) FEATURES="${2:-}"; shift 2 ;;
+    --risk-approved) RISK_APPROVED="${2:-}"; shift 2 ;;
     *) die "Neznámá volba $1" ;;
   esac
 done
 # Instalace nastavuje riziko a schvaluje kód, se kterým se obchoduje → spouští ji člověk v terminálu (critic 29. 11., P2-5).
-[ -t 0 ] && [ -t 1 ] || die "Instalátor spouští člověk v terminálu (nastavuje strop, SL a verzi kódu pro skutečný účet)."
+# Bez terminálu (rozhodnutí Filipa 5. 12. 2026: potvrzuje v projektovém chatu, terminál neotvírá): aktualizace BEZ změny
+# rizika projde sama; změna rizika jen s `--risk-approved KÓD`, kde KÓD je otisk přesně té cílové konfigurace, kterou
+# instalátor předtím vypsal a Filip schválil. Jiná změna = jiný otisk = nic se neděje.
+INTERACTIVE=0
+{ [ -t 0 ] && [ -t 1 ]; } && INTERACTIVE=1
 
 # Jen z kanonického checkoutu, čistý strom (stejné pravidlo jako služba: i nesledované soubory), známý commit.
 REPO="$(cd "${0:A:h}/../.." && pwd -P)"
@@ -138,8 +143,17 @@ PLAN_RC=0
   --max-quantity "$MAXQ" --sl "$SL" --features "$FEATURES" --followers "${LUCID_FOLLOWERS:-none}" --accounts "${LUCID_ACCOUNTS:-installed}" --out "$NEXT" || PLAN_RC=$?
 [ "$PLAN_RC" = 0 ] || [ "$PLAN_RC" = 10 ] || die "Konfigurace neprošla — služba zůstává beze změny."
 if [ "$PLAN_RC" = 10 ]; then
-  read -r "ANS?Mění se riziko skutečného účtu (viz změny výše). Napiš ano pro pokračování: "
-  [ "$ANS" = ano ] || die "Nepotvrzeno — služba zůstává beze změny."
+  if [ "$INTERACTIVE" = 1 ] && [ -z "$RISK_APPROVED" ]; then
+    read -r "ANS?Mění se riziko skutečného účtu (viz změny výše). Napiš ano pro pokračování: "
+    [ "$ANS" = ano ] || die "Nepotvrzeno — služba zůstává beze změny."
+  else
+    RISK_CODE="$(shasum -a 256 "$NEXT" | cut -c1-12)"
+    if [ "$RISK_APPROVED" != "$RISK_CODE" ]; then
+      echo "RISK-CODE: $RISK_CODE"
+      die "Mění se riziko skutečného účtu (viz změny výše) — potřeba schválení této změny (--risk-approved $RISK_CODE). Služba zůstává beze změny."
+    fi
+    echo "Změna rizika schválená kódem $RISK_CODE."
+  fi
 fi
 
 # 2) Běží lucid.sh (obchod / zavírání / čtení ručně)? Nic neměnit.
