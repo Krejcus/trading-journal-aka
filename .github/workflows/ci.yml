@@ -1,0 +1,46 @@
+name: CI
+
+# Typecheck + celá testová sada u každého PR a pushe na main.
+# Běží na macOS: služba Rithmic i její testy cílí na Mac (zsh v instalátoru,
+# O_EXLOCK zámek nouzového zastavení), na Linuxu by 3 testy padaly falešně.
+# Repo je veřejné, takže macOS minuty jsou zdarma.
+# Lint zatím ne: `eslint .` má ~73 starších chyb, přidat až po úklidu.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Typecheck a testy
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalace závislostí
+        run: npm ci --no-audit --no-fund
+
+      # Celý typecheck se blíží výchozímu 2GB heapu Node (lokálně ~1,9 GB),
+      # proto větší limit; runner má 7 GB RAM.
+      - name: Typecheck
+        run: npm run typecheck
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+
+      - name: Testy
+        run: npm test
