@@ -125,7 +125,10 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     expect(installer).toContain('status --porcelain --untracked-files=normal');
     // volby jen výslovně (jinak převezme ověřenou předchozí konfiguraci); spouští člověk v terminálu
     expect(installer).toContain('MAXQ=""; SL=""; FEATURES=""');
-    expect(installer).toContain('[ -t 0 ] && [ -t 1 ] || die "Instalátor spouští člověk v terminálu');
+    // Bez terminálu (5. 12. 2026): změna rizika jen se schválením přesně vypsané cílové konfigurace (otisk), jinak konec.
+    expect(installer).toContain('RISK_CODE="$(shasum -a 256 "$NEXT" | cut -c1-12)"');
+    expect(installer).toContain('if [ "$RISK_APPROVED" != "$RISK_CODE" ]; then');
+    expect(installer).toContain('[ "$ANS" = ano ] || die "Nepotvrzeno');
     // jedna instalace najednou; zámek účtu se ověřuje; úspěch až po ověření nástupce
     expect(installer).toContain('if ! mkdir "$INSTALL_LOCK" 2>/dev/null; then');
     expect(installer).toContain('print -r -- "$$ $BOOT" > "$INSTALL_LOCK/owner"');

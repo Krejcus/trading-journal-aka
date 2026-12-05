@@ -70,6 +70,8 @@ export interface LocalExecConfig {
   maxPosition?: number;
   /** Nejvyšší vzdálenost SL/TP od vstupu v tickách (výchozí 400). */
   maxProtectionTicks?: number;
+  /** Strop vzdálenosti TP (ticky); chybí = `maxProtectionTicks`. TP daleko riziko nezvyšuje (4. 12. 2026). */
+  maxTargetTicks?: number;
   /** Jak dlouho po vyplnění se čeká na usazení pozice, než jde zadat ochrana (výchozí 1 s). */
   positionSettleMs?: number;
   /** Jak dlouho musí nesoulad samostatné ochrany s pozicí vydržet, než se ohlásí (výchozí 3 s). */
@@ -351,6 +353,11 @@ export class LocalExec {
   private readonly reserved = new Map<string, { symbol: string; quantity: number; bareMarket?: boolean; side?: OrderSide; cut?: boolean; at?: number; uncertain?: boolean }>();
   /** Značky holých Marketů zadaných v tomto běhu služby a čas posledního jejich vyplnění (tolerance zpoždění knihy pozic). */
   private readonly bareTags = new Set<string>();
+  /** Strop vzdálenosti ochrany podle druhu: SL `maxProtectionTicks`, TP `maxTargetTicks` (výchozí jako SL). */
+  private maxTicks(kind: 'stop' | 'target'): number {
+    const stop = this.config.maxProtectionTicks ?? 400;
+    return kind === 'target' ? this.config.maxTargetTicks ?? stop : stop;
+  }
   private manageMulti(): boolean { return this.config.multiEntry === true || this.config.multiManage === true; }
   /** Výměna čekajícího vstupu: vazba na pozici (značka přikoupení) se DĚDÍ z původního příkazu, nepočítá se znovu. */
   private replaceLink: boolean | null = null;
@@ -1508,6 +1515,11 @@ export class LocalExec {
           const stopPrice = command.stopPrice as number | undefined;
           const targetPrice = command.targetPrice as number | undefined;
           if (live && this.config.liveTrading!.requireStop && stopPrice === undefined) refuse('na skutečném účtu musí mít každý vstup SL');
+          // Slepá ulička (3. 12. 2026): víc kusů jen s TP a bez výměny za pár → SL už k pozici přidat nejde (výměna TP za
+          // svázaný pár je u víc kusů vypnutá). Pozice by zůstala bez SL. Proto u víc kusů TP jen spolu se SL.
+          if (quantity > 1 && targetPrice !== undefined && stopPrice === undefined && reduceOnly !== true && this.config.multiPairSwap !== true) {
+            refuse('u víc kusů zadej TP jen spolu se SL — samotné TP by pak SL nepustilo (výměna SL/TP za pár je na tomto účtu vypnutá)');
+          }
           const server = this.config.serverPrice?.(symbol, reduceOnly ? 'protect' : 'entry') ?? null;
           const maxDrift = this.config.maxReferenceDriftTicks ?? 20;
           let reference: number;
@@ -1541,9 +1553,9 @@ export class LocalExec {
             if (server === null && live) return refuse('služba nemá čerstvou cenu — vstup neodesílám');
             reference = server ?? fromClient ?? 0;
           }
-          const maxTicks = this.config.maxProtectionTicks ?? 400;
-          const ticks = (price: number | undefined, sign: 1 | -1, name: string): number | undefined => {
+          const ticks = (price: number | undefined, sign: 1 | -1, name: 'SL' | 'TP'): number | undefined => {
             if (price === undefined) return undefined;
+            const maxTicks = this.maxTicks(name === 'SL' ? 'stop' : 'target');
             const distance = Math.round(((price - reference) * sign) / spec.tickSize);
             if (distance < 1) refuse(`${name} je na špatné straně vstupu nebo příliš blízko`);
             if (distance > maxTicks) refuse(`${name} je ${distance} ticků od vstupu — víc než povolených ${maxTicks}`);
@@ -1838,9 +1850,9 @@ export class LocalExec {
           if (server === null) return refuse('služba nemá čerstvou cenu — ochranu nezadávám');
           const long = net > 0;
           if (long ? !(stopPrice < server && server < targetPrice) : !(targetPrice < server && server < stopPrice)) return refuse('SL musí být na ztrátové a TP na ziskové straně trhu');
-          const limit = this.config.maxProtectionTicks ?? 400;
-          for (const price of [stopPrice, targetPrice]) {
-            if (Math.round(Math.abs(price - server) / spec.tickSize) > limit) return refuse(`ochrana je dál než povolených ${limit} ticků od trhu`);
+          for (const [price, kind] of [[stopPrice, 'stop'], [targetPrice, 'target']] as const) {
+            const limit = this.maxTicks(kind);
+            if (Math.round(Math.abs(price - server) / spec.tickSize) > limit) return refuse(`${kind === 'stop' ? 'SL' : 'TP'} je dál než povolených ${limit} ticků od trhu`);
           }
           this.seenClientIds.add(clientId);
           this.legsMoving.add(symbol);
@@ -1905,6 +1917,12 @@ export class LocalExec {
           // Druhá noha k pozici, která už má JEDNU samostatnou ochranu opačného druhu: původní se zruší a obě se
           // zadají znovu jako svázaný pár (OCO) — vyplnění jedné pak druhou zruší burza. Jiný tvar = odmítnout.
           const exitSide: OrderSide = net > 0 ? 'Sell' : 'Buy';
+          // Slepá ulička (3. 12. 2026): samotné TP u víc kusů bez SL → SL by pak přidat nešlo (výměna za pár je vypnutá) a
+          // pozice by zůstala bez SL. TP smí jen k pozici, kterou už nějaký SL kryje; jinak nejdřív SL.
+          if (kind === 'target' && quantity > 1 && this.config.multiPairSwap !== true
+            && !working.some((order) => order.orderType === 'Stop' && order.side === exitSide)) {
+            refuse('u víc kusů přidej nejdřív SL — k samotnému TP by se SL už přidat nedal (výměna SL/TP za pár je na tomto účtu vypnutá)');
+          }
           const lone = working.length === 1 ? working[0] : null;
           // Druhá noha k ochraně ZE VSTUPU (vstup odešel jen se SL nebo jen s TP, 26. 11. 2026): jediný otevřený vstup
           // s ochranou, plně vyplněný, a jeho jediná noha opačného druhu kryje celou pozici. Noha se uvolní (adaptér
@@ -1971,7 +1989,7 @@ export class LocalExec {
           if (kind === 'stop' ? long !== below : long === below) return refuse(kind === 'stop' ? 'SL je na špatné straně trhu — spustil by se hned' : 'TP je na špatné straně trhu — vyplnil by se hned');
           const distance = Math.round(Math.abs(price - server) / spec.tickSize);
           if (distance < 1) return refuse('ochrana je příliš blízko trhu');
-          if (distance > (this.config.maxProtectionTicks ?? 400)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.config.maxProtectionTicks ?? 400}`);
+          if (distance > this.maxTicks(kind)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.maxTicks(kind)}`);
           if (pairWith) {
             // Víc kusů: pozice musí před výměnou i po zrušení staré nohy sedět s potvrzenými vyplněními. Kdyby se stará
             // noha během rušení částečně vyplnila, pozice se změní a nový pár se nezadá.
@@ -2134,7 +2152,7 @@ export class LocalExec {
               if (leg.role === 'stop' ? (held > 0) !== below : (held > 0) === below) return refuse('nová cena ochrany je na špatné straně trhu — spustila by se hned');
               const distance = Math.round(Math.abs(price - server) / spec.tickSize);
               if (distance < 1) return refuse('ochrana je příliš blízko trhu');
-              if (distance > (this.config.maxProtectionTicks ?? 400)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.config.maxProtectionTicks ?? 400}`);
+              if (distance > this.maxTicks(leg.role)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.maxTicks(leg.role)}`);
               if (order.status !== 'working') return refuse('noha ještě není potvrzená burzou — posun neodesílám');
               if (order.filledQuantity > 0) return refuse('noha se už plní — cenu neměním');
               if ((leg.role === 'stop' ? order.stopPrice : order.limitPrice) === price) return refuse('nic se nemění');
@@ -2184,10 +2202,19 @@ export class LocalExec {
               return refuse('vstup má jiný typ, než s jakým vznikl — neposouvám ho (zruš ho a zadej znovu)');
             }
             if (order.filledQuantity > 0) return refuse('vstup se už plní — cenu neměním');
-            // Částečné plnění během změny není změřené → zatím jen 1 kontrakt (ten se částečně nevyplní).
-            if (order.quantity !== 1) return refuse('posun čekajícího vstupu jde zatím jen u 1 kontraktu');
             const server = this.config.serverPrice?.(order.symbol, 'entry') ?? null;
             if (server === null) return refuse('služba nemá čerstvou cenu — posun vstupu neodesílám');
+            // Víc kusů (4. 12. 2026, dřív jen 1 kontrakt): částečné plnění BĚHEM změny není změřené, proto se posun
+            // pustí jen tehdy, když je trh od staré i nové ceny aspoň 8 kroků — vyplnit se v tu chvíli nemůže.
+            // Kdyby se přesto začal plnit, ohlásí se incident (ochranu kontroluje hlídač vstupu jako u každého plnění).
+            const multiMove = order.quantity > 1;
+            if (multiMove) {
+              const oldPrice = stopEntry ? order.stopPrice! : order.limitPrice!;
+              const gap = 8 * spec.tickSize - 1e-9;
+              if (Math.abs(server - oldPrice) < gap || Math.abs(server - price) < gap) {
+                return refuse('trh je blízko ceny vstupu — posun vstupu s víc kusy teď neodesílám (mohl by se částečně vyplnit během změny)');
+              }
+            }
             if (stopEntry) {
               // Spoušť musí zůstat ZA trhem ve směru vstupu, jinak by se Stop spustil hned.
               if (order.side === 'Buy' ? price <= server : price >= server) return refuse('nová spoušť Stopu je na špatné straně trhu — spustil by se hned');
@@ -2206,6 +2233,11 @@ export class LocalExec {
             for (;;) {
               const current = this.orders.get(orderId);
               if (current && (stopEntry ? current.stopPrice : current.limitPrice) === price) {
+                if (multiMove && current.filledQuantity > 0) {
+                  this.incidents.push({ kind: 'entry-filled-during-move', message: `vstup ${orderId} se během posunu začal plnit (${current.filledQuantity}/${current.quantity}) — zkontroluj SL/TP u brokera`, at: this.now() });
+                  if (this.incidents.length > 30) this.incidents.shift();
+                  this.changed();
+                }
                 if (!bracketed) break;
                 if (current.brokerOrderType?.startsWith('BRACKET:') && this.broker.listBrackets(accountId).some((bracket) => bracket.entryId === orderId)) break;
                 this.setBlocked(`bracket-lost-after-move: vstup ${orderId} po posunu nenese ochranu — zkontroluj a případně ho zruš`.slice(0, 240), '');
@@ -2225,7 +2257,7 @@ export class LocalExec {
             if (order.orderType === 'Stop' ? closesLong !== below : closesLong === below) return refuse('nová cena ochrany je na špatné straně trhu — spustila by se hned');
             const distance = Math.round(Math.abs(price - server) / spec.tickSize);
             if (distance < 1) return refuse('ochrana je příliš blízko trhu');
-            if (distance > (this.config.maxProtectionTicks ?? 400)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.config.maxProtectionTicks ?? 400}`);
+            if (distance > this.maxTicks((order.orderType === 'Stop' ? 'stop' : 'target'))) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.maxTicks((order.orderType === 'Stop' ? 'stop' : 'target'))}`);
             this.lastLegWriteAt.set(order.symbol, this.now());
             await this.broker.modifyOrder(accountId, orderId, {
               quantity: order.quantity, orderType: order.orderType, ...(order.orderType === 'Stop' ? { stopPrice: price } : { limitPrice: price }),
@@ -2259,7 +2291,7 @@ export class LocalExec {
           if (role === 'stop' ? long !== below : long === below) return refuse('nová cena ochrany je na špatné straně trhu — spustila by se hned');
           const distance = Math.round(Math.abs(price - server) / spec.tickSize);
           if (distance < 1) return refuse('ochrana je příliš blízko trhu');
-          if (distance > (this.config.maxProtectionTicks ?? 400)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.config.maxProtectionTicks ?? 400}`);
+          if (distance > this.maxTicks(role)) return refuse(`ochrana je ${distance} ticků od trhu — víc než povolených ${this.maxTicks(role)}`);
           const priceOf = (order: BrokerOrder) => (role === 'stop' ? order.stopPrice : order.limitPrice);
           if (this.legsUncertain.has(symbol)) return refuse('poslední posun SL/TP skončil nejistě — ověř ceny u brokera a potvrď incident');
           if (this.legsMoving.has(symbol)) return refuse('jiný posun SL/TP právě běží');

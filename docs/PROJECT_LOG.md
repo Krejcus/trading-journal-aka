@@ -294,6 +294,24 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
 - Ověřeno: syntaxe, izolovaný typecheck souboru, `tests/liveNews.test.ts` 9/9. **Neověřeno** v prohlížeči (Filip obchodoval, nechtěl jsem zatěžovat Mac dalším dev serverem).
 - 22:30 doplněno do stejného PR (jen kreslení, data beze změny): poznámky v grafu (`ChartNotesLayer`, `DayNotesLayer`) už v kreslení grafu neměří rozložení stránky (poloha a velikost bublin se měří po renderu a při změně velikosti, SVG čar se přepisuje jen při změně); cenové alerty (`LivePhoneAlerts`) bez nekonečné smyčky snímků (přepočet jen při kreslení grafu a změně velikosti); order flow: kroužek pulzu nových bublin kreslí samostatné plátno nad grafem (dřív pulz překresloval celý graf 60×/s), bublina se kreslí hned v plné velikosti (zrušen 220ms nárůst), nová data order flow překreslí graf nejvýš ~15×/s.
 - Měření před/po: `lib/liveSmoothnessMeter.ts` (PR „perf/live-meter“) zapisuje po minutách fps, zaseknutí 50/100 ms, dlouhé úlohy, tick → vykreslení a počet živých aktualizací do `live_perf_samples`; build „baseline-20261203“ vs. „plynulost-20261204“.
+### 2026-12-04 — Claude: kresby mezi grafy layoutu, záložkami a zařízeními okamžitě — NENASAZENO (větev `claude/project-thread-d67i5e`)
+
+- **Proč:** Filip chce kresby „synchronní instantně“. V deníku/LIVE (zapnutá vrstva
+  `chart_drawings`) šly panely layoutu jen přes vrstvu: oznámení s pevným zpožděním 60 ms
+  a v každém panelu srovnání + import celého okna; rozkreslená kresba se v ostatních
+  panelech neukázala vůbec (až po dokončení). Jiná záložka/okno téhož zařízení čekala na
+  cestu přes server; odeslání na server čekalo 0,3 s po poslední úpravě a při dlouhém
+  tahu vůbec.
+- **Co:** (1) `installWorkspaceDrawingSync(..., { structural: false })` při zapnuté vrstvě
+  zrcadlí mezi panely jen náhled rozkreslené kresby a tah bodů (do panelů, které kresbu
+  mají); přidání/mazání/styl dál jen vrstva — plný import by se s ní tloukl. (2) Vrstva
+  oznamuje změny v nejbližším snímku (rAF + 32ms pojistka) a s výčtem změněných id;
+  `applyLayerChangesInPlace` v grafu posune body na místě, jinak plné srovnání po staru.
+  (3) BroadcastChannel mezi záložkami (příjemce řádek neodesílá; `peer` řádek starší
+  verze ze serveru nepřepíše). (4) Odeslání 150 ms, při tahu nejpozději po 600 ms.
+- **Kvalita dat beze změny:** vrstva zůstává jediný zdroj pravdy, pravidlo „novější
+  `editedAt` vyhrává“ platí i pro záložky, náhledy jsou `auto-` a do vrstvy nejdou.
+- **Neověřeno:** ve skutečném prohlížeči se dvěma panely / dvěma záložkami / telefonem.
 
 ### 2026-12-03 — Claude: vlastní zvuky a volba tónů stejné na PC i v telefonu — NASAZENO 3. 12. (migrace 20261203130208, web + iPhone a7d9ef94)
 

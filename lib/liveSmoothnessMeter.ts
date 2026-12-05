@@ -74,20 +74,37 @@ export function readLiveSmoothnessRows(): LiveSmoothnessRow[] {
   try { return JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]') as LiveSmoothnessRow[]; } catch { return []; }
 }
 
+const UPLOADED_KEY = 'at:live:mereni:odeslano';
+
+/**
+ * Odeslání řádků, které ještě nejsou v `live_perf_samples` (podle času posledního odeslaného). Pokrývá i minuty
+ * změřené dřív, než tabulka existovala, a minuty, kdy odeslání selhalo. Jen měření — selhání nic nezastaví.
+ */
+let uploading = false;
+function uploadPending(): void {
+  if (!isSupabaseConfigured || uploading) return;
+  uploading = true;
+  void (async () => {
+    try {
+      const { data } = await supabase.auth.getSession();
+      if (!data.session) return;
+      let marker = '';
+      try { marker = localStorage.getItem(UPLOADED_KEY) ?? ''; } catch { /* bez úložiště */ }
+      const pending = readLiveSmoothnessRows().filter((row) => row.at > marker).slice(-500);
+      if (pending.length === 0) return;
+      const { error } = await supabase.from('live_perf_samples').insert(pending.map((row) => ({ at: row.at, build: row.build, device: row.device, data: row })));
+      if (!error) { try { localStorage.setItem(UPLOADED_KEY, pending[pending.length - 1]!.at); } catch { /* bez úložiště */ } }
+    } catch { /* jen měření */ } finally { uploading = false; }
+  })();
+}
+
 function store(row: LiveSmoothnessRow): void {
   try {
     const rows = readLiveSmoothnessRows();
     rows.push(row);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(rows.slice(-MAX_ROWS)));
   } catch { /* úložiště plné nebo blokované — měření je nepovinné */ }
-  if (!isSupabaseConfigured) return;
-  void (async () => {
-    try {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) return;
-      await supabase.from('live_perf_samples').insert({ at: row.at, build: row.build, device: row.device, data: row });
-    } catch { /* jen měření */ }
-  })();
+  uploadPending();
 }
 
 function flush(now: number): void {
@@ -175,7 +192,7 @@ export function startLiveSmoothnessMeter(context?: () => Record<string, number |
   if (typeof requestAnimationFrame !== 'function' || typeof document === 'undefined') return () => {};
   if (context) contexts.add(context);
   users += 1;
-  if (users === 1) stopLoop = start();
+  if (users === 1) { stopLoop = start(); uploadPending(); }
   if (typeof globalThis !== 'undefined') (globalThis as unknown as { __alphaLiveMeter?: unknown }).__alphaLiveMeter = { rows: readLiveSmoothnessRows, build: LIVE_PERF_BUILD };
   let stopped = false;
   return () => {

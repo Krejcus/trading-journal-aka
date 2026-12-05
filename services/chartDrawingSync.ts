@@ -130,10 +130,23 @@ const persistSyncDiag = () => {
   } catch { /* plná/blokovaná storage nesmí nic rozbít */ }
 };
 
+export interface WorkspaceDrawingSyncOptions {
+  /**
+   * `false` = panely sdílí kresby jinudy (vrstva kreseb deníku/LIVE). Pak se
+   * zrcadlí jen to, co vrstva neumí nebo umí pomaleji: rozkreslená kresba
+   * (náhled) a tah bodů — a jen do panelů, které tu kresbu mají. Přidání,
+   * smazání a změny stylu nechává na vrstvě; plný import ani úvodní slití by
+   * se s ní tlouklo (panel s jiným oknem dnů by kresbu smazal).
+   */
+  structural?: boolean;
+}
+
 export const installWorkspaceDrawingSync = (
   sourceEngines: readonly DrawingSyncEngine[],
   schedule: (flush: () => void) => (() => void) = defaultSyncSchedule,
+  options: WorkspaceDrawingSyncOptions = {},
 ): (() => void) => {
+  const structural = options.structural !== false;
   const engines = [...new Set(sourceEngines)];
   if (engines.length < 2) return () => undefined;
   syncDiag.installs += 1;
@@ -180,13 +193,15 @@ export const installWorkspaceDrawingSync = (
   // Náhled po přerušeném kreslení (zavřená záložka, remount) nesmí přežít:
   // je to `auto-` kresba, takže by ji jinak žádná další synchronizace neuklidila.
   engines.forEach(clearDraftPreview);
-  const initial = mergedInitialManualDrawings(engines);
-  const initialSignatures = signaturesOf(initial);
-  synchronizing = true;
-  try {
-    engines.forEach(engine => applyManualDrawings(engine, initial, initialSignatures));
-  } finally {
-    synchronizing = false;
+  if (structural) {
+    const initial = mergedInitialManualDrawings(engines);
+    const initialSignatures = signaturesOf(initial);
+    synchronizing = true;
+    try {
+      engines.forEach(engine => applyManualDrawings(engine, initial, initialSignatures));
+    } finally {
+      synchronizing = false;
+    }
   }
   engines.forEach(engine => previous.set(engine, signaturesOf(manualDrawings(engine))));
 
@@ -230,6 +245,22 @@ export const installWorkspaceDrawingSync = (
       if (restUnchanged) {
         const changed = sourceDrawings
           .filter(item => previousSignatures.get(item.id)!.points !== nextSignatures.get(item.id)!.points);
+        if (!structural) {
+          // Bez strukturálních změn: body do každého panelu, který kresbu má.
+          synchronizing = true;
+          try {
+            changed.forEach(item => {
+              const points = cloneDrawings([item])[0].points;
+              engines.forEach(target => {
+                if (target !== source && target.setPoints && target.getById?.(item.id)) target.setPoints(item.id, points);
+              });
+            });
+          } finally {
+            synchronizing = false;
+          }
+          engines.forEach(engine => previous.set(engine, signaturesOf(manualDrawings(engine))));
+          return;
+        }
         const applicable = changed.length > 0 && engines.every(target => target === source
           || (Boolean(target.setPoints) && Boolean(target.getById)
             && changed.every(item => target.getById!(item.id))));
@@ -249,6 +280,12 @@ export const installWorkspaceDrawingSync = (
           return;
         }
       }
+    }
+
+    if (!structural) {
+      // Nová / smazaná kresba nebo styl: to doručí vrstva. Jen si zapamatovat stav.
+      engines.forEach(engine => previous.set(engine, signaturesOf(manualDrawings(engine))));
+      return;
     }
 
     synchronizing = true;

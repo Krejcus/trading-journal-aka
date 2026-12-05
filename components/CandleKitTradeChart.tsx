@@ -82,6 +82,7 @@ import { thinPriceAxisLabels } from '../services/chartPriceAxisLabels';
 import { useKeepInViewport } from '../hooks/useKeepInViewport';
 import { announceChartProfileChange, dismissChartProfileToast } from '../services/chartProfileToast';
 import {
+  applyLayerChangesInPlace,
   drawingLayerDay,
   drawingLayerKV,
   drawingLayerReady,
@@ -4158,12 +4159,19 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   const layerSyncRef = useRef({ layerWindow, layerKV, timeframe });
   layerSyncRef.current = { layerWindow, layerKV, timeframe };
   useEffect(() => {
-    const syncFromLayer = () => {
+    const syncFromLayer = (changed: ReadonlySet<string> | null = null) => {
       const active = drawingLayerReady();
       setLayerActive(current => (current === active ? current : active));
       const { layerWindow: window, layerKV: kv, timeframe: frame } = layerSyncRef.current;
       const engine = apiRef.current?.drawing?.engine;
       if (!window || !kv || !engine) return;
+      // Rychlá cesta: oznámení nese změněné kresby. Při tahu myší v jiném
+      // panelu se mění jen body jedné kresby — posunout je tady (O(kresba))
+      // místo srovnání a importu celého okna v každém snímku.
+      if (changed) {
+        const outcome = applyLayerChangesInPlace(engine, changed, window);
+        if (outcome === 'done') return;
+      }
       const target = windowDrawings(window.fromDay, window.toDay);
       const current = engine.getDrawings();
       const manual = current.filter(drawing => !drawing.id.startsWith('auto-'));

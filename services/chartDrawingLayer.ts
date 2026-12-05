@@ -32,9 +32,11 @@ import { stableStringify } from '../lib/stableJson';
 
 export const CHART_DRAWINGS_MARKET = 'NQ';
 const TABLE = 'chart_drawings';
-// Krátké: druhé zařízení má kresbu vidět do vteřiny. Časovač se s každou další
-// úpravou natahuje, takže tah myší server nezahltí.
-const PUSH_DELAY_MS = 300;
+// Krátké: druhé zařízení má kresbu vidět hned. Časovač se s každou další
+// úpravou natahuje, takže tah myší server nezahltí — ale nejdéle o
+// PUSH_MAX_WAIT_MS, ať dlouhé tažení druhé zařízení vidí průběžně.
+const PUSH_DELAY_MS = 150;
+const PUSH_MAX_WAIT_MS = 600;
 const PUSH_BATCH = 100;
 const MAX_BACKOFF_MS = 60_000;
 const PULL_INTERVAL_MS = 60_000;
@@ -57,6 +59,12 @@ export interface ChartDrawingRow {
   dirty?: boolean;
   /** Server řádek opakovaně odmítl (např. příliš velký) — neposílá se znovu. */
   parked?: boolean;
+  /**
+   * Úprava z jiné záložky / okna téhož zařízení (BroadcastChannel). Server ji
+   * ještě nemusí mít — odesílá ji záložka, kde vznikla — takže ji starší
+   * verze ze serveru nepřepíše, stejně jako neodeslanou místní úpravu.
+   */
+  peer?: boolean;
 }
 
 interface LayerCache {
@@ -174,7 +182,7 @@ const sameRow = (a: ChartDrawingRow | undefined, b: ChartDrawingRow) => Boolean(
 
 /** Slít řádek ze serveru s místním — neodeslaná novější místní úprava zůstane. */
 export const mergeServerRow = (local: ChartDrawingRow | undefined, server: ChartDrawingRow): ChartDrawingRow => (
-  local?.dirty && local.editedAt > server.editedAt ? local : { ...server, dirty: false, parked: false }
+  (local?.dirty || local?.peer) && local.editedAt > server.editedAt ? local : { ...server, dirty: false, parked: false, peer: false }
 );
 
 interface ServerRow {
@@ -222,9 +230,17 @@ const toServerRow = (userId: string, row: ChartDrawingRow) => ({
 let userId: string | null = null;
 let pulledOnce = false;
 let cache: LayerCache = { rows: {}, pulledAt: null };
-const listeners = new Set<() => void>();
-let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+/**
+ * Posluchač vrstvy. `changed` = id řádků, které se od minulého oznámení
+ * změnily; `null` = změnilo se cokoli (přihlášení, převod, čtení serveru) —
+ * graf si pak srovná celé okno.
+ */
+export type DrawingLayerListener = (changed: ReadonlySet<string> | null) => void;
+const listeners = new Set<DrawingLayerListener>();
+let notifyCancel: (() => void) | null = null;
+let pendingChanged: Set<string> | null = new Set();
 let pushTimer: ReturnType<typeof setTimeout> | null = null;
+let pushPendingSince: number | null = null;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let backoffMs = 0;
 
@@ -249,16 +265,91 @@ const saveCache = () => {
   saveTimer = setTimeout(flushCache, SAVE_DELAY_MS);
 };
 
-/** Ostatní grafy se dozvědí o změně — sloučeně, ať tah myší nepřestavuje všechny panely v každém snímku. */
-const notify = () => {
-  if (notifyTimer !== null) return;
-  notifyTimer = setTimeout(() => {
-    notifyTimer = null;
-    listeners.forEach(listener => { try { listener(); } catch { /* jeden graf nesmí shodit ostatní */ } });
-  }, 60);
+/**
+ * Plánovač oznámení: nejbližší snímek. Ostatní grafy layoutu tak kresbu
+ * ukážou ve stejném snímku jako graf, ve kterém se kreslí (dřív pevných 60 ms
+ * — při tahu myší viditelné zpoždění). Víc změn v jednom snímku se slije.
+ * Chromium škrtí rAF v zakrytém okně klidně na nulu — časovač je pojistka.
+ * Bez rAF (testy v node) jde oznámení na nejbližší tik časovače.
+ */
+const scheduleFrame = (run: () => void): (() => void) => {
+  if (typeof requestAnimationFrame !== 'function') {
+    const timer = setTimeout(run, 0);
+    return () => clearTimeout(timer);
+  }
+  let settled = false;
+  const fire = () => {
+    if (settled) return;
+    settled = true;
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    run();
+  };
+  const frame = requestAnimationFrame(fire);
+  const timer = setTimeout(fire, 32);
+  return () => { settled = true; cancelAnimationFrame(frame); clearTimeout(timer); };
 };
 
-export const subscribeDrawingLayer = (listener: () => void): (() => void) => {
+/**
+ * Ostatní grafy se dozvědí o změně — sloučeně za snímek, s výčtem změněných
+ * kreseb, ať při tahu myší graf nesrovnává celé okno (viz CandleKitTradeChart).
+ * Bez `ids` = změnilo se cokoli.
+ */
+const notify = (ids?: Iterable<string>) => {
+  if (ids && pendingChanged) for (const id of ids) pendingChanged.add(id);
+  else if (!ids) pendingChanged = null;
+  if (notifyCancel !== null) return;
+  notifyCancel = scheduleFrame(() => {
+    notifyCancel = null;
+    const changed = pendingChanged;
+    pendingChanged = new Set();
+    listeners.forEach(listener => { try { listener(changed); } catch { /* jeden graf nesmí shodit ostatní */ } });
+  });
+};
+
+/** Aktuální řádek vrstvy (i smazaný) — pro srovnání jedné kresby v grafu. */
+export const drawingLayerRow = (id: string): ChartDrawingRow | undefined => cache.rows[id];
+
+/** Engine grafu, jak ho potřebuje rychlé srovnání změněných kreseb. */
+export interface LayerInPlaceEngine {
+  getById: (id: string) => { id: string; tool: string; points: Array<{ time: number; price: number }>; style?: object } | undefined;
+  setPoints: (id: string, points: Array<{ time: number; price: number }>) => void;
+}
+
+/**
+ * Srovná v grafu jen kresby, které se ve vrstvě změnily. Když se u nich liší
+ * jen body (tah myší v jiném panelu, okně nebo zařízení), posune je rovnou —
+ * bez importu celé sady. Cokoli jiného (nová, smazaná, jiný styl, kresba
+ * vyjela z okna grafu) vrátí `'full'` a graf si srovná celé okno po staru.
+ */
+export const applyLayerChangesInPlace = (
+  engine: Partial<LayerInPlaceEngine>,
+  changed: ReadonlySet<string>,
+  window: { fromDay: string; toDay: string },
+): 'done' | 'full' => {
+  if (typeof engine.getById !== 'function' || typeof engine.setPoints !== 'function') return 'full';
+  const bounds = drawingWindowBounds(window.fromDay, window.toDay);
+  const moves: Array<[string, Array<{ time: number; price: number }>]> = [];
+  for (const id of changed) {
+    const row = cache.rows[id];
+    const inWindow = Boolean(row) && rowInBounds(row, bounds);
+    const current = engine.getById(id);
+    if (!inWindow && !current) continue;
+    if (!inWindow || !current) return 'full';
+    const shown = normalizeDrawingForLayer(current as StoredDrawingLike);
+    const stored = row.drawing;
+    if (stableStringify(shown.points) === stableStringify(stored.points)) {
+      if (drawingSignature(shown) === drawingSignature(stored)) continue;
+      return 'full';
+    }
+    if (stableStringify({ ...shown, points: [] }) !== stableStringify({ ...normalizeDrawingForLayer(stored), points: [] })) return 'full';
+    moves.push([id, stored.points.map(point => ({ time: point.time, price: point.price }))]);
+  }
+  moves.forEach(([id, points]) => engine.setPoints!(id, points));
+  return 'done';
+};
+
+export const subscribeDrawingLayer = (listener: DrawingLayerListener): (() => void) => {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 };
@@ -296,14 +387,69 @@ export const windowDrawings = (fromDay: string, toDay: string): StoredDrawingLik
 
 const schedulePush = (delay = PUSH_DELAY_MS) => {
   if (pushTimer !== null) clearTimeout(pushTimer);
-  pushTimer = setTimeout(() => { pushTimer = null; void push(); }, delay);
+  const now = Date.now();
+  if (pushPendingSince === null) pushPendingSince = now;
+  // Natahování časovače má strop — dlouhé tažení se odesílá průběžně.
+  const wait = Math.max(0, Math.min(delay, pushPendingSince + Math.max(delay, PUSH_MAX_WAIT_MS) - now));
+  pushTimer = setTimeout(() => { pushTimer = null; pushPendingSince = null; void push(); }, wait);
+};
+
+// ── Ostatní záložky a okna téhož zařízení ─────────────────────────────────────
+// BroadcastChannel doručí úpravu do jiné záložky okamžitě, bez cesty přes
+// server. Odesílá ji dál jen záložka, kde vznikla (u příjemce není `dirty`).
+type PeerMessage = { owner: string; rows: ChartDrawingRow[] };
+let peerChannel: BroadcastChannel | null = null;
+
+const broadcastRows = (rows: readonly ChartDrawingRow[]) => {
+  if (!peerChannel || !userId) return;
+  try {
+    peerChannel.postMessage({
+      owner: userId,
+      rows: rows.map(row => ({ ...row, dirty: false, parked: false, peer: true })),
+    } satisfies PeerMessage);
+  } catch { /* zavřený kanál nevadí — dorazí přes server */ }
+};
+
+export const applyPeerRows = (owner: string, rows: readonly ChartDrawingRow[]): void => {
+  if (owner !== userId) return;
+  const changed: string[] = [];
+  rows.forEach(row => {
+    if (!row || typeof row.id !== 'string' || !isLayerDrawing(row.drawing) || !Number.isFinite(row.editedAt)) return;
+    const local = cache.rows[row.id];
+    // Novější vyhrává — stejně jako na serveru.
+    if (local && local.editedAt >= row.editedAt) return;
+    cache.rows[row.id] = { ...row, dirty: false, parked: false, peer: true };
+    changed.push(row.id);
+  });
+  if (changed.length) notify(changed);
+};
+
+const stopPeerChannel = () => {
+  try { peerChannel?.close(); } catch { /* už zavřený */ }
+  peerChannel = null;
+};
+
+const startPeerChannel = (owner: string) => {
+  stopPeerChannel();
+  if (typeof BroadcastChannel !== 'function') return;
+  try {
+    peerChannel = new BroadcastChannel(`alphatrade:chart-drawings:${owner}`);
+    peerChannel.onmessage = event => {
+      const message = event.data as PeerMessage | null;
+      if (!message || !Array.isArray(message.rows)) return;
+      applyPeerRows(message.owner, message.rows);
+    };
+  } catch {
+    peerChannel = null;
+  }
 };
 
 const applyRows = (rows: readonly ChartDrawingRow[]) => {
   if (rows.length === 0 || !userId) return;
   rows.forEach(row => { cache.rows[row.id] = row; });
   saveCache();
-  notify();
+  notify(rows.map(row => row.id));
+  broadcastRows(rows);
   schedulePush();
 };
 
@@ -522,7 +668,7 @@ const applyRealtimeRow = (owner: string, raw: unknown): void => {
   if (sameRow(cache.rows[parsed.id], merged)) return;
   cache.rows[parsed.id] = merged;
   saveCache();
-  notify();
+  notify([parsed.id]);
 };
 
 const stopRealtime = () => {
@@ -572,11 +718,12 @@ export function startChartDrawingLayer(): () => void {
     Object.values(cache.rows).forEach(row => { if (row.parked) cache.rows[row.id] = { ...row, parked: false }; });
     notify();
     startRealtime(owner);
+    startPeerChannel(owner);
     void pull();
   };
   const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
     const owner = session?.user.id ?? null;
-    if (!owner) { flushCache(); stopRealtime(); generation += 1; userId = null; pulledOnce = false; cache = { rows: {}, pulledAt: null }; notify(); return; }
+    if (!owner) { flushCache(); stopRealtime(); stopPeerChannel(); generation += 1; userId = null; pulledOnce = false; cache = { rows: {}, pulledAt: null }; notify(); return; }
     if (owner !== userId) setTimeout(() => begin(owner), 0);
   });
   const timer = setInterval(() => { if (document.visibilityState === 'visible') void pull(); }, PULL_INTERVAL_MS);
@@ -590,6 +737,7 @@ export function startChartDrawingLayer(): () => void {
   return () => {
     subscription.unsubscribe();
     stopRealtime();
+    stopPeerChannel();
     clearInterval(timer);
     document.removeEventListener('visibilitychange', onVisibility);
     window.removeEventListener('focus', onVisibility);
