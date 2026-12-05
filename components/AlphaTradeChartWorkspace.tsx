@@ -2826,14 +2826,17 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   // dokonce smazalo kresbu. Zůstává pro backtest a pro zařízení bez převodu.
   const [drawingLayerOn, setDrawingLayerOn] = useState(drawingLayerReady);
   useEffect(() => subscribeDrawingLayer(() => setDrawingLayerOn(drawingLayerReady())), []);
+  // Se zapnutou vrstvou se ale mezi panely přímo zrcadlí aspoň rozkreslená
+  // kresba a tah bodů (bez přidávání a mazání) — ostatní panely tak kresbu
+  // vidí vznikat a hýbat se ve stejném snímku, ne až po dokončení.
   useEffect(() => {
-    if (!syncSettings.drawings) return () => undefined;
-    if (!backtestSession && drawingLayerOn) return () => undefined;
+    const layerShares = !backtestSession && drawingLayerOn;
+    if (!syncSettings.drawings && !layerShares) return () => undefined;
     const activeEngine = activeControl?.drawingEngine;
     const orderedEngines = activeEngine
       ? [activeEngine, ...drawingEngines.filter(engine => engine !== activeEngine)]
       : drawingEngines;
-    return installWorkspaceDrawingSync(orderedEngines);
+    return installWorkspaceDrawingSync(orderedEngines, undefined, { structural: !layerShares });
   }, [activeControl?.drawingEngine, backtestSession, drawingEngines, drawingLayerOn, syncSettings.drawings]);
 
   const resetWorkspace = useCallback(() => {
