@@ -259,7 +259,15 @@ export const installWorkspaceDrawingSync = (
           } finally {
             synchronizing = false;
           }
-          engines.forEach(engine => previous.set(engine, signaturesOf(manualDrawings(engine))));
+          // Jen změněné kresby — přepočítat otisk celé sady všech panelů v každém
+          // snímku tahu stálo O(panely × kresby) serializací.
+          previous.set(source, nextSignatures);
+          engines.forEach(target => {
+            if (target === source) return;
+            const known = previous.get(target);
+            if (!known) return;
+            changed.forEach(item => { if (known.has(item.id)) known.set(item.id, nextSignatures.get(item.id)!); });
+          });
           return;
         }
         const applicable = changed.length > 0 && engines.every(target => target === source

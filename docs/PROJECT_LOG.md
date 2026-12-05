@@ -92,6 +92,13 @@ ne úkoly.
 - **Oprava:** `lib/drawingApplyGuard.ts` označí zápisy zrcadlení/vrstvy; ty se nezapisují do
   vrstvy ani nezrcadlí dál. Graf, ve kterém uživatel táhne/kreslí (`controller.drag`,
   `getDraft`), změny z vrstvy odloží na po puštění. `editedAt` vždy roste.
+- **Druhé kolo (Filip: „pořád se trochu sekne“):** během tahu běžely dlouhé úlohy hlavního
+  vlákna. (1) Zápis celé cache do localStorage každých 400 ms → teď až v klidu (0,8 s po
+  poslední úpravě, nejdéle 5 s; při skrytí stránky hned). (2) Každé potvrzení odeslání
+  (co 0,6 s) srovnávalo celé okno ve všech panelech → teď jen skutečně změněné kresby.
+  (3) Export při každém pohybu myši normalizoval celé okno → otisky se pamatují; 400
+  kreseb: 6,7 → 1,5 ms na pohyb (node). (4) Zrcadlení mezi panely přepočítávalo otisky
+  všech kreseb všech panelů v každém snímku → jen změněné.
 - **Neověřeno** ve skutečném prohlížeči.
 
 ### 2026-12-05 — Claude: rozpočet dotazů RMS — méně čtení + ukazatel v appce; peníze účtu ověřené z logu — služba NENASAZENA (čeká na restart po schválení)

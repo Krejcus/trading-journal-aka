@@ -43,7 +43,8 @@ const MAX_BACKOFF_MS = 60_000;
 const PULL_INTERVAL_MS = 60_000;
 const PULL_OVERLAP_MS = 5_000;
 const REQUEST_TIMEOUT_MS = 15_000;
-const SAVE_DELAY_MS = 400;
+const SAVE_DELAY_MS = 800;
+const SAVE_MAX_WAIT_MS = 5_000;
 const PAGE = 500;
 
 export interface ChartDrawingRow {
@@ -137,7 +138,19 @@ export const rowInWindow = (row: ChartDrawingRow, fromDay: string, toDay: string
 
 // Pořadí klíčů nehraje roli: jsonb vrací styl jinak seřazený, než ho graf exportuje
 // (u ShortPosition to dřív znamenalo nekonečný upsert každých ~1,7 s).
-const drawingSignature = (drawing: StoredDrawingLike) => stableStringify(normalizeDrawingForLayer(drawing));
+const signatureMemo = new WeakMap<object, string>();
+/**
+ * Otisk kresby. Řádky vrstvy se nemění na místě (každá úprava = nový objekt),
+ * takže otisk uložené kresby jde zapamatovat — export grafu při tahu myší
+ * jinak v každém pohybu normalizoval a serializoval celé okno dvakrát.
+ */
+const drawingSignature = (drawing: StoredDrawingLike) => {
+  const cached = signatureMemo.get(drawing);
+  if (cached !== undefined) return cached;
+  const signature = stableStringify(normalizeDrawingForLayer(drawing));
+  signatureMemo.set(drawing, signature);
+  return signature;
+};
 
 /**
  * Rozdíl mezi tím, co graf v okně ukazuje, a vrstvou: nové a změněné kresby,
@@ -147,6 +160,9 @@ const drawingSignature = (drawing: StoredDrawingLike) => stableStringify(normali
  * - Kresbu smazanou jinde po posledním načtení grafu (`deletedSince`) zastaralý
  *   graf nevzkřísí; dřív smazanou (např. vrácení přes Zpět) ano.
  */
+/** Řádek → syrový JSON exportu, který mu odpovídal (řádky se nemění na místě). */
+const exportMatch = new WeakMap<ChartDrawingRow, string>();
+
 export const diffWindowExport = (
   windowRows: readonly ChartDrawingRow[],
   exported: readonly unknown[],
@@ -164,16 +180,30 @@ export const diffWindowExport = (
     if (!isLayerDrawing(item)) continue;
     seen.add(item.id);
     const existing = current.get(item.id);
-    if (existing && drawingSignature(existing.drawing) === drawingSignature(item)) continue;
+    // Rychlá cesta pro tah myší: kresby, které se od minulého exportu nezměnily
+    // (stejný syrový JSON proti stejnému řádku), se nenormalizují znovu.
+    const raw = JSON.stringify(item);
+    if (existing && exportMatch.get(existing) === raw) continue;
+    if (existing && drawingSignature(existing.drawing) === drawingSignature(item)) {
+      exportMatch.set(existing, raw);
+      continue;
+    }
     const deleted = deletedRows?.get(item.id);
     if (!existing && deleted && !revivable?.has(item.id) && loadedAt !== undefined && (deleted.deletedAt ?? 0) >= loadedAt) continue;
-    upserts.push(rowForDrawing(item, now));
+    const row = rowForDrawing(item, now);
+    exportMatch.set(row, raw);
+    upserts.push(row);
   }
   const deletions = windowRows
     .filter(row => !seen.has(row.id) && (!known || known.has(row.id)))
     .map(row => ({ ...row, deletedAt: now, editedAt: now, dirty: true }));
   return { upserts, deletions };
 };
+
+/** Stejná kresba v grafu (bez ohledu na stav odeslání a čas úpravy). */
+const sameDrawingContent = (a: ChartDrawingRow, b: ChartDrawingRow) => a.deletedAt === b.deletedAt
+  && a.carryForward === b.carryForward
+  && drawingSignature(a.drawing) === drawingSignature(b.drawing);
 
 const sameRow = (a: ChartDrawingRow | undefined, b: ChartDrawingRow) => Boolean(a)
   && a!.editedAt === b.editedAt
@@ -256,15 +286,27 @@ const loadCache = (owner: string): LayerCache => {
   } catch { /* poškozená cache = načte se ze serveru znovu */ }
   return { rows: {}, pulledAt: null };
 };
+let saveFirstAt: number | null = null;
 const flushCache = () => {
   if (saveTimer !== null) { clearTimeout(saveTimer); saveTimer = null; }
+  saveFirstAt = null;
   if (!userId) return;
   try { window.localStorage.setItem(cacheKey(userId), JSON.stringify(cache)); } catch { /* bez úložiště jen v paměti */ }
 };
-/** Zápis celé cache je drahý — při tahu myší se slučuje. */
+/**
+ * Zápis celé cache (všechny dny) je drahý — serializace tisíců kreseb je dlouhá
+ * úloha hlavního vlákna. Pevný interval ji při tahu myší spouštěl každých
+ * 400 ms uprostřed tahu (viditelné cuknutí). Časovač se proto s každou úpravou
+ * natahuje (zapíše se až v klidu), nejdéle po SAVE_MAX_WAIT_MS. Data tím nic
+ * neztrácí: server dostane úpravu do 0,6 s a při skrytí / zavření stránky se
+ * cache zapíše hned (`flushCache`).
+ */
 const saveCache = () => {
-  if (saveTimer !== null) return;
-  saveTimer = setTimeout(flushCache, SAVE_DELAY_MS);
+  const now = Date.now();
+  if (saveFirstAt === null) saveFirstAt = now;
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  const wait = Math.max(0, Math.min(SAVE_DELAY_MS, saveFirstAt + SAVE_MAX_WAIT_MS - now));
+  saveTimer = setTimeout(() => { saveFirstAt = null; flushCache(); }, wait);
 };
 
 /**
@@ -557,6 +599,7 @@ async function push(): Promise<void> {
   const run = generation;
   pushing = true;
   let failed = false;
+  const pushChanged: string[] = [];
   try {
     for (let index = 0; index < dirty.length && userId === owner; index += PUSH_BATCH) {
       const batch = dirty.slice(index, index + PUSH_BATCH);
@@ -590,11 +633,16 @@ async function push(): Promise<void> {
         }
         // Mezitím znovu upravená kresba zůstává neodeslaná.
         if (local && local.editedAt !== sentAt.get(parsed.id)) return;
-        cache.rows[parsed.id] = mergeServerRow(undefined, parsed);
+        const merged = mergeServerRow(undefined, parsed);
+        // Grafům jen to, co se opravdu změnilo (server odmítl starší úpravu
+        // apod.). Potvrzení vlastní úpravy grafy nic nestojí — dřív každé
+        // odeslání (při tahu co 0,6 s) srovnávalo celé okno ve všech panelech.
+        if (!local || !sameDrawingContent(local, merged)) pushChanged.push(parsed.id);
+        cache.rows[parsed.id] = merged;
       });
     }
     saveCache();
-    notify();
+    if (pushChanged.length) notify(pushChanged);
   } catch {
     failed = true;
   } finally {
