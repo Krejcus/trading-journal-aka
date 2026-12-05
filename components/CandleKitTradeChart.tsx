@@ -78,6 +78,7 @@ import {
   type NasdaqFuturesRoot,
 } from '../services/chartInstrumentLegend';
 import { registerLiveLegend } from '../lib/liveLegend';
+import { runExternalDrawingApply } from '../lib/drawingApplyGuard';
 import { thinPriceAxisLabels } from '../services/chartPriceAxisLabels';
 import { useKeepInViewport } from '../hooks/useKeepInViewport';
 import { announceChartProfileChange, dismissChartProfileToast } from '../services/chartProfileToast';
@@ -4159,12 +4160,31 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   const layerSyncRef = useRef({ layerWindow, layerKV, timeframe });
   layerSyncRef.current = { layerWindow, layerKV, timeframe };
   useEffect(() => {
+    let deferred: ReturnType<typeof setTimeout> | null = null;
+    let deferredChanged: Set<string> | null = new Set();
     const syncFromLayer = (changed: ReadonlySet<string> | null = null) => {
       const active = drawingLayerReady();
       setLayerActive(current => (current === active ? current : active));
       const { layerWindow: window, layerKV: kv, timeframe: frame } = layerSyncRef.current;
+      const controller = apiRef.current?.drawing as unknown as { drag?: unknown } | undefined;
       const engine = apiRef.current?.drawing?.engine;
       if (!window || !kv || !engine) return;
+      // Uživatel v tomhle grafu právě táhne nebo kreslí: jeho poloha je
+      // nejnovější. Změnu z vrstvy (ostatní kresby, jiné zařízení) srovnat až
+      // po puštění — přepsání uprostřed tahu kresbou cuklo zpět.
+      if (controller?.drag || engine.getDraft?.()) {
+        if (changed && deferredChanged) changed.forEach(id => deferredChanged!.add(id));
+        else deferredChanged = null;
+        if (deferred === null) {
+          deferred = setTimeout(() => {
+            deferred = null;
+            const pending = deferredChanged;
+            deferredChanged = new Set();
+            syncFromLayer(pending);
+          }, 120);
+        }
+        return;
+      }
       // Rychlá cesta: oznámení nese změněné kresby. Při tahu myší v jiném
       // panelu se mění jen body jedné kresby — posunout je tady (O(kresba))
       // místo srovnání a importu celého okna v každém snímku.
@@ -4179,14 +4199,19 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       if (signature(manual) === signature(target)) return;
       const autos = current.filter(drawing => drawing.id.startsWith('auto-'));
       kv.markLoaded();
-      engine.import(JSON.stringify([...autos, ...target]));
-      // Runtime pole Fibu (timeframe grafu) se do vrstvy neukládají — dopočítat.
-      applyFibRuntimeTimeframe(engine, frame);
+      runExternalDrawingApply(() => {
+        engine.import(JSON.stringify([...autos, ...target]));
+        // Runtime pole Fibu (timeframe grafu) se do vrstvy neukládají — dopočítat.
+        applyFibRuntimeTimeframe(engine, frame);
+      });
     };
     const unsubscribe = subscribeDrawingLayer(syncFromLayer);
     // Oznámení mohlo přijít mezi prvním renderem a přihlášením k odběru.
     syncFromLayer();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (deferred !== null) clearTimeout(deferred);
+    };
   }, []);
 
   // Obchod uprostřed a celý vidět; okraje rostou s délkou obchodu (minimum

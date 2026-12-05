@@ -1,4 +1,5 @@
 import type { Drawing } from '@getcandlekit/charts';
+import { externalDrawingApplyActive, runExternalDrawingApply } from '../lib/drawingApplyGuard';
 
 interface DrawingSyncEngine {
   getDrawings: () => readonly Drawing[];
@@ -258,7 +259,15 @@ export const installWorkspaceDrawingSync = (
           } finally {
             synchronizing = false;
           }
-          engines.forEach(engine => previous.set(engine, signaturesOf(manualDrawings(engine))));
+          // Jen změněné kresby — přepočítat otisk celé sady všech panelů v každém
+          // snímku tahu stálo O(panely × kresby) serializací.
+          previous.set(source, nextSignatures);
+          engines.forEach(target => {
+            if (target === source) return;
+            const known = previous.get(target);
+            if (!known) return;
+            changed.forEach(item => { if (known.has(item.id)) known.set(item.id, nextSignatures.get(item.id)!); });
+          });
           return;
         }
         const applicable = changed.length > 0 && engines.every(target => target === source
@@ -302,6 +311,9 @@ export const installWorkspaceDrawingSync = (
 
   const cleanups = engines.map(source => source.onChange(() => {
     if (synchronizing) return;
+    // Změnu do panelu zapsala vrstva kreseb (ze stejného zdroje dostaly svou
+    // i ostatní panely). Zrcadlit ji dál by do taženého panelu vrátilo starší body.
+    if (!structural && externalDrawingApplyActive()) return;
     queued.add(source);
     if (cancelScheduled !== null) return;
     // Synchronní plánovač (testy) spustí flush ještě před přiřazením —
@@ -313,7 +325,7 @@ export const installWorkspaceDrawingSync = (
       const sources = [...queued];
       queued.clear();
       syncDiag.flushes += 1;
-      sources.forEach(item => {
+      runExternalDrawingApply(() => sources.forEach(item => {
         // Výjimka z jednoho zdroje nesmí zabít zrcadlení ostatních ani celou
         // instanci — bez záchytu by zůstala synchronizace navždy mrtvá.
         try {
@@ -322,7 +334,7 @@ export const installWorkspaceDrawingSync = (
           console.error('[DrawingSync] zrcadlení selhalo', error);
           if (syncDiag.errors.length < 10) syncDiag.errors.push(String(error).slice(0, 200));
         }
-      });
+      }));
       persistSyncDiag();
     });
     cancelScheduled = finished ? null : cancel;

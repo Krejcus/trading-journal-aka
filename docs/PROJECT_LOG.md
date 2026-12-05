@@ -81,6 +81,26 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-05 — Claude: rychlé tažení kresby se sekalo a uskakovalo (ozvěna mezi panely) — NENASAZENO
+
+- **Příznak (Filip):** při rychlém přesouvání boxu (position tool) se kresba po chvíli zasekla,
+  uskočila a jela dál, opakovaně.
+- **Příčina:** od PR 41 jdou body tažené kresby do ostatních panelů dvěma cestami (přímé
+  zrcadlení + vrstva). Změnu, kterou do panelu zapsala vrstva, bralo zrcadlení jako úpravu
+  uživatele a poslalo ji zpět do taženého panelu — se starší polohou. Totéž přes `kv.set`
+  ostatních panelů do vrstvy. Navíc dvě úpravy v jedné ms měly stejný `editedAt`.
+- **Oprava:** `lib/drawingApplyGuard.ts` označí zápisy zrcadlení/vrstvy; ty se nezapisují do
+  vrstvy ani nezrcadlí dál. Graf, ve kterém uživatel táhne/kreslí (`controller.drag`,
+  `getDraft`), změny z vrstvy odloží na po puštění. `editedAt` vždy roste.
+- **Druhé kolo (Filip: „pořád se trochu sekne“):** během tahu běžely dlouhé úlohy hlavního
+  vlákna. (1) Zápis celé cache do localStorage každých 400 ms → teď až v klidu (0,8 s po
+  poslední úpravě, nejdéle 5 s; při skrytí stránky hned). (2) Každé potvrzení odeslání
+  (co 0,6 s) srovnávalo celé okno ve všech panelech → teď jen skutečně změněné kresby.
+  (3) Export při každém pohybu myši normalizoval celé okno → otisky se pamatují; 400
+  kreseb: 6,7 → 1,5 ms na pohyb (node). (4) Zrcadlení mezi panely přepočítávalo otisky
+  všech kreseb všech panelů v každém snímku → jen změněné.
+- **Neověřeno** ve skutečném prohlížeči.
+
 ### 2026-12-05 — Claude: rozpočet dotazů RMS — méně čtení + ukazatel v appce; peníze účtu ověřené z logu — služba NENASAZENA (čeká na restart po schválení)
 
 - **Kam rozpočet mizel (log Macu 30. 11.–5. 12., stav 314/400):** 15 startů služby (každý přihlášení + čtení limitů),
