@@ -8,6 +8,7 @@
 // Nález = exit 1 a build selže. Hodnoty se nikdy nevypisují, jen soubor a druh.
 import { readdirSync, readFileSync, statSync, existsSync } from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const TEXT_EXT = new Set(['.js', '.mjs', '.cjs', '.html', '.css', '.json', '.map', '.txt', '.webmanifest', '.svg']);
 
@@ -69,7 +70,7 @@ export function scanDirs(dirs) {
   return { files, findings };
 }
 
-const isMain = process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname);
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const dirs = process.argv.slice(2);
   const targets = dirs.length ? dirs : ['dist'];
