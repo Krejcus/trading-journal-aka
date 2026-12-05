@@ -164,7 +164,7 @@ listAccountRiskSnapshots(accountIds: readonly number[]): Promise<BrokerAccountRi
 
 Tradovate: `GET /cashBalance/deps?masterid=`, `GET /accountRiskStatus/deps?masterid=`,
 `GET /userAccountAutoLiq/deps?masterid=` (vše read-only, ověřeno sondou
-`docs/TRADOVATE_RISK_LIMITS_CAPABILITY_20260903.md`; parsování viz
+`docs/archive/tradovate/TRADOVATE_RISK_LIMITS_CAPABILITY_20260903.md`; parsování viz
 `server/tradovateAccountData.ts`). Chybějící pole = `null`, nikdy 0.
 
 ### 3.2 Poll
