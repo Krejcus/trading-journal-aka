@@ -181,7 +181,7 @@ Povinná sada v exportu (`npx vitest run tests/copier tests/pendingEntryProtecti
   2. Odpověď se ztratí: timeout 20 s (`RELAY_STATUS_TIMEOUT_MS`), přesně stav produkce 17. 9. s odezvami 12–20 s.
   3. Řádek zůstane `claimed` navždy. v2 RPC ho nevrátí (obnovuje jen podle `delivery_id`) a prioritní poll ho už nevidí.
   
-  Brzdy teď většinou vyzvedne jako první právě prioritní linka, takže jdou po neobnovitelném transportu. Je to přesně mechanismus „nedělní DISARM bez provedení“ z `docs/COPIER_RELAY_RECOVERY_20260913.md:7-9`.
+  Brzdy teď většinou vyzvedne jako první právě prioritní linka, takže jdou po neobnovitelném transportu. Je to přesně mechanismus „nedělní DISARM bez provedení“ z `docs/archive/tradovate/COPIER_RELAY_RECOVERY_20260913.md:7-9`.
 - **Důkaz:** PoC 2: po ztracené odpovědi je DISARM trvale `claimed` a nikdy se neprovede.
 - **Oprava:** udělat prioritní linku obnovitelnou jako v2.
   - Vlastní durable `delivery_id` (druhý checkpoint soubor).
@@ -209,7 +209,7 @@ Povinná sada v exportu (`npx vitest run tests/copier tests/pendingEntryProtecti
   - `api/tradovate/oauth/pilot-lease.ts:44-57`
   - `components/TradovateLiveDesk.tsx:1216-1230`: UI chce `pilot-public.pem`.
   - `scripts/copier/mac-install.ts:158-166, 299-306`: `--lease` je povinný a kontroluje se před vytvořením zařízení.
-  - Dokumentovaný postup je v `docs/COPIER_MAC_RUNTIME.md` a `docs/COPIER_MORNING_PILOT_2026-08-17.md:28-31`.
+  - Dokumentovaný postup je v `docs/archive/tradovate/COPIER_MAC_RUNTIME.md` a `docs/archive/tradovate/COPIER_MORNING_PILOT_2026-08-17.md:28-31`.
 - **Scénář:** postup je keygen → ruční stažení lease pro `pilot-public.pem` → `install/add-connection --lease` → worker DISARMED → párování klíčem. Lease je teď sealovaný jen na klíč už spárovaného zařízení. Pilotní klíč spárovaný nikdy není a klíč zařízení (`mac-device-public.pem`) vzniká až v instalátoru a spáruje se až po startu workeru. Výsledek je 403 `pilot-key-not-paired` a kruhová závislost.
 - **Co to nerozbije:** běžící spárované workery (obnova lease přes Device auth) a reinstall spárovaného zařízení (paired větev lease nepotřebuje, `pilot.ts:1205-1217`).
 - **Oprava:** dovolit start nespárovaného zařízení bez lease (read-only, DISARMED) a lease vydávat až přes Device auth po spárování. Nebo JWT lease jen pro klíč v potvrzeném pairing requestu, s krátkým TTL a bez obnovy. Upravit texty v UI a dokumentaci.

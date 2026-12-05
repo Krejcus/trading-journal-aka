@@ -63,7 +63,7 @@ relay → broker) a **deploy pipeline**. Odhad: 2–3 dny včetně DEMO ověřen
    session, rozhoduje p95/p99 a stabilita, ne p50.
 2. Worker entry + Dockerfile; DEMO worker na vítězném regionu, produkce
    DISARMED, Mac runtime vypnutý (jeden aktivní device na skupinu).
-3. Zopakovat DEMO conformance scénáře z `COPIER_MORNING_PILOT_2026-08-17.md`
+3. Zopakovat DEMO conformance scénáře z `docs/archive/tradovate/COPIER_MORNING_PILOT_2026-08-17.md`
    proti VPS workeru (limit, market, OCO, OSO, Flatten, multiplier).
 4. Chaos test: kill workeru uprostřed odesílání, restart Machine, výpadek
    sítě — ověřit lookup-before-retry a čistý DISARM start.
