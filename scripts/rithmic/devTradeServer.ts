@@ -557,19 +557,19 @@ async function main(): Promise<void> {
    * Historie po týdnech a druzích + ukazatel pro appku (5. 12. 2026) — jen zobrazení a log. Selhání historie nic
    * neblokuje: rozpočet výše je jediný zdroj pravdy o tom, zda číst.
    */
-  const historyFile = budgetFile.replace(/\.json$/, '-history.json');
+  const budgetHistoryFile = budgetFile.replace(/\.json$/, '-history.json');
   const readJson = (file: string): unknown => {
     try { return JSON.parse(readFileSync(file, 'utf8')); }
     catch (error) { return (error as NodeJS.ErrnoException).code === 'ENOENT' ? undefined : 'unreadable'; }
   };
   // Čtení limitů ostatních účtů se zastaví o rezervu dřív (OTHER_ACCOUNTS_RESERVE, definovaná níž; volá se až za běhu).
-  const budgetViewNow = (): RmsBudgetView => ({ ...rmsBudgetView(readJson(budgetFile), readJson(historyFile), Date.now(), weeklyCap), otherAccountsStopAt: weeklyCap - OTHER_ACCOUNTS_RESERVE });
+  const budgetViewNow = (): RmsBudgetView => ({ ...rmsBudgetView(readJson(budgetFile), readJson(budgetHistoryFile), Date.now(), weeklyCap), otherAccountsStopAt: weeklyCap - OTHER_ACCOUNTS_RESERVE });
   let budgetListener: (() => void) | null = null;
   const noteBudgetSpend = (kind: RmsSpendKind): void => {
     try {
-      const next = recordRmsSpend(readJson(historyFile), Date.now(), kind);
-      writeFileSync(`${historyFile}.tmp`, JSON.stringify(next), { mode: 0o600 });
-      renameSync(`${historyFile}.tmp`, historyFile);
+      const next = recordRmsSpend(readJson(budgetHistoryFile), Date.now(), kind);
+      writeFileSync(`${budgetHistoryFile}.tmp`, JSON.stringify(next), { mode: 0o600 });
+      renameSync(`${budgetHistoryFile}.tmp`, budgetHistoryFile);
       const week = next[next.length - 1];
       if (week && week.total % 25 === 0) console.log(`[limity] Rozpočet dotazů RMS tento týden: ${week.total} (přihlášení ${week.login}, limity ${week.limits}, účty ${week.accounts}); strop ${weeklyCap}`);
       budgetListener?.();

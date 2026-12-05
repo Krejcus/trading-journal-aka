@@ -118,3 +118,12 @@ describe('zapojení úspor čtení ve službě (oponentura 5. 12., 2. kolo)', ()
     expect(server).toContain('const marketClosed = !IS_TEST_SYSTEM && historyPauseDeadline(Date.now(), RMS_LIMITS_BEFORE_OPEN_MIN) !== null;');
   });
 });
+
+describe('služba se dá přeložit (5. 12. 2026: dvojí `historyFile` po sloučení shodilo start služby)', () => {
+  it('devTradeServer.ts projde překladem esbuild (scripts/ nejsou v tsconfig)', async () => {
+    const { transformSync } = await import('esbuild');
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync(new URL('../scripts/rithmic/devTradeServer.ts', import.meta.url), 'utf8');
+    expect(() => transformSync(source, { loader: 'ts', format: 'esm', target: 'node20' })).not.toThrow();
+  });
+});
