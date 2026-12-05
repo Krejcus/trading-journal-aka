@@ -1510,6 +1510,9 @@ async function main(): Promise<void> {
       if (route === undefined && !follower) return null;
       return copier ? copier.writeProblem(account as string) : 'kopírka neběží';
     } } : follower ? { writeGate: () => (copier ? copier.writeProblem(account as string) : 'kopírka ještě neběží') } : {}),
+    // Strop vzdálenosti ochrany (rozhodnutí Filipa 4. 12. 2026): SL nejvýš 800 ticků (200 b MNQ), TP 2000 ticků (500 b,
+    // jako šablony). Dřív obojí 400 ticků — TP dál než 100 b neprošlo, i když riziko nezvyšuje.
+    maxProtectionTicks: 800, maxTargetTicks: 2000,
     // Všechny funkce (čekající přikoupení Limitem, výměna více párů, rozdělení vstupu, opakované přikoupení) na testu
     // vždy; na skutečném účtu jen v obchodním režimu, který spustil člověk opsáním věty (rozhodnutí Filipa 19. 11.:
     // testujeme je na Lucidu). Proti brokerovi je ověřený jen základ — vstup se SL/TP, posuny, zavření.
