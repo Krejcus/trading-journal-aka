@@ -105,7 +105,7 @@ describe('order flow ve službě — pojistky zapojení', () => {
   });
 
   it('čtení (launchd, běží pořád) si nebere rezervu obchodu: nečte limity, nižší stropy dotazů a přihlášení', () => {
-    expect(server).toMatch(/if \(READ_ONLY \|\| !broker\.isConnected\(\)\) return;/);
+    expect(server).toMatch(/if \(READ_ONLY \|\| CLOSE_ONLY \|\| !broker\.isConnected\(\)\) return;/);
     expect(server).toMatch(/spendRmsQuery\(stored, Date\.now\(\), weeklyCap - reserve\)/);
     expect(server).toMatch(/const weeklyCap = READ_ONLY \? RMS_READ_ONLY_WEEKLY_CAP : SERVICE_JOB \? RMS_SERVICE_WEEKLY_CAP : RMS_QUERY_WEEKLY_CAP;/);
     expect(server).toMatch(/const loginCap = READ_ONLY \|\| SERVICE_JOB \? RMS_READ_ONLY_LOGINS_PER_HOUR_CAP : RMS_LOGINS_PER_HOUR_CAP;/);

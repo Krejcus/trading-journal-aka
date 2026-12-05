@@ -121,6 +121,19 @@ describe('RithmicBroker — výchozí stav a spojení', () => {
     broker.stop();
   });
 
+  // 5. 12. 2026: druh změny projde z drátu až k signálu (filtr oznámení o příkazech v rozpočtu dotazů RMS).
+  it('zpráva 358 nese druh změny (update_type) až k signálu', async () => {
+    const types: Array<string | undefined> = [];
+    const { server, broker } = await setup({ config: { onAccountUpdate: (_account, updateType) => { types.push(updateType); } } });
+    const order = server.sockets.filter((s) => s.readyState === 1 && s.infra === 2)[0];
+    const own = [...broker.accountIds()].map((id) => broker.accountName(id))[0]!;
+    order.push(358, { account_id: own, update_type: 'enter_bracket_order' });
+    order.push(358, { account_id: own });
+    await flush();
+    expect(types).toEqual(['enter_bracket_order', undefined]);
+    broker.stop();
+  });
+
   // 18. 11. 2026: Rithmic vypnul uživatele po 2000 dotazech na účty. Každé přihlášení k příkazům jeden posílá.
   it('rozpočet přihlášení: po vyčerpání se adaptér po pádu spojení sám nepřihlásí a zastaví se s incidentem', async () => {
     let logins = 0;

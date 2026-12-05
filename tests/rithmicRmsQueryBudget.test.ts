@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import {
-  RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LIMITS_RECONNECT_MIN_MS, RMS_LIMITS_REFRESH_MS, RMS_LIMITS_RETRY_MS, RMS_QUERY_WEEKLY_CAP,
-  RMS_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, peekRmsBudget, rmsBudgetBlockText, rmsBudgetWeek, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery,
+  RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LIMITS_RECONNECT_MIN_MS, RMS_LIMITS_REFRESH_MS, RMS_LIMITS_SIGNAL_MIN_MS, RMS_LIMITS_RETRY_MS, RMS_QUERY_WEEKLY_CAP,
+  RMS_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, peekRmsBudget, rmsBudgetBlockText, rmsBudgetWeek, rmsLimitsReadDue, rmsLoginAllowed, rmsSignalAffectsLimits, spendRmsQuery,
 } from '../services/rithmic/rmsQueryBudget';
 
 // 18. 11. 2026 v 1:40 Rithmic vypnul uživatele: služba četla limity účtu každých 5 s a vyčerpala tvrdý limit
@@ -64,19 +64,30 @@ describe('rozpočet dotazů na limity účtu (RMS)', () => {
     expect(rmsLimitsReadDue({ now: T0 + RMS_LIMITS_RETRY_MS, lastAttemptAt: T0, lastOk: false, epochChanged: false })).toBe(true);
   });
 
-  it('oznámení změny účtu od Rithmicu (šablona 358) spustí nové čtení — série oznámení nejvýš jedno za minutu', () => {
+  it('oznámení změny účtu od Rithmicu (šablona 358) spustí nové čtení — série oznámení nejvýš jedno za 10 minut', () => {
     // Oznámení starší než poslední čtení nic nespustí.
     expect(rmsLimitsReadDue({ now: T0 + 10 * 60_000, lastAttemptAt: T0, lastOk: true, epochChanged: false, signalAt: T0 - 1 })).toBe(false);
-    // Oznámení po posledním čtení: číst, jakmile od čtení uplynula minuta.
-    expect(rmsLimitsReadDue({ now: T0 + 20_000, lastAttemptAt: T0, lastOk: true, epochChanged: false, signalAt: T0 + 10_000 })).toBe(false);
-    expect(rmsLimitsReadDue({ now: T0 + RMS_LIMITS_RECONNECT_MIN_MS, lastAttemptAt: T0, lastOk: true, epochChanged: false, signalAt: T0 + 10_000 })).toBe(true);
-    // Oznámení každou sekundu po celou hodinu = nejvýš 60 čtení (a týdenní strop to zastaví dřív).
+    // Oznámení po posledním čtení: číst, jakmile od čtení uplynulo 10 minut.
+    expect(rmsLimitsReadDue({ now: T0 + RMS_LIMITS_RECONNECT_MIN_MS, lastAttemptAt: T0, lastOk: true, epochChanged: false, signalAt: T0 + 10_000 })).toBe(false);
+    expect(rmsLimitsReadDue({ now: T0 + RMS_LIMITS_SIGNAL_MIN_MS, lastAttemptAt: T0, lastOk: true, epochChanged: false, signalAt: T0 + 10_000 })).toBe(true);
+    // Oznámení každou sekundu po celou hodinu = nejvýš 6 čtení (a týdenní strop to zastaví dřív).
     let at: number | null = T0;
     let sent = 0;
     for (let now = T0; now < T0 + 3_600_000; now += 1_000) {
       if (rmsLimitsReadDue({ now, lastAttemptAt: at, lastOk: true, epochChanged: false, signalAt: now })) { sent += 1; at = now; }
     }
-    expect(sent).toBeLessThanOrEqual(60);
+    expect(sent).toBeLessThanOrEqual(6);
+  });
+
+  it('oznámení o příkazu (vstup se SL/TP) limity nečte; prázdný nebo neznámý typ ano', () => {
+    expect(rmsSignalAffectsLimits('enter_bracket_order')).toBe(false);
+    expect(rmsSignalAffectsLimits('UPDATE_EXIT_POSITION_STATUS')).toBe(false);
+    // Jen přesné změřené typy: podobně znějící změna limitu se čte (oponentura 5. 12.).
+    expect(rmsSignalAffectsLimits('max_position_change')).toBe(true);
+    expect(rmsSignalAffectsLimits('om_process_set_acct_code_rms_settings')).toBe(true);
+    expect(rmsSignalAffectsLimits('')).toBe(true);
+    expect(rmsSignalAffectsLimits(undefined)).toBe(true);
+    expect(rmsSignalAffectsLimits('auto_liq_threshold')).toBe(true);
   });
 
   it('nové přihlášení čte brzy, ale kmitající spojení nejvýš jednou za minutu', () => {
@@ -107,7 +118,7 @@ describe('rozpočet dotazů na limity účtu (RMS)', () => {
     // Pořadí: rozestup → zápis pokusu → rozpočet (ostatní účty s rezervou) → teprve pak dotaz na Rithmic.
     const due = server.indexOf('if (!rmsLimitsReadDue(');
     const mark = server.indexOf('slot.attemptAt = Date.now();');
-    const budget = server.indexOf('if (!spendBudget(limitsReserve(isDefault))) return;');
+    const budget = server.indexOf("if (!spendBudget('limits', limitsReserve(isDefault))) return;");
     const query = server.indexOf('await broker.readQuantityLimits(account, product)');
     expect(due).toBeGreaterThan(0);
     expect(mark).toBeGreaterThan(due);
