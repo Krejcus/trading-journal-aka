@@ -62,6 +62,9 @@ kontext — soukromá paměť jednotlivých nástrojů se sem nedostane.
       Hodnoty sem nezapisovat; naplánovat cílenou rotaci. Samostatně odstranit a
       rotovat `VITE_GROQ_API_KEY`, protože každá `VITE_*` hodnota je součástí
       klientského bundle.
+      STAV 5. 12.: `VITE_GROQ_API_KEY` už ve Vercelu ani v kódu není (Groq jde
+      přes server od 13. 10.). Zbývá jen Filipova ruční rotace — viz zápis 5. 12.
+      „Klíče: pojistka v buildu a plán rotace“.
 - [ ] **Delta sync — další kroky**: lehčí tvar základu (dnes ~7 MB s kreslením
       a analytikou), `journal-import` do `arn1` po sledování zátěže DB, kontrola
       `pg_stat_statements` po odebrání `trades` z Realtime.
@@ -77,6 +80,26 @@ a vyřešené body jsou v archivu. Pro budoucí Rithmic kopírku jsou to poučen
 ne úkoly.
 
 ## Deník
+
+### 2026-12-05 — Claude: Klíče: pojistka v buildu a plán rotace (PR do main)
+- **Zjištění:** Groq už volá jen server (`server/voiceTranscription.ts`, `GROQ_API_KEY`
+  Sensitive), `VITE_GROQ_API_KEY` ve Vercelu ani v kódu není. Ve Vercelu je jen
+  `VITE_SUPABASE_URL` a `VITE_SUPABASE_ANON_KEY` s prefixem VITE_ (obojí veřejné).
+  Vercel hlásí `readable-secret` (typ Encrypted, ne Sensitive) u `SUPABASE_SERVICE_ROLE_KEY`,
+  `CRON_SECRET`, `VAPID_PRIVATE_KEY`, `GEMINI_API_KEY`, `DISCORD_BOT_TOKEN`. Discord proměnné
+  kód nepoužívá. Repo `trading-journal-aka` je **veřejné** — tajné hodnoty nikdy do gitu ani logu.
+  Hodnoty jsem nedešifroval.
+- **Kód:** `scripts/check-client-secrets.mjs` běží po `vite build` i `build:native` a zastaví
+  build, když v `dist*` najde Groq/Gemini/Anthropic/OpenAI/Supabase secret/Stripe klíč,
+  PEM nebo JWT s jinou rolí než anon (hodnotu nevypisuje). Plný build: 136 souborů čistých.
+  `send-alerts` už neloguje začátek hlavičky Authorization (byla to část CRON_SECRET).
+  Odebrán mrtvý typ `VITE_GEMINI_API_KEY`.
+- **Rotace (ruční, Filip):** starý klientský Groq klíč zneplatnit v Groq konzoli; Gemini klíč
+  (dřív v bundle přes define) vyměnit v AI Studiu → Supabase secrets + Vercel jako Sensitive;
+  `CRON_SECRET` nová náhodná hodnota zároveň ve Vercelu (Sensitive) a v Supabase secrets
+  (`weekly-report`), pak redeploy; service role přes Supabase API keys (nový secret key),
+  pozor, používají ho i Supabase funkce a lokální skripty; Discord proměnné smazat.
+  `VAPID_PRIVATE_KEY` rotovat jen s novým VAPID párem (odhlásí stávající web push odběry).
 
 ### 2026-12-05 — Claude: úklid PROJECT_LOG a starých Tradovate úkolů
 - **Proč:** log měl ~17 500 řádků, většinou historii a otevřené body Tradovate kopírky,

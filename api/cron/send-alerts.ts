@@ -48,7 +48,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const bearerOk = req.headers.authorization === `Bearer ${process.env.CRON_SECRET}`;
     const debugSecretOk = isManualDebug && !!process.env.CRON_SECRET && req.query.secret === process.env.CRON_SECRET;
     if (!bearerOk && !debugSecretOk) {
-        console.log(`[Cron] AUTH FAILED. Has CRON_SECRET: ${!!process.env.CRON_SECRET}, Header: ${req.headers.authorization?.slice(0, 20)}...`);
+        // Nikdy nelogovat obsah hlavičky: prvních pár znaků by byla část CRON_SECRET.
+        console.log(`[Cron] AUTH FAILED. Has CRON_SECRET: ${!!process.env.CRON_SECRET}, Has auth header: ${!!req.headers.authorization}`);
         return res.status(401).end('Unauthorized');
     }
 
