@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { readOnlyViolation } from '../../services/rithmic/readOnlyGuard';
 import { scopeProblem, type DeviceScope } from '../../services/rithmic/devicePairing';
 import { createDeviceGateway, fileDeviceStore } from '../../services/rithmic/deviceGateway';
-import { RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, RMS_LIMITS_BEFORE_OPEN_MIN, peekRmsBudget, recordRmsSpend, rmsLimitsExpiringSoon, rmsLimitsReadNames, rmsSignalAffectsLimits, rmsBudgetBlockText, rmsBudgetView, type RmsBudgetView, type RmsSpendKind, rmsLimitsReadDue, rmsLoginAllowed, spendRmsQuery } from '../../services/rithmic/rmsQueryBudget';
+import { RMS_DEFAULT_ACCOUNT_RESERVE, RMS_LIMITS_MAX_AGE_MS, RMS_LOGINS_PER_HOUR_CAP, RMS_QUERY_WEEKLY_CAP, RMS_READ_ONLY_LOGINS_PER_HOUR_CAP, RMS_READ_ONLY_WEEKLY_CAP, RMS_SERVICE_WEEKLY_CAP, RMS_LIMITS_BEFORE_OPEN_MIN, peekRmsBudget, recordRmsSpend, rmsLimitsExpiringSoon, rmsLimitsReadNames, rmsSignalAffectsLimits, rmsBudgetBlockText, rmsBudgetView, type RmsBudgetView, type RmsSpendKind, rmsLimitsReadDue, rmsLoginAllowed, rmsReconnectHoldMs, spendRmsQuery } from '../../services/rithmic/rmsQueryBudget';
 import { liveConsentAccounts, liveConsentPhrase, liveTradingConsentProblem, type LiveTradingConsent } from '../../services/rithmic/liveTradingConsent';
 import WebSocket, { WebSocketServer } from 'ws';
 import { RITHMIC_ACCOUNT_ID_BASE, RithmicAccountRegistry, type RithmicAccountRegistryEntry } from '../../services/rithmic/rithmicAccountRegistry';
@@ -720,6 +720,9 @@ async function main(): Promise<void> {
   const broker = createRithmicBroker({
     loginAllowed,
     haltOnLoginRejected: true,
+    // Odklad obnovy po výpadku v klidu (6. 12. 2026): přes víkend údržba Rithmicu a uspávání Macu spálily desítky
+    // přihlášení. Jen stálá služba na skutečném systému; chyba v posouzení = null = přihlásit jako dřív.
+    ...(SERVICE_JOB && !IS_TEST_SYSTEM && !READ_ONLY ? { reconnectHold: () => reconnectHoldNow() } : {}),
     onOrderJournal: (entry) => { orderJournal.write('order', entry); try { noteNotifyLag(entry.update); } catch { /* jen měření */ } },
     // Odběr změn účtu: Rithmic sám pošle zprávu, když se účet změní → limity se přečtou znovu (ne dotazováním v čase).
     onAccountUpdate: (account, updateType) => {
@@ -2150,8 +2153,52 @@ async function main(): Promise<void> {
     if ((servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account) ?? []).length > 0)) return 'některý účet má neověřenou pozici';
     return accountLoginPrecheck();
   };
+  /**
+   * Odklad obnovy spojení (6. 12. 2026, `rmsReconnectHoldMs`). Klid = jako předání: žádná pozice, příkaz ani nejistý
+   * zápis na obsluhovaných účtech, kopírka v klidu. Kniha se dá posoudit JEN za spojení (za výpadku `canRestart`
+   * vždy false a pozice jsou zbytky) — proto se klid snímá každých 5 s za spojení a za výpadku platí poslední snímek
+   * (critic 6. 12., nález 1). Za výpadku se navíc hlídá, co jde posoudit bez spojení. Nejde-li posoudit → přihlásit hned.
+   */
+  const quietNow = (): boolean => {
+    const ids = servedIds();
+    return ids !== null && activeCommands === 0 && uncertainAccounts.size === 0
+      && (lastWriteAt === null || performance.now() - lastWriteAt > 60_000)
+      && (exec?.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }) ?? false)
+      && otherExecsForRestart().every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))
+      && (copier ? copier.restartProblem() === null : copierFileProblem({ incidents: false }) === null)
+      && ids.every((account) => (broker.unsettledPositions?.(account) ?? ['?']).length === 0);
+  };
+  let quietWhileConnected = false;
+  if (SERVICE_JOB && !IS_TEST_SYSTEM && !READ_ONLY) {
+    setInterval(() => {
+      try {
+        if (broker.isConnected()) quietWhileConnected = quietNow();
+        else if (broker.isHalted()) quietWhileConnected = false; // po zastavení starý snímek neplatí (critic 2. kolo, P3)
+      } catch { quietWhileConnected = false; }
+    }, 5_000).unref();
+  }
+  const reconnectHoldNow = (): number | null => {
+    if (draining || broker.isConnected()) return null;
+    // Zbytky knihy po výpadku nejsou důkaz flat, ale neprázdný zbytek (cizí fill těsně před pádem) je důvod NEodkládat.
+    const ids = servedIds();
+    const quiet = quietWhileConnected && ids !== null && activeCommands === 0 && uncertainAccounts.size === 0
+      && (lastWriteAt === null || performance.now() - lastWriteAt > 60_000)
+      && (copier ? copier.restartProblem() === null : copierFileProblem({ incidents: false }) === null)
+      && ids.every((account) => (broker.unsettledPositions?.(account) ?? ['?']).length === 0);
+    const now = Date.now();
+    const budgetExhausted = peekRmsBudget(readJson(budgetFile), now, weeklyCap).kind === 'exhausted';
+    const hold = rmsReconnectHoldMs({ now, quiet, clients: clients.size, marketReopenAt: historyPauseDeadline(now, RMS_LIMITS_BEFORE_OPEN_MIN), budgetExhausted });
+    if (hold !== null && !reconnectHoldLogged) console.log(`[spojení] trh je zavřený a účty v klidu — obnovu spojení k příkazům odkládám${budgetExhausted ? ' (týdenní strop dotazů je navíc vyčerpaný)' : ''}; přihlásím se 30 min před otevřením trhu${budgetExhausted ? '' : ' nebo hned, jak se otevře appka'}`);
+    reconnectHoldLogged = hold !== null;
+    // Přihlásí se teď: snímek klidu z minulého spojení už neplatí — nový až za spojení (5 s).
+    if (hold === null) quietWhileConnected = false;
+    return hold;
+  };
+  let reconnectHoldLogged = false;
   const serveClient = (socket: WebSocket, access: ClientAccess): void => {
     clients.add(socket);
+    // Otevřená appka ukončí odklad obnovy spojení (bez odkladu nic nedělá).
+    try { broker.wake?.(); } catch { /* jen urychlení */ }
     if (!access.local) {
       // Odezva zařízení: služba pošle WebSocket ping, telefon odpoví sám (na úrovni protokolu — appka o tom neví).
       // Čas tam a zpět; jedna cesta je zhruba polovina. Jen do výpisu.

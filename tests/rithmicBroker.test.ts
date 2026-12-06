@@ -151,6 +151,54 @@ describe('RithmicBroker — výchozí stav a spojení', () => {
     broker.stop();
   });
 
+  // 6. 12. 2026: přes víkend výpadky spálily desítky přihlášení (každé = dotaz z rozpočtu).
+  it('odklad obnovy: v odkladu se nepřihlašuje ani nepočítá přihlášení, wake() ho ukončí', async () => {
+    let logins = 0;
+    let hold: number | null = 60_000;
+    const { server, broker, incidents } = await setup({ config: { loginAllowed: () => { logins += 1; return true; }, reconnectHold: () => hold } });
+    expect(logins).toBe(1);
+    const socketsBefore = server.sockets.length;
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(150);
+    expect(broker.isConnected()).toBe(false);
+    expect(broker.isHalted()).toBe(false);
+    expect(broker.reconnectHeld?.()).toBe(true);
+    expect(server.sockets.length).toBe(socketsBefore);
+    expect(logins).toBe(1);
+    expect(incidents).toHaveLength(0);
+    hold = null;
+    broker.wake?.();
+    await sleep(150);
+    expect(broker.isConnected()).toBe(true);
+    expect(broker.reconnectHeld?.()).toBe(false);
+    expect(logins).toBe(2);
+    broker.wake?.(); // připojený: nic
+    expect(logins).toBe(2);
+    broker.stop();
+  });
+
+  it('odklad obnovy: stop() odklad ukončí a wake() pak neobejde běžnou prodlevu', async () => {
+    let hold: number | null = 60_000;
+    const { server, broker } = await setup({ config: { reconnectHold: () => hold } });
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(100);
+    expect(broker.reconnectHeld?.()).toBe(true);
+    broker.stop();
+    expect(broker.reconnectHeld?.()).toBe(false);
+    hold = null;
+    broker.wake?.();
+    await sleep(100);
+    expect(broker.isConnected()).toBe(false);
+  });
+
+  it('odklad obnovy: chyba v posouzení = přihlásit hned (jako bez odkladu)', async () => {
+    const { server, broker } = await setup({ config: { reconnectHold: () => { throw new Error('x'); } } });
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(150);
+    expect(broker.isConnected()).toBe(true);
+    broker.stop();
+  });
+
   it('spojení, které se přihlásí a hned spadne, zkouší čím dál řidčeji (prodleva se vrací až po stabilní relaci)', async () => {
     const drop = (server: ReturnType<typeof createFakeRithmicServer>) => server.sockets.filter((s) => s.readyState === 1)[0].drop();
     const flaky = await setup({ config: { reconnectMinMs: 40, reconnectMaxMs: 4_000 } });
