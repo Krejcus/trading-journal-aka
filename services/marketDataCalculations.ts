@@ -808,6 +808,35 @@ export function updateFairValueGapAccumulator(
 }
 
 /**
+ * Pole „data + konec řady grafu“ pro výpočet s tvořící se svíčkou, bez kopie
+ * celé historie v každém ticku. Akumulátor navazující na checkpoint čte jen
+ * první svíčku a posledních pár barů (vzor 3 svíček, pivot), takže stačí
+ * znovupoužitelné pole na vstup, ve kterém se v každém volání obnoví začátek,
+ * posledních TAIL_REFRESH barů dat a připíše tvořící se konec. Pro výpočet od
+ * nuly (bez checkpointu) se dál dělá skutečná kopie.
+ * Výsledky jsou bit po bitu stejné; vrácené pole se nikam neukládá.
+ */
+const TAIL_REFRESH = 8;
+const tailScratch = new WeakMap<readonly MarketCandle[], MarketCandle[]>();
+const candlesWithTail = (
+  input: readonly MarketCandle[],
+  replacedLast: MarketCandle | null,
+  extra: readonly MarketCandle[],
+): MarketCandle[] => {
+  let view = tailScratch.get(input);
+  if (!view) {
+    view = input.slice();
+    tailScratch.set(input, view);
+  }
+  view.length = input.length;
+  if (input.length) view[0] = input[0];
+  for (let index = Math.max(0, input.length - TAIL_REFRESH); index < input.length; index += 1) view[index] = input[index];
+  if (replacedLast && input.length) view[input.length - 1] = replacedLast;
+  for (const bar of extra) view.push(bar);
+  return view;
+};
+
+/**
  * FVG s rozpracovanou (živou nebo přehrávanou) svíčkou na konci, jako
  * TradingView, který indikátor přepočítává s každým tickem: zaplnění se
  * projeví hned, jak se ho cena dotkne, a nové FVG vzniká a zmenšuje se už
@@ -829,10 +858,17 @@ export function fairValueGapsWithFormingBars(
   const replaced = bars[0]?.time === last.time ? bars.shift()! : null;
   const replacesLast = replaced !== null
     && (replaced.open !== last.open || replaced.high !== last.high || replaced.low !== last.low || replaced.close !== last.close);
-  if (!replacesLast) return bars.length ? updateFairValueGapAccumulator(base, [...input, ...bars]).gaps : base.gaps;
-  const candles = [...input.slice(0, -1), { ...replaced, volume: last.volume }, ...bars];
+  if (!replacesLast) {
+    if (!bars.length) return base.gaps;
+    // Navázání na akumulátor nad celým vstupem čte jen konec; jinak plná kopie.
+    const appendable = base.candleCount === input.length && base.firstTime === (input[0]?.time ?? null);
+    return updateFairValueGapAccumulator(base, appendable ? candlesWithTail(input, null, bars) : [...input, ...bars]).gaps;
+  }
   const checkpoint = base.tailCheckpoint;
-  if (!checkpoint || checkpoint.candleCount !== input.length - 1) return updateFairValueGapAccumulator(null, candles).gaps;
+  if (!checkpoint || checkpoint.candleCount !== input.length - 1) {
+    return updateFairValueGapAccumulator(null, [...input.slice(0, -1), { ...replaced, volume: last.volume }, ...bars]).gaps;
+  }
+  const candles = candlesWithTail(input, { ...replaced, volume: last.volume }, bars);
   // Stav před posledním barem dat platí dál (předchozí bary se nemění).
   const beforeLast = input[input.length - 2];
   return updateFairValueGapAccumulator({
@@ -1081,12 +1117,16 @@ export function marketStructureWithFormingBars(
   const replaced = bars[0]?.time === last.time ? bars.shift()! : null;
   const replacesLast = replaced !== null
     && (replaced.open !== last.open || replaced.high !== last.high || replaced.low !== last.low || replaced.close !== last.close);
-  if (!replacesLast) return bars.length ? updateMarketStructureAccumulator(base, [...input, ...bars]).events : base.events;
-  const candles = [...input.slice(0, -1), { ...replaced, volume: last.volume }, ...bars];
+  if (!replacesLast) {
+    if (!bars.length) return base.events;
+    const appendable = base.candleCount === input.length && base.firstTime === (input[0]?.time ?? null);
+    return updateMarketStructureAccumulator(base, appendable ? candlesWithTail(input, null, bars) : [...input, ...bars]).events;
+  }
   const checkpoint = base.tailCheckpoint;
   if (!checkpoint || base.candleCount !== input.length || checkpoint.candleCount !== input.length - 1) {
-    return updateMarketStructureAccumulator(null, candles).events;
+    return updateMarketStructureAccumulator(null, [...input.slice(0, -1), { ...replaced, volume: last.volume }, ...bars]).events;
   }
+  const candles = candlesWithTail(input, { ...replaced, volume: last.volume }, bars);
   // Stav před posledním barem dat platí dál (předchozí bary se nemění).
   const beforeLast = input[input.length - 2];
   return updateMarketStructureAccumulator({

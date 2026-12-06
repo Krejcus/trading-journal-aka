@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-05 — Claude: indikátory v LIVE grafu bez zbytečné zátěže — NENASAZENO (větev `claude/indicators-perf`)
+
+- **Filip:** „není tam něco, co by graf zbytečně zatěžovalo?“ (po opravě tažení kreseb, PR 48 sloučen).
+- **Nález 1 (hlavní):** CandleKit `IndicatorController.onBar` při každé živé svíčce (až 60×/s a
+  panel) přepočítá každý knihovní indikátor nad VŠEMI bary. Měřeno (node): 12 000 barů — MACD
+  3,4 ms, Bollinger 3,2, Stochastic 2,7, RSI 1,8, SMA 1,3 ms na indikátor a panel a tik.
+  Oprava `lib/indicatorTickThrottle.ts`: poslední bod nejvýš 10×/s, nová svíčka hned, doběh vždy
+  (hodnoty stejné, jen konec čáry se posouvá po 100 ms). Plný přepočet při nových datech beze změny.
+- **Nález 2:** FVG a BOS/CHoCH s tvořící se svíčkou kopírovaly v každém ticku celou historii
+  (`[...input.slice(0,-1), …]`). Teď znovupoužitelné pole s obnoveným koncem (`candlesWithTail`);
+  12 000 barů: 0,19 → 0,01 ms na tik. Výsledky ověřené proti plnému výpočtu (test).
+- **Neověřeno** ve skutečném prohlížeči; počet barů a zapnuté indikátory u Filipa neznám.
+
 ### 2026-12-05 — Claude: rychlé tažení kresby se sekalo a uskakovalo (ozvěna mezi panely) — NENASAZENO
 
 - **Příznak (Filip):** při rychlém přesouvání boxu (position tool) se kresba po chvíli zasekla,

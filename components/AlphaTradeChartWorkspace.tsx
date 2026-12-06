@@ -94,6 +94,7 @@ import {
 } from '../services/chartWorkspaceHistory';
 import { transferArmedDrawingTool } from '../services/chartDrawingToolTransfer';
 import { installWorkspaceDrawingSync } from '../services/chartDrawingSync';
+import { throttleIndicatorTicks } from '../lib/indicatorTickThrottle';
 import FibDrawingSettingsDialog, {
   FibDrawingFloatingToolbar,
 } from './FibDrawingSettingsDialog';
@@ -923,7 +924,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
   const timeframeViewport = useRef<AnchoredChartViewport | null>(null);
   const [activeLibraryIndicators, setActiveLibraryIndicators] = useState<string[]>([]);
   const indicatorController = useMemo(
-    () => new IndicatorController(createBuiltinRegistry(), { onChange: setActiveLibraryIndicators }),
+    () => throttleIndicatorTicks(new IndicatorController(createBuiltinRegistry(), { onChange: setActiveLibraryIndicators })),
     [],
   );
   const focusTrade = useCallback(() => setFocusRequest(value => value + 1), []);
