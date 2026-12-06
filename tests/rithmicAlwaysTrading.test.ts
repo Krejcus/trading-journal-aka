@@ -187,6 +187,17 @@ describe('Codex A–E (29. 11.)', () => {
   });
 });
 
+describe('instalátor: služba ve smyčce restartů (6. 12. 2026)', () => {
+  const installer = readFileSync('scripts/rithmic/install-rithmic-service.sh', 'utf8');
+  it('„spawn scheduled“ bez PID = neběží (o předání dál rozhoduje zámek účtu); jiný stav bez PID = konec', () => {
+    expect(installer).toContain("grep -qE '^[[:space:]]*state = (not running|spawn scheduled)$'");
+    expect(installer).toContain('nejde jednoznačně určit');
+    // spadlá úloha jiného uživatele se neodpojí (critic 6. 12., výhrada A)
+    expect(installer).toContain('[ -n "$job_user" ] && [ "$job_user" = "$LUCID_USER" ] || die');
+    expect(installer).toMatch(/LOCK_RC=0; HOLDER="\$\("\$\{HELPER\[@\]\}" lock --key "\$KEY"\)" \|\| LOCK_RC=\$\?/);
+  });
+});
+
 describe('řízené předání v2 (fáze 2 v3.1, G)', () => {
   const client = readFileSync('scripts/rithmic/serviceHandoff.ts', 'utf8');
   const installer = readFileSync('scripts/rithmic/install-rithmic-service.sh', 'utf8');
