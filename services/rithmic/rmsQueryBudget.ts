@@ -219,3 +219,21 @@ export function rmsLimitsReadNames(input: { names: readonly string[]; first: str
 export function rmsLimitsExpiringSoon(rmsAt: number | null, now: number): boolean {
   return rmsAt === null || now - rmsAt >= RMS_LIMITS_MAX_AGE_MS - RMS_LIMITS_ARM_MIN_LEFT_MS;
 }
+
+/**
+ * Odklad obnovy spojení k příkazům po výpadku (6. 12. 2026): každé přihlášení stojí dotaz z týdenního rozpočtu a přes
+ * víkend (údržba Rithmicu, uspávání Macu) jich výpadky spálily desítky. Vrací ms, kolik ještě počkat, nebo null =
+ * přihlásit hned. Čeká se JEN v klidu (`quiet`: služba byla před výpadkem flat bez příkazů, nic nejistého, kopírka
+ * v klidu) — jinak se přihlašuje jako dřív (a s vyčerpaným rozpočtem se adaptér zastaví s incidentem jako dřív).
+ * - otevřený trh → hned, i s vyčerpaným stropem (pak zastavení s incidentem jako dřív — žádné tiché slepé okno;
+ *   critic 6. 12., 1. kolo nález 3, 2. kolo P1);
+ * - zavřený trh → do `marketReopenAt` (30 min před otevřením — shora omezené); otevřená appka odklad ukončí, jen když
+ *   strop není vyčerpaný (s vyčerpaným by přihlášení stejně neprošlo).
+ * Nic neautorizuje: jen oddaluje přihlášení, o kterém dál rozhoduje `loginAllowed`.
+ */
+export function rmsReconnectHoldMs(input: { now: number; quiet: boolean; clients: number; marketReopenAt: number | null; budgetExhausted: boolean }): number | null {
+  if (!input.quiet) return null;
+  if (input.marketReopenAt === null || input.marketReopenAt <= input.now) return null;
+  if (input.clients > 0 && !input.budgetExhausted) return null;
+  return input.marketReopenAt - input.now;
+}

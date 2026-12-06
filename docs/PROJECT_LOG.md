@@ -81,6 +81,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-06 — Claude: výpadky spojení přes víkend už nepálí týdenní rozpočet dotazů RMS — NENASAZENO (větev `claude/project-thread-sjvx6n`)
+
+- **Příčina:** v noci z 5. na 6. 12. (víkendová údržba Rithmicu + uspávání Macu) padalo spojení k příkazům; každá automatická obnova = přihlášení = 1 dotaz. Strop služby 400 došel 6. 12. v 7:41 → adaptér se zastavil s incidentem `state-undetermined`, služba skončila a launchd ji každých 30 s pouští znovu. Smyčka nic nespotřebovává: `accountLoginPrecheck` vyhodí chybu ještě před připojením (ani ticker se nepřihlásí). Strop se obnoví v pondělí 00:00 UTC.
+- **Oprava:** broker má volitelný `reconnectHold` (před každou automatickou obnovou; číslo = čekat, krok max 5 min; null/výjimka = hned) a `wake()`. Služba (jen stálá, skutečný systém) odkládá obnovu JEN za zavřeného trhu (`historyPauseDeadline(now, 30)`, tj. nejpozději 30 min před otevřením) a jen v klidu: snímek klidu se bere za spojení každých 5 s (za výpadku je `canRestart` vždy false), za výpadku navíc příkazy, nejisté zápisy, zápis < 60 s, kopírka `restartProblem`, nevypořádané pozice v knize. Připojení klienta appky odklad ukončí (ne při vyčerpaném stropu). Za otevřeného trhu se chová jako dřív (i zastavení s incidentem při vyčerpaném stropu).
+- **Omezení:** s otevřenou appkou o víkendu obnova za údržby dál pálí (hodinové okno 12/h). Odklad se v appce zvlášť nezobrazuje (jen log + ukazatel rozpočtu).
+- **Critic:** 1. kolo OPRAVIT (snímek klidu za výpadku vždy false; `holding` přežil halt; neomezený odklad za otevřeného trhu), 2. kolo OPRAVIT (tichý odklad při vyčerpaném stropu za otevřeného trhu; zbytky knihy; snímek po haltu), 3. kolo OK S VÝHRADAMI (chybí test chování `quietNow` ve službě).
+- INV: INV-DEFAULT-02/03, INV-RECON-01, INV-BRAKE-03, INV-OUTBOX-01, INV-TRAD-05, INV-UI-*.
+
 ### 2026-12-06 — Claude: FVG = posledních N od aktuální svíčky (větev `claude/project-thread-d67i5e`)
 
 - **Filip:** FVG „poslední N, ať jsem kde jsem“ (karta: „Jen FVG“; levely a VWAP beze změny).

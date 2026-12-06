@@ -61,6 +61,7 @@ describe('historie a ukazatel rozpočtu dotazů RMS (jen zobrazení)', () => {
 
 import { RMS_LIMITS_BEFORE_OPEN_MIN, RMS_LIMITS_MAX_AGE_MS, RMS_LIMITS_REFRESH_MS, rmsLimitsExpiringSoon, rmsLimitsReadNames } from '../services/rithmic/rmsQueryBudget';
 import { chicagoToUtcMs, historyPauseDeadline } from '../services/rithmic/cmeBreak';
+import { rmsReconnectHoldMs } from '../services/rithmic/rmsQueryBudget';
 
 describe('méně čtení limitů RMS (5. 12. 2026)', () => {
   const names = ['DEF', 'F1', 'F2', 'OTHER'];
@@ -125,5 +126,43 @@ describe('služba se dá přeložit (5. 12. 2026: dvojí `historyFile` po slouč
     const { readFileSync } = await import('node:fs');
     const source = readFileSync(new URL('../scripts/rithmic/devTradeServer.ts', import.meta.url), 'utf8');
     expect(() => transformSync(source, { loader: 'ts', format: 'esm', target: 'node20' })).not.toThrow();
+  });
+});
+
+describe('odklad obnovy spojení (6. 12. 2026)', () => {
+  const now = Date.parse('2026-12-05T08:00:00Z');
+  const closed = now + 3_600_000;
+  const base = { now, quiet: true, clients: 0, marketReopenAt: closed as number | null, budgetExhausted: false };
+  it('bez klidu se přihlašuje hned', () => {
+    expect(rmsReconnectHoldMs({ ...base, quiet: false })).toBeNull();
+    expect(rmsReconnectHoldMs({ ...base, quiet: false, budgetExhausted: true })).toBeNull();
+  });
+  it('zavřený trh bez appky čeká do 30 min před otevřením', () => {
+    expect(rmsReconnectHoldMs(base)).toBe(3_600_000);
+  });
+  it('otevřená appka v zavřeném trhu = hned; s vyčerpaným stropem dál čeká (přihlášení by neprošlo)', () => {
+    expect(rmsReconnectHoldMs({ ...base, clients: 1 })).toBeNull();
+    expect(rmsReconnectHoldMs({ ...base, clients: 1, budgetExhausted: true })).toBe(3_600_000);
+  });
+  it('otevřený trh = hned, i s vyčerpaným stropem (zastavení s incidentem jako dřív)', () => {
+    expect(rmsReconnectHoldMs({ ...base, marketReopenAt: null })).toBeNull();
+    expect(rmsReconnectHoldMs({ ...base, marketReopenAt: null, budgetExhausted: true })).toBeNull();
+    expect(rmsReconnectHoldMs({ ...base, marketReopenAt: now })).toBeNull();
+  });
+  it('se skutečným kalendářem CME: sobota čeká do neděle 16:30 CT, úterý v poledne ne', () => {
+    const sat = Date.parse('2026-12-05T18:00:00Z');
+    const reopen = historyPauseDeadline(sat, RMS_LIMITS_BEFORE_OPEN_MIN);
+    expect(reopen).toBe(chicagoToUtcMs(2026, 12, 6, 16, 30));
+    expect(rmsReconnectHoldMs({ ...base, now: sat, marketReopenAt: reopen })).toBe(reopen! - sat);
+    const tue = Date.parse('2026-12-08T18:00:00Z');
+    expect(rmsReconnectHoldMs({ ...base, now: tue, marketReopenAt: historyPauseDeadline(tue, RMS_LIMITS_BEFORE_OPEN_MIN) })).toBeNull();
+  });
+  it('služba odklad zapojuje a appka ho ukončuje (zdroj)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('../scripts/rithmic/devTradeServer.ts', import.meta.url), 'utf8');
+    expect(src).toMatch(/reconnectHold: \(\) => reconnectHoldNow\(\)/);
+    expect(src).toMatch(/clients\.add\(socket\);[\s\S]{0,200}broker\.wake\?\.\(\)/);
+    // Klid se posuzuje ze stavu ZA SPOJENÍ (za výpadku je canRestart vždy false — critic 6. 12., nález 1).
+    expect(src).toMatch(/if \(broker\.isConnected\(\)\) quietWhileConnected = /);
   });
 });
