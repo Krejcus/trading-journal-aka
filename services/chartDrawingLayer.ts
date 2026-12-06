@@ -695,9 +695,12 @@ async function pull(): Promise<void> {
       if (rows.length < PAGE) break;
     }
     cache.pulledAt = newest;
+    const firstPull = !pulledOnce;
     pulledOnce = true;
-    if (changed) { saveCache(); notify(); } else if (cache.pulledAt) saveCache();
-    notify();
+    if (changed || cache.pulledAt) saveCache();
+    // Pravidelné čtení (každou minutu) bez změny grafy nebudí: oznámení bez
+    // seznamu kreseb = srovnání celého okna v každém panelu.
+    if (changed || firstPull) notify();
   } catch {
     // Síť — další pokus podle plánu.
   } finally {

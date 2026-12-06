@@ -301,6 +301,17 @@ describe('vrstva kreseb — synchronizace se serverem', () => {
     expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_520);
   });
 
+  it('minutové čtení beze změny grafy nebudí; změna ze serveru ano', async () => {
+    const layer = await start();
+    const heard: Array<ReadonlySet<string> | null> = [];
+    layer.subscribeDrawingLayer(changed => { heard.push(changed); });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(heard).toEqual([]);
+    server.rows.set('dw_srv', serverRow('dw_srv', new Date(Date.now()).toISOString()));
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(heard.length).toBeGreaterThan(0);
+  });
+
   it('potvrzení odeslání ze serveru grafy nepřestavuje (žádné srovnání celého okna během tahu)', async () => {
     const layer = await start();
     const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');

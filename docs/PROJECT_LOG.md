@@ -90,6 +90,12 @@ ne úkoly.
 - Zisk na výkonu je malý (přepočet při posunu ~0,05 ms na událost, 12 000 barů, 1 560 FVG, node);
   hlavně stálé zobrazení. Při posunu do historie starší FVG nejsou vidět (záměr).
 - Test `tests/fvgLastNFromCurrentBar.test.ts`; opraven typ v `tests/indicatorTickThrottle.test.ts`.
+- **Cuknutí ~230 ms jednou za minutu** (live_perf_samples od buildu `plynulost-20261204`, i o víkendu bez
+  trhu; medián nejhoršího snímku 64 → 230 ms). Příčina neprokázaná profilem. Dva minutové časovače budily
+  UI naprázdno: (1) obnova upozornění na cenu (`priceAlertStoreHook`, 60 s) dávala vždy nový stav →
+  překreslení celé `LiveTradingScreen`; teď se stejný stav neoznamuje. (2) minutové čtení vrstvy kreseb
+  oznamovalo vždy → srovnání celého okna v každém panelu; teď jen při změně nebo prvním čtení.
+  Měřič má nový štítek `klid-20261206` → porovnat `worstFrameMs` po nasazení.
 - PR 50 (indikátory) nasazen na web 6. 12. ráno; iPhone build z bd0635a9 čeká na instalaci Filipem.
 
 ### 2026-12-05 — Claude: indikátory v LIVE grafu bez zbytečné zátěže — NENASAZENO (větev `claude/indicators-perf`)
