@@ -3473,19 +3473,17 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     const firstRenderedTime = visibleCandles[0]?.time ?? Number.NEGATIVE_INFINITY;
     const activeFvgLimit = Math.max(1, Math.min(30, Number(indicatorSettings.fvg.maxCount) || 1));
     const lastCandleTime = candles.at(-1)?.time;
-    let viewport: { from: number; to: number } | null = null;
-    try {
-      const shown = apiRef.current?.controller.getChart().timeScale().getVisibleRange();
-      if (shown && typeof shown.from === 'number' && typeof shown.to === 'number') viewport = { from: shown.from, to: shown.to };
-    } catch { /* chart is being replaced */ }
+    // Posledních N od aktuální svíčky, ať je graf posunutý kamkoli (stejně
+    // jako BOS/CHoCH). V detailu mimo přehrávání „posledních“ k výstupu
+    // obchodu, v přehrávání data končí kurzorem. Posun grafu nic nepřepočítává.
+    const anchorTime = centeredTradeView && !replayActive ? Math.floor(exitMs / 1000) + 30 * 60 : Number.POSITIVE_INFINITY;
     const drawn = [
       ...(visibleFvg
         ? gaps
           // The primitive already displays at most twice the configured
           // active count. Trim before deriving forming times so a replay step
           // does not remap thousands of historical, off-screen gaps.
-          .filter(gap => gap.endTime >= firstRenderedTime)
-          .filter(gap => !viewport || gap.endTime >= viewport.from && gap.startTime <= viewport.to)
+          .filter(gap => gap.endTime >= firstRenderedTime && gap.startTime <= anchorTime)
           .slice(-activeFvgLimit * 2)
           .filter(gap => gap.startTime !== displayedEntryFvg?.startTime)
           .map(gap => ({ gap, isEntry: false }))
@@ -3509,8 +3507,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     const htfLimit = Math.max(1, Math.min(20, Number(indicatorSettings.fvg.htfMaxCount) || 1));
     // Jako Pine: nejvýš 2× Max HTF zón (aktivní i ukončené); kreslí se od prostřední vyšší svíčky.
     const htf = (visibleHtfFvg ? htfGaps : [])
-      .filter(gap => gap.endTime >= firstRenderedTime)
-      .filter(gap => !viewport || gap.endTime >= viewport.from && gap.drawFrom <= viewport.to)
+      .filter(gap => gap.endTime >= firstRenderedTime && gap.drawFrom <= anchorTime)
       .slice(-htfLimit * 2)
       .map(gap => ({ gap, isEntry: false, formingTime: gap.drawFrom }));
     return {
@@ -3534,7 +3531,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     );
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [candles, displayedEntryFvg, fvgs, htfFvgs, indicatorSettings.fvg.htfMaxCount, indicatorSettings.fvg.maxCount, showEntryFvg, visibleCandles, visibleFvg, visibleHtfFvg]);
+  [candles, centeredTradeView, displayedEntryFvg, exitMs, fvgs, htfFvgs, indicatorSettings.fvg.htfMaxCount, indicatorSettings.fvg.maxCount, replayActive, showEntryFvg, visibleCandles, visibleFvg, visibleHtfFvg]);
   // Do kreslení jen při novém výpočtu: jiný render (rodič, hodiny) nesmí
   // přepsat novější stav z posluchače řady starým (problikávání).
   const renderedFvgsRef = useRef(renderedFvgs);
@@ -5274,14 +5271,9 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
           }, 100);
         }
       }
-      if (visibleFvgRef.current || visibleHtfFvgRef.current) {
-        renderedFvgsRef.current = deriveRenderedFvgsRef.current(
-          fairValueGapsWithFormingBars(fvgAccumulatorRef.current, fvgInputRef.current, fvgFormingBarsRef.current),
-          fvgFormingBarsRef.current,
-          htfFairValueGapsWithFormingBars(htfFvgsRef.current, htfInputLastRef.current?.time, fvgFormingBarsRef.current),
-        );
-        fvgPrimitiveRequestUpdateRef.current?.();
-      }
+      // FVG nezávisí na záběru (posledních N od aktuální svíčky): posun jen
+      // překreslí vrstvu, nic se nepřepočítává.
+      if (visibleFvgRef.current || visibleHtfFvgRef.current) fvgPrimitiveRequestUpdateRef.current?.();
       if (expandingWindowRef.current) return;
       const logicalRange = chart.timeScale().getVisibleLogicalRange();
       if (!logicalRange) return;

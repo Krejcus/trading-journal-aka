@@ -74,6 +74,6 @@ describe('škrcení živého přepočtu indikátorů', () => {
 
   it('skutečný IndicatorController z CandleKitu jde obalit', () => {
     const controller = throttleIndicatorTicks(new IndicatorController(createBuiltinRegistry()));
-    expect(() => controller.onBar?.({ ts: 0, open: 1, high: 1, low: 1, close: 1 } as never, [] as never)).not.toThrow();
+    expect(() => (controller.onBar as unknown as (...args: unknown[]) => void)?.({ ts: 0, open: 1, high: 1, low: 1, close: 1 } as never, [] as never)).not.toThrow();
   });
 });
