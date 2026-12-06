@@ -88,6 +88,7 @@ ne úkoly.
 - **Omezení:** s otevřenou appkou o víkendu obnova za údržby dál pálí (hodinové okno 12/h). Odklad se v appce zvlášť nezobrazuje (jen log + ukazatel rozpočtu).
 - **Critic:** 1. kolo OPRAVIT (snímek klidu za výpadku vždy false; `holding` přežil halt; neomezený odklad za otevřeného trhu), 2. kolo OPRAVIT (tichý odklad při vyčerpaném stropu za otevřeného trhu; zbytky knihy; snímek po haltu), 3. kolo OK S VÝHRADAMI (chybí test chování `quietNow` ve službě).
 - INV: INV-DEFAULT-02/03, INV-RECON-01, INV-BRAKE-03, INV-OUTBOX-01, INV-TRAD-05, INV-UI-*.
+- **Instalátor (dodatek téhož dne):** úloha ve smyčce restartů má v `launchctl print` stav `spawn scheduled` bez PID → instalátor to dřív odmítl a ruční `launchctl bootout` blokuje auto mode na Macu. Teď se `spawn scheduled` bere jako neběžící, ale jen když `--user` v argumentech úlohy = `LUCID_USER` (jinak konec). Souběh s novým spuštěním jistí značka instalace (proces skončí kódem 0) a zámek účtu. Critic: OK S VÝHRADAMI (chybí test chování `job_query` na vzorových výstupech).
 
 ### 2026-12-06 — Claude: FVG = posledních N od aktuální svíčky (větev `claude/project-thread-d67i5e`)
 
