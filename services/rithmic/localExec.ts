@@ -87,6 +87,15 @@ export interface LocalExecConfig {
    * (zatím jen Rithmic Test — proti brokerovi neověřeno).
    */
   bareAdd?: boolean;
+  /**
+   * Přikoupení Marketem BEZ SL/TP do pozice, kterou kryje jediný samostatný SL (`uiprot-`) na celé množství; po vyplnění
+   * služba ten SL zvětší na celou pozici (rozhodnutí Filipa 7. 12. 2026: přikoupené kusy jsou krátce bez ochrany).
+   * Výchozí VYPNUTO; zapíná spouštěč (Rithmic Test, na skutečném účtu funkce `stopAdd` konfigurace jen s nepovinným SL).
+   */
+  stopAdd?: boolean;
+  /** Jak daleko musí být trh od SL při přikoupení se zvětšením SL (výchozí 4 ticky) a jak dlouho čekat na vyplnění (3 s). */
+  stopAddGapTicks?: number;
+  stopAddConfirmMs?: number;
   /** O kolik ticků se smí lišit SL (a TP) mezi částmi pozice, aby šlo dál přikupovat (výchozí 8) — skluz při vyplnění. */
   scaleInSpreadTicks?: number;
   /** Celková mez posunu více noh (výchozí 10 s — pod lhůtou odpovědi appky); po ní se zbytek neposílá. */
@@ -132,7 +141,7 @@ export interface LocalExecConfig {
    * nebo po potvrzení obsluhou. Když služba spadne uprostřed výměny, po startu podle ní ohlásí incident — bez ní by
    * pozice zůstala bez ochrany potichu (holá pozice je jinak povolený stav).
    */
-  replaceMarker?: { read: () => { symbol: string; at: number; resize?: { entryId: string; exitTag: string; expectNet: number } } | null; write: (value: { symbol: string; at: number; resize?: { entryId: string; exitTag: string; expectNet: number } } | null) => void };
+  replaceMarker?: { read: () => ReplaceMarkerValue | null; write: (value: ReplaceMarkerValue | null) => void };
   maxReferenceDriftTicks?: number;
   /**
    * Název systému Rithmicu, ke kterému je adaptér přihlášený, a výslovný seznam povolených.
@@ -218,6 +227,8 @@ export interface LocalExecState {
   maxParts: number;
   /** Smí se přikoupit Marketem bez SL/TP do pozice bez ochrany? Jen pro nabídku v appce. */
   bareAdd: boolean;
+  /** Přikoupení se zvětšením samostatného SL je zapnuté (jen zobrazení nabídky; rozhoduje služba). */
+  stopAdd: boolean;
   /** Služba pustí víc čekajících vstupů a vstupy s libovolnými SL/TP (jen pro nabídku v appce). */
   multiEntry?: boolean;
   /** Služba umí spravovat části pozice zvlášť (posun jedné nohy). Jen pro nabídku v appce. */
@@ -253,6 +264,16 @@ export interface LocalExecClose {
 
 /** Komu zápis patří (§27 bod 7): příkaz leadera přes kopírku, kopie followerovi, nebo samostatný příkaz služby. */
 export type LocalExecRoute = 'leader' | 'copy' | 'solo';
+/**
+ * Trvalá značka rozběhnuté změny ochrany: výměna páru, dělení vstupu (`resize`), nebo přikoupení se zvětšením
+ * samostatného SL (`grow`). Po pádu služby uprostřed se podle ní po startu ohlásí incident.
+ */
+export interface ReplaceMarkerValue {
+  symbol: string;
+  at: number;
+  resize?: { entryId: string; exitTag: string; expectNet: number };
+  grow?: { stopId: string; entryTag: string; fromQty: number };
+}
 /** `stillAllowed` = klient smí pořád zapisovat; `route` nastavuje jen služba nebo kopírka, nikdy klient. */
 export interface LocalExecContext { stillAllowed?: () => string | null; route?: LocalExecRoute }
 
@@ -598,10 +619,12 @@ export class LocalExec {
         // Služba minule skončila uprostřed výměny ochrany: ohlásit (jednou), nic nezadávat — rozhoduje člověk.
         if (!this.markerChecked) {
           this.markerChecked = true;
-          let pending: { symbol: string; at: number; resize?: { entryId: string; exitTag: string; expectNet: number } } | null = null;
+          let pending: ReplaceMarkerValue | null = null;
           try { pending = this.config.replaceMarker?.read() ?? null; } catch { pending = null; }
           if (pending) {
-            const message = `služba skončila uprostřed výměny ochrany na ${pending.symbol} — pozice může být BEZ ochrany nebo s jinou, než čekáš; ověř u brokera, pak potvrď`;
+            const message = pending.grow
+              ? `služba skončila uprostřed přikoupení se zvětšením SL na ${pending.symbol} — přikoupené kusy mohou být BEZ ochrany (SL kryje možná jen původní množství); ověř u brokera množství SL a pozici, pak potvrď`
+              : `služba skončila uprostřed výměny ochrany na ${pending.symbol} — pozice může být BEZ ochrany nebo s jinou, než čekáš; ověř u brokera, pak potvrď`;
             this.incidents.push({ kind: 'protect-replace-interrupted', message, at: this.now() });
             this.setBlocked(`protect-replace-interrupted: ${message}`.slice(0, 240), '');
             this.legsUncertain.add(pending.symbol);
@@ -697,7 +720,7 @@ export class LocalExec {
   /** Generace zastavení předaná z výměny vstupu do vnitřního vstupu (čte se synchronně při jeho přijetí). */
   private inheritedEpoch: number | undefined = undefined;
   private markerChecked = false;
-  private setReplaceMarker(value: { symbol: string; at: number; resize?: { entryId: string; exitTag: string; expectNet: number } } | null): boolean {
+  private setReplaceMarker(value: ReplaceMarkerValue | null): boolean {
     try { this.config.replaceMarker?.write(value); return true; } catch { return false; }
   }
   /** Kdy služba naposledy poslala zavření kontraktu — vyplnění krátce poté je „ručně" (příkaz zavření nenese značku). */
@@ -870,6 +893,12 @@ export class LocalExec {
   /** Poslední zápis posunu SL/TP na kontraktu — dělení vstupu nesmí vyjít z ceny, kterou posun teprve mění. */
   private readonly lastLegWriteAt = new Map<string, number>();
   private readonly splitRunning = new Map<string, Promise<void>>();
+  /** Běžící přikoupení se zvětšením samostatného SL: kontrakt → číslo SL (hlídač nesouladu ho po dobu toku nehlásí). */
+  private readonly stopGrowRunning = new Map<string, string>();
+  /** Značku smaže jen tehdy, když patří právě tomuto přikoupení (nesmí smazat značku jiné změny ochrany). */
+  private clearGrowMarker(entryTag: string): void {
+    try { if (this.config.replaceMarker?.read()?.grow?.entryTag === entryTag) this.setReplaceMarker(null); } catch { /* značka zůstane → ohlásí se při startu */ }
+  }
   private readonly pendingResize = new Map<string, { entryId: string; exitTag: string; expectNet: number; at?: number }>();
   private watchPendingResize(): void {
     const accountId = this.own();
@@ -906,7 +935,7 @@ export class LocalExec {
     return this.connected && state.connected && !state.halted && state.accountId !== null && !blocked
       && !state.positions.length && !state.orders.length && !state.brackets.length
       && !this.reserved.size && !this.legsUncertain.size && !this.legsMoving.size
-      && !this.pendingResize.size && !this.splitRunning.size
+      && !this.pendingResize.size && !this.splitRunning.size && !this.stopGrowRunning.size
       && !this.broker.hasPendingWrites(state.accountId, symbol) && this.broker.executionNet(state.accountId, symbol) === 0
       && this.broker.unresolvedBracketTags(state.accountId, symbol).length === 0;
   }
@@ -965,6 +994,9 @@ export class LocalExec {
     for (const order of this.orders.values()) {
       if (!order.tag?.startsWith(PROTECT_TAG)) continue;
       const id = order.brokerOrderId;
+      // Právě běží přikoupení se zvětšením tohoto SL: menší SL než pozice je po dobu toku očekávaný (tok má vlastní
+      // lhůty a incidenty a na konci hlídač spustí znovu). Krytí ostatních příkazů se hlídá dál.
+      if (this.stopGrowRunning.get(order.symbol) === id && !TERMINAL.has(order.status)) continue;
       if (TERMINAL.has(order.status)) { this.protectiveMismatchSince.delete(id); this.protectiveReported.delete(id); continue; }
       const net = this.positions.get(order.symbol)?.netQuantity ?? 0;
       const closes = order.side === 'Sell' ? net > 0 : net < 0;
@@ -1102,6 +1134,7 @@ export class LocalExec {
       blockedId: `${this.blockedNonce}:${this.blockedSeq}`,
       maxParts: this.maxParts(),
       bareAdd: this.config.bareAdd === true,
+      stopAdd: this.config.stopAdd === true,
       multiEntry: this.config.multiEntry === true,
       multiManage: this.manageMulti(),
     };
@@ -1312,6 +1345,212 @@ export class LocalExec {
    * po čerstvém vyplnění, žádný nejistý nebo běžící posun noh, žádný příkaz, který služba nezná, žádná samostatná
    * ochrana (kontroluje se dřív) a strop počtu vstupů s ochranou.
    */
+  /**
+   * Přikoupení do pozice se samostatným SL (`stopAdd`, Filip 7. 12. 2026): smí jen holý Market na stranu pozice, kterou
+   * kryje PRÁVĚ jeden vlastní samostatný SL (Stop, pracuje, nic vyplněno) přesně na celé množství, a na kontraktu nic
+   * jiného nepracuje ani není na cestě. Výsledek: `stop` = SL, který se po vyplnění zvětší; `problem` = důvod odmítnutí
+   * (`null` = funkce se netýká, platí dosavadní odmítnutí). Volá se při přijetí i těsně před zápisem (`ownTag`).
+   */
+  private stopAddAdmission(accountId: number, symbol: string, side: OrderSide, quantity: number, orderType: string,
+    stopPrice: number | undefined, targetPrice: number | undefined, reduceOnly: boolean, route: LocalExecRoute | undefined, ownTag: string | null,
+    /** Kontrola těsně před zápisem uvnitř vlastního toku (vlastní zámek a rozběhnutý tok se nepočítají). */
+    inFlow = false,
+  ): { stop: BrokerOrder; problem?: undefined } | { stop?: undefined; problem: string | null } {
+    if (this.config.stopAdd !== true || reduceOnly) return { problem: null };
+    const protects = [...this.orders.values()].filter((order) => order.symbol === symbol && !TERMINAL.has(order.status) && order.tag?.startsWith(PROTECT_TAG));
+    // Follower kopírky si nic samostatně nepřikupuje (zrcadlení řídí kopírka a zvětšení SL by nezrcadlila).
+    if (route === 'copy') return { problem: 'přikoupení se zvětšením SL u followera kopírky nejde' };
+    if (orderType !== 'Market' || stopPrice !== undefined || targetPrice !== undefined) {
+      return { problem: 'do pozice se samostatným SL jde přikoupit jen Marketem bez SL/TP — SL se pak zvětší na celou pozici' };
+    }
+    const net = this.positions.get(symbol)?.netQuantity ?? 0;
+    if (net === 0) return { problem: 'pozice se mezitím zavřela — přikoupení neodesílám' };
+    if ((side === 'Buy') !== (net > 0)) return { problem: 'vstup proti otevřené pozici nejde — pozici zavři' };
+    const exitSide: OrderSide = net > 0 ? 'Sell' : 'Buy';
+    if (protects.length !== 1 || [...this.reserved.keys()].some((reservedTag) => reservedTag.startsWith(PROTECT_TAG))) return { problem: 'pozice má víc samostatných ochran nebo se ochrana právě zadává — přikoupení nejde' };
+    const stop = protects[0];
+    if (stop.orderType !== 'Stop' || stop.stopPrice === undefined) return { problem: 'pozice má samostatný TP, ne SL — přikoupení se zvětšením SL nejde' };
+    if (stop.status !== 'working' || stop.side !== exitSide || stop.filledQuantity !== 0) return { problem: 'samostatný SL není potvrzený nebo se plní — přikoupení teď nejde' };
+    if (stop.quantity !== Math.abs(net)) return { problem: `samostatný SL kryje ${stop.quantity} ks, pozice má ${Math.abs(net)} — přikoupení nejde` };
+    // Nic jiného na kontraktu: ani vstup, noha, cizí příkaz, ani záznam ochrany nebo zápis na cestě.
+    if ([...this.orders.values()].some((order) => order.symbol === symbol && !TERMINAL.has(order.status) && order.brokerOrderId !== stop.brokerOrderId)) {
+      return { problem: 'na kontraktu pracuje i jiný příkaz — přikoupení se zvětšením SL jde jen k pozici, kterou hlídá jen jeden SL' };
+    }
+    if (this.broker.listBrackets(accountId).some((bracket) => bracket.symbol === symbol && !bracket.closed)
+      || this.broker.unresolvedBracketTags(accountId, symbol).some((pendingTag) => pendingTag !== ownTag)) return { problem: 'pozice má i ochranu vstupu — přikoupení se zvětšením SL nejde' };
+    if ([...this.reserved].some(([reservedTag, item]) => item.symbol === symbol && reservedTag !== ownTag)) return { problem: 'na cestě je jiný příkaz tohoto kontraktu — přikoupení teď nejde' };
+    if (ownTag === null && this.broker.hasPendingWrites(accountId, symbol)) return { problem: 'na kontraktu se ještě potvrzuje jiný zápis — přikoupení teď nejde' };
+    if (this.pendingResize.has(symbol) || this.splitRunning.has(symbol) || (!inFlow && (this.stopGrowRunning.size > 0 || this.legsMoving.has(symbol)))) return { problem: 'změna ochrany právě běží — přikup, až doběhne' };
+    if (this.legsUncertain.has(symbol) || this.legWriteUnknown) return { problem: 'poslední změna SL/TP skončila nejistě — nejdřív ověř ceny u brokera a potvrď incident' };
+    // Posun SL na cestě (jen čeká na ACK): zvětšení by mohlo vrátit starou cenu nebo množství (oponentura 7. 12., nález 1).
+    const settle = this.config.moveConfirmMs ?? 1_500;
+    if (this.legOpsInFlight > (inFlow ? 1 : 0) || this.now() - this.lastLegOpAt < settle || this.now() - (this.lastLegWriteAt.get(symbol) ?? 0) < settle) {
+      return { problem: 'ochrana se právě posouvá — přikup za okamžik' };
+    }
+    if (this.broker.executionNet(accountId, symbol) !== net) return { problem: 'pozice zatím nesouhlasí s vyplněními — přikup za okamžik' };
+    this.fillsAhead = this.fillsAhead.filter((fill) => this.now() - fill.at < 5_000);
+    const filledAt = this.lastFillAt.get(symbol);
+    if (this.fillsAhead.some((fill) => fill.symbol === symbol)
+      || (filledAt !== undefined && ((this.lastPositionAt.get(symbol) ?? 0) < filledAt || this.now() - filledAt < (this.config.positionSettleMs ?? 1_000)))) {
+      return { problem: 'pozice se právě mění (čerstvé vyplnění) — přikup za okamžik' };
+    }
+    // Trh nesmí být u SL: jinak by se SL mohl spustit uprostřed toku (pak zůstanou přikoupené kusy bez ochrany).
+    const spec = this.config.symbols[symbol];
+    const server = this.config.serverPrice?.(symbol, 'entry') ?? null;
+    if (!spec || server === null) return { problem: 'služba nemá čerstvou cenu — přikoupení neodesílám' };
+    const gap = Math.round((net > 0 ? server - stop.stopPrice : stop.stopPrice - server) / spec.tickSize);
+    const minGap = this.config.stopAddGapTicks ?? 4;
+    if (gap < minGap) return { problem: `trh je ${gap} ticků od SL (nejméně ${minGap}) — přikoupení teď neodesílám` };
+    // Výsledný SL je jeden příkaz na celou pozici: musí projít stropem jednoho příkazu (služby i RMS).
+    const grown = Math.abs(net) + quantity;
+    if (grown > this.config.maxQuantity) return { problem: `SL by po přikoupení měl ${grown} ks — víc než strop jednoho příkazu ${this.config.maxQuantity}` };
+    if (this.config.quantityLimits) {
+      const limits = this.config.quantityLimits();
+      if (!limits) return { problem: 'Limity účtu a produktu RMS nejsou ověřené.' };
+      if (grown > limits.order) return { problem: `SL by po přikoupení měl ${grown} ks — víc než limit RMS ${limits.order} ks na příkaz` };
+    }
+    return { stop };
+  }
+
+  /**
+   * Tok přikoupení se zvětšením samostatného SL (`stopAdd`). Pořadí: nejdřív Market, po POTVRZENÉM vyplnění zvětšení SL
+   * (opačné pořadí by při zásahu SL pozici otočilo; přikoupené kusy jsou proto krátce bez ochrany — vědomě přijato).
+   * Durable značka před zápisem, nic se neopakuje, každý nejasný konec = incident a blokace nových vstupů. Zvětšení SL
+   * snižuje riziko: NEhlídá ho souhlas, nouzové zastavení ani blokace (to by přikoupené kusy nechalo bez ochrany) —
+   * jen Zavřít, stav SL a shoda pozice (oponentura 7. 12., nálezy 2, 3, 8, 11).
+   */
+  /** Počká (nejdéle do `deadline`) na potvrzenou nulovou pozici z knihy i z vyplnění. */
+  private async waitFlat(accountId: number, symbol: string, deadline: number): Promise<boolean> {
+    for (;;) {
+      if ((this.positions.get(symbol)?.netQuantity ?? 0) === 0 && this.broker.executionNet(accountId, symbol) === 0) return true;
+      if (this.now() >= deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+  }
+
+  private async runStopAdd(input: {
+    accountId: number; symbol: string; side: OrderSide; quantity: number; tag: string; stop: BrokerOrder; route: LocalExecRoute | undefined;
+    request: import('../brokerPort').BrokerOrderRequest;
+    late: () => string | null;
+    release: <T>(promise: Promise<T>) => Promise<T>;
+  }): Promise<LocalExecResult> {
+    const { accountId, symbol, side, quantity, tag, request } = input;
+    const stopId = input.stop.brokerOrderId;
+    const stopPrice = input.stop.stopPrice!;
+    const fromQty = input.stop.quantity;
+    const sign = side === 'Buy' ? 1 : -1;
+    const brake = this.flattenCount.get(symbol) ?? 0;
+    const startedAt = this.now();
+    const braked = () => (this.flattenCount.get(symbol) ?? 0) !== brake || (this.flattenSentAt.get(symbol) ?? Number.NEGATIVE_INFINITY) >= startedAt;
+    const netNow = () => this.positions.get(symbol)?.netQuantity ?? 0;
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const incident = (kind: string, message: string): LocalExecResult => {
+      this.raiseUncertainBlock(kind, message, symbol);
+      this.changed();
+      return { ok: false, sent: 'unknown', error: message };
+    };
+    const unprotected = (k: number) => `${k} ${k === 1 ? 'přikoupený kus je' : 'přikoupené kusy jsou'} BEZ ochrany — zavři pozici (Zavřít), nebo SL nastav u brokera na celou pozici`;
+    if (!this.setReplaceMarker({ symbol, at: this.now(), grow: { stopId, entryTag: tag, fromQty } })) {
+      this.reserved.delete(tag);
+      return { ok: false, sent: false, error: 'značku změny ochrany nejde uložit — nic neodesílám' };
+    }
+    this.stopGrowRunning.set(symbol, stopId);
+    this.legsMoving.add(symbol);
+    this.legOpsInFlight += 1;
+    try {
+      // Těsně před zápisem: souhlas, brzda, incident, stropy i podmínky přijetí znovu a z čerstvého stavu.
+      const lateProblem = input.late() ?? (() => {
+        const again = this.stopAddAdmission(accountId, symbol, side, quantity, 'Market', undefined, undefined, false, input.route, tag, true);
+        if (!again.stop) return again.problem ?? 'přikoupení teď nejde';
+        return again.stop.brokerOrderId === stopId && again.stop.stopPrice === stopPrice && again.stop.quantity === fromQty ? null : 'samostatný SL se mezitím změnil — přikoupení neodesílám';
+      })();
+      if (lateProblem) { this.reserved.delete(tag); this.clearGrowMarker(tag); return { ok: false, sent: false, error: lateProblem }; }
+      let entryId: string;
+      try {
+        entryId = (await input.release(this.broker.placeOrder(request))).brokerOrderId;
+      } catch (error) {
+        if (error instanceof BrokerRequestNotSentError) { this.clearGrowMarker(tag); throw error; }
+        return incident('stop-add-entry-uncertain', `přikoupení má neznámý výsledek (${error instanceof Error ? error.message : String(error)}) — SL jsem nezvětšil; ověř pozici u brokera: případné ${unprotected(quantity)}`);
+      }
+      // 1) Vyplnění potvrzené stavem: příkaz skončil a kniha pozic i vyplnění ukazují původní pozici + vyplněné kusy.
+      const fillDeadline = this.now() + (this.config.stopAddConfirmMs ?? 3_000);
+      let filled = 0;
+      for (;;) {
+        if (braked()) {
+          // Zavřít: SL se už nezvětšuje. Na potvrzenou nulovou pozici se počká (likvidace se potvrzuje se zpožděním);
+          // incident až když do lhůty nepřijde.
+          if (await this.waitFlat(accountId, symbol, fillDeadline)) { this.reserved.delete(tag); this.clearGrowMarker(tag); return { ok: false, sent: true, error: 'během přikoupení přišlo Zavřít — pozice je zavřená, SL jsem nezvětšoval' }; }
+          return incident('stop-add-braked', 'během přikoupení přišlo Zavřít, ale pozice zatím není potvrzeně zavřená — SL jsem nezvětšoval; ověř pozici u brokera');
+        }
+        const entry = this.orders.get(entryId) ?? [...this.orders.values()].find((order) => order.tag === tag);
+        const net = netNow();
+        const exec = this.broker.executionNet(accountId, symbol);
+        if (entry && TERMINAL.has(entry.status) && exec !== null && exec === net && net === sign * fromQty + sign * entry.filledQuantity) { filled = entry.filledQuantity; break; }
+        if (this.now() >= fillDeadline) {
+          return incident('stop-add-unconfirmed', `vyplnění přikoupení není do ${(this.config.stopAddConfirmMs ?? 3_000) / 1000} s potvrzené (pozice ${net}, vyplnění ${exec ?? '?'}) — SL jsem nezvětšil; ${unprotected(quantity)}`);
+        }
+        await sleep(20);
+      }
+      if (filled === 0) { this.clearGrowMarker(tag); return { ok: false, sent: true, error: 'přikoupení se nevyplnilo (burza ho zrušila nebo odmítla) — nic se nezměnilo' }; }
+      // 2) Těsně před zvětšením: SL pořád pracuje beze změny, nic se nevyplnilo, nepřibyl cizí příkaz, pozice sedí.
+      const stop = this.orders.get(stopId);
+      const target = fromQty + filled;
+      if (braked()) {
+        if (await this.waitFlat(accountId, symbol, this.now() + (this.config.stopAddConfirmMs ?? 3_000))) { this.clearGrowMarker(tag); return { ok: false, sent: true, error: 'během přikoupení přišlo Zavřít — pozice je zavřená, SL jsem nezvětšoval' }; }
+        return incident('stop-add-braked', 'během přikoupení přišlo Zavřít, ale pozice zatím není potvrzeně zavřená — SL jsem nezvětšoval; ověř pozici u brokera');
+      }
+      if (!stop || stop.status !== 'working' || stop.filledQuantity !== 0) {
+        return incident('stop-add-stop-ended', `samostatný SL během přikoupení skončil nebo se plní (${stop?.status ?? 'neznámý'}) — nezvětšuji ho; ověř pozici: ${unprotected(filled)}`);
+      }
+      if (stop.stopPrice !== stopPrice || stop.quantity !== fromQty) {
+        return incident('stop-add-stop-changed', `samostatný SL se během přikoupení změnil (${stop.quantity} ks @ ${stop.stopPrice ?? '?'}) — nezvětšuji ho; ověř ochranu: ${unprotected(filled)}`);
+      }
+      if ([...this.orders.values()].some((order) => order.symbol === symbol && !TERMINAL.has(order.status) && order.brokerOrderId !== stopId)) {
+        return incident('stop-add-foreign-order', `na kontraktu mezitím přibyl jiný příkaz — SL nezvětšuji; ${unprotected(filled)}`);
+      }
+      if (Math.abs(netNow()) !== target || this.broker.executionNet(accountId, symbol) !== netNow()) {
+        return incident('stop-add-position-mismatch', `pozice (${netNow()}) nesedí s očekávanými ${target} ks — SL nezvětšuji na cizí kusy; ověř pozici`);
+      }
+      // 3) Zvětšení SL na celou pozici (cena beze změny). Nikdy se neopakuje.
+      this.lastLegWriteAt.set(symbol, this.now());
+      try {
+        await this.broker.modifyOrder(accountId, stopId, { quantity: target, orderType: 'Stop', stopPrice });
+      } catch (error) {
+        const text = error instanceof Error ? error.message : String(error);
+        if (error instanceof BrokerRequestNotSentError) {
+          if (braked() && await this.waitFlat(accountId, symbol, this.now() + (this.config.stopAddConfirmMs ?? 3_000))) { this.clearGrowMarker(tag); return { ok: false, sent: true, error: 'během přikoupení přišlo Zavřít — pozice je zavřená, SL jsem nezvětšoval' }; }
+          return incident('stop-add-resize-failed', `zvětšení SL na ${target} ks neodešlo (${text}) — ${unprotected(filled)}`);
+        }
+        this.legWriteUnknown = true;
+        return incident('stop-add-resize-uncertain', `zvětšení SL na ${target} ks má neznámý výsledek (${text}) — ověř u brokera množství SL; možná ${unprotected(filled)}`);
+      }
+      const confirmDeadline = this.now() + (this.config.moveConfirmMs ?? 1_500);
+      for (;;) {
+        const current = this.orders.get(stopId);
+        if (current && !TERMINAL.has(current.status) && current.quantity - current.filledQuantity === target && current.stopPrice === stopPrice) {
+          this.clearGrowMarker(tag);
+          return { ok: true, result: { orderId: entryId, stopQuantity: target } };
+        }
+        if (current && TERMINAL.has(current.status)) {
+          if (braked() && await this.waitFlat(accountId, symbol, this.now() + (this.config.stopAddConfirmMs ?? 3_000))) { this.clearGrowMarker(tag); return { ok: false, sent: true, error: 'během přikoupení přišlo Zavřít — pozice je zavřená' }; }
+          return incident('stop-add-stop-ended', `SL během zvětšení skončil (${current.status}) — ověř pozici u brokera`);
+        }
+        if (this.now() >= confirmDeadline) {
+          this.legWriteUnknown = true;
+          return incident('stop-add-resize-uncertain', `zvětšení SL na ${target} ks není potvrzené (SL ${current ? `${current.quantity - current.filledQuantity} ks @ ${current.stopPrice ?? '?'}` : 'neznámý'}) — ověř u brokera množství a cenu SL`);
+        }
+        await sleep(20);
+      }
+    } finally {
+      this.stopGrowRunning.delete(symbol);
+      this.legsMoving.delete(symbol);
+      this.legOpsInFlight -= 1;
+      this.lastLegOpAt = this.now();
+      this.watchProtective();
+      this.changed();
+    }
+  }
+
   private freeAddProblem(accountId: number, symbol: string, side: OrderSide, hasLegs: boolean, ownTag: string | null): string | null {
     const net = this.positions.get(symbol)?.netQuantity ?? 0;
     if (net === 0) return 'pozice se mezitím zavřela — vstup neodesílám';
@@ -1466,7 +1705,7 @@ export class LocalExec {
           // Značku smí potvrzení smazat jen tehdy, když žádná výměna ani dělení ochrany v TOMTO běhu právě neběží — jinak
           // patří jí a pád by o ni připravil (Codex 28. 11., 3. kolo, P1-4). `pendingResize` ze startovní značky ne:
           // výstup, který nikdy nevznikl, by značku držel napořád (oponentura, 4. kolo, P2-2).
-          if (this.legOpsInFlight === 0 && this.splitRunning.size === 0) this.setReplaceMarker(null);
+          if (this.legOpsInFlight === 0 && this.splitRunning.size === 0 && this.stopGrowRunning.size === 0) this.setReplaceMarker(null);
           // Trvající nesoulad ochrany se po potvrzení ohlásí znovu (po lhůtě) — potvrzení ho neschová.
           this.protectiveReported.clear();
           this.watchProtective();
@@ -1489,9 +1728,15 @@ export class LocalExec {
           }
           // Pracující samostatná ochrana = pozice se hlídá jedním výstupem; další vstup by ji rozešel s pozicí
           // (opačný by pozici zavřel a ochrana by zůstala sama, stejnosměrný by kryla jen zčásti).
+          // Výjimka (`stopAdd`, Filip 7. 12. 2026): holý Market do pozice s jediným samostatným SL na celé množství — SL se
+          // po vyplnění zvětší na celou pozici (`stopAddAdmission`, tok níže).
+          let growStop: BrokerOrder | null = null;
           if ([...this.orders.values()].some((order) => order.symbol === symbol && !TERMINAL.has(order.status) && order.tag?.startsWith(PROTECT_TAG))
             || [...this.reserved].some(([reservedTag, item]) => item.symbol === symbol && reservedTag.startsWith(PROTECT_TAG))) {
-            return refuse('pozice má samostatný SL/TP — další vstup teď nejde; nejdřív pozici zavři nebo ochranu zruš');
+            const admission = this.stopAddAdmission(accountId, symbol, side, quantity, orderType, command.stopPrice as number | undefined,
+              command.targetPrice as number | undefined, command.reduceOnly === true, context?.route, null);
+            if (!admission.stop) return refuse(admission.problem ?? 'pozice má samostatný SL/TP — další vstup teď nejde; nejdřív pozici zavři nebo ochranu zruš');
+            growStop = admission.stop;
           }
           const clientId = typeof command.clientId === 'string' ? command.clientId : '';
           if (!CLIENT_ID.test(clientId)) refuse('clientId musí mít 1–30 znaků [A-Za-z0-9_-]');
@@ -1576,7 +1821,7 @@ export class LocalExec {
               return 'Pozice a potvrzená vyplnění se zatím neshodují — nový vstup neodesílám.';
             }
             const other = [...this.orders.values()].some(order => order.symbol === symbol && !TERMINAL.has(order.status)
-              && !order.tag?.startsWith('ui-') && !this.isLeg(accountId, order.brokerOrderId));
+              && !order.tag?.startsWith('ui-') && !this.isLeg(accountId, order.brokerOrderId) && order.brokerOrderId !== growStop?.brokerOrderId);
             return other ? 'na kontraktu pracuje příkaz zadaný jinde — nový vstup neodesílám' : null;
           };
           // Rychlá řada holých Marketů (lišta): na kontraktu není nic jiného než takové tržní příkazy. Počítá se
@@ -1653,7 +1898,7 @@ export class LocalExec {
             // Víc vstupů nesmí obejít vypnuté přikoupení bez SL/TP (Codex 29. 11., A–E P1-7).
             ? (!hasLegs && this.config.bareAdd !== true ? 'přikoupit bez SL/TP jde jen se zapnutým přikoupením bez ochrany — přidej SL/TP' : this.freeAddProblem(accountId, symbol, side, hasLegs, ownTag))
             : this.scaleInProblem(accountId, symbol, side, stopPrice, targetPrice, ownTag, orderType, bareRun));
-          if (adding && !bareRun) {
+          if (adding && !bareRun && growStop === null) {
             if (orderType === 'Stop' && !multi) return refuse('přikoupení jde Marketem nebo Limitem');
             const problem = addProblem(null);
             if (problem) return refuse(problem);
@@ -1704,6 +1949,11 @@ export class LocalExec {
             // Kopírka (follower): těsně před zápisem nového rizika — mezitím mohla přijít brzda (oponentura N5).
             return reduceOnly ? null : this.config.writeGate?.(context?.route) ?? null;
           };
+          if (growStop !== null) return await this.runStopAdd({
+            accountId, symbol, side, quantity, tag, request, stop: growStop, route: context?.route,
+            late: () => consentNow() ?? rmsProblem(tag) ?? accountProblem() ?? (multi ? crowdProblem(tag) : null),
+            release,
+          });
           if (stopTicks === undefined && targetTicks === undefined) {
             const late = consentNow();
             if (late) { this.reserved.delete(tag); return refuse(late); }
@@ -2024,6 +2274,8 @@ export class LocalExec {
                 const tick = this.config.symbols[symbol]?.tickSize ?? 0;
                 if (near === null || oldPrice === undefined || tick <= 0 || Math.abs(near - oldPrice) < 8 * tick) return refuse('trh je blízko stávající ochrany — výměnu u víc kusů teď neodesílám');
               }
+              // Jediné místo pro značku drží běžící přikoupení se zvětšením SL (i na jiném kontraktu) — nepřepsat ho.
+              if (this.stopGrowRunning.size > 0) return refuse('právě běží přikoupení se zvětšením SL — výměnu ochrany zkus za okamžik');
               if (!this.setReplaceMarker({ symbol, at: this.now() })) return refuse('značku výměny ochrany nejde uložit — nic neměním');
               // 1) Zrušit původní nohu a POČKAT na potvrzení stavem. Bez potvrzení se pár nezadává (hrozily by dvě ochrany).
               try {
@@ -2512,6 +2764,7 @@ export class LocalExec {
             if (market === null) return refuse('služba nemá čerstvou cenu — částečné zavření neodesílám');
             if (net0 > 0 ? market <= part.stop.stopPrice! : market >= part.stop.stopPrice!) return refuse('trh je u SL — částečné zavření neodesílám');
             const exitTag = `ui-red-${reduceId}`;
+            if (this.stopGrowRunning.size > 0) return refuse('právě běží přikoupení se zvětšením SL — částečné zavření zkus za okamžik');
             if (!this.setReplaceMarker({ symbol, at: this.now(), resize: { entryId: part.entryId, exitTag, expectNet: net0 - Math.sign(net0) } })) return refuse('značku změny ochrany nejde uložit — nic neměním');
             this.seenClientIds.add(`reduce:${reduceId}`);
             this.legsMoving.add(symbol);

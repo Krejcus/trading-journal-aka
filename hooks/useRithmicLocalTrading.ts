@@ -840,8 +840,23 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: stopOrder.price ?? null, targetPrice: targetOrder.price ?? null, canAdd: reason === null, reason,
       pendingAdd: waitingAdd ? { price: waitingAdd.price ?? null, quantity: waitingAdd.quantity, orderType: 'Limit' } : null };
   }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pozice hlídaná jen samostatným SL na celé množství (a nic jiného na kontraktu): přikoupení holým Marketem, služba
+  // pak SL zvětší (`stopAdd`, Filip 7. 12. 2026). Jen nabídka v lístku; všechno znovu ověří služba.
+  const growStopId = (() => {
+    if (!net || state?.stopAdd !== true) return null;
+    const live = orders.filter((order) => order.status !== 'filled' && order.status !== 'canceled' && order.status !== 'rejected');
+    const only = live.length === 1 ? live[0] : null;
+    return only && only.tag?.startsWith('uiprot-') && only.role === 'stop' && only.status === 'working' && only.filledQuantity === 0
+      && only.quantity === Math.abs(net.netQuantity) && only.side !== (net.netQuantity > 0 ? 'Buy' : 'Sell') ? only.orderId : null;
+  })();
+  const growScaleIn = useMemo<LiveTicketScaleIn | null>(() => {
+    if (!net || growStopId === null) return null;
+    const quantity = Math.abs(net.netQuantity);
+    const reason = quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.' : null;
+    return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: null, targetPrice: null, canAdd: reason === null, reason, pendingAdd: null, growStop: true };
+  }, [growStopId, limits, net?.netQuantity]); // eslint-disable-line react-hooks/exhaustive-deps
   const multiEntry = state?.multiEntry === true;
-  const scaleIn = multiEntry ? freeScaleIn : strictScaleIn;
+  const scaleIn = growScaleIn ?? (multiEntry ? freeScaleIn : strictScaleIn);
   scaleInRef.current = scaleIn;
 
   const position = useMemo<LiveChartPosition | null>(() => {

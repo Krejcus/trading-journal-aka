@@ -205,7 +205,9 @@ describe('hook místního procesu', () => {
     // Bez zapnutých více vstupů ve službě (`state.multiEntry`) platí dosavadní přísné přikoupení.
     expect(hook).toMatch(/if \(!reducing && \(!sameSide \|\| \(!multi && \(!add\?\.canAdd \|\| \(draft\.orderType !== 'Market' && draft\.orderType !== 'Limit'\)\)\)\)\) \{/);
     expect(hook).toMatch(/const multi = stateRef\.current\?\.multiEntry === true;/);
-    expect(hook).toMatch(/const scaleIn = multiEntry \? freeScaleIn : strictScaleIn;/);
+    // Pozice hlídaná jen samostatným SL (`stopAdd`, 7. 12. 2026): přednost má nabídka holého Marketu se zvětšením SL.
+    expect(hook).toMatch(/const scaleIn = growScaleIn \?\? \(multiEntry \? freeScaleIn : strictScaleIn\);/);
+    expect(hook).toMatch(/if \(!net \|\| state\?\.stopAdd !== true\) return null;/);
     expect(hook).toMatch(/const sameSide = held !== 0 && \(draft\.side === 'Buy'\) === \(held > 0\);/);
     // Odebrání z pozice (26. 11. 2026): jen holý Market proti pozici bez SL/TP, s výslovným úmyslem z lišty.
     expect(hook).toMatch(/const reducing = draft\.reduceOnly === true && add != null && !sameSide && add\.stopLoss == null && add\.targetPrice == null\s+&& draft\.orderType === 'Market' && draft\.stopLoss === undefined && draft\.takeProfit === undefined;/);

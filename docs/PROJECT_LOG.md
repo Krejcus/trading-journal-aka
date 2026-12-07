@@ -81,6 +81,34 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-07 — Claude: přikoupení do pozice se samostatným SL (`stopAdd`) — NENASAZENO (větev `claude/project-thread-t2vx12`)
+
+- **Proč:** Filip v živém obchodu nemohl přikoupit. SL přidal k pozici zvlášť (`uiprot-`) a služba pak schválně
+  odmítala každý další vstup („pozice má samostatný SL/TP“), appka přikoupení ani nenabídla. Logy služby: žádný
+  příkaz nedorazil, RMS ani Rithmic nic neodmítly.
+- **Rozhodnutí Filipa (karta 7. 12.):** holý Market do pozice a služba pak samostatný SL zvětší na celou pozici; krátké
+  okno, kdy jsou přikoupené kusy bez ochrany, přijímá. Varianta „přikoupení nese vlastní SL“ zamítnuta.
+- **Služba** (`localExec.ts` `stopAddAdmission` + `runStopAdd`): jen holý Market na stranu pozice, kterou kryje PRÁVĚ
+  jeden vlastní samostatný Stop na celé množství a nic jiného na kontraktu; trh ≥ 4 ticky od SL; výsledné množství SL
+  pod stropem příkazu (služba i RMS `limits.order`); odstup od posledního zápisu do ochrany. Tok: durable značka
+  `grow` → Market → vyplnění potvrzené stavem (kniha = vyplnění = původní + vyplněno) → kontrola SL (pracuje, beze
+  změny ceny/množství, nic vyplněno) → Modify množství (cena beze změny) → potvrzení stavem. Zvětšení SL snižuje
+  riziko, takže ho nehlídá souhlas, zastavení ani blokace (jen Zavřít). Nic se neopakuje; každý nejasný konec =
+  incident `stop-add-*`, blokace a `legsUncertain`; značka zůstává (ack ji za běhu nesmaže, start po pádu hlásí
+  přerušené přikoupení). Zavřít během toku: SL se nezvětšuje, na potvrzenou nulu se čeká, bez incidentu.
+- **Kopírka:** pod rozesíláním (zapnuto nebo otevřená epizoda) odmítne každý vstup do kontraktu s `uiprot-` — zvětšení
+  SL followerům nezrcadlí. Follower (`route: 'copy'`) nikdy.
+- **Konfigurace:** nová funkce `stopAdd` (výchozí vypnuto, s povinným SL se vypne, instalátor ji bere jako změnu
+  rizika). Rithmic Test ji má zapnutou sám. Pořadí nasazení: nejdřív služba, pak konfigurace (stará služba neznámý klíč
+  odmítne celou konfiguraci — fail-closed).
+- **Appka:** lístek nabídne holý Market s textem „SL se pak sám zvětší na celou pozici“ (`growStop`), jen zobrazení.
+- **Oponentura:** návrh OPRAVIT (13 nálezů) → zapracováno 1–9, 11, 12; diff OK S VÝHRADAMI → doplněny testy (dvojklik,
+  ack během toku, zrušený SL, restart se značkou, Zavřít bez incidentu, kopírka, instalátor), čekání na nulu po Zavřít,
+  výměna ochrany / dělení vstupu neodstartuje během toku. Nezapracováno: ruční „SL na celou pozici“ jako cesta ven po
+  incidentu (nález 10), test částečného vyplnění Marketu a výpadku spojení uprostřed toku.
+- **NEOVĚŘENO proti brokerovi:** jak Rithmic bere `quantity` při Modify Stopu (celek × zbytek, zachová basket?).
+  Před zapnutím na skutečném účtu změřit na Rithmic Test. 6 padajících testů celé sady padá i na `main` (prostředí).
+
 ### 2026-12-07 — Claude: obchody z Rithmicu se ukládají do historie obchodů (plnění, posuny SL/TP, poplatky) — PR 57, databáze nasazena 7. 12., služba na Macu čeká na restart bez pozice
 
 - **Proč:** Filip: „obchody se neukládají… do historie obchodů, aby tam fungovalo to zkontrolovat, posuny SL/TP, kompletně
