@@ -63,7 +63,8 @@ export const clearLegacyLiveTheme = (): void => {
 
 // --- Server ---
 
-let pending: AccountTheme | null = null;
+// Neuložená volba patří účtu, na kterém vznikla: po přepnutí účtu se nepošle pod cizí user_id.
+let pending: (AccountTheme & { userId: string }) | null = null;
 
 const sessionUserId = async (): Promise<string | null> => {
   try { return (await supabase.auth.getSession()).data.session?.user?.id ?? null; } catch { return null; }
@@ -72,10 +73,9 @@ const sessionUserId = async (): Promise<string | null> => {
 const flush = async (): Promise<void> => {
   const choice = pending;
   if (!choice) return;
-  const userId = await sessionUserId();
-  if (!userId) return;
+  if (await sessionUserId() !== choice.userId) return;
   try {
-    const { error } = await supabase.from(TABLE).upsert({ user_id: userId, theme: choice.theme, changed_at: choice.at });
+    const { error } = await supabase.from(TABLE).upsert({ user_id: choice.userId, theme: choice.theme, changed_at: choice.at });
     if (!error && pending === choice) pending = null;
   } catch { /* bez sítě: zkusí se po připojení nebo při návratu do appky */ }
 };
@@ -83,9 +83,12 @@ const flush = async (): Promise<void> => {
 /** Uloží volbu k účtu hned (bez čekání na uložení preferencí). */
 export const pushAccountTheme = (theme: AppTheme, at: number): void => {
   if (!isAppTheme(theme) || !(at > 0)) return;
-  if (pending && pending.at > at) return;
-  pending = { theme, at };
-  void flush();
+  void sessionUserId().then(userId => {
+    if (!userId) return;
+    if (pending && pending.userId === userId && pending.at > at) return;
+    pending = { userId, theme, at };
+    void flush();
+  });
 };
 
 /**
@@ -116,7 +119,6 @@ export function startAccountThemeSync(
 
   let channel: ReturnType<typeof supabase.channel> | null = null;
   try {
-    let subscribedOnce = false;
     channel = supabase.channel(`app-theme-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: TABLE, filter: `user_id=eq.${userId}` }, payload => {
         if (stopped) return;
@@ -125,9 +127,9 @@ export function startAccountThemeSync(
       })
       .subscribe(status => {
         if (status !== 'SUBSCRIBED' || stopped) return;
-        // Po obnově spojení dočíst, co mezitím uteklo.
-        if (subscribedOnce) void pull();
-        subscribedOnce = true;
+        // Dočíst po prvním přihlášení k odběru (změna mezi úvodním čtením a odběrem)
+        // i po každé obnově spojení.
+        void pull();
       });
   } catch {
     channel = null;
