@@ -81,6 +81,17 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-07 — Claude: VWAP hned i po rychlém posunu (větev `claude/project-thread-d67i5e`)
+
+- **Filip:** po posunu daleko doleva a rychle doprava je chvíli graf bez čar VWAP, pak se dočtou.
+- Příčina: levely (vč. VWAP) se počítají z okna kolem záběru, které končí jeho pravým okrajem;
+  nové okno až 100 ms po posunu + přepočet. Levely „aktuálního dne“ se tím záměrně řídí záběrem.
+- Oprava: VWAP a pásma mimo přehrávání přes všechna načtená data (`updateSessionVwap`, navazuje:
+  přepočet jen posledního obchodního dne, starší bary se ověřují bar po baru, jinak plný výpočet).
+  Hodnoty bod po bodu stejné jako dřív (test). Cena: nová svíčka ~2,8 ms na 30 000 barů (node),
+  plný výpočet ~8,6 ms. Vodorovné levely beze změny (dál podle záběru).
+- PR 51 nasazen 6. 12.; měřič `klid-20261206` má zatím jen 5 minut z PC (7. 12.), na závěr málo.
+
 ### 2026-12-06 — Claude: výpadky spojení přes víkend už nepálí týdenní rozpočet dotazů RMS — NENASAZENO (větev `claude/project-thread-sjvx6n`)
 
 - **Příčina:** v noci z 5. na 6. 12. (víkendová údržba Rithmicu + uspávání Macu) padalo spojení k příkazům; každá automatická obnova = přihlášení = 1 dotaz. Strop služby 400 došel 6. 12. v 7:41 → adaptér se zastavil s incidentem `state-undetermined`, služba skončila a launchd ji každých 30 s pouští znovu. Smyčka nic nespotřebovává: `accountLoginPrecheck` vyhodí chybu ještě před připojením (ani ticker se nepřihlásí). Strop se obnoví v pondělí 00:00 UTC.

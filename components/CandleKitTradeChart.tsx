@@ -118,7 +118,9 @@ import {
 } from '../services/marketData';
 import {
   calculateLiquidityLevels,
+  updateSessionVwap,
   EMPTY_LIQUIDITY_DAY_CONTEXT,
+  type SessionVwapState,
   type LiquidityLevelsResult,
 } from '../services/liquidityLevels';
 import {
@@ -3328,7 +3330,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   // synchronně a chování je stejné jako dřív.
   const levelsEpoch = useThrottledEpoch(candles, replayActive && visibleLevels, REPLAY_LEVELS_THROTTLE_MS);
   const levelsContext = indicatorContextWindow(candles, replayActive ? null : levelViewport, LEVEL_CONTEXT_BARS[nearestBuiltinTimeframe(timeframe)], renderedCandleWindow.end);
-  const liquidityLevels = useMemo(
+  const liquidityLevelsForView = useMemo(
     () => {
       if (!visibleLevels) return EMPTY_LIQUIDITY_LEVELS;
       const source = candlesRef.current;
@@ -3339,6 +3341,21 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     // přehrávání ho přebírá škrcená epocha a data se čtou z refů.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [replayActive ? levelsEpoch : candles, replayActive ? null : levelsContext.start, replayActive ? null : levelsContext.end, indicatorSettings.levels, timeframe, visibleLevels],
+  );
+  // VWAP a pásma mimo přehrávání přes všechna načtená data (do konce okna), ne
+  // jen kolem záběru: po rychlém posunu doprava je čára vidět hned, bez
+  // čekání na přepočet levelů. Levely „aktuálního dne“ se dál řídí záběrem.
+  // Navazuje na předchozí výpočet (nová svíčka = přepočet jen posledního dne).
+  const fullVwapStateRef = useRef<SessionVwapState | null>(null);
+  const fullVwap = useMemo(() => {
+    if (!visibleLevels || !indicatorSettings.levels.showVwap || replayActive) { fullVwapStateRef.current = null; return null; }
+    const next = updateSessionVwap(fullVwapStateRef.current, candleWindowSlice(candles, { start: 0, end: renderedCandleWindow.end }), indicatorSettings.levels);
+    fullVwapStateRef.current = next;
+    return next.bands;
+  }, [candles, indicatorSettings.levels, renderedCandleWindow.end, replayActive, visibleLevels]);
+  const liquidityLevels = useMemo(
+    () => (fullVwap ? { ...liquidityLevelsForView, ...fullVwap } : liquidityLevelsForView),
+    [fullVwap, liquidityLevelsForView],
   );
   const liquidityLevelsRef = useRef(liquidityLevels);
   liquidityLevelsRef.current = liquidityLevels;

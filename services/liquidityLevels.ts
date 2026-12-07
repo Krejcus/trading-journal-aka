@@ -214,6 +214,64 @@ const widthInAtr = (high: number | undefined, low: number | undefined, atr: numb
   high === undefined || low === undefined || !atr || atr <= 0 ? null : (high - low) / atr
 );
 
+export type SessionVwapBands = Pick<LiquidityLevelsResult, 'vwap' | 'upper1' | 'lower1' | 'upper2' | 'lower2'>;
+type VwapSettings = Pick<LevelsIndicatorSettings, 'dev1Multiplier' | 'dev2Multiplier'>;
+// `prefix` = kopie hodnot barů před posledním dnem (ne odkazy): oprava baru na místě se pozná.
+export type SessionVwapState = { prefix: Float64Array; lastDayStart: number; dev1: number; dev2: number; bands: SessionVwapBands };
+const BAR_FIELDS = 6;
+const writeBar = (target: Float64Array, index: number, bar: MarketCandle) => {
+  const at = index * BAR_FIELDS;
+  target[at] = bar.time; target[at + 1] = bar.open; target[at + 2] = bar.high; target[at + 3] = bar.low; target[at + 4] = bar.close; target[at + 5] = bar.volume;
+};
+const sameBar = (source: Float64Array, index: number, bar: MarketCandle) => {
+  const at = index * BAR_FIELDS;
+  return source[at] === bar.time && source[at + 1] === bar.open && source[at + 2] === bar.high && source[at + 3] === bar.low && source[at + 4] === bar.close && source[at + 5] === bar.volume;
+};
+
+/**
+ * Jen VWAP a pásma (stejný výpočet jako v `calculateLiquidityLevels`, nulování každým obchodním dnem).
+ * Graf ji počítá přes všechna načtená data, ať je čára vidět hned i po rychlém posunu, nezávisle na
+ * záběru, podle kterého se počítají levely „aktuálního dne“. Navazuje na předchozí výpočet: přepočítá
+ * jen poslední obchodní den, pokud se bary před ním nezměnily (ověřuje se každý bar), jinak vše.
+ */
+export function updateSessionVwap(previous: SessionVwapState | null, candles: readonly MarketCandle[], settings: VwapSettings): SessionVwapState {
+  let from = 0;
+  if (previous && previous.dev1 === settings.dev1Multiplier && previous.dev2 === settings.dev2Multiplier
+    && previous.lastDayStart <= candles.length) {
+    let same = true;
+    for (let index = 0; index < previous.lastDayStart; index += 1) {
+      if (!sameBar(previous.prefix, index, candles[index]!)) { same = false; break; }
+    }
+    if (same) from = previous.lastDayStart;
+  }
+  const bands: SessionVwapBands = from > 0
+    ? { vwap: previous!.bands.vwap.slice(0, from), upper1: previous!.bands.upper1.slice(0, from), lower1: previous!.bands.lower1.slice(0, from), upper2: previous!.bands.upper2.slice(0, from), lower2: previous!.bands.lower2.slice(0, from) }
+    : { vwap: [], upper1: [], lower1: [], upper2: [], lower2: [] };
+  let dayKey = from > 0 ? tradingDayKey(candles[from]?.time ?? 0) : '';
+  let lastDayStart = from;
+  let volume = 0, pv = 0, pv2 = 0;
+  for (let index = from; index < candles.length; index += 1) {
+    const candle = candles[index]!;
+    const nextDay = tradingDayKey(candle.time);
+    if (nextDay !== dayKey) { dayKey = nextDay; volume = 0; pv = 0; pv2 = 0; lastDayStart = index; }
+    const typical = (candle.high + candle.low + candle.close) / 3;
+    const v = Math.max(0, candle.volume);
+    volume += v; pv += typical * v; pv2 += typical * typical * v;
+    const mean = volume > 0 ? pv / volume : typical;
+    const deviation = Math.sqrt(volume > 0 ? Math.max(0, pv2 / volume - mean * mean) : 0);
+    bands.vwap.push({ time: candle.time, value: mean });
+    bands.upper1.push({ time: candle.time, value: mean + deviation * settings.dev1Multiplier });
+    bands.lower1.push({ time: candle.time, value: mean - deviation * settings.dev1Multiplier });
+    bands.upper2.push({ time: candle.time, value: mean + deviation * settings.dev2Multiplier });
+    bands.lower2.push({ time: candle.time, value: mean - deviation * settings.dev2Multiplier });
+  }
+  const prefix = new Float64Array(lastDayStart * BAR_FIELDS);
+  for (let index = 0; index < lastDayStart; index += 1) writeBar(prefix, index, candles[index]!);
+  return { prefix, lastDayStart, dev1: settings.dev1Multiplier, dev2: settings.dev2Multiplier, bands };
+}
+
+export const calculateSessionVwap = (candles: readonly MarketCandle[], settings: VwapSettings): SessionVwapBands => updateSessionVwap(null, candles, settings).bands;
+
 export function calculateLiquidityLevels(candles: MarketCandle[], settings: LevelsIndicatorSettings): LiquidityLevelsResult {
   const empty: LiquidityLevelsResult = {
     levels: [], sessionBoxes: [], vwap: [], upper1: [], lower1: [], upper2: [], lower2: [],
