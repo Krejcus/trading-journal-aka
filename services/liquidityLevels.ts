@@ -216,9 +216,17 @@ const widthInAtr = (high: number | undefined, low: number | undefined, atr: numb
 
 export type SessionVwapBands = Pick<LiquidityLevelsResult, 'vwap' | 'upper1' | 'lower1' | 'upper2' | 'lower2'>;
 type VwapSettings = Pick<LevelsIndicatorSettings, 'dev1Multiplier' | 'dev2Multiplier'>;
-export type SessionVwapState = { input: readonly MarketCandle[]; lastDayStart: number; dev1: number; dev2: number; bands: SessionVwapBands };
-
-const sameBar = (a: MarketCandle, b: MarketCandle) => a.time === b.time && a.open === b.open && a.high === b.high && a.low === b.low && a.close === b.close && a.volume === b.volume;
+// `prefix` = kopie hodnot barů před posledním dnem (ne odkazy): oprava baru na místě se pozná.
+export type SessionVwapState = { prefix: Float64Array; lastDayStart: number; dev1: number; dev2: number; bands: SessionVwapBands };
+const BAR_FIELDS = 6;
+const writeBar = (target: Float64Array, index: number, bar: MarketCandle) => {
+  const at = index * BAR_FIELDS;
+  target[at] = bar.time; target[at + 1] = bar.open; target[at + 2] = bar.high; target[at + 3] = bar.low; target[at + 4] = bar.close; target[at + 5] = bar.volume;
+};
+const sameBar = (source: Float64Array, index: number, bar: MarketCandle) => {
+  const at = index * BAR_FIELDS;
+  return source[at] === bar.time && source[at + 1] === bar.open && source[at + 2] === bar.high && source[at + 3] === bar.low && source[at + 4] === bar.close && source[at + 5] === bar.volume;
+};
 
 /**
  * Jen VWAP a pásma (stejný výpočet jako v `calculateLiquidityLevels`, nulování každým obchodním dnem).
@@ -229,10 +237,10 @@ const sameBar = (a: MarketCandle, b: MarketCandle) => a.time === b.time && a.ope
 export function updateSessionVwap(previous: SessionVwapState | null, candles: readonly MarketCandle[], settings: VwapSettings): SessionVwapState {
   let from = 0;
   if (previous && previous.dev1 === settings.dev1Multiplier && previous.dev2 === settings.dev2Multiplier
-    && previous.lastDayStart <= candles.length && previous.lastDayStart <= previous.input.length) {
+    && previous.lastDayStart <= candles.length) {
     let same = true;
     for (let index = 0; index < previous.lastDayStart; index += 1) {
-      if (!sameBar(previous.input[index]!, candles[index]!)) { same = false; break; }
+      if (!sameBar(previous.prefix, index, candles[index]!)) { same = false; break; }
     }
     if (same) from = previous.lastDayStart;
   }
@@ -257,7 +265,9 @@ export function updateSessionVwap(previous: SessionVwapState | null, candles: re
     bands.upper2.push({ time: candle.time, value: mean + deviation * settings.dev2Multiplier });
     bands.lower2.push({ time: candle.time, value: mean - deviation * settings.dev2Multiplier });
   }
-  return { input: candles, lastDayStart, dev1: settings.dev1Multiplier, dev2: settings.dev2Multiplier, bands };
+  const prefix = new Float64Array(lastDayStart * BAR_FIELDS);
+  for (let index = 0; index < lastDayStart; index += 1) writeBar(prefix, index, candles[index]!);
+  return { prefix, lastDayStart, dev1: settings.dev1Multiplier, dev2: settings.dev2Multiplier, bands };
 }
 
 export const calculateSessionVwap = (candles: readonly MarketCandle[], settings: VwapSettings): SessionVwapBands => updateSessionVwap(null, candles, settings).bands;

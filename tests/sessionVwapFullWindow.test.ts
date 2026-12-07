@@ -44,3 +44,15 @@ describe('VWAP navazuje na předchozí výpočet', () => {
     expect(updateSessionVwap(first, prepended, settings).bands).toEqual(calculateSessionVwap(prepended, settings));
   });
 });
+
+describe('VWAP: oprava baru na místě', () => {
+  it('změněný starší bar ve stejném objektu přepočítá vše', async () => {
+    const { updateSessionVwap } = await import('../services/liquidityLevels');
+    const settings = DEFAULT_INDICATOR_SETTINGS.levels;
+    const bars = candles.map(bar => ({ ...bar }));
+    const first = updateSessionVwap(null, bars, settings);
+    bars[10]!.volume += 500;
+    bars[10]!.close += 4;
+    expect(updateSessionVwap(first, bars, settings).bands).toEqual(calculateSessionVwap(bars, settings));
+  });
+});
