@@ -177,6 +177,7 @@ import AppBackground from './components/AppBackground';
 import BootTransition from './components/BootTransition';
 import { animatePageEnter } from './lib/pageEnter';
 import { incomingThemeToApply, readThemeUpdatedAt, writeThemeUpdatedAt, type AppTheme } from './lib/themeSync';
+import { clearLegacyLiveTheme, pushAccountTheme, reportCurrentAppTheme, startAccountThemeSync, subscribeAppThemeRequests } from './services/appThemeSync';
 import { APPEARANCE_CACHE_KEY, normalizeAppearance, readCachedAppearance, type AppearanceSettings } from './lib/appearance';
 
 import { isSupabaseConfigured, supabase } from './services/supabase';
@@ -1372,7 +1373,37 @@ const App: React.FC = () => {
     writeThemeUpdatedAt(safeLocalStorage(), at);
     markPreferencesDirty();
     setTheme(next);
+    // Ostatním zařízením hned (Realtime), ne až s uložením preferencí.
+    pushAccountTheme(next, at);
   };
+  const changeThemeRef = useRef(changeTheme);
+  changeThemeRef.current = changeTheme;
+  // Motiv z účtu (preference nebo Realtime) platí, jen když je jeho volba novější
+  // než volba tohoto zařízení: synchronizace nikdy nevrátí čerstvou změnu zpět.
+  const adoptAccountTheme = (incoming: unknown, incomingAt: unknown) => {
+    const next = incomingThemeToApply({
+      incoming, incomingAt, current: themeRef.current,
+      localAt: themeUpdatedAtRef.current, hasLocalChoice: themeHasLocalChoiceRef.current,
+    });
+    if (next) {
+      themeRef.current = next;
+      setTheme(next);
+    }
+    // Zařízení si pamatuje i čas volby, kterou už má, aby ho starší zápis nepřepsal.
+    if (typeof incomingAt === 'number' && incomingAt > themeUpdatedAtRef.current && incoming === themeRef.current) {
+      themeUpdatedAtRef.current = incomingAt;
+      writeThemeUpdatedAt(safeLocalStorage(), incomingAt);
+    }
+    if (incoming) themeHasLocalChoiceRef.current = true;
+  };
+  const adoptAccountThemeRef = useRef(adoptAccountTheme);
+  adoptAccountThemeRef.current = adoptAccountTheme;
+  // Přepínač motivu v liště LIVE grafu mění motiv celé appky.
+  useEffect(() => subscribeAppThemeRequests(next => {
+    if (next !== themeRef.current) changeThemeRef.current(next);
+  }), []);
+  useEffect(() => { reportCurrentAppTheme(theme); }, [theme]);
+  useEffect(() => { clearLegacyLiveTheme(); }, []);
 
   // Barva zvýraznění (dřív Nastavení → Systém) je zrušená: appka drží výchozí
   // modrou a barvy pozadí řeší Vzhled. Starou volbu z localStorage uklidíme.
@@ -1908,28 +1939,14 @@ const App: React.FC = () => {
     if (Array.isArray(prefs.constitutionRules)) setConstitutionRules(prefs.constitutionRules);
     if (Array.isArray(prefs.careerRoadmap)) setCareerRoadmap(prefs.careerRoadmap);
     if (prefs.businessSettings) setBusinessSettings(prefs.businessSettings || { taxRatePct: 15, defaultPropThreshold: 150 });
-    // Téma z účtu platí, jen když je jeho volba novější než volba tohoto zařízení:
-    // synchronizace na pozadí tak nikdy nevrátí čerstvou změnu uživatele zpět.
-    const incomingTheme = incomingThemeToApply({
-      incoming: prefs.theme, incomingAt: prefs.themeUpdatedAt, current: themeRef.current,
-      localAt: themeUpdatedAtRef.current, hasLocalChoice: themeHasLocalChoiceRef.current,
-    });
-    if (incomingTheme) {
-      themeRef.current = incomingTheme;
-      setTheme(incomingTheme);
-    }
-    // Zařízení si pamatuje i čas volby, kterou už má, aby ho starší zápis nepřepsal.
-    if (typeof prefs.themeUpdatedAt === 'number' && prefs.themeUpdatedAt > themeUpdatedAtRef.current && prefs.theme === themeRef.current) {
-      themeUpdatedAtRef.current = prefs.themeUpdatedAt;
-      writeThemeUpdatedAt(safeLocalStorage(), prefs.themeUpdatedAt);
-    }
-    if (prefs.theme) themeHasLocalChoiceRef.current = true;
+    // Téma z účtu platí, jen když je jeho volba novější než volba tohoto zařízení.
+    adoptAccountThemeRef.current(prefs.theme, prefs.themeUpdatedAt);
     // Režim (Funded / Challenge / Vše) je volba tohoto zařízení jako téma: uložená
     // místní volba má přednost. Hodnota z DB se použije jen bez ní (nové zařízení,
     // po odhlášení) — jinak starší DB hodnota (neuložená změna při výpadku DB,
     // jiné zařízení) po reloadu přepnula filtr zpátky na „Vše“.
     if (prefs.dashboardMode && !readLocalDashboardMode()) setDashboardMode(prefs.dashboardMode);
-    // Vzhled se na rozdíl od tématu synchronizuje mezi zařízeními (uživatel to tak chce).
+    // Vzhled se synchronizuje mezi zařízeními (uživatel to tak chce).
     if (prefs.appearance) setAppearance(normalizeAppearance(prefs.appearance));
     if (prefs.systemSettings) setSystemSettings(prefs.systemSettings);
     if ((prefs as any).networkNotifications) setNetworkNotifications((prefs as any).networkNotifications);
@@ -2802,6 +2819,24 @@ const App: React.FC = () => {
       return () => clearTimeout(timer);
     }
   }, [weeklyFocusList, canSave]);
+
+  // Motiv účtu hned na všech zařízeních: Realtime na řádku app_theme_settings.
+  useEffect(() => {
+    if (!session || !isInitialLoadDone) return;
+    return startAccountThemeSync(session.user.id, {
+      onRemote: choice => {
+        adoptAccountThemeRef.current(choice.theme, choice.at);
+        // Tohle zařízení má novější volbu (změna bez sítě): pošle ji dál.
+        if (themeUpdatedAtRef.current > choice.at && themeRef.current !== choice.theme) {
+          pushAccountTheme(themeRef.current, themeUpdatedAtRef.current);
+        }
+      },
+      // Účet motiv ještě nemá: první zařízení s vlastní volbou ho založí.
+      onEmpty: () => {
+        if (themeHasLocalChoiceRef.current) pushAccountTheme(themeRef.current, themeUpdatedAtRef.current || Date.now());
+      },
+    });
+  }, [session, isInitialLoadDone]);
 
   // Nativní shell sleduje téma, aby tab bar ladil s obsahem.
   useEffect(() => {

@@ -81,6 +81,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-07 — Claude: motiv appky jeden pro celou appku a hned na všech zařízeních (větev `claude/project-thread-0wgsrk`)
+
+- **Proč:** Filip si na PC v liště LIVE grafu dal světlý motiv a v telefonu měl tmavý. Motiv LIVE byl jen v prohlížeči (`alphatrade:live-screen-theme`) a motiv appky šel jen v blobu preferences (uložení po 2 s, druhé zařízení ho vzalo až po návratu do appky po 30 s).
+- **Co:** samostatný motiv LIVE zrušen (`services/liveScreenTheme.ts` pryč, starý klíč se při startu maže); přepínač v liště grafu teď mění motiv celé appky (Tmavý / Světlý / OLED). Volba jde hned do tabulky `app_theme_settings` (jeden řádek na uživatele, `changed_at` v ms, trigger nepustí starší zápis) a ostatní zařízení ji dostanou přes Realtime (`services/appThemeSync.ts`). Rozhodování „novější vyhrává“ je dál `incomingThemeToApply`; blob preferences nese motiv dál jako záloha.
+- **Migrace `20261207090000_app_theme_sync.sql` APLIKOVÁNA 7. 12.** (SQL přes Supabase konektor z Macu + zápis do `schema_migrations`; `apply_migration` z cloudového vlákna se ruší sám). Bez tabulky by appka fungovala jako dřív, jen bez okamžité synchronizace. iPhone potřebuje nový build, aby měl odběr Realtime.
+
 ### 2026-12-07 — Claude: VWAP hned i po rychlém posunu (větev `claude/project-thread-d67i5e`)
 
 - **Filip:** po posunu daleko doleva a rychle doprava je chvíli graf bez čar VWAP, pak se dočtou.
