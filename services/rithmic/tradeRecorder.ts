@@ -151,6 +151,8 @@ export class TradeRecorder {
   private saveWarned = false;
   /** Kdy spojení spadlo (začátek mezery v záznamu); null = spojení běží nebo ještě neběželo. */
   private downSince: number | null = null;
+  /** Kontrakty, kde příkaz z výchozího stavu (chodí PŘED zprávou o spojení) ukázal změnu během mezery. */
+  private gapMoved = new Map<string, string>();
   private everConnected = false;
 
   constructor(private readonly deps: TradeRecorderDeps) {
@@ -235,6 +237,15 @@ export class TradeRecorder {
     const key = trackKey(order.accountId, order.brokerOrderId);
     let track = this.tracks.get(key);
     const at = Number.isFinite(order.updatedAt) ? order.updatedAt : this.now();
+    // Broker posílá příkazy výchozího stavu dřív než zprávu o spojení. Co se u nich v mezeře změnilo, se musí
+    // poznat tady, proti stavu PŘED přepsáním — jinak by porovnání při obnově vidělo už nový stav.
+    const openKey = episodeKey(order.accountId, order.symbol);
+    if (this.downSince !== null && this.open.has(openKey) && !this.gapMoved.has(openKey)) {
+      const moved = track
+        ? !track.end && (TERMINAL.has(order.status) || order.filledQuantity !== (track.filled ?? 0))
+        : order.filledQuantity > 0 && at >= this.downSince;
+      if (moved) this.gapMoved.set(openKey, order.brokerOrderId);
+    }
     if (!track) {
       // Příkaz, který služba poprvé vidí už hotový (výchozí stav po přihlášení), obchod nepopíše.
       if (TERMINAL.has(order.status)) return;
@@ -506,11 +517,13 @@ export class TradeRecorder {
         const now = snapshot.get(trackKey(track.accountId, track.orderId));
         return !now || TERMINAL.has(now.status) || now.filledQuantity !== (track.filled ?? 0);
       });
-      if (moved) { this.drop(key, `v mezeře spojení se změnil příkaz ${moved.orderId} — průběh obchodu není doložený`); continue; }
+      const movedId = moved?.orderId ?? this.gapMoved.get(key);
+      if (movedId !== undefined) { this.drop(key, `v mezeře spojení se změnil příkaz ${movedId} — průběh obchodu není doložený`); continue; }
       episode.gaps.push({ from: from ?? event.at, to: event.at });
       if (!episode.issues.includes('connection-gap')) episode.issues.push('connection-gap');
     }
     // Příkazy, které ve výchozím stavu už nejsou, v mezeře skončily — bez známého času a výsledku.
+    this.gapMoved.clear();
     const live = new Set(resync.orders.map((order) => trackKey(order.accountId, order.brokerOrderId)));
     for (const [key, track] of this.tracks) if (!track.end && !live.has(key)) track.end = { kind: 'cancel', at: event.at };
     for (const order of resync.orders) this.onOrder(order);

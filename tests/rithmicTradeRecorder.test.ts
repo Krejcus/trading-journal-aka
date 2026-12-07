@@ -360,6 +360,32 @@ describe('záznam obchodů — nálezy kontroly 7. 12.', () => {
     }
   });
 
+  it('restart: příkazy výchozího stavu chodí PŘED zprávou o spojení — změna v mezeře se pozná i tak', () => {
+    const position = { accountId: ACCOUNT, symbol: SYMBOL, netQuantity: 1 };
+    const run = (baseline: Partial<BrokerOrder> & { brokerOrderId: string }, later = 10_000) => {
+      const memory = memoryStore();
+      const first = harness({ store: memory });
+      first.fill('Buy', 1, 21_000);
+      first.roles.set('sl', 'stop');
+      first.order({ brokerOrderId: 'sl', stopPrice: 20_990 });
+      first.recorder.flush();
+      const second = harness({ store: memory });
+      second.net.set(`${ACCOUNT}:${SYMBOL}`, 1);
+      second.tick(later);
+      second.order(baseline);
+      const sl = { tag: '', brokerOrderId: 'sl', accountId: ACCOUNT, symbol: SYMBOL, side: 'Sell', orderType: 'Stop', quantity: 1, filledQuantity: 0, stopPrice: 20_990, status: 'working', updatedAt: second.now() } as BrokerOrder;
+      second.recorder.onEvent({ type: 'connection', connected: true, at: second.now(), resync: { accountIds: [ACCOUNT], positions: [position], orders: baseline.brokerOrderId === 'sl' ? [] : [sl], gapFills: [] } });
+      second.fill('Sell', 1, 21_020, { fillId: 'close' });
+      return second.recorder.page(null).records.length;
+    };
+    // SL se v mezeře vyplnil a pozice se vrátila jiným obchodem.
+    expect(run({ brokerOrderId: 'sl', stopPrice: 20_990, filledQuantity: 1, status: 'filled' })).toBe(0);
+    // Dosud neviděný příkaz vyplněný během mezery (ruční zavření a nový vstup).
+    expect(run({ brokerOrderId: 'x', orderType: 'Market', filledQuantity: 1, status: 'filled' })).toBe(0);
+    // Starý vyplněný příkaz z doby před mezerou obchod nezahodí.
+    expect(run({ brokerOrderId: 'old', orderType: 'Market', filledQuantity: 1, status: 'filled', updatedAt: 1 })).toBe(1);
+  });
+
   it('zbylý podmíněný obchod po čase zmizí a další skutečný obchod se uloží; ruční zavření jen podle vlastního zavření', () => {
     const h = harness();
     h.net.set(`${ACCOUNT}:${SYMBOL}`, null);
