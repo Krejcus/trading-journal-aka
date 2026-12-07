@@ -81,7 +81,7 @@ ne úkoly.
 
 ## Deník
 
-### 2026-12-07 — Claude: obchody z Rithmicu se ukládají do historie obchodů (plnění, posuny SL/TP, poplatky) — NENASAZENO (větev `claude/project-thread-sjq3jw`)
+### 2026-12-07 — Claude: obchody z Rithmicu se ukládají do historie obchodů (plnění, posuny SL/TP, poplatky) — PR 57, databáze nasazena 7. 12., služba na Macu čeká na restart bez pozice
 
 - **Proč:** Filip: „obchody se neukládají… do historie obchodů, aby tam fungovalo to zkontrolovat, posuny SL/TP, kompletně
   jako v Tradovate“. Od 23. 11. (konec importu z Tradovate) se z Rithmicu do `trades` nezapsalo nic.
@@ -94,7 +94,7 @@ ne úkoly.
     s `--trade-journal`.
   - **Appka** (`services/rithmicTradeJournalSync.ts`, hook `useRithmicLocalTrading`): na zprávu `trade-journal`
     (při připojení a po každém zavření) si záznamy vyzvedne (`op: 'trade-journal'`, mimo příkazy) a uloží funkcí
-    `save_rithmic_trade` (migrace `20261207100000_rithmic_trade_journal.sql`): obchod `journal:rithmic:…`
+    `save_rithmic_trade` (migrace `20261207125557_rithmic_trade_journal.sql`): obchod `journal:rithmic:…`
     s `needsReview`, soukromá historie do `trade_execution_history`, journal účet se založí sám
     (`meta.oauth.provider = 'rithmic'`, název = jméno účtu u Rithmicu, počáteční zůstatek = ranní hotovost).
     Idempotence přes tabulku `rithmic_journal_records` (dvě zařízení ani smazaný obchod nic nezdvojí).
@@ -111,8 +111,12 @@ ne úkoly.
   výhrady V2–V6; 3. kolo neběželo. Obchodní bezpečnost podle obou kol drží.
 - **Ověření:** tsc 0; vitest 4 760+ zelených, 6 selhání stejných jako na main (zsh/root a `marketCandlesHandler`);
   build OK; funkce databáze vyzkoušená na místním Postgresu 16 s náhradními tabulkami.
-- **NEOVĚŘENO:** proti skutečnému brokerovi (pořadí zpráv, role noh) a proti produkčnímu schématu. Projeví se až po
-  migraci, nasazení webu a restartu služby (po Filipově schválení). Známá omezení: záznam, který server odmítne
+- **Nasazení (7. 12., Filip schválil kartou „Nasadit vše, restart až bez pozice“):** migrace na produkci použita
+  (verze 20261207125557; advisoři: jen záměrné RLS bez politik a SECURITY DEFINER pro přihlášené), web sloučením
+  PR 57. Služba na Macu se aktualizuje instalátorem, až Filip nebude v pozici — dokud neběží nová služba, nic se
+  neukládá. Nález Codexu (příkazy výchozího stavu chodí před zprávou o spojení) opraven v 05d0928.
+- **NEOVĚŘENO:** proti skutečnému brokerovi (pořadí zpráv, role noh) — první skutečný obchod po restartu služby
+  zkontrolovat v historii. Známá omezení: záznam, který server odmítne
   (22023) nebo má neznámý kontrakt, se přeskočí jen s varováním v konzoli; ručně založený účet stejného jména se
   nespáruje; po nejednoznačné exekuci se na kontraktu do dalšího přihlášení nic neuloží (vidět v logu `[deník]`).
 
