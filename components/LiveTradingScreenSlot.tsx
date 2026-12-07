@@ -20,11 +20,6 @@ import type { BareLeaderTrade } from '../lib/manualBareClose';
 import type { LiveBareLegIntent } from '../lib/liveBareLeg';
 import type { LiveChartFills, LiveChartWorkingOrders } from '../hooks/useLiveChartData';
 import type { LiveCommandTraceStage, LiveCommandWorkerTiming } from '../lib/liveCommandPerformance';
-import {
-  getLiveScreenThemePreference,
-  resolveLiveScreenDark,
-  subscribeLiveScreenThemePreference,
-} from '../services/liveScreenTheme';
 
 /**
  * Obálka LIVE → Graf pro desk. Graf s workspace je těžký, a tak se načítá
@@ -195,11 +190,8 @@ const sameCopier = (left: LiveTradingCopierState, right: LiveTradingCopierState)
   && left.journalHealth === right.journalHealth
 );
 
-const LiveTradingScreenSlot: React.FC<Props> = ({ open, isDark: appIsDark, onCrash, ...rest }) => {
-  // LIVE má vlastní motiv (přepínač v liště grafu); „Podle aplikace“ = beze změny.
-  const [themePreference, setThemePreference] = useState(getLiveScreenThemePreference);
-  useEffect(() => subscribeLiveScreenThemePreference(setThemePreference), []);
-  const props = { ...rest, isDark: resolveLiveScreenDark(themePreference, appIsDark), themePreference };
+const LiveTradingScreenSlot: React.FC<Props> = ({ open, onCrash, ...props }) => {
+  // LIVE má motiv celé appky (přepínač v liště grafu ho mění všude).
   const previousOpenRef = useRef(open);
   const openPerformanceAtRef = useRef(open ? performance.now() : 0);
   if (open && !previousOpenRef.current) openPerformanceAtRef.current = performance.now();

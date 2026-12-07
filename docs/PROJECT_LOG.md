@@ -116,6 +116,23 @@ ne úkoly.
   (22023) nebo má neznámý kontrakt, se přeskočí jen s varováním v konzoli; ručně založený účet stejného jména se
   nespáruje; po nejednoznačné exekuci se na kontraktu do dalšího přihlášení nic neuloží (vidět v logu `[deník]`).
 
+### 2026-12-07 — Claude: motiv appky jeden pro celou appku a hned na všech zařízeních (větev `claude/project-thread-0wgsrk`)
+
+- **Proč:** Filip si na PC v liště LIVE grafu dal světlý motiv a v telefonu měl tmavý. Motiv LIVE byl jen v prohlížeči (`alphatrade:live-screen-theme`) a motiv appky šel jen v blobu preferences (uložení po 2 s, druhé zařízení ho vzalo až po návratu do appky po 30 s).
+- **Co:** samostatný motiv LIVE zrušen (`services/liveScreenTheme.ts` pryč, starý klíč se při startu maže); přepínač v liště grafu teď mění motiv celé appky (Tmavý / Světlý / OLED). Volba jde hned do tabulky `app_theme_settings` (jeden řádek na uživatele, `changed_at` v ms, trigger nepustí starší zápis) a ostatní zařízení ji dostanou přes Realtime (`services/appThemeSync.ts`). Rozhodování „novější vyhrává“ je dál `incomingThemeToApply`; blob preferences nese motiv dál jako záloha.
+- **Migrace `20261207090000_app_theme_sync.sql` APLIKOVÁNA 7. 12.** (SQL přes Supabase konektor z Macu + zápis do `schema_migrations`; `apply_migration` z cloudového vlákna se ruší sám). Bez tabulky by appka fungovala jako dřív, jen bez okamžité synchronizace. iPhone potřebuje nový build, aby měl odběr Realtime.
+
+### 2026-12-07 — Claude: VWAP hned i po rychlém posunu (větev `claude/project-thread-d67i5e`)
+
+- **Filip:** po posunu daleko doleva a rychle doprava je chvíli graf bez čar VWAP, pak se dočtou.
+- Příčina: levely (vč. VWAP) se počítají z okna kolem záběru, které končí jeho pravým okrajem;
+  nové okno až 100 ms po posunu + přepočet. Levely „aktuálního dne“ se tím záměrně řídí záběrem.
+- Oprava: VWAP a pásma mimo přehrávání přes všechna načtená data (`updateSessionVwap`, navazuje:
+  přepočet jen posledního obchodního dne, starší bary se ověřují bar po baru, jinak plný výpočet).
+  Hodnoty bod po bodu stejné jako dřív (test). Cena: nová svíčka ~2,8 ms na 30 000 barů (node),
+  plný výpočet ~8,6 ms. Vodorovné levely beze změny (dál podle záběru).
+- PR 51 nasazen 6. 12.; měřič `klid-20261206` má zatím jen 5 minut z PC (7. 12.), na závěr málo.
+
 ### 2026-12-06 — Claude: výpadky spojení přes víkend už nepálí týdenní rozpočet dotazů RMS — NENASAZENO (větev `claude/project-thread-sjvx6n`)
 
 - **Příčina:** v noci z 5. na 6. 12. (víkendová údržba Rithmicu + uspávání Macu) padalo spojení k příkazům; každá automatická obnova = přihlášení = 1 dotaz. Strop služby 400 došel 6. 12. v 7:41 → adaptér se zastavil s incidentem `state-undetermined`, služba skončila a launchd ji každých 30 s pouští znovu. Smyčka nic nespotřebovává: `accountLoginPrecheck` vyhodí chybu ještě před připojením (ani ticker se nepřihlásí). Strop se obnoví v pondělí 00:00 UTC.
