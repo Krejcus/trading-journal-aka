@@ -426,6 +426,18 @@ export class RithmicCopier {
     };
   }
 
+  /**
+   * JEN pro záznam obchodů do deníku (7. 12. 2026): leader skupiny, která má na kontraktu běžící kopii a do které
+   * účet patří (leader vrací sám sebe); jinak null. Čisté čtení — nic nemění, nic neautorizuje (INV-UI-01).
+   */
+  episodeLeaderOf(account: string, symbol: string): string | null {
+    const episode = this.durable.episode;
+    if (!episode || episode.symbol !== symbol) return null;
+    const group = this.durable.groups.find((item) => item.id === episode.groupId);
+    if (!group) return null;
+    return group.leader === account || group.followers.some((follower) => follower.account === account) ? group.leader : null;
+  }
+
   /** Skupina pro stav: zapnutá, jinak ta s kopií, jinak skupina s leaderem grafu. */
   private statusGroup(): CopierGroupConfig | null {
     const id = this.armed?.groupId ?? this.durable.episode?.groupId;

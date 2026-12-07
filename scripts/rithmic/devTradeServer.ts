@@ -12,7 +12,8 @@ import { promisify } from 'node:util';
 import { createInterface } from 'node:readline';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { commandStatus } from '../../services/rithmic/rithmicCommandStatus';
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdir, rename, writeFile } from 'node:fs/promises';
+import { appendFileSync, chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir, userInfo } from 'node:os';
 import { Agent as HttpsAgent, request as httpsRequest } from 'node:https';
@@ -46,6 +47,7 @@ import { RithmicRequestError, type RithmicSocketLike } from '../../services/rith
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
 import { historyToOrderFlow, nextGapWindow, verifiedMinutes } from '../../services/rithmic/orderFlowGapFill';
 import { historyPauseDeadline } from '../../services/rithmic/cmeBreak';
+import { TradeRecorder } from '../../services/rithmic/tradeRecorder';
 import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, writeFileDurable, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../../services/rithmic/serviceRecovery';
 
@@ -530,6 +532,8 @@ async function main(): Promise<void> {
   // s vlastní instancí LocalExec (vlastní kniha, ochrana, značka výměny). Bez followerů kopírka neběží.
   const followerExecs = new Map<string, LocalExec>();
   let copier: RithmicCopier | null = null;
+  /** Záznam obchodů pro deník (jen pozoruje); null = neběží. */
+  let tradeRecorder: TradeRecorder | null = null;
   let copierKick: (() => void) | null = null;
   /** Rozběhnuté samostatné příkazy po účtech (brána ARM, §26 bod 6). */
   const soloActive = new Map<string, number>();
@@ -1695,6 +1699,76 @@ async function main(): Promise<void> {
   };
   exec.attach();
   for (const item of followerExecs.values()) item.attach();
+  // ── Záznam obchodů pro deník (7. 12. 2026) ── služba obchody jen POZORUJE a hotové drží na disku; appka si je
+  // vyzvedne (`trade-journal`) a uloží do historie. Nic neposílá brokerovi a nic neautorizuje (INV-UI-01/03);
+  // chyba záznamu se jen vypíše. Na zkušebním systému jen s `--trade-journal` (smyšlený trh do deníku nepatří).
+  const tradeJournalFile = join(results, `trade-journal-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);
+  const tradeRecordsFile = tradeJournalFile.replace(/\.json$/, '-records.jsonl');
+  let journalStateNext: string | null = null;
+  let journalStateWriting = false;
+  if (!IS_TEST_SYSTEM || process.argv.includes('--trade-journal')) {
+    try {
+      const recorder = new TradeRecorder({
+        system: SYSTEM, environment: broker.environment,
+        accountName: (id) => broker.accountName(id),
+        executionNet: (id, symbol) => broker.executionNet(id, symbol),
+        roleOf: (id, orderId) => {
+          for (const bracket of broker.listBrackets(id)) {
+            if (bracket.entryId === orderId) return 'entry';
+            const leg = bracket.legs.find((item) => item.orderId === orderId);
+            if (leg) return leg.role === 'stop' || leg.role === 'target' ? leg.role : null;
+          }
+          return null;
+        },
+        feeRate: (id, symbol) => broker.commissionRate?.(id, symbol) ?? null,
+        cash: (id) => broker.accountMoney?.(id)?.cash ?? null,
+        copyLeader: (account, symbol) => copier?.episodeLeaderOf(account, symbol) ?? null,
+        store: {
+          loadState: () => { try { return JSON.parse(readFileSync(tradeJournalFile, 'utf8')); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw error; } },
+          // Průběžný stav se píše asynchronně a slučuje se (poslední vyhrává) — obchodní smyčka na disk nečeká.
+          // Při ukončení (`sync`) hned a trvanlivě.
+          saveState: (state, sync) => {
+            const text = JSON.stringify(state);
+            if (sync) { mkdirSync(results, { recursive: true }); writeFileDurable(tradeJournalFile, text); journalStateNext = null; return; }
+            journalStateNext = text;
+            if (journalStateWriting) return;
+            journalStateWriting = true;
+            void (async () => {
+              try {
+                while (journalStateNext !== null) {
+                  const body = journalStateNext;
+                  journalStateNext = null;
+                  await mkdir(results, { recursive: true });
+                  await writeFile(`${tradeJournalFile}.tmp`, body, { mode: 0o600 });
+                  await rename(`${tradeJournalFile}.tmp`, tradeJournalFile);
+                }
+              } catch (error) { console.error(`[deník] Stav záznamu obchodů nejde uložit (${error instanceof Error ? error.message : String(error)}).`); }
+              finally { journalStateWriting = false; }
+            })();
+          },
+          loadRecords: () => {
+            let raw: string;
+            try { raw = readFileSync(tradeRecordsFile, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+            // Nedopsaný poslední řádek (pád uprostřed zápisu) se přeskočí.
+            return raw.split('\n').flatMap((line) => { if (!line.trim()) return []; try { return [JSON.parse(line) as unknown]; } catch { return []; } });
+          },
+          appendRecord: (record) => { mkdirSync(results, { recursive: true }); appendFileSync(tradeRecordsFile, `\n${JSON.stringify(record)}\n`, { mode: 0o600 }); },
+          replaceRecords: (records) => {
+            mkdirSync(results, { recursive: true });
+            writeFileSync(`${tradeRecordsFile}.tmp`, records.map((record) => `${JSON.stringify(record)}\n`).join(''), { mode: 0o600 });
+            renameSync(`${tradeRecordsFile}.tmp`, tradeRecordsFile);
+          },
+        },
+        newEpoch: () => randomBytes(8).toString('hex'),
+        log: (text) => console.log(`[deník] ${text}`),
+      });
+      broker.subscribe((event) => recorder.onEvent(event));
+      recorder.subscribe(() => { try { broadcast({ type: 'trade-journal', ...recorder.head() }); } catch { /* jen oznámení */ } });
+      tradeRecorder = recorder;
+    } catch (error) {
+      console.error(`[deník] Záznam obchodů neběží (${error instanceof Error ? error.message : String(error)}) — obchodování to neovlivní.`);
+    }
+  }
   await broker.start();
   // Vynucené odhlášení / odmítnutí během startu: blokace je zapsaná — automatiku nespouštět, start ukončit.
   if (pendingJobHold) throw new Error(`během startu: ${pendingJobHold}`);
@@ -2217,6 +2291,8 @@ async function main(): Promise<void> {
     let recent: number[] = [];
     /** Zprávy o upozorněních mají vlastní strop (12 za 10 s) — rozpočet příkazů neberou. */
     let recentAlertOps: number[] = [];
+    /** Čtení záznamu obchodů má vlastní strop (30 za 10 s). */
+    let recentJournalOps: number[] = [];
     let metricTimes: number[] = []; // měření příkazů z appky (strop výpisu)
     let prepared: { commandEpoch: number; routeEpoch: number | undefined; until: number } | null = null;
     // `beforeRead`: první kontrola před čerstvým snímkem — nenulová hodnota ze STARÉHO snímku ji nezastaví (jinak by
@@ -2244,6 +2320,7 @@ async function main(): Promise<void> {
     send(socket, { type: 'state', state: exec!.state() });
     if (copier) send(socket, { type: 'copier', status: copier.status() });
     if (alertWatch) send(socket, { type: 'alerts', ...alertWatch.status() });
+    if (tradeRecorder) send(socket, { type: 'trade-journal', ...tradeRecorder.head() });
     const sendHistory = (history: Bar[]) => {
       if (!history.length || socket.readyState !== WebSocket.OPEN) return;
       const at = Date.now();
@@ -2355,6 +2432,21 @@ async function main(): Promise<void> {
           // (i jen pro čtení), k brokerovi nic nejde a režim „jen pro čtení“ tomu nebrání. Vyřizuje se PŘED
           // rozpočtem obchodních příkazů (vlastní malý strop), aby úpravy upozornění nikdy nezdržely příkaz.
           const alertOp = (message.command as unknown as { op?: unknown }).op;
+          // Záznam obchodů pro deník: jen čtení hotových záznamů z disku služby (žádný příkaz, nic k brokerovi). Smí
+          // každé spárované zařízení; vlastní malý strop, rozpočtu obchodních příkazů se nedotkne.
+          if (alertOp === 'trade-journal') {
+            if (access.deviceId && !activeDevice(access.deviceId)) { socket.terminate(); return; }
+            const journalAt = Date.now();
+            recentJournalOps = recentJournalOps.filter((time) => journalAt - time < 10_000);
+            if (recentJournalOps.length >= 30) throw new Error('příliš mnoho čtení záznamu obchodů za krátkou dobu');
+            recentJournalOps.push(journalAt);
+            if (!tradeRecorder) throw new Error('záznam obchodů ve službě neběží');
+            // Zahlcené spojení se velkou odpovědí nezaplňuje (appka to zkusí znovu).
+            if (socket.bufferedAmount > 64 * 1024) throw new Error('spojení je zahlcené — záznam obchodů pošlu později');
+            const after = (message.command as unknown as { after?: unknown }).after;
+            send(socket, { type: 'reply', id, ok: true, result: tradeRecorder.page(after && typeof after === 'object' ? after as { epoch?: unknown; seq?: unknown } : null) });
+            return;
+          }
           if (alertOp === 'alerts-key' || alertOp === 'alerts-set') {
             if (access.deviceId && !activeDevice(access.deviceId)) { socket.terminate(); return; }
             const alertAt = Date.now();
@@ -2655,6 +2747,7 @@ async function main(): Promise<void> {
       finishRun(detail ? { exposed: true, detail } : { exposed: false });
     } catch { finishRun({ exposed: true, detail: 'stav při ukončení nejde posoudit' }); }
     console.log('Končím (příkazy u Rithmicu zůstávají, jak jsou).');
+    try { tradeRecorder?.flush(); } catch { /* záznam deníku nesmí zdržet konec */ }
     server.close();
     mobileServer?.close();
     broker.stop();

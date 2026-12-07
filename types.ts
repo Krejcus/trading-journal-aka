@@ -167,7 +167,8 @@ export interface Account {
   drawdownConfig?: AccountDrawdownConfig;
   /** Trvalá vazba journal účtu na externí OAuth účet. Ukládá se v accounts.meta. */
   oauth?: {
-    provider: 'tradovate';
+    /** `rithmic` = účet založený z obchodů místní služby Rithmicu (`externalAccountId` = jméno účtu, `connectionId` = systém). */
+    provider: 'tradovate' | 'rithmic';
     environment: 'demo' | 'live';
     externalAccountId: string;
     connectionId: string;
