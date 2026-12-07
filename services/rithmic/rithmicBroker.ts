@@ -244,6 +244,11 @@ export interface RithmicBrokerPort extends BrokerPort {
    * dne (sazba RMS × vyplněné kusy; null = nejde spočítat), hotovost bez pozice, hranice likvidace (MLL) a denní limit.
    */
   accountMoney?(accountId: number): { closedPnl: number | null; fees: number | null; cash: number | null; minBalance: number | null; lossLimit: number | null; at: number } | null;
+  /**
+   * Poplatek za jeden vyplněný kus kontraktu (sazba RMS účtu, jinak sazba jiného účtu téhož přihlášení) — JEN pro
+   * záznam obchodů do deníku (7. 12. 2026); null = sazbu služba nezná. Nic se podle ní nerozhoduje.
+   */
+  commissionRate?(accountId: number, symbol: string): number | null;
   placeBracket(request: BrokerBracketRequest): Promise<BrokerBracketAck>;
   /**
    * Dva výstupní příkazy svázané burzou (OCO): SL (Stop) a TP (Limit) na stejné množství. Vyplnění nebo
@@ -1927,6 +1932,12 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         lossLimit,
         at: pnl.receivedAt,
       };
+    },
+    commissionRate: (account, symbol) => {
+      const product = productOfSymbol(symbol);
+      const own = feeRates.get(account)?.get(product);
+      const rate = own ?? [...feeRates.values()].find((rates) => rates.has(product))?.get(product);
+      return rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : null;
     },
     hasPendingWrites(account, symbol) {
       const key = `${account}:${symbol}`;

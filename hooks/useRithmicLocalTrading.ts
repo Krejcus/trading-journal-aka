@@ -21,6 +21,7 @@ import { liveWorkingOrderView } from '../lib/liveWorkingOrderLines';
 import { liveExtraOrdersKey, type LiveExtraOrders } from '../lib/liveExtraOrderLines';
 import { RithmicPendingJournal, type PendingRithmicCommand } from '../lib/rithmicPendingJournal';
 import { RithmicLocalConnection } from '../lib/rithmicLocalConnection';
+import { createRithmicJournalSync, type RithmicJournalRunner } from '../services/rithmicTradeJournalSync';
 import { parseRithmicRmsBudget, type RithmicRmsBudget } from '../lib/rithmicRmsBudget';
 import { orderFlowLink, type OrderFlowSession } from '../lib/orderFlowLink';
 import { liveChartFills, type LiveChartWorkingOrders } from './useLiveChartData';
@@ -339,6 +340,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     let orderFlow: OrderFlowSession | null = null;
     let recoveryGeneration = 0;
     let identity: Hello | null = null;
+    /** Vyzvedávání zavřených obchodů pro deník (jedno na spojení a systém). */
+    let tradeJournal: { system: string; runner: RithmicJournalRunner } | null = null;
     function lookupPending(item: PendingRithmicCommand, info: Hello) {
       const generation = recoveryGeneration;
       if (!info.account) return;
@@ -394,6 +397,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
           if (ui.timer !== null) clearTimeout(ui.timer);
           uiTick.current = { price: null, bar: null, dirty: false, timer: null };
           identity = null;
+          tradeJournal?.runner.dispose();
+          tradeJournal = null;
           journalRef.current = journal = null;
           sessionScope = '';
           recoveryGeneration++;
@@ -532,6 +537,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               setClosedPnl(typeof pnl?.closed === 'number' && Number.isFinite(pnl.closed) ? pnl.closed : null);
               setClosedFees(pnl && 'fees' in pnl ? (typeof pnl.fees === 'number' && Number.isFinite(pnl.fees) ? pnl.fees : null) : undefined);
             }
+          } else if (message.type === 'trade-journal') {
+            // Služba má zavřené obchody pro deník (při připojení a po každém zavření): vyzvednout a uložit do historie.
+            // Jen čtení ze služby a zápis do deníku — mimo příkazy; chyba se zkusí později znovu.
+            const system = identity?.system;
+            if (system) {
+              if (!tradeJournal || tradeJournal.system !== system) {
+                tradeJournal?.runner.dispose();
+                tradeJournal = { system, runner: createRithmicJournalSync({ system, send: (command) => connection.send(command) }) };
+              }
+              tradeJournal.runner.request();
+            }
           } else if (message.type === 'accounts') {
             setServiceAccounts(parseAccounts(message.accounts));
           } else if (message.type === 'copier') {
@@ -569,6 +585,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (typeof window !== 'undefined') { window.addEventListener('pageshow', wake); window.addEventListener('online', wake); }
     return () => {
       connectionRef.current = null;
+      tradeJournal?.runner.dispose();
+      tradeJournal = null;
       orderFlow?.detach();
       connection.stop();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake);

@@ -81,6 +81,45 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-07 — Claude: obchody z Rithmicu se ukládají do historie obchodů (plnění, posuny SL/TP, poplatky) — PR 57, databáze nasazena 7. 12., služba na Macu čeká na restart bez pozice
+
+- **Proč:** Filip: „obchody se neukládají… do historie obchodů, aby tam fungovalo to zkontrolovat, posuny SL/TP, kompletně
+  jako v Tradovate“. Od 23. 11. (konec importu z Tradovate) se z Rithmicu do `trades` nezapsalo nic.
+- **Jak (dvě půlky):**
+  - **Služba** (`services/rithmic/tradeRecorder.ts`, zapojení v `devTradeServer.ts`): pasivní posluchač brokera skládá
+    pro každý účet a kontrakt obchod od nuly po nulu — plnění (i přikoupení, dílčí výstupy, obrat), změny cen SL/TP,
+    čekající vstupy, poplatky (sazba RMS × kusy), důvod zavření, vazba kopie na obchod leadera
+    (`copier.episodeLeaderOf`, čisté čtení). Hotový obchod jde do `results/trade-journal-<systém>-records.jsonl`
+    (jen se připisuje), rozdělaný stav do `trade-journal-<systém>.json` (přežije restart). Na Rithmic Test jen
+    s `--trade-journal`.
+  - **Appka** (`services/rithmicTradeJournalSync.ts`, hook `useRithmicLocalTrading`): na zprávu `trade-journal`
+    (při připojení a po každém zavření) si záznamy vyzvedne (`op: 'trade-journal'`, mimo příkazy) a uloží funkcí
+    `save_rithmic_trade` (migrace `20261207125557_rithmic_trade_journal.sql`): obchod `journal:rithmic:…`
+    s `needsReview`, soukromá historie do `trade_execution_history`, journal účet se založí sám
+    (`meta.oauth.provider = 'rithmic'`, název = jméno účtu u Rithmicu, počáteční zůstatek = ranní hotovost).
+    Idempotence přes tabulku `rithmic_journal_records` (dvě zařízení ani smazaný obchod nic nezdvojí).
+    Zobrazení (detail, čáry SL/TP, hodnocení, kombinované karty kopírky) je stávající — stejný tvar jako Tradovate.
+- **Rozhodnutí:** ukládá appka, ne služba — služba nemá a nedostane klíč k databázi a nic nevolá po síti. Obchod,
+  který není doložený celý, se NEUKLÁDÁ (žádný odhad): začátek služba neviděla, počet plnění nesedí s pozicí
+  brokera, po výpadku je jiná pozice, broker hlásí neúplný výchozí stav, nebo se v mezeře změnil sledovaný příkaz.
+  Obchod přes výpadek, kde vše sedí, se uloží s mezerou (`connection-gap`, čáry SL/TP se v ní přeruší). SL/TP
+  příkazu zadaného jinde je jen odhad (`inferred`) — kreslí se, ale neurčuje původní SL/TP ani důvod zavření.
+- **INV:** INV-UI-01/03/04 (záznam nic neautorizuje), INV-BRAKE-03 (čtení má vlastní strop, před rozpočtem příkazů),
+  INV-OUTBOX-01 (žádný zápis brokerovi), INV-DEFAULT-02, INV-FRESH-02. **Critic:** 1. kolo OPRAVIT (neúplný resync,
+  synchronní zápisy v `emit`, smazání záznamů při nečitelném stavu, vstup na víc exekucí, odhad SL/TP) → opraveno;
+  2. kolo OPRAVIT (obchod přes mezeru se stejnou pozicí, ale jiným průběhem) → opraveno podle návrhu + drobné
+  výhrady V2–V6; 3. kolo neběželo. Obchodní bezpečnost podle obou kol drží.
+- **Ověření:** tsc 0; vitest 4 760+ zelených, 6 selhání stejných jako na main (zsh/root a `marketCandlesHandler`);
+  build OK; funkce databáze vyzkoušená na místním Postgresu 16 s náhradními tabulkami.
+- **Nasazení (7. 12., Filip schválil kartou „Nasadit vše, restart až bez pozice“):** migrace na produkci použita
+  (verze 20261207125557; advisoři: jen záměrné RLS bez politik a SECURITY DEFINER pro přihlášené), web sloučením
+  PR 57. Služba na Macu se aktualizuje instalátorem, až Filip nebude v pozici — dokud neběží nová služba, nic se
+  neukládá. Nález Codexu (příkazy výchozího stavu chodí před zprávou o spojení) opraven v 05d0928.
+- **NEOVĚŘENO:** proti skutečnému brokerovi (pořadí zpráv, role noh) — první skutečný obchod po restartu služby
+  zkontrolovat v historii. Známá omezení: záznam, který server odmítne
+  (22023) nebo má neznámý kontrakt, se přeskočí jen s varováním v konzoli; ručně založený účet stejného jména se
+  nespáruje; po nejednoznačné exekuci se na kontraktu do dalšího přihlášení nic neuloží (vidět v logu `[deník]`).
+
 ### 2026-12-07 — Claude: motiv appky jeden pro celou appku a hned na všech zařízeních (větev `claude/project-thread-0wgsrk`)
 
 - **Proč:** Filip si na PC v liště LIVE grafu dal světlý motiv a v telefonu měl tmavý. Motiv LIVE byl jen v prohlížeči (`alphatrade:live-screen-theme`) a motiv appky šel jen v blobu preferences (uložení po 2 s, druhé zařízení ho vzalo až po návratu do appky po 30 s).

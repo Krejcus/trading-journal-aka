@@ -339,7 +339,7 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
     expect(op.indexOf('refreshingAccounts = true;')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
     const check = server.slice(server.indexOf('const refreshAccountsProblem = ('), server.indexOf('const refreshAccountsProblem = (') + 1600);
     for (const part of ['10 * 60_000', 'activeCommands > 0', 'uncertainAccounts.size > 0', 'performance.now() - lastWriteAt < 5_000', 'copier.restartProblem()', 'canRestart(CONTRACT)', 'unsettledPositions', 'return accountLoginPrecheck();']) expect(check).toContain(part);
-    expect(conn).toContain("'trading-halt', 'refresh-accounts']");
+    expect(conn).toContain("'trading-halt', 'refresh-accounts', 'trade-journal']");
   });
   it('limity: každý obchodovaný účet své (strop rms); bez limitů členů skupiny kopírka nejde zapnout; stav RMS zatím jen log', () => {
     expect(server).toContain('...(ALL_ACCOUNTS ? { quantityLimits: () => { if (account !== undefined) wantLimits(account); return limitsFor(account); } }');
