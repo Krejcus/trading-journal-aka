@@ -367,3 +367,13 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
     expect(conn).toContain('try { link.send(JSON.stringify({ view: account })); return true; } catch { return false; }');
   });
 });
+
+describe('předání, když výchozí účet zmizel z přihlášení (8. 12. 2026)', () => {
+  it('chybějící výchozí účet předání neblokuje jen při všech účtech přihlášení a potvrzeném chybění; důvod odmítnutí se vypíše', () => {
+    expect(server).toContain('const leadGone = (): boolean => ALL_ACCOUNTS && chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT');
+    expect(server).toContain('sessionAccounts().length > 0 && !sessionAccounts().includes(chartAccountName)');
+    expect(server).toContain("if (lead === null && (exec?.pinned() ?? false) && !leadGone()) return null;");
+    expect(server).toContain('(leadGone() || exec?.canRestart(CONTRACT))');
+    expect(server).toContain('console.log(`[předání] odmítnuto: ');
+  });
+});
