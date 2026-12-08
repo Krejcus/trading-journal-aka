@@ -36,7 +36,7 @@ import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
-import { accountWriteProblem, envValue, installedAccountOf, parseLucidEnv, installedCodeProblem, NO_FEATURES, parseTradingConfig, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
+import { accountWriteProblem, copierLeaders, envValue, installedAccountOf, parseKnownAccounts, parseLucidEnv, installedCodeProblem, NO_FEATURES, parseTradingConfig, resolveDefaultAccount, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
 import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
@@ -675,7 +675,7 @@ async function main(): Promise<void> {
   // Nainstalovaný účet nezávisle na platnosti konfigurace: čte se jednou při startu (změna = nová instalace).
   // Platí pro KAŽDÝ režim na skutečném účtu (i lucid.sh zavirani / obchod): po obnově spojení s jiným účtem nic
   // nezapisovat (Codex 29. 11., 4. kolo, P1-4). Bez stálé služby je zdrojem jen lucid.env.
-  const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {
+  const installedAccountRaw = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {
     let raw: unknown = null;
     if (ALWAYS) { try { raw = JSON.parse(readFileSync(tradingConfigFile, 'utf8')); } catch { raw = null; } }
     let envAccount: string | null | { ambiguous: true } = null;
@@ -689,10 +689,33 @@ async function main(): Promise<void> {
     // Stálá služba: followery určuje konfigurace (instalátor), lucid.env je smí jen potvrdit (critic 1. 12., nález 4).
     return installedAccountOf(raw, envAccount, envFollowers, ALWAYS);
   })() : null;
-  if (installedAccount && 'problem' in installedAccount) console.error(`[obchod] ${installedAccount.problem} — z appky se nic neodesílá (ani zavření)`);
-  const installedOk = installedAccount && !('problem' in installedAccount) ? installedAccount : null;
+  if (installedAccountRaw && 'problem' in installedAccountRaw) console.error(`[obchod] ${installedAccountRaw.problem} — z appky se nic neodesílá (ani zavření)`);
+  const installedRawOk = installedAccountRaw && !('problem' in installedAccountRaw) ? installedAccountRaw : null;
   /** Všechny účty přihlášení obchodovatelné samostatně (§26/§27) — jen stálá služba s platnou instalací `allAccounts`. */
-  const ALL_ACCOUNTS = ALWAYS && LIVE_TRADING && !IS_TEST_SYSTEM && !READ_ONLY && installedOk?.allAccounts === true;
+  const ALL_ACCOUNTS = ALWAYS && LIVE_TRADING && !IS_TEST_SYSTEM && !READ_ONLY && installedRawOk?.allAccounts === true;
+  // Točení účtů (8. 12. 2026, rozhodnutí Filipa): seznam účtů z posledního přihlášení se ukládá; když v něm nainstalovaný
+  // výchozí účet chybí (propka ho odebrala), výchozím je leader skupiny kopírky, kterého přihlášení vidí. Skupiny ani
+  // riziko se nemění — jen kotva výchozího účtu. Bez seznamu nebo bez leadera beze změny (služba stojí jako dřív).
+  const knownAccountsFile = join(stateDir, `known-accounts-${instanceKey}.json`);
+  const copierStateFile = join(dirname(fileURLToPath(import.meta.url)), 'results', `copier-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);
+  const readJsonFile = (file: string): unknown => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+  const defaultChoice = ALL_ACCOUNTS && installedRawOk
+    ? resolveDefaultAccount({ installed: installedRawOk.account, known: parseKnownAccounts(readJsonFile(knownAccountsFile)), leaders: copierLeaders(readJsonFile(copierStateFile)), now: Date.now() })
+    : null;
+  if (defaultChoice?.replaced && installedRawOk) {
+    console.log(`[účty] POZOR: výchozí účet ${installedRawOk.account} poslední přihlášení nevidělo (propka ho odebrala) — výchozím je leader skupiny kopírky ${defaultChoice.account}; skupiny beze změny`);
+  }
+  const installedAccount = installedAccountRaw && defaultChoice?.replaced && !('problem' in installedAccountRaw) ? { ...installedAccountRaw, account: defaultChoice.account } : installedAccountRaw;
+  const installedOk = installedAccount && !('problem' in installedAccount) ? installedAccount : null;
+  /** Uloží seznam účtů přihlášení (jen stálá služba se všemi účty); chyba zápisu nic nezastaví. */
+  const saveKnownAccounts = (names: readonly string[]): void => {
+    if (!ALL_ACCOUNTS || READ_ONLY || names.length === 0) return;
+    try {
+      mkdirSync(stateDir, { recursive: true });
+      writeFileSync(`${knownAccountsFile}.tmp`, JSON.stringify({ accounts: [...names], at: Date.now() }), { mode: 0o600 });
+      renameSync(`${knownAccountsFile}.tmp`, knownAccountsFile);
+    } catch (error) { console.log(`[účty] seznam účtů nejde uložit (${error instanceof Error ? error.message : String(error)})`); }
+  };
   if (ALL_ACCOUNTS) {
     try { if (envValue(readFileSync(join(results, 'lucid.env'), 'utf8'), 'LUCID_FOLLOWERS')) console.log('[účty] POZOR: lucid.env má LUCID_FOLLOWERS, ale služba obchoduje všechny účty přihlášení — řádek nic neurčuje, odeber ho (další instalace by ho odmítla)'); } catch { /* jen upozornění */ }
   }
@@ -732,6 +755,13 @@ async function main(): Promise<void> {
     onAccountUpdate: (account, updateType) => {
       const name = account ?? (chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT ? chartAccountName : null);
       accountSignalCount += 1;
+      // Propka účet z přihlášení odebrala (spálený / zrušený, 8. 12. 2026): vyřadit ho z uloženého seznamu účtů, aby příští
+      // start (i vlastní restart níže) zvolil výchozí účet bez něj.
+      if (updateType === 'remove_account_from_user' && account) {
+        const stored = parseKnownAccounts(readJsonFile(knownAccountsFile));
+        if (stored) saveKnownAccounts(stored.accounts.filter((item) => item !== account));
+        console.log(`[účty] Rithmic odebral účet ${account} z přihlášení`);
+      }
       // Oznámení o příkazu (vstup se SL/TP) limity nemění — dřív každé spustilo nové čtení (5. 12. 2026).
       if (!rmsSignalAffectsLimits(updateType)) return;
       if (name) accountSignals.set(name, Date.now());
@@ -1689,16 +1719,23 @@ async function main(): Promise<void> {
   };
   if (ALL_ACCOUNTS) {
     for (const entry of entries) if (entry.system === SYSTEM) ensureExec(entry.accountId);
-    onAccountsHook = (names) => { for (const name of names) ensureExec(name); };
+    onAccountsHook = (names) => { for (const name of names) ensureExec(name); saveKnownAccounts(names); };
   }
   /**
    * Obsluhované účty (leader + followeři) pro posouzení konce běhu a předání (1. 12. 2026). Ruční pozice na účtu, který
    * služba neobsluhuje (nově koupený), restart neblokuje — služba na něj nic nezapsala. null = identita leadera nejde
    * ověřit (skutečný účet) nebo ho přihlášení nevidí → nejde posoudit = riziko.
    */
+  /**
+   * Výchozí účet zmizel z přihlášení (8. 12. 2026: propka spálený účet odebrala, `remove_account_from_user`). Přihlášení
+   * má účty, ale výchozí mezi nimi není — ani tato, ani nová služba na něj nic nezapíše a nic na něm neuvidí. Předání
+   * (restart s jiným výchozím účtem) pak nesmí stát na tomto účtu, jinak by šla služba vyměnit jen ručním zastavením.
+   */
+  const leadGone = (): boolean => ALL_ACCOUNTS && chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT
+    && (exec?.ownAccountId() ?? null) === null && sessionAccounts().length > 0 && !sessionAccounts().includes(chartAccountName);
   const servedIds = (): number[] | null => {
     const lead = exec?.ownAccountId() ?? null;
-    if (lead === null && (exec?.pinned() ?? false)) return null;
+    if (lead === null && (exec?.pinned() ?? false) && !leadGone()) return null;
     const ids = [lead, ...[...followerExecs.values()].map((item) => item.ownAccountId())].filter((id): id is number => typeof id === 'number');
     return ids.length > 0 ? ids : null;
   };
@@ -2306,7 +2343,7 @@ async function main(): Promise<void> {
     // Předání: v režimu se souhlasem vázané na souhlas, ve stálé službě (verze 2, část G) na identitu běhu (`runId`)
     // a PID — `grantUnchanged()` tam vrací true, vazbu nese `runId` v žádosti.
     const mayHandOff = (beforeRead = false) => servedIds() !== null && access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
-      && uncertainAccounts.size === 0 && grantUnchanged() && restartBudgetAvailable() && exec?.canRestart(CONTRACT)
+      && uncertainAccounts.size === 0 && grantUnchanged() && restartBudgetAvailable() && (leadGone() || exec?.canRestart(CONTRACT))
       // Stejné posouzení jako při ukončení: neznámá pozice kdekoli na účtu ani čerstvě odeslaný zápis (Codex 28. 11., 2. kolo, P1-4).
       && !(servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0)
       // Monotónní hodiny: posun systémového času nesmí zkrátit lhůtu (Codex 28. 11., 5. kolo, P2-3).
@@ -2378,6 +2415,23 @@ async function main(): Promise<void> {
                 if (accepted) prepared = { commandEpoch: epoch, routeEpoch, until: Date.now() + 1_500 };
               } catch { /* no confirmed flat state */ }
               finally { checkingRestart = false; }
+            }
+            if (!accepted) {
+              // Proč předání neprošlo (8. 12. 2026: odmítnutí bez důvodu se muselo hádat). Jen výpis, nic neřídí.
+              try {
+                const why = [
+                  servedIds() === null ? 'služba nemá účet (výchozí chybí?)' : null,
+                  draining ? 'probíhá ukončování' : null,
+                  activeCommands ? `běží příkazy (${activeCommands})` : null,
+                  uncertainAccounts.size ? `nejistý zápis: ${[...uncertainAccounts].join(', ')}` : null,
+                  !restartBudgetAvailable() ? 'chybí rezerva přihlášení/dotazů' : null,
+                  !(leadGone() || exec?.canRestart(CONTRACT)) ? 'výchozí účet není v klidu (pozice, příkazy, blokace)' : null,
+                  !otherExecsForRestart().every((item) => item.canRestart(CONTRACT)) ? 'jiný účet není v klidu' : null,
+                  copier ? copier.restartProblem() : copierFileProblem(),
+                  lastWriteAt !== null && performance.now() - lastWriteAt < 5_000 ? 'zápis před méně než 5 s' : null,
+                ].filter(Boolean);
+                console.log(`[předání] odmítnuto: ${why.join(' · ') || 'stav se změnil během kontroly'}`);
+              } catch { /* jen výpis */ }
             }
             send(socket, accepted ? { type: 'maintenanceReady' } : { type: 'maintenanceReply', accepted: false });
             return;
@@ -2741,7 +2795,7 @@ async function main(): Promise<void> {
         ? exposureDetail({
           // Leader i followeři a kopírka (critic 1. 12., nález 5); neověřená identita = nejde posoudit = riziko.
           connected: broker.isConnected(),
-          canRestart: servedIds() !== null && exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' })
+          canRestart: servedIds() !== null && (leadGone() || exec!.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))
             && otherExecsForRestart().every((item) => item.canRestart(CONTRACT, { ignoreBlockedKind: 'previous-run-unsafe' }))
             && (copier ? copier.exposureProblem() === null : copierFileProblem({ incidents: false }) === null),
           activeCommands, uncertainWrite: uncertainAccounts.size > 0,
@@ -2760,6 +2814,32 @@ async function main(): Promise<void> {
     setTimeout(() => process.exit(exitCode), 200);
   };
   onSignal = () => stop();
+  // Točení účtů (8. 12. 2026): výchozí účet zmizel z přihlášení a skupina kopírky má leadera, kterého přihlášení vidí →
+  // služba se po dvou kontrolách sama restartuje (kód 1 → launchd ji spustí znovu) a start zvolí leadera. Jen v úplném
+  // klidu na všech účtech a s rezervou přihlášení; jinak čeká. Nikdy, když by volba dala stejný (chybějící) účet — bez
+  // smyčky restartů.
+  if (SERVICE_JOB && ALL_ACCOUNTS && installedRawOk) {
+    let goneChecks = 0;
+    setInterval(() => {
+      try {
+        if (draining || !leadGone()) { goneChecks = 0; return; }
+        const session = sessionAccounts();
+        const choice = resolveDefaultAccount({ installed: chartAccountName ?? installedRawOk.account, known: { accounts: session, at: Date.now() }, leaders: copierLeaders(readJsonFile(copierStateFile)), now: Date.now() });
+        if (!choice.replaced || choice.account === chartAccountName || !session.includes(choice.account)) { goneChecks = 0; return; }
+        const calm = servedIds() !== null && !activeCommands && uncertainAccounts.size === 0 && restartBudgetAvailable()
+          && otherExecsForRestart().every((item) => item.canRestart(CONTRACT))
+          && (copier ? copier.restartProblem() === null : copierFileProblem() === null)
+          && (lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)
+          && !(servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account) ?? []).length > 0);
+        if (!calm) { if (goneChecks === 0) console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restart s leaderem ${choice.account} počká na klid na všech účtech`); goneChecks = 1; return; }
+        goneChecks += 1;
+        if (goneChecks < 2) return;
+        saveKnownAccounts(session);
+        console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restartuji se, výchozím bude leader skupiny ${choice.account}`);
+        stop(1);
+      } catch { /* posouzení selhalo = nic nedělat */ }
+    }, 60_000).unref();
+  }
   // Čtení (launchd): zastavený adaptér (např. vyčerpaný rozpočet přihlášení za výpadku sítě) nesmí tiše běžet
   // bez cen — skončit chybou, launchd za 30 s zkusí znovu; trvalé okno přihlášení drží strop.
   if (READ_JOB) setInterval(() => { if (broker.isHalted?.()) { console.error('[čtení] adaptér je zastavený — končím, launchd zkusí znovu'); stop(1); } }, 15_000).unref();
