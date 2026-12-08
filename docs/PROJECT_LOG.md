@@ -81,6 +81,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: USD při prvním natažení SL/TP z pozice
+
+- Holá pozice (Market bez SL/TP): tah nové nohy z čáry pozice ukazoval jen „SL 28980.50“ bez USD; až čára
+  připravené / skutečné nohy měla `labelAt`. Čára pozice v `livePositionChartLines` teď nese `bracketLabelAt`
+  se stejným štítkem jako SL/TP (kusy, USD, body). Jen text (INV-UI). Telefon má vlastní tah, beze změny.
+
 ### 2026-12-08 — Claude: automatický position box k pozici (Market, limit, přetažený SL/TP)
 
 - **Proč protahování nefungovalo:** box, ze kterého šla objednávka (⚡), appka po přijetí smaže
