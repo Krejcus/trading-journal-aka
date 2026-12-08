@@ -81,6 +81,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
+
+- Filip: spálený účet je u Lucidu prakticky deaktivovaný, v liště nemá smysl; obchody z něj mají zůstat. Lišta
+  spálené účty (mimo právě vybraný a mimo hledání) schová do sbalené řádky „Spálené (n)“ dole; rozkliknutím jdou
+  ukázat (kdyby bylo co zavřít). Jen zobrazení — nic se nemaže, obchody v deníku zůstávají. Ze seznamu služby účet
+  zmizí, až ho Rithmic přestane posílat (nové přihlášení služby nebo „Načíst účty“).
+
 ### 2026-12-08 — Claude: spálený účet Rithmicu se v liště LIVE a v Kopírce ukáže jako spálený
 
 - Filip: „mám spálený účet, ale v appce mi pořád svítí“. Příčina: služba posílala u účtů jen peníze a problém
