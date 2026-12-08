@@ -81,6 +81,16 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: vlastní zvuk upozornění na cenu v iPhonu (push)
+
+- Příčina: u vlastního zvuku (`custom:<id>`) posílal server do APNs `sound: 'default'`; iOS umí přehrát jen
+  zvuk z balíčku appky nebo z `Library/Sounds` (WAV/CAF/AIFF s PCM, < 30 s). Totéž platí s otevřenou appkou
+  (`presentationOptions` obsahuje `sound`, hraje zvuk z push zprávy).
+- Oprava: appka po synchronizaci vlastních zvuků převede každý na 16bit mono WAV 22,05 kHz a zapíše do
+  `Library/Sounds/custom_<id>.wav` (`services/nativeAlertSoundFiles.ts`, @capacitor/filesystem už v buildu je);
+  server posílá `custom_<id>.wav`. Chybí-li soubor, iOS zahraje výchozí zvuk — horší to být nemůže.
+- Potřebuje nový iPhone build (JS je v balíčku appky). Kopírky se netýká.
+
 ### 2026-12-08 — Claude: „Vstup vyplněn“ po každém návratu do appky
 
 - Po připojení služba ohlásí výchozí účet (u Filipa vyřazený flat TEST012) a appka hned přepne na uložený účet
