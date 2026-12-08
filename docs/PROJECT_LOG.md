@@ -108,8 +108,8 @@ ne úkoly.
   incidentu (nález 10), test částečného vyplnění Marketu a výpadku spojení uprostřed toku.
 - **NEOVĚŘENO proti brokerovi:** jak Rithmic bere `quantity` při Modify Stopu (celek × zbytek, zachová basket?).
   Před zapnutím na skutečném účtu změřit na Rithmic Test. 6 padajících testů celé sady padá i na `main` (prostředí).
-### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
 
+### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
 
 - Filip: spálený účet je u Lucidu prakticky deaktivovaný, v liště nemá smysl; obchody z něj mají zůstat. Lišta
   spálené účty (mimo právě vybraný a mimo hledání) schová do sbalené řádky „Spálené (n)“ dole; rozkliknutím jdou
