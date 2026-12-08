@@ -35,7 +35,7 @@ import {
 import { IndicatorController, createBuiltinRegistry, type ChartViewApi } from '@getcandlekit/charts/react';
 import type { Drawing } from '@getcandlekit/charts';
 import 'flexlayout-react/style/light.css';
-import { Actions as FlexLayoutActions, DockLocation as FlexLayoutDockLocation, type Model as FlexLayoutModel, type Node as FlexLayoutNode } from 'flexlayout-react';
+import { Actions as FlexLayoutActions, type Model as FlexLayoutModel, type Node as FlexLayoutNode } from 'flexlayout-react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -44,7 +44,6 @@ import {
   LocateFixed,
   Pause,
   Play,
-  Plus,
   Redo2,
   Rewind,
   SkipForward,
@@ -1447,7 +1446,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   const initialLayoutIdRef = useRef<ChartWorkspaceLayoutId>(
     savedLayoutId && getChartWorkspaceLayout(savedLayoutId).id === savedLayoutId ? savedLayoutId : loadLayoutId(layoutStorageKey, defaultLayoutId),
   );
-  const nextPanelNumberRef = useRef(getChartWorkspaceLayout(initialLayoutIdRef.current).panelCount + 1);
   const [status, setStatus] = useState('Layout je možné přetahovat a měnit jeho velikost');
   const [workspaceLibraryMode, setWorkspaceLibraryMode] = useState<'save' | 'load' | null>(null);
   const [workspacePreview, setWorkspacePreview] = useState<{ input: unknown; owner: string | null | undefined; sessionId?: string; error?: string } | null>(null);
@@ -2280,25 +2278,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
     });
     return tabsetId;
   }, []);
-  /** Nový graf vedle aktivního (vpravo), ne jako schovaný tab. */
-  const addPanelBeside = useCallback((config: WorkspacePanelConfig, title: string) => {
-    const model = getLiveModel();
-    const targetTabset = model ? (findTabset(model, activePanelId) ?? model.getActiveTabset()?.getId() ?? null) : null;
-    if (!model || !targetTabset) {
-      workspace.addPanel(WORKSPACE_KIND, config, title);
-      return;
-    }
-    const id = `panel-${WORKSPACE_KIND}-${Date.now().toString(36)}`;
-    const instance = { id, kind: WORKSPACE_KIND, title, config };
-    model.doAction(FlexLayoutActions.addNode(
-      { id, type: 'tab', name: title, component: WORKSPACE_KIND, config: instance },
-      targetTabset,
-      FlexLayoutDockLocation.RIGHT,
-      -1,
-      true,
-    ));
-    pendingActivePanelRef.current = id;
-  }, [activePanelId, findTabset, getLiveModel, workspace]);
   const toggleMaximizePanel = useCallback((panelId: string) => {
     const model = getLiveModel();
     const tabsetId = model ? findTabset(model, panelId) : null;
@@ -2888,7 +2867,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       tree: buildWorkspaceLayout(initialRoot, nextLayoutId, configs),
       panels: {},
     });
-    nextPanelNumberRef.current = template.panelCount + 1;
     setLayoutId(nextLayoutId);
     setActivePanelId(`${PANEL_ID_PREFIX}1`);
     setLayoutPickerOpen(false);
@@ -2932,7 +2910,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       panels: {},
     });
     setLayoutId(defaultLayoutId);
-    nextPanelNumberRef.current = getChartWorkspaceLayout(defaultLayoutId).panelCount + 1;
     try { window.localStorage.setItem(layoutStorageKey, defaultLayoutId); } catch { /* private storage */ }
     setActivePanelId('alphatrade-chart-1');
     setStatus('Výchozí rozložení obnoveno');
@@ -3498,13 +3475,15 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           aria-label="Bar Replay"
           aria-pressed={replay.phase !== 'off'}
         ><Rewind size={15} fill={replay.phase !== 'off' ? 'currentColor' : 'none'} /></button>}
-        <button
+        {/* V LIVE je „obchod“ jen kotva z otevření stránky — skok na ni nemá
+            smysl (Filip 8. 12.). Detail obchodu a backtest tlačítko drží. */}
+        {!liveTradingChart && <button
           type="button"
           className={topButton}
           onClick={() => activeControl?.focusTrade()}
           disabled={!activeControl}
           title="Zaměřit aktivní graf na obchod"
-        ><LocateFixed size={14} /><span className="hidden xl:inline">Obchod</span></button>
+        ><LocateFixed size={14} /><span className="hidden xl:inline">Obchod</span></button>}
         {/* Stejně jako v detailu obchodu: průběh je seznam pod tlačítkem, ne panel
             pod grafem — graf má celou výšku. */}
         {timelineEvents.length > 0 && (
@@ -3515,13 +3494,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
             orderDetails
           />
         )}
-        <span className={topDivider} />
-        <button type="button" className={topButton} onClick={() => {
-          const panelNumber = nextPanelNumberRef.current;
-          nextPanelNumberRef.current += 1;
-          addPanelBeside(panelConfig(initialRoot, '1m', indicatorDefaults), `Graf ${panelNumber}`);
-          setStatus('Nový panel přidán');
-        }} title="Přidat nový graf"><Plus size={15} /> <span className="hidden md:inline">Graf</span></button>
+        {/* Tlačítko „+ Graf“ odebráno (Filip 8. 12.): více grafů jde přes Layout. */}
         <span className={topDivider} />
         {onSaveSnapshot && !backtestSession && (
           <ChartSnapshotButton
