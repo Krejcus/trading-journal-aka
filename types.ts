@@ -282,6 +282,8 @@ export interface Trade {
   invalidNote?: string;
   /** Brokerem odvozený důvod uzavření copier obchodu. */
   exitReason?: 'sl' | 'tp' | 'manual';
+  /** Nevzatý obchod (`executionStatus: 'Missed'`): proč nebyl vzatý. Výsledek je jen „co by kdyby“. */
+  missedReason?: string;
   /** Stabilní logické ID copier close události; DB `trades.id` zůstává UUID. */
   copierTradeId?: string;
   /** Preserved older review, excluded from confirmed results after exact migration. */

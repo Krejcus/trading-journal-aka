@@ -104,6 +104,7 @@ import type { FibDrawing } from '../services/chartFibDrawing';
 import GenericDrawingFloatingToolbar from './GenericDrawingFloatingToolbar';
 import GenericDrawingSettingsDialog from './GenericDrawingSettingsDialog';
 import PositionDrawingSettingsDialog, { PositionDrawingFloatingToolbar } from './PositionDrawingSettingsDialog';
+import MissedTradeDialog from './MissedTradeDialog';
 import { isPositionDrawing, type PositionDrawing } from '../services/chartPositionDrawing';
 import { countChartIndicators } from '../services/chartContextMenu';
 import type { LivePcAlertBridge } from './LivePcPriceAlerts';
@@ -1560,6 +1561,10 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   // zobrazení — nikdy během stisku myši (tažení čáry příkazu se záběrem pod rukou nesmí pohnout).
   const snapshotDarkRef = useRef(isDark);
   snapshotDarkRef.current = isDark;
+  const missedTradeCapture = useCallback(async () => {
+    if (!workspaceShellRef.current) throw new Error('Graf ještě není připravený.');
+    return captureChartWorkspaceSnapshotDataUrl(workspaceShellRef.current, snapshotDarkRef.current, { hideControls: true });
+  }, []);
   useEffect(() => {
     if (!liveSnapshotRoot || backtestSession || typeof window === 'undefined') return undefined;
     let pressed = false;
@@ -2589,6 +2594,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   const [selectedDrawing, setSelectedDrawing] = useState<{ engine: CandleKitDrawingEngine; drawing: Drawing } | null>(null);
   const [fibSettingsOpen, setFibSettingsOpen] = useState(false);
   const [positionSettingsOpen, setPositionSettingsOpen] = useState(false);
+  /** Nevzatý obchod z position boxu (jen deník): kopie boxu a svíčky jeho panelu v okamžiku otevření. */
+  const [missedTrade, setMissedTrade] = useState<{ drawing: PositionDrawing; instrument: string; candles: MarketCandle[] } | null>(null);
   const [drawingSettingsOpen, setDrawingSettingsOpen] = useState(false);
   const positionQuickOrderRef = useRef<() => void>(() => {});
 
@@ -3637,6 +3644,20 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
             quickOrderTitle={quickOrderDisabledReason ?? (liveQuickOrder
               ? 'Propsat box do objednávky — vstup, SL, TP a kontrakty z rizika (nic se neodesílá)'
               : 'Quick Order — ihned zadat Market / Limit / Stop z position boxu')}
+            onMissedTrade={backtestSession || replay.phase !== 'off' ? undefined : () => {
+              const control = [...panelControlsRef.current.values()].find(item => item.drawingEngine === selectedPosition.engine) ?? activeControl;
+              if (!control) return;
+              setMissedTrade({ drawing: JSON.parse(JSON.stringify(selectedPosition.drawing)) as PositionDrawing, instrument: control.config.root, candles: control.getCandles() });
+            }}
+          />}
+          {missedTrade && <MissedTradeDialog
+            drawing={missedTrade.drawing}
+            instrument={missedTrade.instrument}
+            candles={missedTrade.candles}
+            isDark={isDark}
+            capture={missedTradeCapture}
+            onClose={() => setMissedTrade(null)}
+            onSaved={message => { setMissedTrade(null); setStatus(message); setQuickOrderFeedback({ ok: true, message }); }}
           />}
           {selectedDrawing && <GenericDrawingFloatingToolbar
             engine={selectedDrawing.engine}
