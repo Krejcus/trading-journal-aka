@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, Eye, EyeOff, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Eye, EyeOff, X } from 'lucide-react';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import { drawingLayerReady } from '../services/chartDrawingLayer';
 import {
@@ -63,7 +63,32 @@ export function SessionAnalysisToolbarButton({ className, isDark, day }: { class
   );
 }
 
-export default function SessionAnalysisPanel({ day, isDark, candles }: { day: string; isDark: boolean; candles: readonly MarketCandle[] }) {
+/** Tlačítko do spodní lišty grafu na telefonu. */
+export function SessionAnalysisPhoneButton({ style, day }: { style: React.CSSProperties; day: string }) {
+  const editor = useAnalysisEditor();
+  const sessions = useTradingSessions();
+  const colour = sessions.find(item => item.id === editor.sessionId)?.color ?? '#6366f1';
+  return (
+    <button
+      type="button"
+      className="dj-btn"
+      aria-label="Analýza session"
+      aria-pressed={editor.open}
+      onClick={() => setAnalysisEditor({ open: !editor.open, day })}
+      style={{ ...style, position: 'relative', ...(editor.open ? { color: '#fff', background: colour } : {}) }}
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 19h16M6 15l4-5 4 3 4-7" /></svg>
+    </button>
+  );
+}
+
+export default function SessionAnalysisPanel({ day, isDark, candles, variant = 'side', collapsed: forceCollapsed = false }: {
+  day: string; isDark: boolean; candles: readonly MarketCandle[];
+  /** `sheet` = telefon: spodní list přes šířku grafu. */
+  variant?: 'side' | 'sheet';
+  /** Telefon: při kreslení se list stáhne na hlavičku, ať je graf vidět. */
+  collapsed?: boolean;
+}) {
   const records = useSessionAnalyses();
   const sessions = useTradingSessions();
   const autoHide = useAnalysisAutoHide();
@@ -74,6 +99,9 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
   const [pendingBias, setPendingBias] = useState<AnalysisBias | null>(null);
   const [why, setWhy] = useState('');
   const [savedFlash, setSavedFlash] = useState(0);
+  const [userCollapsed, setUserCollapsed] = useState(false);
+  const sheet = variant === 'sheet';
+  const collapsed = sheet && (forceCollapsed || userCollapsed);
 
   // Při startu session se rozpracovaná analýza sama uloží jako původní plán.
   useEffect(() => {
@@ -104,7 +132,9 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
 
   const session = sessions.find(item => item.id === editor.sessionId) ?? sessions[0];
   const open = editor.open && Boolean(session);
-  const motionProps = reduceMotion ? {} : { initial: { opacity: 0, x: 28 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 28 }, transition: { type: 'spring' as const, stiffness: 380, damping: 34 } };
+  const motionProps = reduceMotion ? {} : sheet
+    ? { initial: { y: '100%' }, animate: { y: 0 }, exit: { y: '100%' }, transition: { type: 'spring' as const, stiffness: 420, damping: 40 } }
+    : { initial: { opacity: 0, x: 28 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 28 }, transition: { type: 'spring' as const, stiffness: 380, damping: 34 } };
 
   return (
     <AnimatePresence>
@@ -113,13 +143,16 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
           key="session-analysis"
           {...motionProps}
           data-snapshot-hide
-          className={`absolute bottom-7 right-2 top-2 z-[657] flex w-[304px] flex-col overflow-hidden rounded-xl border shadow-2xl backdrop-blur ${isDark ? 'border-white/10 bg-[#0b1018]/95 text-slate-100' : 'border-slate-200 bg-white/95 text-slate-900'}`}
-          style={{ boxShadow: `0 18px 50px -18px ${alpha(session.color, 0.55)}` }}
+          className={`${sheet
+            ? 'absolute inset-x-0 bottom-0 z-[30] rounded-t-[20px] border-t'
+            : 'absolute bottom-7 right-2 top-2 z-[657] w-[304px] rounded-xl border'} flex flex-col overflow-hidden shadow-2xl backdrop-blur ${isDark ? 'border-white/10 bg-[#0b1018]/95 text-slate-100' : 'border-slate-200 bg-white/95 text-slate-900'}`}
+          style={{ boxShadow: `0 18px 50px -18px ${alpha(session.color, 0.55)}`, ...(sheet ? { maxHeight: collapsed ? undefined : '64%', fontSize: 14 } : {}) }}
           aria-label="Pre-session analýza"
         >
           <PanelBody
             key={session.id}
-            {...{ day, isDark, candles, records, sessions, autoHide, now, reduceMotion: Boolean(reduceMotion), pendingBias, setPendingBias, why, setWhy, savedFlash, setSavedFlash }}
+            {...{ day, isDark, candles, records, sessions, autoHide, now, reduceMotion: Boolean(reduceMotion), pendingBias, setPendingBias, why, setWhy, savedFlash, setSavedFlash, sheet, collapsed }}
+            onToggleCollapsed={() => setUserCollapsed(value => !(forceCollapsed || value))}
             session={session}
             drawings={drawingsById.get(analysisId(day, session.id)) ?? []}
             drawingsById={drawingsById}
@@ -132,8 +165,9 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
 
 function PanelBody({
   day, isDark, candles, records, sessions, autoHide, now, reduceMotion, session, drawings, drawingsById,
-  pendingBias, setPendingBias, why, setWhy, savedFlash, setSavedFlash,
+  pendingBias, setPendingBias, why, setWhy, savedFlash, setSavedFlash, sheet, collapsed, onToggleCollapsed,
 }: {
+  sheet: boolean; collapsed: boolean; onToggleCollapsed: () => void;
   day: string; isDark: boolean; candles: readonly MarketCandle[];
   records: Record<string, SessionAnalysisRecord>; sessions: ReturnType<typeof useTradingSessions>; autoHide: number; now: number; reduceMotion: boolean;
   session: ReturnType<typeof useTradingSessions>[number];
@@ -158,8 +192,8 @@ function PanelBody({
 
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const line = isDark ? 'border-white/10' : 'border-slate-200';
-  const field = `w-full rounded-lg border px-2.5 py-1.5 text-[12.5px] leading-snug outline-none transition-colors ${isDark ? 'border-white/10 bg-white/[0.04] text-slate-100 placeholder:text-slate-500' : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'} read-only:opacity-70`;
-  const chip = (on: boolean) => `relative h-8 flex-1 rounded-lg border text-[11.5px] font-bold transition-colors disabled:cursor-default disabled:opacity-40 ${on
+  const field = `w-full rounded-lg border px-2.5 py-1.5 ${sheet ? 'text-[16px]' : 'text-[12.5px]'} leading-snug outline-none transition-colors ${isDark ? 'border-white/10 bg-white/[0.04] text-slate-100 placeholder:text-slate-500' : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'} read-only:opacity-70`;
+  const chip = (on: boolean) => `relative ${sheet ? 'h-10 text-[13px]' : 'h-8 text-[11.5px]'} flex-1 rounded-lg border font-bold transition-colors disabled:cursor-default disabled:opacity-40 ${on
     ? 'border-transparent text-white'
     : isDark ? 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-white/25' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`;
   const heading = `mb-1.5 mt-4 flex items-center gap-1.5 text-[11px] font-bold ${muted}`;
@@ -192,12 +226,14 @@ function PanelBody({
     <>
       {/* Hlavička v barvě session s průběhem session. */}
       <div className="relative shrink-0 overflow-hidden px-3 pb-2.5 pt-2.5" style={{ background: `linear-gradient(135deg, ${alpha(colour, isDark ? 0.28 : 0.16)}, ${alpha(colour, 0)} 75%)` }}>
+        {sheet && <button type="button" aria-label={collapsed ? 'Rozbalit analýzu' : 'Stáhnout analýzu'} onClick={onToggleCollapsed} className="absolute left-1/2 top-1 h-4 w-14 -translate-x-1/2"><span className={`mx-auto block h-1 w-9 rounded-full ${isDark ? 'bg-white/25' : 'bg-black/20'}`} /></button>}
         <div className="flex items-start gap-2">
           <div className="min-w-0 flex-1">
             <div className="text-[13.5px] font-extrabold tracking-tight">Analýza session</div>
             <div className={`text-[11px] ${muted}`}>{new Date(`${day}T12:00:00`).toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'numeric' })}</div>
           </div>
-          <button type="button" className={`grid h-7 w-7 place-items-center rounded-md ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`} onClick={() => setAnalysisEditor({ open: false })} aria-label="Zavřít analýzu"><X size={15} /></button>
+          {sheet && <button type="button" className={`grid h-9 w-9 place-items-center rounded-lg ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`} onClick={onToggleCollapsed} aria-label={collapsed ? 'Rozbalit analýzu' : 'Stáhnout analýzu'}>{collapsed ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button>}
+          <button type="button" className={`grid ${sheet ? 'h-9 w-9' : 'h-7 w-7'} place-items-center rounded-md ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`} onClick={() => setAnalysisEditor({ open: false })} aria-label="Zavřít analýzu"><X size={sheet ? 18 : 15} /></button>
         </div>
         <div className={`mt-2.5 grid gap-1 rounded-xl p-1 ${isDark ? 'bg-black/30' : 'bg-white/70'}`} style={{ gridTemplateColumns: `repeat(${sessions.length}, minmax(0, 1fr))` }}>
           {sessions.map(tab => {
@@ -206,7 +242,7 @@ function PanelBody({
             const tabShown = isAnalysisShown(records[tabId] ?? { visibility: 'auto' }, sessionWindow(day, tab), now, autoHide);
             const active = tab.id === session.id;
             return (
-              <button key={tab.id} type="button" onClick={() => setAnalysisEditor({ sessionId: tab.id, day })} className={`relative flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11.5px] font-bold transition-colors ${active ? 'text-white' : muted}`}>
+              <button key={tab.id} type="button" onClick={() => setAnalysisEditor({ sessionId: tab.id, day })} className={`relative flex ${sheet ? 'h-10' : 'h-8'} items-center justify-center gap-1.5 rounded-lg text-[11.5px] font-bold transition-colors ${active ? 'text-white' : muted}`}>
                 {active && <motion.span layoutId="sa-tab" className="absolute inset-0 rounded-lg" style={{ background: tab.color }} transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
                 <span className="relative h-2 w-2 shrink-0 rounded-full" style={{ background: active ? '#fff' : tab.color, opacity: has || active ? 1 : 0.35 }} />
                 <span className="relative truncate">{sessionName(tab.name)}</span>
@@ -224,7 +260,7 @@ function PanelBody({
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+      {!collapsed && <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
 
         {!drawingLayerReady() && (
           <p className="mt-2 rounded-lg px-2.5 py-2 text-[11.5px] leading-snug" style={{ background: alpha('#f59e0b', 0.14), color: isDark ? '#fcd34d' : '#92400e' }}>
@@ -355,11 +391,11 @@ function PanelBody({
         </div>
         <label className={`mt-3 flex items-center justify-between gap-2 text-[11.5px] ${muted}`}>
           <span>Po konci session schovat</span>
-          <select className={`h-7 rounded-md border px-1.5 text-[11.5px] ${isDark ? 'border-white/10 bg-[#0b1018] text-slate-100' : 'border-slate-200 bg-white text-slate-900'}`} value={autoHide} onChange={event => setAnalysisAutoHide(Number(event.target.value))}>
+          <select className={`${sheet ? 'h-9 text-[16px]' : 'h-7 text-[11.5px]'} rounded-md border px-1.5 ${isDark ? 'border-white/10 bg-[#0b1018] text-slate-100' : 'border-slate-200 bg-white text-slate-900'}`} value={autoHide} onChange={event => setAnalysisAutoHide(Number(event.target.value))}>
             {AUTO_HIDE_OPTIONS.map(minutes => <option key={minutes} value={minutes}>{minutes < 0 ? 'nikdy' : minutes === 0 ? 'hned' : `za ${minutes} min`}</option>)}
           </select>
         </label>
-      </div>
+      </div>}
     </>
   );
 }

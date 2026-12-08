@@ -45,6 +45,9 @@ import ChartNotesLayer from '../ChartNotesLayer';
 import { chartNotesOfTrades, type ChartNote } from '../../lib/chartNotes';
 import DayNotesLayer, { type DayBand, type DayPinPoint, type DayPinView } from './DayNotesLayer';
 import DayTouchDrawLayer from './DayTouchDrawLayer';
+import SessionAnalysisLayer from '../SessionAnalysisLayer';
+import SessionAnalysisPanel, { SessionAnalysisPhoneButton } from '../SessionAnalysisPanel';
+import { drawingLayerDay } from '../../services/chartDrawingLayer';
 import { dayAnchorTrade, focusTarget, reviewFocusKey, useReviewFocus } from './dayFocus';
 import type { DayController } from './useDayController';
 import { useLiveCandleBinding, type LiveCandleTarget } from '../../hooks/useLiveCandleBinding';
@@ -781,6 +784,8 @@ export default function DayFullscreenChart({ ctl, source, isDark, timeframe, onT
   };
   const toggleIndicator = (id: 'fvg' | 'levels' | 'structure') => writeTradeChartIndicators({ ...indicators, [id]: !indicators[id] });
   const drawingNow = pathActive || Boolean(activeTool);
+  // LIVE: pre-session analýza (dnešek v Praze; LIVE graf se o půlnoci přestaví).
+  const analysisDay = live ? drawingLayerDay(Math.floor(Date.now() / 1000)) : null;
   const toolName = pathActive ? DAY_PATH_TOOL : activeTool;
 
   const bar: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 10px calc(6px + var(--dj-safe-bottom, env(safe-area-inset-bottom, 0px)))', borderTop: '1px solid var(--dj-line)', background: 'var(--dj-card)', flex: 'none', minHeight: 52 };
@@ -905,6 +910,9 @@ export default function DayFullscreenChart({ ctl, source, isDark, timeframe, onT
             )}
             {tfSwap > 0 && <TimeframeSwapFx key={tfSwap} />}
             {cutFx && <ReplayCutFx key={cutFx.key} chartApi={paneApi(index)} time={cutFx.time} />}
+            {analysisDay && visible && (
+              <SessionAnalysisLayer chartApi={paneApi(index)} containerRef={ref} barTimes={times} day={analysisDay} replayCursor={replayOn ? replayCursor : null} isDark={isDark} />
+            )}
             {/* Dotyky na kresby: výběr, přesun, úprava bodů vždy; s nástrojem v ruce crosshair. */}
             <DayTouchDrawLayer chartApi={paneApi(index)} containerRef={ref} enabled={!placing && !textEdit && replayPhase !== 'selecting' && (!split || isActive)} pathActive={pathActive} pathStyle={pathStyle} onPathEnd={toolDone} onDrawingDoubleTap={openSettingsFor} onDrawingLongPress={live ? openPositionMenu : undefined} />
             {/* Vrstva LIVE v okně (U3): souřadnice a měřítko tohoto okna; skryté okno ji nemá.
@@ -977,6 +985,7 @@ export default function DayFullscreenChart({ ctl, source, isDark, timeframe, onT
         {/* Vrstvy LIVE v ploše grafu pod listy a menu (LIVE ▾ = cesta k vypnutí, INV-UI-02):
             vlastní stacking context se z-indexem pod listy (40+); prvky si klikání zapínají samy. */}
         {live?.chartLayer && <div data-live-chart-layer style={{ position: 'absolute', inset: 0, zIndex: 20, isolation: 'isolate', pointerEvents: 'none' }}>{live.chartLayer(liveInfo)}</div>}
+        {analysisDay && !chromeHidden && <SessionAnalysisPanel day={analysisDay} isDark={isDark} candles={src.candles} variant="sheet" collapsed={drawingNow} />}
         {flash > 0 && <ChartShotFlash key={flash} />}
         {shot && <ChartShotCard key={shot.key} shot={shot} onChange={setShot} onClose={closeShot} />}
       </div>
@@ -1045,6 +1054,7 @@ export default function DayFullscreenChart({ ctl, source, isDark, timeframe, onT
             <button type="button" className="dj-btn" aria-label="Nástroje kreslení" aria-pressed={drawingNow} onClick={() => (drawingNow ? cancelTool() : setToolsOpen(true))} style={{ ...stripIcon, ...(drawingNow ? { color: '#fff', background: 'linear-gradient(180deg,#6366f1,#4f46e5)' } : {}) }}>{drawingNow ? <X size={18} /> : <PenLine size={18} />}</button>
             <button type="button" className="dj-btn" aria-label={historyState.undoLabel ? `Zpět: ${historyState.undoLabel}` : 'Zpět'} disabled={!historyState.canUndo || drawingNow} onClick={() => history.undo()} style={{ ...stripIcon, opacity: historyState.canUndo && !drawingNow ? 1 : 0.35 }}><Undo2 size={18} /></button>
             <button type="button" className="dj-btn" aria-label={historyState.redoLabel ? `Vpřed: ${historyState.redoLabel}` : 'Vpřed'} disabled={!historyState.canRedo || drawingNow} onClick={() => history.redo()} style={{ ...stripIcon, opacity: historyState.canRedo && !drawingNow ? 1 : 0.35 }}><Redo2 size={18} /></button>
+            {analysisDay && <SessionAnalysisPhoneButton style={stripIcon} day={analysisDay} />}
             {live && <button type="button" className="dj-btn" aria-label="Snímek grafu do schránky" onClick={takeShot} style={stripIcon}><Camera size={18} /></button>}
             <span style={divider} />
             {split && (
