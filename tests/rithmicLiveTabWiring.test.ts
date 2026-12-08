@@ -560,3 +560,10 @@ describe('LIVE desk jen pro Rithmic (23. 11. 2026)', () => {
     expect(desk.match(/<LiveSlotFailure label="Rithmic graf" \/>/g)?.length).toBeGreaterThanOrEqual(2);
   });
 });
+
+describe('události obchodu po přepnutí účtu pohledu (8. 12. 2026)', () => {
+  it('nový účet začíná výchozím stavem, ne rozdílem proti flat výchozímu účtu', () => {
+    const block = hook.slice(hook.indexOf('if (scope !== sessionScope) {'), hook.indexOf('sessionScope = scope;'));
+    expect(block).toMatch(/seen\.current = null;/);
+  });
+});

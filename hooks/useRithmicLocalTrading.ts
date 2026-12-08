@@ -453,6 +453,10 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               // Jiný účet (nebo systém/kontrakt): stav předchozího se nesmí ukazovat ani na chvíli pod novou identitou —
               // vlastní stav pošle služba hned za `hello` (critic 2. kolo, P3-2).
               if (sessionScope !== '') { stateRef.current = null; setState(null); }
+              // Události obchodu se počítají jen v rámci jednoho účtu: po připojení služba ohlásí výchozí účet
+              // (flat) a hned přepne na uložený účet pohledu (v pozici) — rozdíl by vypadal jako nové vyplnění
+              // („Vstup vyplněn“ po každém návratu do appky, Filip 8. 12. 2026). První stav nového účtu je výchozí.
+              seen.current = null;
               sessionScope = scope;
               recoveryGeneration++;
               journal = null;
