@@ -1118,6 +1118,17 @@ const App: React.FC = () => {
     });
   }, [isInitialLoadDone, session?.user?.id, sessions, systemSettings]);
 
+  // iPhone: vlastní zvuky upozornění do Library/Sounds hned po přihlášení a při návratu do appky,
+  // ne až v LIVE — push zpráva na ně odkazuje jménem (jinak iOS hraje výchozí zvuk).
+  useEffect(() => {
+    if (!isNativeShell() || !session?.user?.id) return;
+    const sync = (force: boolean) => { void import('./services/priceAlertSounds').then(sounds => sounds.syncCustomAlertSounds(force)).catch(() => undefined); };
+    sync(true);
+    const onVisible = () => { if (document.visibilityState === 'visible') sync(false); };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [session?.user?.id]);
+
 
   const handleHardRefresh = async () => {
     if (confirm("Opravdu chcete vyčistit mezipaměť a restartovat aplikaci?")) {

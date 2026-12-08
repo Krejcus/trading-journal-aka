@@ -210,3 +210,24 @@ describe('withoutChartHistory', () => {
     vi.useRealTimers();
   });
 });
+
+describe('vazba boxu podle cíle (8. 12. 2026)', () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return { data, getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
+  };
+  it('stará vazba jiného cíle neblokuje protahování v pohledu na skupinu', async () => {
+    const { readLiveBoxLink, writeLiveBoxLink } = await import('../hooks/useLivePositionBoxFollow');
+    const storage = memory();
+    storage.setItem('at:live:position-box-link', JSON.stringify({ id: 'old', target: 'ACC-1', side: 'long' }));
+    expect(readLiveBoxLink(storage, 'group')).toBeNull();
+    writeLiveBoxLink(storage, 'group', { id: 'new', target: 'group', side: 'short' });
+    expect(readLiveBoxLink(storage, 'group')).toEqual({ id: 'new', target: 'group', side: 'short' });
+    // Původní cíl si svou vazbu převezme (box pak ukončí sám).
+    expect(readLiveBoxLink(storage, 'ACC-1')).toEqual({ id: 'old', target: 'ACC-1', side: 'long' });
+    expect(storage.data.has('at:live:position-box-link')).toBe(false);
+    writeLiveBoxLink(storage, 'group', null);
+    expect(readLiveBoxLink(storage, 'group')).toBeNull();
+    expect(readLiveBoxLink(storage, 'ACC-1')?.id).toBe('old');
+  });
+});

@@ -280,6 +280,10 @@ describe('hook místního procesu', () => {
     expect(short.stop?.orderId).toBe('a');
     expect(short.target?.orderId).toBe('d');
     expect(rithmicLegView([leg('a', 'stop', 100), leg('b', 'stop', 100)], 2).note).toBeNull();
+    // Jeden vstup vyplněný po částech (sady o tick vedle sebe): žádná karta „různé ceny" (8. 12. 2026).
+    const part = (orderId: string, role: 'stop' | 'target', price: number) => ({ ...(leg(orderId, role, price) as object), entryId: 'e1' }) as never;
+    expect(rithmicLegView([part('a', 'stop', 100), part('b', 'stop', 100), part('c', 'target', 110), part('d', 'target', 110.25)], 2).note).toBeNull();
+    expect(chart).toMatch(/rithmic-legs:\$\{trading\.legsNote\.replace\(/);
     // obě cesty posunu (panel/klávesa i čára) jdou při více nohách přes move-legs s výčtem noh
     // … a jen pro nohy na ceně hlavní čáry (části s jinou cenou mají vlastní čáry); při různých cenách s `subset`.
     expect(hook.match(/send\(\{ op: 'move-legs', symbol: sym, role, price: [a-zA-Z.]+, expect: same\.map\(\(order\) => \(\{ orderId: order\.orderId, price: order\.price! \}\)\), \.\.\.\(same\.length < entryLegs\.length \? \{ subset: true \} : \{\}\) \}\)/g)).toHaveLength(2);
@@ -556,5 +560,12 @@ describe('LIVE desk jen pro Rithmic (23. 11. 2026)', () => {
   it('pád grafu se zapamatuje a ukáže chybu místo prázdné plochy', () => {
     expect(desk).toContain('rememberLiveChartCrash(); noteChartCrash();');
     expect(desk.match(/<LiveSlotFailure label="Rithmic graf" \/>/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('události obchodu po přepnutí účtu pohledu (8. 12. 2026)', () => {
+  it('nový účet začíná výchozím stavem, ne rozdílem proti flat výchozímu účtu', () => {
+    const block = hook.slice(hook.indexOf('if (scope !== sessionScope) {'), hook.indexOf('sessionScope = scope;'));
+    expect(block).toMatch(/seen\.current = null;/);
   });
 });

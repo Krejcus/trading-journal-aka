@@ -98,6 +98,40 @@ ne úkoly.
 - Známé omezení: deník nenese měsíc kontraktu, v týdnu rollu se obchod ze starého kontraktu nakreslí
   nad novým (stejně jako na telefonu).
 
+### 2026-12-08 — Claude: vlastní zvuk upozornění na cenu v iPhonu (push)
+
+- Příčina: u vlastního zvuku (`custom:<id>`) posílal server do APNs `sound: 'default'`; iOS umí přehrát jen
+  zvuk z balíčku appky nebo z `Library/Sounds` (WAV/CAF/AIFF s PCM, < 30 s). Totéž platí s otevřenou appkou
+  (`presentationOptions` obsahuje `sound`, hraje zvuk z push zprávy).
+- Oprava: appka po synchronizaci vlastních zvuků převede každý na 16bit mono WAV 22,05 kHz a zapíše do
+  `Library/Sounds/custom_<id>.wav` (`services/nativeAlertSoundFiles.ts`, @capacitor/filesystem už v buildu je);
+  server posílá `custom_<id>.wav`. Chybí-li soubor, iOS zahraje výchozí zvuk — horší to být nemůže.
+- Potřebuje nový iPhone build (JS je v balíčku appky). Kopírky se netýká.
+
+### 2026-12-08 — Claude: „Vstup vyplněn“ po každém návratu do appky
+
+- Po připojení služba ohlásí výchozí účet (u Filipa vyřazený flat TEST012) a appka hned přepne na uložený účet
+  pohledu. Při změně účtu se resetoval stav, ale ne `seen` pro události obchodu, takže rozdíl flat → pozice
+  vypadal jako nové vyplnění. Teď první stav nového účtu je výchozí. Jen zobrazení (INV-UI).
+
+### 2026-12-08 — Claude: přikoupení do pozice vyplněné po částech + protahování position boxu
+
+- **Přikoupení:** živý short 5 MNQ (TEST013→TEST014, kopírka zapnutá) se vyplnil po částech 4 + 1; Rithmic
+  (`TARGET_AND_STOP_STATIC`) k jednomu vstupu založil dvě sady SL/TP (o tick vedle sebe). `scaleInProblem`
+  čekal jednu sadu na vstup a přikoupení odmítl. Teď počítá sady noh po vstupech: každá sada musí mít
+  pracující SL i TP na straně výstupu se stejným zbývajícím množstvím a součet noh musí sedět. Strop částí
+  v appce se počítá podle vstupů (`entryId`), ne podle noh. Fake `fillSplit` v `tests/_fakeRithmicServer.ts`.
+  Dotčená pravidla: INV-RISK-01, INV-OUTBOX-03, INV-DIVERGENCE-01, INV-UI-01. `copier-design-critic`:
+  **OK S VÝHRADAMI** (zbývá: zavádějící text `reduce` u pozice po částech, strop částí počítá vstupy, ne
+  počet zápisů `move-legs`, cena followera po částech). Nasadí se s nejbližším restartem služby (jen flat).
+- **Position box:** protahování boxu s pozicí (jen kresba) se zastavilo natrvalo, když v `localStorage`
+  zůstala vazba s jiným cílem (skupina / účet) — krok skončil hned a vazbu nikdy nesmazal. Vazba je teď
+  uložená zvlášť pro každý cíl; stará společná se převezme jen pro svůj cíl. Nic neodesílá (INV-UI).
+- **Karty po návratu do LIVE:** po přepnutí na Kopírku a zpět znovu vyskočily dávno ukázané karty stavu
+  (např. „Části pozice mají ochranu na různých cenách“), protože se komponenta karet založila znovu.
+  `createExtraToastMemory` (modul) pamatuje ukázané a zavřené karty; znovu se ukáže jen nezavřená trvalá.
+- **Karta „Části pozice mají ochranu na různých cenách“:** nohy jednoho vstupu vyplněného po částech se počítají
+  jako jedna cena (`rithmicLegView`), a id karty nenese ceny, takže posun SL ji znovu nevyvolá.
 ### 2026-12-08 — Claude: nevzaté obchody („co by kdyby“) a přejmenování „Zmeškaný“ → „Nevzatý“
 
 - Filip chce zaznamenávat obchody, které neudělal: v grafu natáhne position box, klikne „Nevzatý“ a popíše ho
