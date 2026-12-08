@@ -28,7 +28,11 @@ export interface AppearanceSettings {
   mouseEffect: AppearanceMouseEffect;
   /** Síla reakce na myš 0–100. */
   mouseStrength: number;
+  /** Pre-session analýza: schovat kresby X minut po konci session (−1 = nikdy, 0 = hned). */
+  analysisAutoHideMinutes: number;
 }
+
+export const ANALYSIS_AUTO_HIDE_CHOICES = [-1, 0, 5, 15, 30, 60] as const;
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   background: 'depths',
@@ -39,6 +43,7 @@ export const DEFAULT_APPEARANCE: AppearanceSettings = {
   speed: 0,
   mouseEffect: 'none',
   mouseStrength: 50,
+  analysisAutoHideMinutes: 15,
 };
 
 /** Rychlost, kterou dostane pozadí, když ji uložené nastavení ještě nezná: Hlubiny stály, Skvrny se přelévaly. */
@@ -84,7 +89,9 @@ export function normalizeAppearance(raw: unknown): AppearanceSettings {
   const speed = Number.isFinite(input.speed) ? clamp(Math.round(input.speed as number), 0, 100) : defaultSpeedFor(background);
   const mouseEffect: AppearanceMouseEffect = input.mouseEffect === 'smoke' ? 'smoke' : 'none';
   const mouseStrength = Number.isFinite(input.mouseStrength) ? clamp(Math.round(input.mouseStrength as number), 0, 100) : DEFAULT_APPEARANCE.mouseStrength;
-  return { background, palette, customColor, strength, cardTransparency, speed, mouseEffect, mouseStrength };
+  const analysisAutoHideMinutes = (ANALYSIS_AUTO_HIDE_CHOICES as readonly number[]).includes(input.analysisAutoHideMinutes as number)
+    ? input.analysisAutoHideMinutes as number : DEFAULT_APPEARANCE.analysisAutoHideMinutes;
+  return { background, palette, customColor, strength, cardTransparency, speed, mouseEffect, mouseStrength, analysisAutoHideMinutes };
 }
 
 function hexToHsl(hex: string): [number, number, number] {

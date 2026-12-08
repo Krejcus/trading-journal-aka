@@ -1,5 +1,5 @@
 import { inReviewQueue, REVIEW_QUEUE_SINCE_MS } from './lib/tradeReviewFacts';
-import { publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
+import { publishTradingSessions, setAnalysisAutoHide, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
 import { coalescedJournalRead } from './services/coalescedJournalRead';
 import { filterHistoryTrades } from './lib/historyTradeFilter';
 import { aggregateHistoryTrades, tradeDetailMembers } from './lib/tradeHistoryPresentation';
@@ -1435,6 +1435,8 @@ const App: React.FC = () => {
     root.style.setProperty('--aurora-strength', String(appearance.strength / 100));
     safeSetItem(APPEARANCE_CACHE_KEY, JSON.stringify(appearance));
   }, [appearance, theme]);
+  // Pre-session analýza: automatické schování je v nastavení vzhledu (synchronizované s účtem).
+  useEffect(() => { setAnalysisAutoHide(appearance.analysisAutoHideMinutes); }, [appearance.analysisAutoHideMinutes]);
 
 
   // Fix theme switching - properly manage CSS classes

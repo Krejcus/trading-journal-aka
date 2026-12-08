@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
-  APPEARANCE_BACKGROUNDS, APPEARANCE_PALETTES, BACKGROUND_NAMES, CARD_TRANSPARENCY_MAX, CARD_TRANSPARENCY_MIN, DEFAULT_APPEARANCE, PALETTE_NAMES,
+  ANALYSIS_AUTO_HIDE_CHOICES, APPEARANCE_BACKGROUNDS, APPEARANCE_PALETTES, BACKGROUND_NAMES, CARD_TRANSPARENCY_MAX, CARD_TRANSPARENCY_MIN, DEFAULT_APPEARANCE, PALETTE_NAMES,
   defaultSpeedFor, paletteColors, type AppearanceBackground, type AppearancePalette, type AppearanceSettings,
 } from '../lib/appearance';
 
@@ -165,6 +165,18 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
             </div>
           </div>
         </fieldset>
+
+        {/* Pre-session analýza v grafu: kdy po konci session kresby schovat (nic se nemaže). */}
+        <div className={row}>
+          <span className={label}>Schovat analýzu<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">po konci session</small></span>
+          <div className="ml-auto inline-flex flex-wrap gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
+            {ANALYSIS_AUTO_HIDE_CHOICES.map(minutes => (
+              <button key={minutes} type="button" onClick={() => set({ analysisAutoHideMinutes: minutes })} className={segBtn(appearance.analysisAutoHideMinutes === minutes)} aria-pressed={appearance.analysisAutoHideMinutes === minutes}>
+                {minutes < 0 ? 'Nikdy' : minutes === 0 ? 'Hned' : `${minutes} min`}
+              </button>
+            ))}
+          </div>
+        </div>
 
         <div className="flex items-center justify-between gap-3 px-5 py-3 text-[11.5px] text-[var(--text-secondary)]">
           <span>{oled ? 'V režimu OLED je pozadí vypnuté — čistě černá šetří baterii.' : 'Uloženo k účtu · platí na všech zařízeních'}</span>

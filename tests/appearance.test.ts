@@ -14,8 +14,14 @@ describe('vzhled Aurora', () => {
   });
 
   it('platné nastavení zůstane beze změny', () => {
-    const value = { background: 'equity', palette: 'ocean', customColor: '#10b981', strength: 35, cardTransparency: 70, speed: 40, mouseEffect: 'smoke', mouseStrength: 65 } as const;
+    const value = { background: 'equity', palette: 'ocean', customColor: '#10b981', strength: 35, cardTransparency: 70, speed: 40, mouseEffect: 'smoke', mouseStrength: 65, analysisAutoHideMinutes: 30 } as const;
     expect(normalizeAppearance(value)).toEqual(value);
+  });
+
+  it('schování analýzy: jen nabízené hodnoty, jinak 15 min', () => {
+    expect(normalizeAppearance({}).analysisAutoHideMinutes).toBe(15);
+    expect(normalizeAppearance({ analysisAutoHideMinutes: -1 }).analysisAutoHideMinutes).toBe(-1);
+    expect(normalizeAppearance({ analysisAutoHideMinutes: 7 }).analysisAutoHideMinutes).toBe(15);
   });
 
   it('starší uložené nastavení bez rychlosti vypadá jako dřív: Hlubiny stojí, Skvrny se přelévají, myš nic', () => {
