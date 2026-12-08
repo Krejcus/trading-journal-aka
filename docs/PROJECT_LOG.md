@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: pre-session analýza v LIVE grafu (náhled na větvi, neslito)
+
+- Filip chce analýzu před session přímo v grafu místo jen v deníku. Rozhodnutí (8. 12.): analýza = jeden celek
+  pro den a session (kresby, bias, kdy nevstupovat, poznámka); nikdy se nemaže, jen schová (ručně nebo X min po
+  konci session); vidět na všech grafech; během session jde dál upravovat, ale viditelně (kresba s časem, změna
+  biasu s časem a důvodem, původní plán zůstává); po session zamčeno + vyhodnocení (fakta ze svíček předvyplněná).
+  Graf a ranní příprava v deníku mají být JEDNA data.
+- Náhled (větev `claude/project-thread-6fhc41`): `lib/sessionAnalysis.ts` (čistá logika + testy), vrstva
+  `components/SessionAnalysisLayer.tsx` (vlastní SVG nad grafem, ne CandleKit kresby — skupina, schování a čas
+  přidání by se do sdílené vrstvy `chart_drawings` vešly špatně), panel `SessionAnalysisPanel.tsx`, tlačítko
+  Analýza jen v LIVE → Graf. Ukládá se ZATÍM jen do localStorage prohlížeče; po schválení se data přesunou do
+  `daily_preps` (DailyPrep.scenarios.sessions) a deník je ukáže. Nic z toho nesahá na příkazy ani kopírku.
+
 ### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
 
 - Filip: spálený účet je u Lucidu prakticky deaktivovaný, v liště nemá smysl; obchody z něj mají zůstat. Lišta
