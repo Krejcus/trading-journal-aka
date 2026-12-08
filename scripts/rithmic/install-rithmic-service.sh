@@ -73,7 +73,12 @@ LOADER="$REPO/node_modules/tsx/dist/loader.mjs"
 grep -q -- "--always-trading" "$REPO/scripts/rithmic/devTradeServer.ts" || die "Checkout služby neumí stálý obchod (--always-trading)."
 security find-generic-password -s alphatrade-rithmic-prop -w >/dev/null 2>&1 || die "Heslo Rithmicu (alphatrade-rithmic-prop) není v Klíčence."
 NODE="$(command -v node)"; [ -x "$NODE" ] || die "Nenašel jsem node."
-for v in "$LUCID_USER" "$LUCID_ACCOUNT" "$TAILSCALE_LOGIN" "$REPO" "$NODE"; do
+# Brána Rithmicu (8. 12. 2026): výchozí Frankfurt; na US open přeposílání z Chicaga zaostávalo o 13–37 s
+# → LUCID_GATEWAY=rprotocol.rithmic.com v lucid.env přepne na Chicago (napřímo). Jen známé brány Rithmicu.
+GATEWAY="${LUCID_GATEWAY:-rprotocol-de.rithmic.com}"
+[[ "$GATEWAY" =~ '^rprotocol(-[a-z0-9]+)?\.rithmic\.com$' ]] || die "Neznámá brána Rithmicu: $GATEWAY"
+echo "Brána Rithmicu: $GATEWAY"
+for v in "$LUCID_USER" "$LUCID_ACCOUNT" "$TAILSCALE_LOGIN" "$REPO" "$NODE" "$GATEWAY"; do
   [[ "$v" =~ '^[A-Za-z0-9@._/ +-]+$' ]] || die "Neočekávaný znak v hodnotě pro plist: $v"
 done
 HELPER=("$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceInstall.ts")
@@ -247,6 +252,7 @@ cat > "$PLIST.new" <<PLIST_EOF
     <string>scripts/rithmic/devTradeServer.ts</string>
     <string>--system</string><string>LucidTrading</string>
     <string>--user</string><string>$LUCID_USER</string>
+    <string>--gateway</string><string>$GATEWAY</string>
     <string>--contract</string><string>MNQ</string>
     <string>--mobile</string>
     <string>--tailscale-login</string><string>$TAILSCALE_LOGIN</string>

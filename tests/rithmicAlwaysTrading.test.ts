@@ -127,6 +127,9 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     expect(installer).toContain('MAXQ=""; SL=""; FEATURES=""');
     // Bez terminálu (5. 12. 2026): změna rizika jen se schválením přesně vypsané cílové konfigurace (otisk), jinak konec.
     expect(installer).toContain('RISK_CODE="$(shasum -a 256 "$NEXT" | cut -c1-12)"');
+    // Brána (8. 12. 2026): z lucid.env, jen známé brány Rithmicu, předaná službě.
+    expect(installer).toContain('GATEWAY="${LUCID_GATEWAY:-rprotocol-de.rithmic.com}"');
+    expect(installer).toContain('<string>--gateway</string><string>$GATEWAY</string>');
     expect(installer).toContain('if [ "$RISK_APPROVED" != "$RISK_CODE" ]; then');
     expect(installer).toContain('[ "$ANS" = ano ] || die "Nepotvrzeno');
     // jedna instalace najednou; zámek účtu se ověřuje; úspěch až po ověření nástupce
