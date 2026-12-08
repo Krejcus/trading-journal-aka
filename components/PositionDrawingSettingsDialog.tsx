@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { chartGlassBar, chartGlassButton, chartGlassMenu, chartGlassRow, chartGlassSelected } from '../services/chartGlass';
 import type { DrawingEngine, DrawingStyle } from '@getcandlekit/charts';
-import { ChevronDown, GripVertical, ListChecks, Settings, Trash2, X, Zap } from 'lucide-react';
+import { ChevronDown, GripVertical, ListChecks, Settings, Timer, Trash2, X, Zap } from 'lucide-react';
 import { drawingDialogLayerClass, drawingDialogSectionClass } from '../lib/drawingDialogLayout';
 import ChartColorPicker, { colorWithAlpha, splitColorAlpha } from './ChartColorPicker';
 import IndicatorTemplateMenu from './IndicatorTemplateMenu';
@@ -41,9 +41,11 @@ export const PositionDrawingFloatingToolbar: React.FC<Props & {
   onQuickOrder?: () => void;
   quickOrderDisabled?: boolean;
   quickOrderTitle?: string;
+  /** Uložit box jako nevzatý obchod („co by kdyby“) — jen deník, nic se neodesílá. */
+  onMissedTrade?: () => void;
   isDark?: boolean;
 }> = ({
-  engine, drawing, onOpenSettings, onQuickOrder, quickOrderDisabled = false, quickOrderTitle, isDark = false,
+  engine, drawing, onOpenSettings, onQuickOrder, quickOrderDisabled = false, quickOrderTitle, onMissedTrade, isDark = false,
 }) => {
   const glassButton = `flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${chartGlassButton(isDark)}`;
   const { toolbarRef, position: toolbarPosition, startDrag } = useFloatingToolbarDrag<HTMLDivElement>();
@@ -124,6 +126,13 @@ export const PositionDrawingFloatingToolbar: React.FC<Props & {
       aria-label="Quick Order z position boxu"
       title={quickOrderTitle ?? 'Quick Order — okamžitě vytvořit objednávku z position boxu'}
     ><Zap size={14} strokeWidth={1.5} fill="currentColor" /></button>}
+    {onMissedTrade && <button
+      type="button"
+      className={`flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11.5px] font-semibold text-blue-500 transition-colors hover:bg-blue-500/10 ${isDark ? 'text-blue-400' : ''}`}
+      onClick={onMissedTrade}
+      aria-label="Uložit jako nevzatý obchod"
+      title="Nevzatý obchod — uložit box do deníku jako „co by kdyby“ (appka dopočítá SL/TP)"
+    ><Timer size={14} strokeWidth={1.5} /><span className="hidden sm:inline">Nevzatý</span></button>}
     <button type="button" className={glassButton} onClick={onOpenSettings} aria-label="Position settings"><Settings size={14} strokeWidth={1.35} /></button>
     <button type="button" className={glassButton} onClick={() => engine.remove(drawing.id)} aria-label="Delete position"><Trash2 size={14} strokeWidth={1.35} /></button>
   </div>;

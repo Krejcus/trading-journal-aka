@@ -121,6 +121,19 @@ describe('RithmicBroker — výchozí stav a spojení', () => {
     broker.stop();
   });
 
+  // 5. 12. 2026: druh změny projde z drátu až k signálu (filtr oznámení o příkazech v rozpočtu dotazů RMS).
+  it('zpráva 358 nese druh změny (update_type) až k signálu', async () => {
+    const types: Array<string | undefined> = [];
+    const { server, broker } = await setup({ config: { onAccountUpdate: (_account, updateType) => { types.push(updateType); } } });
+    const order = server.sockets.filter((s) => s.readyState === 1 && s.infra === 2)[0];
+    const own = [...broker.accountIds()].map((id) => broker.accountName(id))[0]!;
+    order.push(358, { account_id: own, update_type: 'enter_bracket_order' });
+    order.push(358, { account_id: own });
+    await flush();
+    expect(types).toEqual(['enter_bracket_order', undefined]);
+    broker.stop();
+  });
+
   // 18. 11. 2026: Rithmic vypnul uživatele po 2000 dotazech na účty. Každé přihlášení k příkazům jeden posílá.
   it('rozpočet přihlášení: po vyčerpání se adaptér po pádu spojení sám nepřihlásí a zastaví se s incidentem', async () => {
     let logins = 0;
@@ -135,6 +148,54 @@ describe('RithmicBroker — výchozí stav a spojení', () => {
     expect(incidents.some((i) => i.kind === 'state-undetermined' && /rozpočet přihlášení/.test(i.message))).toBe(true);
     await sleep(150);
     expect(logins).toBe(2); // po zastavení už se ani neptá
+    broker.stop();
+  });
+
+  // 6. 12. 2026: přes víkend výpadky spálily desítky přihlášení (každé = dotaz z rozpočtu).
+  it('odklad obnovy: v odkladu se nepřihlašuje ani nepočítá přihlášení, wake() ho ukončí', async () => {
+    let logins = 0;
+    let hold: number | null = 60_000;
+    const { server, broker, incidents } = await setup({ config: { loginAllowed: () => { logins += 1; return true; }, reconnectHold: () => hold } });
+    expect(logins).toBe(1);
+    const socketsBefore = server.sockets.length;
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(150);
+    expect(broker.isConnected()).toBe(false);
+    expect(broker.isHalted()).toBe(false);
+    expect(broker.reconnectHeld?.()).toBe(true);
+    expect(server.sockets.length).toBe(socketsBefore);
+    expect(logins).toBe(1);
+    expect(incidents).toHaveLength(0);
+    hold = null;
+    broker.wake?.();
+    await sleep(150);
+    expect(broker.isConnected()).toBe(true);
+    expect(broker.reconnectHeld?.()).toBe(false);
+    expect(logins).toBe(2);
+    broker.wake?.(); // připojený: nic
+    expect(logins).toBe(2);
+    broker.stop();
+  });
+
+  it('odklad obnovy: stop() odklad ukončí a wake() pak neobejde běžnou prodlevu', async () => {
+    let hold: number | null = 60_000;
+    const { server, broker } = await setup({ config: { reconnectHold: () => hold } });
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(100);
+    expect(broker.reconnectHeld?.()).toBe(true);
+    broker.stop();
+    expect(broker.reconnectHeld?.()).toBe(false);
+    hold = null;
+    broker.wake?.();
+    await sleep(100);
+    expect(broker.isConnected()).toBe(false);
+  });
+
+  it('odklad obnovy: chyba v posouzení = přihlásit hned (jako bez odkladu)', async () => {
+    const { server, broker } = await setup({ config: { reconnectHold: () => { throw new Error('x'); } } });
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(150);
+    expect(broker.isConnected()).toBe(true);
     broker.stop();
   });
 

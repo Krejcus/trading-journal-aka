@@ -425,7 +425,7 @@ const FilterDropdown: React.FC<FilterDropdownProps> = ({
                     {[
                       { id: 'Valid', label: 'Validní', type: 'status-valid' },
                       { id: 'Invalid', label: 'Nevalidní', type: 'status-invalid' },
-                      { id: 'Missed', label: 'Zmešk.', type: 'status-missed' }
+                      { id: 'Missed', label: 'Nevzaté', type: 'status-missed' }
                     ].map(s => (
                       <button key={s.id} onClick={() => setFilters(f => ({ ...f, executionStatuses: slicerClick(f.executionStatuses, EXEC_ALL as any, s.id as any, EXEC_BASELINE as any) }))} className={getGlassBtnClass(filters.executionStatuses.includes(s.id as any), s.type as any)}>{s.label}</button>
                     ))}

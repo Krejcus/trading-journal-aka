@@ -289,6 +289,47 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
     }
   }
 
+  /**
+   * Vstup s ochranou vyplněný po částech (Filip 8. 12. 2026, živě 4 + 1): každá část dostane vlastní sadu SL/TP
+   * na své množství (svázaný pár), všechny s vazbou na tentýž vstup.
+   */
+  function fillSplit(basketId: string, price: number, parts: number[]): void {
+    const order = orders.get(basketId);
+    if (!order || order.status !== 'open') throw new Error(`fake: příkaz ${basketId} nejde vyplnit`);
+    const opposite = order.side === 1 ? 2 : 1;
+    const direction = order.side === 1 ? 1 : -1;
+    const posKey = `${order.accountId}|${order.symbol}`;
+    for (const [index, part] of parts.entries()) {
+      order.filled += part;
+      if (order.filled >= order.quantity) order.status = 'complete';
+      notify(order, 5, order.status === 'complete' ? 15 : 13, { fill_price: price, fill_size: part, fill_id: `F${basketId}-${index}` });
+      const net = (positions.get(posKey) ?? 0) + (order.side === 1 ? part : -part);
+      positions.set(posKey, net);
+      averages.set(posKey, price);
+      for (const s of sockets.filter((x) => x.readyState === 1 && x.infra === 4)) {
+        s.push(450, { account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, net_quantity: net, avg_open_fill_price: price });
+      }
+      const legs = [
+        createOrder({ account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, transaction_type: opposite, price_type: 4, quantity: part, trigger_price: price - direction * (order.stopTicks ?? 0) * tickSize - index * direction * tickSize }),
+        createOrder({ account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, transaction_type: opposite, price_type: 1, quantity: part, price: price + direction * (order.targetTicks ?? 0) * tickSize - index * direction * tickSize }),
+      ];
+      for (const leg of legs) {
+        leg.bracketType = order.bracketType ?? 6;
+        leg.parent = order.basketId;
+        leg.linked = legs.map((l) => l.basketId).join(',');
+        for (const socket of orderSockets()) socket.push(351, { ...rithmicFields(leg), bracket_type: leg.bracketType, original_basket_id: leg.parent, linked_basket_ids: leg.linked, notify_type: 4, status: 'open pending' });
+        notify(leg, 1, leg.priceType === 4 ? 18 : 13);
+      }
+    }
+    for (const socket of orderSockets()) {
+      socket.push(353, {
+        account_id: order.accountId, basket_id: order.basketId,
+        stop_ticks: order.stopTicks, stop_quantity: order.quantity, stop_quantity_released: order.quantity,
+        target_ticks: order.targetTicks, target_quantity: order.quantity, target_quantity_released: order.quantity,
+      });
+    }
+  }
+
   function handle(socket: FakeSocket, templateId: number, f: RithmicFields): void {
     const userMsg = f.user_msg as string[] | undefined;
     const ok = (extra: RithmicFields = {}) => socket.push(templateId + 1, { user_msg: userMsg, rp_code: ['0'], ...extra });
@@ -523,6 +564,7 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
     sockets,
     controls,
     fill,
+    fillSplit,
     forceLogout(): void {
       for (const socket of sockets) if (socket.readyState === 1) socket.push(77, {});
     },

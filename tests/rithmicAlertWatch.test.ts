@@ -343,7 +343,7 @@ describe('hlídání upozornění je oddělené od příkazů (INV-UI-01)', () =
   it('hlídač neimportuje nic z obchodní části služby a zprávy o upozorněních nejsou sledovaný příkaz', () => {
     const watch = source('services/rithmic/alertWatch.ts');
     expect(watch).not.toMatch(/from '\.\/(localExec|rithmicBroker|rithmicClient|rithmicProtection)/);
-    expect(source('lib/rithmicLocalConnection.ts')).toMatch(/UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts'\]\)/);
+    expect(source('lib/rithmicLocalConnection.ts')).toMatch(/UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts', 'trade-journal'\]\)/);
     const server = source('scripts/rithmic/devTradeServer.ts');
     // Zprávy o upozorněních se vyřídí PŘED rozpočtem obchodních příkazů i před obchodní částí a nikdy do nich
     // nepropadnou: úpravy upozornění nesmí zdržet posun SL ani zavření.

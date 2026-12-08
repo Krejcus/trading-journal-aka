@@ -17,6 +17,8 @@ import type { BacktestTagSuggestions } from '../services/backtestTagCatalog';
 import type { TradeChartIndicators } from '../services/detailIndicators';
 import type { ChartNote } from '../lib/chartNotes';
 import ChartNotesLayer, { type ChartNoteAddRequest } from './ChartNotesLayer';
+import SessionAnalysisLayer from './SessionAnalysisLayer';
+import SessionAnalysisPanel, { SessionAnalysisToolbarButton } from './SessionAnalysisPanel';
 import { useDayNotesForWindow } from '../hooks/useDayNotesForWindow';
 import { drawingLayerDay, drawingLayerReady, subscribeDrawingLayer } from '../services/chartDrawingLayer';
 import ChartSnapshotButton from './ChartSnapshotButton';
@@ -33,7 +35,7 @@ import {
 import { IndicatorController, createBuiltinRegistry, type ChartViewApi } from '@getcandlekit/charts/react';
 import type { Drawing } from '@getcandlekit/charts';
 import 'flexlayout-react/style/light.css';
-import { Actions as FlexLayoutActions, DockLocation as FlexLayoutDockLocation, type Model as FlexLayoutModel, type Node as FlexLayoutNode } from 'flexlayout-react';
+import { Actions as FlexLayoutActions, type Model as FlexLayoutModel, type Node as FlexLayoutNode } from 'flexlayout-react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -42,7 +44,6 @@ import {
   LocateFixed,
   Pause,
   Play,
-  Plus,
   Redo2,
   Rewind,
   SkipForward,
@@ -94,6 +95,7 @@ import {
 } from '../services/chartWorkspaceHistory';
 import { transferArmedDrawingTool } from '../services/chartDrawingToolTransfer';
 import { installWorkspaceDrawingSync } from '../services/chartDrawingSync';
+import { throttleIndicatorTicks } from '../lib/indicatorTickThrottle';
 import FibDrawingSettingsDialog, {
   FibDrawingFloatingToolbar,
 } from './FibDrawingSettingsDialog';
@@ -101,6 +103,7 @@ import type { FibDrawing } from '../services/chartFibDrawing';
 import GenericDrawingFloatingToolbar from './GenericDrawingFloatingToolbar';
 import GenericDrawingSettingsDialog from './GenericDrawingSettingsDialog';
 import PositionDrawingSettingsDialog, { PositionDrawingFloatingToolbar } from './PositionDrawingSettingsDialog';
+import MissedTradeDialog from './MissedTradeDialog';
 import { isPositionDrawing, type PositionDrawing } from '../services/chartPositionDrawing';
 import { countChartIndicators } from '../services/chartContextMenu';
 import type { LivePcAlertBridge } from './LivePcPriceAlerts';
@@ -142,7 +145,8 @@ import ReplayGoToMenu from './ReplayGoToMenu';
 import { ReplayChoiceMenu, ReplayStartMenu } from './ReplayToolbarMenus';
 import { useReplayCandleMode } from '../services/chartReplayCandleMode';
 import ChartWorkspaceStatusRow, { type ChartWorkspaceRange } from './ChartWorkspaceStatusRow';
-import { logicalRangeCenteredOn, logicalRangeForLastSeconds } from '../services/chartWorkspaceRange';
+import { logicalRangeCenteredOn, logicalRangeForLastSeconds, logicalRangeForSnapshot } from '../services/chartWorkspaceRange';
+import { liveAutoSnapshots } from '../services/liveAutoSnapshots';
 import { tradeChartTiming } from '../services/tradeChartData';
 import { prepareBacktestReplayGoTo, prepareBacktestReplayStep, ReplayDataRequestCoordinator } from '../services/backtestReplayData';
 import {
@@ -552,6 +556,8 @@ interface AlphaTradeChartWorkspaceProps {
   livePriceLines?: LivePriceLinesFeed | null;
   /** Čáry limitů propky (DLL / MLL) pro všechny panely včetně exekučního — jen zobrazení. */
   liveLimitLines?: LivePriceLinesFeed | null;
+  /** LIVE: pracoviště fotí automatické snímky obchodu na tomhle kořeni kontraktu (services/liveAutoSnapshots). */
+  liveSnapshotRoot?: string;
   /**
    * Vlastní paměť rozložení (deník dne si pamatuje své panely zvlášť,
    * nezdědí dva grafy z detailu obchodu) a výchozí rozložení pro ni.
@@ -564,6 +570,8 @@ interface AlphaTradeChartWorkspaceProps {
   toolbarEnd?: React.ReactNode;
   /** Pevná pravá část lišty, která se neposouvá s nástroji (LIVE: P&L, výběr účtu, zavření pozice, OFF). */
   toolbarFixedEnd?: React.ReactNode;
+  /** LIVE → Graf: pre-session analýza (tlačítko Analýza, panel a vrstva ve všech grafech). Náhled. */
+  sessionAnalysis?: boolean;
 }
 
 export interface WorkspaceReviewSlots {
@@ -652,6 +660,8 @@ interface WorkspaceDataContextValue {
   /** Poznámky dne do grafu (fullscreen obchodu, Review). Deník dne je kreslí vlastní vrstvou. */
   showDayNotes: boolean;
   enableIndicatorOnAllPanels: (indicator: 'fvg' | 'levels' | 'structure') => void;
+  /** Pražský den pre-session analýzy (LIVE); null = vrstva analýz vypnutá. */
+  sessionAnalysisDay: string | null;
 }
 
 interface WorkspacePaneActions {
@@ -923,7 +933,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
   const timeframeViewport = useRef<AnchoredChartViewport | null>(null);
   const [activeLibraryIndicators, setActiveLibraryIndicators] = useState<string[]>([]);
   const indicatorController = useMemo(
-    () => new IndicatorController(createBuiltinRegistry(), { onChange: setActiveLibraryIndicators }),
+    () => throttleIndicatorTicks(new IndicatorController(createBuiltinRegistry(), { onChange: setActiveLibraryIndicators })),
     [],
   );
   const focusTrade = useCallback(() => setFocusRequest(value => value + 1), []);
@@ -1114,7 +1124,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
     open: liveFills?.open === true,
     candles,
     intervalSeconds: timeframeMinutes(config.timeframe) * 60,
-    enabled: Boolean(liveFills && liveFills.open !== undefined && liveFills.fills.length > 0) && context.replay.phase === 'off',
+    enabled: Boolean(liveFills && liveFills.open !== undefined && (liveFills.fills.length > 0 || (liveFills.past?.length ?? 0) > 0)) && context.replay.phase === 'off',
     isDark: context.isDark,
     tradeLine: context.tradingSettings.tradeLines,
     symbol: config.root,
@@ -1310,6 +1320,16 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
               onChange={() => {}}
             />
           )}
+          {context.sessionAnalysisDay && (
+            <SessionAnalysisLayer
+              chartApi={chartApi}
+              containerRef={chartAreaRef}
+              barTimes={noteBarTimes}
+              day={context.sessionAnalysisDay}
+              replayCursor={context.replay.phase === 'active' ? context.replay.cursorTime : null}
+              isDark={context.isDark}
+            />
+          )}
           {chartApi && liveOrderEntry?.priceAlerts && !liveReplayLocked ? (
             liveOrderEntry.priceAlerts.renderLines(chartApi, context.isDark)
           ) : null}
@@ -1408,9 +1428,11 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   resetViewOnOpen = false,
   livePriceLines = null,
   liveLimitLines = null,
+  liveSnapshotRoot,
   liveOrderEntry,
   toolbarEnd,
   toolbarFixedEnd,
+  sessionAnalysis,
 }) => {
   const layoutStorageKey = layoutScope ? `${WORKSPACE_LAYOUT_STORAGE_KEY}:${layoutScope}` : WORKSPACE_LAYOUT_STORAGE_KEY;
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -1424,7 +1446,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   const initialLayoutIdRef = useRef<ChartWorkspaceLayoutId>(
     savedLayoutId && getChartWorkspaceLayout(savedLayoutId).id === savedLayoutId ? savedLayoutId : loadLayoutId(layoutStorageKey, defaultLayoutId),
   );
-  const nextPanelNumberRef = useRef(getChartWorkspaceLayout(initialLayoutIdRef.current).panelCount + 1);
   const [status, setStatus] = useState('Layout je možné přetahovat a měnit jeho velikost');
   const [workspaceLibraryMode, setWorkspaceLibraryMode] = useState<'save' | 'load' | null>(null);
   const [workspacePreview, setWorkspacePreview] = useState<{ input: unknown; owner: string | null | undefined; sessionId?: string; error?: string } | null>(null);
@@ -1534,6 +1555,60 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   useLivePriceLinesBinding(!backtestSession && replay.phase !== 'active' ? livePriceLines : null, livePriceLineTargets);
   // Limity propky (DLL / MLL) se kreslí i do exekučního panelu — štítky pozice je nekreslí.
   useLivePriceLinesBinding(!backtestSession && replay.phase !== 'active' ? liveLimitLines : null, liveCandleTargets);
+  // Automatický snímek obchodu (vstup / výstup): záběr na chvíli vycentrovat na obchod, vyfotit, vrátit. Jen
+  // zobrazení — nikdy během stisku myši (tažení čáry příkazu se záběrem pod rukou nesmí pohnout).
+  const snapshotDarkRef = useRef(isDark);
+  snapshotDarkRef.current = isDark;
+  const missedTradeCapture = useCallback(async () => {
+    if (!workspaceShellRef.current) throw new Error('Graf ještě není připravený.');
+    return captureChartWorkspaceSnapshotDataUrl(workspaceShellRef.current, snapshotDarkRef.current, { hideControls: true });
+  }, []);
+  useEffect(() => {
+    if (!liveSnapshotRoot || backtestSession || typeof window === 'undefined') return undefined;
+    let pressed = false;
+    const down = () => { pressed = true; };
+    const up = () => { pressed = false; };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const unregister = liveAutoSnapshots().register(liveSnapshotRoot, async (focus) => {
+      for (let waited = 0; pressed; waited += 250) {
+        if (waited >= 15_000) throw new Error('Graf je pořád pod myší.');
+        await wait(250);
+      }
+      const shell = workspaceShellRef.current;
+      const panels = [...panelControlsRef.current.values()];
+      if (!shell || panels.length === 0) throw new Error('Grafy ještě nejsou připravené.');
+      const restore: Array<() => void> = [];
+      for (const control of panels) {
+        const timeScale = control.chartApi?.controller.getChart().timeScale();
+        const before = timeScale?.getVisibleLogicalRange();
+        if (!timeScale || !before) continue;
+        const target = logicalRangeForSnapshot(control.getCandles(), focus.fromMs / 1000, focus.toMs / 1000, before.to - before.from);
+        if (!target) continue;
+        timeScale.setVisibleLogicalRange(target);
+        // Vrátit jen záběr, se kterým mezitím nikdo nehnul.
+        restore.push(() => {
+          const now = timeScale.getVisibleLogicalRange();
+          if (now && Math.abs(now.from - target.from) < 0.01 && Math.abs(now.to - target.to) < 0.01) timeScale.setVisibleLogicalRange({ from: before.from, to: before.to });
+        });
+      }
+      try {
+        await frames();
+        return await captureChartWorkspaceSnapshotDataUrl(shell, snapshotDarkRef.current, { hideControls: true });
+      } finally {
+        if (!pressed) restore.forEach(fn => fn());
+      }
+    });
+    return () => {
+      unregister();
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, [liveSnapshotRoot, backtestSession]);
   const [workspaceHistory] = useState(() => new ChartWorkspaceHistory());
   const restoredSessionLayoutRef = useRef(false);
   const pendingSessionPanelsRef = useRef<WorkspaceSnapshot>({ ...backtestSession?.workspaceState?.panels });
@@ -2203,25 +2278,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
     });
     return tabsetId;
   }, []);
-  /** Nový graf vedle aktivního (vpravo), ne jako schovaný tab. */
-  const addPanelBeside = useCallback((config: WorkspacePanelConfig, title: string) => {
-    const model = getLiveModel();
-    const targetTabset = model ? (findTabset(model, activePanelId) ?? model.getActiveTabset()?.getId() ?? null) : null;
-    if (!model || !targetTabset) {
-      workspace.addPanel(WORKSPACE_KIND, config, title);
-      return;
-    }
-    const id = `panel-${WORKSPACE_KIND}-${Date.now().toString(36)}`;
-    const instance = { id, kind: WORKSPACE_KIND, title, config };
-    model.doAction(FlexLayoutActions.addNode(
-      { id, type: 'tab', name: title, component: WORKSPACE_KIND, config: instance },
-      targetTabset,
-      FlexLayoutDockLocation.RIGHT,
-      -1,
-      true,
-    ));
-    pendingActivePanelRef.current = id;
-  }, [activePanelId, findTabset, getLiveModel, workspace]);
   const toggleMaximizePanel = useCallback((panelId: string) => {
     const model = getLiveModel();
     const tabsetId = model ? findTabset(model, panelId) : null;
@@ -2382,6 +2438,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       if (control.config[key] !== true) control.updateConfig({ [key]: true });
     });
   }, []);
+  // Den analýzy = dnešek v Praze (LIVE graf se o půlnoci přestaví přes key={day}).
+  const sessionAnalysisDay = useMemo(() => (sessionAnalysis && !backtestSession ? drawingLayerDay(Math.floor(Date.now() / 1000)) : null), [backtestSession, sessionAnalysis]);
   const context = useMemo<WorkspaceDataContextValue>(() => ({
     trade,
     entryMs,
@@ -2414,7 +2472,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
     paneActions,
     showDayNotes: !backtestSession && layoutScope !== 'day',
     enableIndicatorOnAllPanels,
-  }), [enableIndicatorOnAllPanels, layoutScope, paneActions, reviewTrades, reviewDrawingKey, reviewPanelOverlay, reviewCandlesForRoot, chartNotes, onChartNotesChange, onTradeIndicatorsChange, activatePanel, activePanelId, backtestSession, chartTradingSettings, entryMs, exitMs, initialCandles, initialRoot, isDark, openBacktestTradeReview, registerPanel, replay, replaySelectionMinimumTime, replaySelectionTime, resetViewOnOpen, selectReplayStart, trade, unregisterPanel, liveOrderEntry]);
+    sessionAnalysisDay,
+  }), [sessionAnalysisDay, enableIndicatorOnAllPanels, layoutScope, paneActions, reviewTrades, reviewDrawingKey, reviewPanelOverlay, reviewCandlesForRoot, chartNotes, onChartNotesChange, onTradeIndicatorsChange, activatePanel, activePanelId, backtestSession, chartTradingSettings, entryMs, exitMs, initialCandles, initialRoot, isDark, openBacktestTradeReview, registerPanel, replay, replaySelectionMinimumTime, replaySelectionTime, resetViewOnOpen, selectReplayStart, trade, unregisterPanel, liveOrderEntry]);
   const activeControl = panelControls.get(activePanelId) ?? null;
   const reviewTrade = reviewTradeId
     ? backtestSession?.journalTrades?.find(candidate => String(candidate.id) === reviewTradeId)
@@ -2514,6 +2573,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   const [selectedDrawing, setSelectedDrawing] = useState<{ engine: CandleKitDrawingEngine; drawing: Drawing } | null>(null);
   const [fibSettingsOpen, setFibSettingsOpen] = useState(false);
   const [positionSettingsOpen, setPositionSettingsOpen] = useState(false);
+  /** Nevzatý obchod z position boxu (jen deník): kopie boxu a svíčky jeho panelu v okamžiku otevření. */
+  const [missedTrade, setMissedTrade] = useState<{ drawing: PositionDrawing; instrument: string; candles: MarketCandle[] } | null>(null);
   const [drawingSettingsOpen, setDrawingSettingsOpen] = useState(false);
   const positionQuickOrderRef = useRef<() => void>(() => {});
 
@@ -2806,7 +2867,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       tree: buildWorkspaceLayout(initialRoot, nextLayoutId, configs),
       panels: {},
     });
-    nextPanelNumberRef.current = template.panelCount + 1;
     setLayoutId(nextLayoutId);
     setActivePanelId(`${PANEL_ID_PREFIX}1`);
     setLayoutPickerOpen(false);
@@ -2850,7 +2910,6 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       panels: {},
     });
     setLayoutId(defaultLayoutId);
-    nextPanelNumberRef.current = getChartWorkspaceLayout(defaultLayoutId).panelCount + 1;
     try { window.localStorage.setItem(layoutStorageKey, defaultLayoutId); } catch { /* private storage */ }
     setActivePanelId('alphatrade-chart-1');
     setStatus('Výchozí rozložení obnoveno');
@@ -3416,13 +3475,15 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           aria-label="Bar Replay"
           aria-pressed={replay.phase !== 'off'}
         ><Rewind size={15} fill={replay.phase !== 'off' ? 'currentColor' : 'none'} /></button>}
-        <button
+        {/* V LIVE je „obchod“ jen kotva z otevření stránky — skok na ni nemá
+            smysl (Filip 8. 12.). Detail obchodu a backtest tlačítko drží. */}
+        {!liveTradingChart && <button
           type="button"
           className={topButton}
           onClick={() => activeControl?.focusTrade()}
           disabled={!activeControl}
           title="Zaměřit aktivní graf na obchod"
-        ><LocateFixed size={14} /><span className="hidden xl:inline">Obchod</span></button>
+        ><LocateFixed size={14} /><span className="hidden xl:inline">Obchod</span></button>}
         {/* Stejně jako v detailu obchodu: průběh je seznam pod tlačítkem, ne panel
             pod grafem — graf má celou výšku. */}
         {timelineEvents.length > 0 && (
@@ -3433,13 +3494,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
             orderDetails
           />
         )}
-        <span className={topDivider} />
-        <button type="button" className={topButton} onClick={() => {
-          const panelNumber = nextPanelNumberRef.current;
-          nextPanelNumberRef.current += 1;
-          addPanelBeside(panelConfig(initialRoot, '1m', indicatorDefaults), `Graf ${panelNumber}`);
-          setStatus('Nový panel přidán');
-        }} title="Přidat nový graf"><Plus size={15} /> <span className="hidden md:inline">Graf</span></button>
+        {/* Tlačítko „+ Graf“ odebráno (Filip 8. 12.): více grafů jde přes Layout. */}
         <span className={topDivider} />
         {onSaveSnapshot && !backtestSession && (
           <ChartSnapshotButton
@@ -3505,6 +3560,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           title={workspaceHistoryState.redoLabel ? `Dopředu: ${workspaceHistoryState.redoLabel} (Shift+⌘/Ctrl+Z)` : 'Dopředu (Shift+⌘/Ctrl+Z)'}
           aria-label="Opakovat poslední změnu workspace"
         ><Redo2 size={15} /></button>
+        {sessionAnalysisDay && <SessionAnalysisToolbarButton className={topButton} isDark={isDark} day={sessionAnalysisDay} />}
         {toolbarEnd}
         <span className="hidden 2xl:block text-[8px] font-bold uppercase tracking-wider text-slate-600">{status}</span>
           </div>
@@ -3543,6 +3599,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
               : isDark ? 'border-rose-500/30 bg-[#2a1519] text-rose-300' : 'border-rose-200 bg-rose-50 text-rose-700'}`}
           >{quickOrderFeedback.message}</div>}
           {backtestSession?.renderChartOverlay?.()}
+          {sessionAnalysisDay && <SessionAnalysisPanel day={sessionAnalysisDay} isDark={isDark} candles={initialCandles} />}
           {selectedFib && <FibDrawingFloatingToolbar
             engine={selectedFib.engine}
             drawing={selectedFib.drawing}
@@ -3560,6 +3617,20 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
             quickOrderTitle={quickOrderDisabledReason ?? (liveQuickOrder
               ? 'Propsat box do objednávky — vstup, SL, TP a kontrakty z rizika (nic se neodesílá)'
               : 'Quick Order — ihned zadat Market / Limit / Stop z position boxu')}
+            onMissedTrade={backtestSession || replay.phase !== 'off' ? undefined : () => {
+              const control = [...panelControlsRef.current.values()].find(item => item.drawingEngine === selectedPosition.engine) ?? activeControl;
+              if (!control) return;
+              setMissedTrade({ drawing: JSON.parse(JSON.stringify(selectedPosition.drawing)) as PositionDrawing, instrument: control.config.root, candles: control.getCandles() });
+            }}
+          />}
+          {missedTrade && <MissedTradeDialog
+            drawing={missedTrade.drawing}
+            instrument={missedTrade.instrument}
+            candles={missedTrade.candles}
+            isDark={isDark}
+            capture={missedTradeCapture}
+            onClose={() => setMissedTrade(null)}
+            onSaved={message => { setMissedTrade(null); setStatus(message); setQuickOrderFeedback({ ok: true, message }); }}
           />}
           {selectedDrawing && <GenericDrawingFloatingToolbar
             engine={selectedDrawing.engine}

@@ -349,7 +349,7 @@ describe('upozornění na cenu na PC', () => {
     expect(alertToneApnsSound('panic')).toBe('alert_panic.wav');
     expect(alertToneApnsSound('neznamy')).toBe(`alert_${DEFAULT_ALERT_TONE}.wav`);
     expect(alertToneApnsSound(null)).toBe(`alert_${DEFAULT_ALERT_TONE}.wav`);
-    expect(alertToneApnsSound('custom:abc-1')).toBe('default');
+    expect(alertToneApnsSound('custom:abc-1')).toBe('custom_abc-1.wav');
     for (const tone of ALERT_TONE_GROUPS.flatMap(group => group.tones)) {
       expect(existsSync(`capacitor-ios/App/App/AlertSounds/alert_${tone.id}.wav`), tone.id).toBe(true);
       expect(read('capacitor-ios/App/App.xcodeproj/project.pbxproj')).toContain(`alert_${tone.id}.wav in Resources */,`);

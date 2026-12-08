@@ -13,7 +13,7 @@
 
 import { supabase } from './supabase';
 import { getUserId } from './storageService';
-import { subscribeUserToPush } from '../utils/pushManager';
+import { subscribeUserToPush, subscriptionUsesCurrentKey } from '../utils/pushManager';
 import { isPWA, isIOS } from '../utils/notificationHelper';
 import { apiUrl } from '../utils/runtimeConfig';
 
@@ -198,6 +198,20 @@ export const syncPushSubscription = async (): Promise<boolean> => {
       const fresh = await subscribeUserToPush();
       if (!fresh) return false;
       return !!(await savePushSubscription(fresh));
+    }
+
+    if (!subscriptionUsesCurrentKey(current)) {
+      // Odběr vznikl se starým VAPID klíčem (rotace) → odhlásit a přihlásit znovu, jinak server nic nedoručí.
+      console.log('[Push] Změnil se VAPID klíč, obnovuji odběr…');
+      const oldEndpoint = current.endpoint;
+      await current.unsubscribe().catch(() => undefined);
+      const fresh = await subscribeUserToPush();
+      if (!fresh) return false;
+      const saved = !!(await savePushSubscription(fresh));
+      if (saved && oldEndpoint && oldEndpoint !== fresh.endpoint) {
+        await supabase.from('push_subscriptions').delete().eq('endpoint', oldEndpoint);
+      }
+      return saved;
     }
 
     const json = current.toJSON();

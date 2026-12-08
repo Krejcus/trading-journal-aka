@@ -8,18 +8,38 @@ import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../service
 const LINK_KEY = 'at:live:position-box-link';
 const TICK_MS = 5_000;
 
-const readLink = (): LiveBoxLink | null => {
+const parseLink = (raw: string | null): LiveBoxLink | null => {
   try {
-    const value = JSON.parse(window.localStorage.getItem(LINK_KEY) ?? 'null') as LiveBoxLink | null;
+    const value = JSON.parse(raw ?? 'null') as LiveBoxLink | null;
     return value?.id && value.target && value.side ? value : null;
   } catch {
     return null;
   }
 };
-const writeLink = (link: LiveBoxLink | null) => {
+const localStore = (): Storage | null => { try { return window.localStorage; } catch { return null; } };
+const keyOf = (target: string) => `${LINK_KEY}:${target}`;
+/**
+ * Vazba boxu se drží zvlášť pro každý cíl (skupina / účet). Dřív byla jedna společná: když pozice skončila
+ * při pohledu na jiný cíl, vazba zůstala viset s cizím cílem a protahování se zastavilo natrvalo (8. 12. 2026).
+ * Stará společná vazba se převezme jen pro svůj vlastní cíl.
+ */
+export const readLiveBoxLink = (storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, target: string): LiveBoxLink | null => {
   try {
-    if (link) window.localStorage.setItem(LINK_KEY, JSON.stringify(link));
-    else window.localStorage.removeItem(LINK_KEY);
+    const own = parseLink(storage.getItem(keyOf(target)));
+    if (own) return own.target === target ? own : null;
+    const legacy = parseLink(storage.getItem(LINK_KEY));
+    if (legacy && legacy.target === target) {
+      storage.setItem(keyOf(target), JSON.stringify(legacy));
+      storage.removeItem(LINK_KEY);
+      return legacy;
+    }
+  } catch { /* bez úložiště */ }
+  return null;
+};
+export const writeLiveBoxLink = (storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>, target: string, link: LiveBoxLink | null) => {
+  try {
+    if (link) storage.setItem(keyOf(target), JSON.stringify(link));
+    else storage.removeItem(keyOf(target));
   } catch { /* vazba platí jen do zavření */ }
 };
 
@@ -37,7 +57,11 @@ export function useLivePositionBoxFollow(options: {
   latest.current = options;
   const apis = useRef(new Map<ChartViewApi, number>());
   const follower = useRef<ReturnType<typeof createLivePositionBoxFollower> | null>(null);
-  follower.current ??= createLivePositionBoxFollower({ readLink, writeLink, silently: withoutChartHistory });
+  follower.current ??= createLivePositionBoxFollower({
+    readLink: () => { const storage = localStore(); return storage ? readLiveBoxLink(storage, latest.current.target) : null; },
+    writeLink: (link) => { const storage = localStore(); if (storage) writeLiveBoxLink(storage, latest.current.target, link); },
+    silently: withoutChartHistory,
+  });
 
   const run = useCallback(() => {
     const panes = [...apis.current.entries()].flatMap(([api, since]) => {

@@ -182,7 +182,7 @@ export interface RithmicClientEvents {
    * Rithmic oznámil změnu účtu nebo uživatele (šablona 358). `accountId` je prázdné, když zpráva účet nenese.
    * Jen signál — obsah (limity, stav) se z ní nečte; kdo ho potřebuje, přečte si RMS.
    */
-  onAccountUpdate?: (update: { accountId: string; receivedAt: number }) => void;
+  onAccountUpdate?: (update: { accountId: string; receivedAt: number; updateType?: string }) => void;
   /** Zpráva, kterou klient zahodil, protože jí nejde věřit (cizí identita účtu apod.). */
   onAttention?: (message: string) => void;
   /** Důkaz živého spojení daného plantu. */
@@ -839,7 +839,7 @@ export class RithmicClient {
       case 358:
         // Diagnostika (jen log): celé oznámení změny účtu — může nést stav účtu (ukončený Lucidem).
         logRithmicDiag('358', str(f.account_id), message.wire ?? f);
-        events.onAccountUpdate?.({ accountId: str(f.account_id), receivedAt });
+        events.onAccountUpdate?.({ accountId: str(f.account_id), receivedAt, updateType: str(f.update_type) });
         return;
       case 353:
         if (!this.trustedAccount(f, 'změna bracketu')) return;

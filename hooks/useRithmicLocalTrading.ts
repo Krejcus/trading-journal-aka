@@ -21,6 +21,8 @@ import { liveWorkingOrderView } from '../lib/liveWorkingOrderLines';
 import { liveExtraOrdersKey, type LiveExtraOrders } from '../lib/liveExtraOrderLines';
 import { RithmicPendingJournal, type PendingRithmicCommand } from '../lib/rithmicPendingJournal';
 import { RithmicLocalConnection } from '../lib/rithmicLocalConnection';
+import { createRithmicJournalSync, type RithmicJournalRunner } from '../services/rithmicTradeJournalSync';
+import { parseRithmicRmsBudget, type RithmicRmsBudget } from '../lib/rithmicRmsBudget';
 import { orderFlowLink, type OrderFlowSession } from '../lib/orderFlowLink';
 import { liveChartFills, type LiveChartWorkingOrders } from './useLiveChartData';
 
@@ -60,6 +62,8 @@ const parseHalt = (raw: unknown): RithmicTradingHalt | null => {
 export interface RithmicServiceAccountInfo {
   name: string; closedPnl: number | null; problem: string | null;
   fees?: number | null; cash?: number | null; minBalance?: number | null; lossLimit?: number | null;
+  /** Stav účtu u RMS z posledního čtení limitů (jen zobrazení); chybí = služba ho nečetla. */
+  rmsStatus?: string | null;
 }
 const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isArray(raw) ? raw : [])
@@ -70,12 +74,13 @@ const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isAr
     ...('cash' in item ? { cash: finite(item.cash) } : {}),
     ...('minBalance' in item ? { minBalance: finite(item.minBalance) } : {}),
     ...('lossLimit' in item ? { lossLimit: finite(item.lossLimit) } : {}),
+    ...(typeof item.rmsStatus === 'string' && item.rmsStatus.trim() ? { rmsStatus: item.rmsStatus.trim().slice(0, 40) } : {}),
   }));
 /** Účet, který si obsluha vybrala v liště (po zařízení a systému) — jen zobrazení; služba pohled ověří a příkaz znovu. */
 const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
 const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
 const storeView = (system: string, account: string | null): void => { try { if (account) window.localStorage.setItem(viewStorageKey(system), account); else window.localStorage.removeItem(viewStorageKey(system)); } catch { /* jen pohodlí */ } };
-interface Hello { /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
+interface Hello { rmsBudget?: unknown; /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; /** Čas příkazu ve službě (jen měření). */ serverMs?: number }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
@@ -167,7 +172,17 @@ export function rithmicLegView(orders: readonly LocalExecOrderView[], net: numbe
   const any = (role: 'stop' | 'target') => orders.find((order) => order.role === role) ?? null;
   const stop = pick(stops, long) ?? any('stop');
   const target = pick(targets, !long) ?? any('target');
-  const prices = (list: LocalExecOrderView[]) => [...new Set(list.map((order) => order.price!))].sort((a, b) => a - b);
+  // Nohy JEDNOHO vstupu vyplněného po částech (Rithmic zakládá sadu SL/TP ke každému vyplnění, ceny se liší o tick
+  // skluzu) nejsou „různé ochrany části pozice" — počítá se jedna cena za vstup (Filip 8. 12. 2026: karta otravovala).
+  const prices = (list: LocalExecOrderView[]) => {
+    const perEntry = new Map<string, number>();
+    for (const order of list) {
+      const key = order.entryId ?? order.orderId;
+      const seen = perEntry.get(key);
+      perEntry.set(key, seen === undefined ? order.price! : Math.min(seen, order.price!));
+    }
+    return [...new Set(perEntry.values())].sort((a, b) => a - b);
+  };
   const note = [prices(stops).length > 1 ? `SL má ${prices(stops).length} ceny (${prices(stops).map((value) => value.toFixed(2)).join(' / ')})` : null,
     prices(targets).length > 1 ? `TP má ${prices(targets).length} ceny (${prices(targets).map((value) => value.toFixed(2)).join(' / ')})` : null].filter(Boolean).join(', ') || null;
   return { stops, targets, stop, target, note };
@@ -233,6 +248,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const [tradingHalt, setTradingHalt] = useState<RithmicTradingHalt | null>(null);
   const [tradingBlocked, setTradingBlocked] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState<string | null>(null);
+  /** Týdenní rozpočet dotazů RMS — jen zobrazení; null = starší služba ho neposílá. */
+  const [rmsBudget, setRmsBudget] = useState<RithmicRmsBudget | null>(null);
   const [state, setState] = useState<LocalExecState | null>(null);
   const [price, setPrice] = useState<number | null>(null);
   const [link, setLink] = useState<RithmicLocalLinkState>(url ? 'connecting' : 'off');
@@ -336,6 +353,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     let orderFlow: OrderFlowSession | null = null;
     let recoveryGeneration = 0;
     let identity: Hello | null = null;
+    /** Vyzvedávání zavřených obchodů pro deník (jedno na spojení a systém). */
+    let tradeJournal: { system: string; runner: RithmicJournalRunner } | null = null;
     function lookupPending(item: PendingRithmicCommand, info: Hello) {
       const generation = recoveryGeneration;
       if (!info.account) return;
@@ -391,6 +410,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
           if (ui.timer !== null) clearTimeout(ui.timer);
           uiTick.current = { price: null, bar: null, dirty: false, timer: null };
           identity = null;
+          tradeJournal?.runner.dispose();
+          tradeJournal = null;
           journalRef.current = journal = null;
           sessionScope = '';
           recoveryGeneration++;
@@ -432,6 +453,10 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               // Jiný účet (nebo systém/kontrakt): stav předchozího se nesmí ukazovat ani na chvíli pod novou identitou —
               // vlastní stav pošle služba hned za `hello` (critic 2. kolo, P3-2).
               if (sessionScope !== '') { stateRef.current = null; setState(null); }
+              // Události obchodu se počítají jen v rámci jednoho účtu: po připojení služba ohlásí výchozí účet
+              // (flat) a hned přepne na uložený účet pohledu (v pozici) — rozdíl by vypadal jako nové vyplnění
+              // („Vstup vyplněn“ po každém návratu do appky, Filip 8. 12. 2026). První stav nového účtu je výchozí.
+              seen.current = null;
               sessionScope = scope;
               recoveryGeneration++;
               journal = null;
@@ -457,6 +482,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             setTradingHalt(parseHalt(info.tradingHalt));
             setTradingBlocked(typeof info.tradingBlocked === 'string' ? info.tradingBlocked : null);
             setCloseBlocked(typeof info.closeBlocked === 'string' ? info.closeBlocked : null);
+            setRmsBudget(parseRithmicRmsBudget(info.rmsBudget));
             const bars = info.bars.map(candle);
             // Stejný zdroj → spojit se stávajícími svíčkami (po návratu do appky graf nepřeskočí); jiný → nahradit.
             const sameSource = candleScopeRef.current === marketScope;
@@ -516,6 +542,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             if ('closeBlocked' in message) setCloseBlocked(typeof message.closeBlocked === 'string' ? message.closeBlocked : null);
           } else if (message.type === 'trading-blocked') {
             setTradingBlocked(typeof message.tradingBlocked === 'string' ? message.tradingBlocked : null);
+          } else if (message.type === 'rms-budget') {
+            setRmsBudget(parseRithmicRmsBudget(message.budget));
           } else if (message.type === 'limits') {
             setLimits(message.limits as Limits | null);
           } else if (message.type === 'beat') {
@@ -525,6 +553,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               const pnl = message.pnl as { closed?: unknown; fees?: unknown } | null;
               setClosedPnl(typeof pnl?.closed === 'number' && Number.isFinite(pnl.closed) ? pnl.closed : null);
               setClosedFees(pnl && 'fees' in pnl ? (typeof pnl.fees === 'number' && Number.isFinite(pnl.fees) ? pnl.fees : null) : undefined);
+            }
+          } else if (message.type === 'trade-journal') {
+            // Služba má zavřené obchody pro deník (při připojení a po každém zavření): vyzvednout a uložit do historie.
+            // Jen čtení ze služby a zápis do deníku — mimo příkazy; chyba se zkusí později znovu.
+            const system = identity?.system;
+            if (system) {
+              if (!tradeJournal || tradeJournal.system !== system) {
+                tradeJournal?.runner.dispose();
+                tradeJournal = { system, runner: createRithmicJournalSync({ system, send: (command) => connection.send(command) }) };
+              }
+              tradeJournal.runner.request();
             }
           } else if (message.type === 'accounts') {
             setServiceAccounts(parseAccounts(message.accounts));
@@ -563,6 +602,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (typeof window !== 'undefined') { window.addEventListener('pageshow', wake); window.addEventListener('online', wake); }
     return () => {
       connectionRef.current = null;
+      tradeJournal?.runner.dispose();
+      tradeJournal = null;
       orderFlow?.detach();
       connection.stop();
       if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', wake);
@@ -809,15 +850,32 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (!own(legView.stops) || !own(legView.targets) || !stopOrder || !targetOrder) return null;
     // Čekající přikoupení (Limit do otevřené pozice): vlastní čára s ×; po zavření pozice ho služba sama zruší.
     const waitingAdd = orders.find((order) => order.role === 'entry' && order.status === 'working' && order.tag?.startsWith('ui-add-') && order.price !== undefined);
+    const parts = new Set(legView.stops.map((order) => order.entryId ?? order.orderId)).size;
     const reason = waitingAdd ? 'Čeká přikoupení — další jde až po jeho vyplnění nebo zrušení.'
-      : legView.stops.length >= maxParts ? `Pozice už má ${legView.stops.length} částí — další přikoupení služba nepustí.`
+      // Části = vstupy s ochranou; vstup vyplněný po částech má víc sad SL/TP, ale je to pořád jedna část (8. 12. 2026).
+      : parts >= maxParts ? `Pozice už má ${parts} částí — další přikoupení služba nepustí.`
       : quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.'
       : open(legView.stops) !== quantity || open(legView.targets) !== quantity ? 'SL/TP nekryjí celou pozici — přikoupení nejde.' : null;
     return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: stopOrder.price ?? null, targetPrice: targetOrder.price ?? null, canAdd: reason === null, reason,
       pendingAdd: waitingAdd ? { price: waitingAdd.price ?? null, quantity: waitingAdd.quantity, orderType: 'Limit' } : null };
-  }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.map((order) => order.entryId ?? order.orderId).join('|'), legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Pozice hlídaná jen samostatným SL na celé množství (a nic jiného na kontraktu): přikoupení holým Marketem, služba
+  // pak SL zvětší (`stopAdd`, Filip 7. 12. 2026). Jen nabídka v lístku; všechno znovu ověří služba.
+  const growStopId = (() => {
+    if (!net || state?.stopAdd !== true) return null;
+    const live = orders.filter((order) => order.status !== 'filled' && order.status !== 'canceled' && order.status !== 'rejected');
+    const only = live.length === 1 ? live[0] : null;
+    return only && only.tag?.startsWith('uiprot-') && only.role === 'stop' && only.status === 'working' && only.filledQuantity === 0
+      && only.quantity === Math.abs(net.netQuantity) && only.side !== (net.netQuantity > 0 ? 'Buy' : 'Sell') ? only.orderId : null;
+  })();
+  const growScaleIn = useMemo<LiveTicketScaleIn | null>(() => {
+    if (!net || growStopId === null) return null;
+    const quantity = Math.abs(net.netQuantity);
+    const reason = quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.' : null;
+    return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: null, targetPrice: null, canAdd: reason === null, reason, pendingAdd: null, growStop: true };
+  }, [growStopId, limits, net?.netQuantity]); // eslint-disable-line react-hooks/exhaustive-deps
   const multiEntry = state?.multiEntry === true;
-  const scaleIn = multiEntry ? freeScaleIn : strictScaleIn;
+  const scaleIn = growScaleIn ?? (multiEntry ? freeScaleIn : strictScaleIn);
   scaleInRef.current = scaleIn;
 
   const position = useMemo<LiveChartPosition | null>(() => {
@@ -1178,6 +1236,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked, changeTradingHalt,
     copier, sendCopier,
     /** Účty přihlášení a výběr účtu pohledu (§26/§27). `accountViews` = služba umí víc účtů. */
+    rmsBudget,
     serviceAccounts, accountViews: hello?.views === true, defaultAccount: hello?.defaultAccount ?? null, selectAccount, refreshAccounts,
     liveFills,
     legsRemovable,

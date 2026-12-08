@@ -23,8 +23,10 @@ import {
 } from './shared.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || '';
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') || '';
-const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+const ANON_KEY = (JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') || '{}').default || Deno.env.get('SUPABASE_ANON_KEY')) || '';
+const SERVICE_KEY = (JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}').default || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')) || '';
+// Kořen odvození klíče archivu musí zůstat stejný, jinak by se zneplatnil klíč nahrávání na Macu.
+const ARCHIVE_KEY_ROOT = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || SERVICE_KEY;
 // Jen vlastník (stejný člověk, který vlastní sklad svíček a Mac se službou).
 const OWNER_ID = (Deno.env.get('ORDERFLOW_ARCHIVE_OWNER_USER_ID') || Deno.env.get('CANDLE_STORE_OWNER_USER_ID') || '').trim().toLowerCase();
 
@@ -79,7 +81,7 @@ Deno.serve(async (req: Request) => {
     const { data, error } = await user.auth.getUser();
     if (error || !data.user) return json({ error: 'auth-failed' }, 401);
     if (data.user.id.toLowerCase() !== OWNER_ID) return json({ error: 'forbidden' }, 403);
-    const key = await deriveArchiveKey(SERVICE_KEY, OWNER_ID);
+    const key = await deriveArchiveKey(ARCHIVE_KEY_ROOT, OWNER_ID);
     return key ? json({ key }) : json({ error: 'not-configured' }, 503);
   }
 
@@ -87,7 +89,7 @@ Deno.serve(async (req: Request) => {
   const now = Date.now();
   const r = validateArchiveRequest(body, now);
   if ('error' in r) return json({ error: r.error }, 400);
-  if (!(await verifyArchiveRequest(req.headers.get(ORDERFLOW_ARCHIVE_HEADER), r, SERVICE_KEY, OWNER_ID, now))) return json({ error: 'bad-signature' }, 401);
+  if (!(await verifyArchiveRequest(req.headers.get(ORDERFLOW_ARCHIVE_HEADER), r, ARCHIVE_KEY_ROOT, OWNER_ID, now))) return json({ error: 'bad-signature' }, 401);
 
   const db = admin();
   const path = archiveObjectPath(OWNER_ID, r);

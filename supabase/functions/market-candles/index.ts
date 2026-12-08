@@ -19,7 +19,7 @@ import {
 
 const DATABENTO_API_KEY = Deno.env.get('DATABENTO_API_KEY');
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+const SUPABASE_ANON_KEY = (JSON.parse(Deno.env.get('SUPABASE_PUBLISHABLE_KEYS') || '{}').default || Deno.env.get('SUPABASE_ANON_KEY'))!;
 const DATASET = 'GLBX.MDP3';
 const HISTORICAL_DELAY_MS = 24 * 60 * 60 * 1000;
 const configuredCostLimit = Number(Deno.env.get('DATABENTO_MAX_REQUEST_COST_USD') || '1');

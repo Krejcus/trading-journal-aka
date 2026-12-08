@@ -127,6 +127,9 @@ describe('launchd a staré cesty (fáze 2 v3.1, F + H)', () => {
     expect(installer).toContain('MAXQ=""; SL=""; FEATURES=""');
     // Bez terminálu (5. 12. 2026): změna rizika jen se schválením přesně vypsané cílové konfigurace (otisk), jinak konec.
     expect(installer).toContain('RISK_CODE="$(shasum -a 256 "$NEXT" | cut -c1-12)"');
+    // Brána (8. 12. 2026): z lucid.env, jen známé brány Rithmicu, předaná službě.
+    expect(installer).toContain('GATEWAY="${LUCID_GATEWAY:-rprotocol-de.rithmic.com}"');
+    expect(installer).toContain('<string>--gateway</string><string>$GATEWAY</string>');
     expect(installer).toContain('if [ "$RISK_APPROVED" != "$RISK_CODE" ]; then');
     expect(installer).toContain('[ "$ANS" = ano ] || die "Nepotvrzeno');
     // jedna instalace najednou; zámek účtu se ověřuje; úspěch až po ověření nástupce
@@ -177,13 +180,26 @@ describe('Codex A–E (29. 11.)', () => {
   it('stálá služba: jiný účet = žádný zápis ani automatika; zastavení a pád = pokus o zrušení čekajících vstupů; odvolaný telefon v poslední kontrole', () => {
     expect(server).toContain("cancelPendingOnStop: follower ? 'previous-run' as const : true,");
     expect(server).toContain('...(installedAccount ? { accountProblem: () => accountWriteProblem(installedAccount, sessionAccounts(), account) } : {}),');
-    expect(server).toContain('const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
+    expect(server).toContain('const installedAccountRaw = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
+    // Točení účtů (8. 12. 2026): výchozí účet nahradí jen leader skupiny kopírky, nikdy první účet přihlášení.
+    expect(server).toContain('resolveDefaultAccount({ installed: installedRawOk.account, known: parseKnownAccounts(readJsonFile(knownAccountsFile)), leaders: copierLeaders(readJsonFile(copierStateFile)), now: Date.now() })');
     expect(server).toContain('return installedAccountOf(raw, envAccount, envFollowers, ALWAYS);');
     expect(server).toContain("const stillAllowed = () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null);");
     // Kopírka: leader jde přes ni se stejnou poslední kontrolou klienta; samostatný příkaz s bránou `solo` (§27).
     expect(server).toContain('const out = await copier.executeLeader(command, { stillAllowed }, target!);');
     expect(server).toContain("try { result = await targetExec.execute(command, { stillAllowed, ...(ALL_ACCOUNTS ? { route: 'solo' as const } : {}) }); }");
     expect(server).toContain("dirty: git(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=normal'])");
+  });
+});
+
+describe('instalátor: služba ve smyčce restartů (6. 12. 2026)', () => {
+  const installer = readFileSync('scripts/rithmic/install-rithmic-service.sh', 'utf8');
+  it('„spawn scheduled“ bez PID = neběží (o předání dál rozhoduje zámek účtu); jiný stav bez PID = konec', () => {
+    expect(installer).toContain("grep -qE '^[[:space:]]*state = (not running|spawn scheduled)$'");
+    expect(installer).toContain('nejde jednoznačně určit');
+    // spadlá úloha jiného uživatele se neodpojí (critic 6. 12., výhrada A)
+    expect(installer).toContain('[ -n "$job_user" ] && [ "$job_user" = "$LUCID_USER" ] || die');
+    expect(installer).toMatch(/LOCK_RC=0; HOLDER="\$\("\$\{HELPER\[@\]\}" lock --key "\$KEY"\)" \|\| LOCK_RC=\$\?/);
   });
 });
 
@@ -279,7 +295,7 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
   it('instance všech účtů vzniknou před přihlášením; nový účet v háčku brokera před výchozím stavem (P1-1)', () => {
     expect(server.indexOf('for (const entry of entries) if (entry.system === SYSTEM) ensureExec(entry.accountId);')).toBeLessThan(server.indexOf('  await broker.start();'));
     expect(server).toContain('onAccounts: (names) => onAccountsHook?.(names),');
-    expect(server).toContain('onAccountsHook = (names) => { for (const name of names) ensureExec(name); };');
+    expect(server).toContain('onAccountsHook = (names) => { for (const name of names) ensureExec(name); saveKnownAccounts(names); };');
     // Nová instance: připojit, zdědit blokace adaptéru bez účtu, pak incident z minula / automatika / odběry.
     const ensure = server.slice(server.indexOf('const ensureExec = (name: string): void => {'));
     expect(ensure.indexOf('item.attach();')).toBeLessThan(ensure.indexOf('for (const incident of globalIncidents) item.onIncident(incident);'));
@@ -324,11 +340,11 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
     expect(op).toContain("if (!access.local) throw new Error(");
     expect(op).toContain('if (!ALL_ACCOUNTS) throw new Error(');
     expect(op.indexOf('const problem = refreshAccountsProblem();')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
-    expect(op.indexOf('if (!spendBudget(OTHER_ACCOUNTS_RESERVE))')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
+    expect(op.indexOf("if (!spendBudget('accounts', OTHER_ACCOUNTS_RESERVE))")).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
     expect(op.indexOf('refreshingAccounts = true;')).toBeLessThan(op.indexOf('await broker.refreshAccountList!('));
     const check = server.slice(server.indexOf('const refreshAccountsProblem = ('), server.indexOf('const refreshAccountsProblem = (') + 1600);
     for (const part of ['10 * 60_000', 'activeCommands > 0', 'uncertainAccounts.size > 0', 'performance.now() - lastWriteAt < 5_000', 'copier.restartProblem()', 'canRestart(CONTRACT)', 'unsettledPositions', 'return accountLoginPrecheck();']) expect(check).toContain(part);
-    expect(conn).toContain("'trading-halt', 'refresh-accounts']");
+    expect(conn).toContain("'trading-halt', 'refresh-accounts', 'trade-journal']");
   });
   it('limity: každý obchodovaný účet své (strop rms); bez limitů členů skupiny kopírka nejde zapnout; stav RMS zatím jen log', () => {
     expect(server).toContain('...(ALL_ACCOUNTS ? { quantityLimits: () => { if (account !== undefined) wantLimits(account); return limitsFor(account); } }');
@@ -351,5 +367,25 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
     const hook = readFileSync('hooks/useRithmicLocalTrading.ts', 'utf8');
     expect(hook).toContain('const addressed = identity?.views === true && identity.account ? { ...command, account: identity.account } : command;');
     expect(conn).toContain('try { link.send(JSON.stringify({ view: account })); return true; } catch { return false; }');
+  });
+});
+
+describe('předání, když výchozí účet zmizel z přihlášení (8. 12. 2026)', () => {
+  it('chybějící výchozí účet předání neblokuje jen při všech účtech přihlášení a potvrzeném chybění; důvod odmítnutí se vypíše', () => {
+    expect(server).toContain('const leadGone = (): boolean => ALL_ACCOUNTS && chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT');
+    expect(server).toContain('sessionAccounts().length > 0 && !sessionAccounts().includes(chartAccountName)');
+    expect(server).toContain("if (lead === null && (exec?.pinned() ?? false) && !leadGone()) return null;");
+    expect(server).toContain('(leadGone() || exec?.canRestart(CONTRACT))');
+    expect(server).toContain('console.log(`[předání] odmítnuto: ');
+  });
+});
+
+describe('samoopravný restart při zmizelém výchozím účtu (8. 12. 2026)', () => {
+  it('jen stálá služba se všemi účty, jen v úplném klidu, po dvou kontrolách a nikdy se stejnou volbou', () => {
+    expect(server).toContain('if (SERVICE_JOB && ALL_ACCOUNTS && installedRawOk) {');
+    expect(server).toContain("if (!choice.replaced || choice.account === chartAccountName || !session.includes(choice.account)) { goneChecks = 0; return; }");
+    expect(server).toContain('&& (copier ? copier.restartProblem() === null : copierFileProblem() === null)');
+    expect(server).toContain('if (goneChecks < 2) return;');
+    expect(server).toContain("if (updateType === 'remove_account_from_user' && account) {");
   });
 });

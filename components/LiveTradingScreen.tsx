@@ -103,7 +103,6 @@ import type { LeaderEntryPlaceResult } from '../lib/leaderEntryPlace';
 import type { LeaderOrderManageAction, LeaderOrderManageResult } from '../lib/leaderOrderManage';
 import { buildLiveStatusStrip, liveAttentionReasons, type LiveStatusStripInput, type LiveStatusTone } from '../services/liveStatusStrip';
 import type { LiveTabId } from '../lib/liveTab';
-import type { LiveScreenThemePreference } from '../services/liveScreenTheme';
 import LiveThemeToggle from './LiveThemeToggle';
 import { liveUnifiedAddDraft, type LiveTicketScaleIn } from '../lib/liveScaleIn';
 import { runLiveBareLeg, type LiveBareLegIntent } from '../lib/liveBareLeg';
@@ -158,8 +157,6 @@ export interface LiveTradingTab {
 
 interface Props {
   isDark: boolean;
-  /** Volba motivu LIVE (přepínač v liště grafu); isDark už je podle ní. */
-  themePreference?: LiveScreenThemePreference;
   tabs: LiveTradingTab[];
   onNavigate: (tab: LiveTabId) => void;
   /** Záložky jsou dočasně zamčené (desk čeká na potvrzení změny konfigurace); přehled zůstává dostupný. */
@@ -359,7 +356,7 @@ function useMinuteNow() {
 export type LiveTradingMarketData = Omit<ReturnType<typeof useDayChartData>, 'chartTrades' | 'window'>;
 
 const LiveTradingScreen: React.FC<Props> = ({
-  isDark, themePreference = 'app', tabs, onNavigate, navigationBlocked = false, copier, copyEvents, liveExposurePaint, chartOpenPerformanceAt = 0, leaving = false,
+  isDark, tabs, onNavigate, navigationBlocked = false, copier, copyEvents, liveExposurePaint, chartOpenPerformanceAt = 0, leaving = false,
   group: workerGroup = null, position = null, disarm = null, onDisarm, onTargetChange, onPreviewEntry, onPlaceEntry, onManageEntry, manageEntryAvgPrice, managePendingLegsSupported, manageMoveBareEntrySupported, manageMoveLimitSupported, manageGroupLimitMoveSupported, manageGroupLimitStateHash, manageCloseSupported = false, entryMarketSupported = false, entryMaxContracts = 1, entryFrontContract = null, entryScaleIn = null,
   entryBareSupported = false, entryBarePendingSupported = false, entryBareLimitSupported = false, entryBarePartial = null, entryBareEntry = null, entryLeaderPosition = null, onAttachBrackets, entryBlockedReason = null, manageLeaderAccountId = null,
   workingOrders = null, liveFills = null, userId = null, alertWatch = null,
@@ -789,7 +786,7 @@ const LiveTradingScreen: React.FC<Props> = ({
   // U4/U5: kontrakt grafu — IBKR zdroj nese měsíc, jinak pozice, jinak front podle brokera.
   // Jiný kontrakt (týden rollu) nebo neznámý = šipky ani pracující příkazy se nekreslí.
   const chartContract = previewSymbolFromChartSource(quoteInfo.source) ?? position?.symbol ?? entryFrontContract ?? null;
-  const shownFills = useMemo(() => (liveFills && liveFills.fills.length > 0 && liveFills.symbol != null && liveFills.symbol === chartContract
+  const shownFills = useMemo(() => (liveFills && (liveFills.fills.length > 0 || (liveFills.past?.length ?? 0) > 0) && liveFills.symbol != null && liveFills.symbol === chartContract
     ? { key: liveFills.key, fills: liveFills.fills, open: liveFills.open, ...(liveFills.past ? { past: liveFills.past } : {}) }
     : null), [chartContract, liveFills]);
   const shownWorking = workingOrders && workingOrders.contract != null && workingOrders.contract === chartContract
@@ -1313,7 +1310,7 @@ const LiveTradingScreen: React.FC<Props> = ({
                 <LiveFillAnnounceToggle isDark={isDark} />
                 <LiveAutomationButton isDark={isDark} />
                 <LiveHotkeysHelp isDark={isDark} enabled={hotkeysOn} onEnabledChange={changeHotkeys} open={hotkeysHelp} onOpenChange={setHotkeysHelp} solo={solo != null} />
-                <LiveThemeToggle isDark={isDark} preference={themePreference} />
+                <LiveThemeToggle isDark={isDark} />
               </>}
               tradeIndicators={tradeIndicators}
               onTradeIndicatorsChange={writeTradeChartIndicators}
@@ -1322,6 +1319,8 @@ const LiveTradingScreen: React.FC<Props> = ({
               liveOrderEntry={liveOrderEntry}
               livePriceLines={positionLines}
               liveLimitLines={accountBar ? limitLines : null}
+              sessionAnalysis
+              liveSnapshotRoot={ROOT}
               onClose={() => onNavigate('overview')}
             />
           ) : (

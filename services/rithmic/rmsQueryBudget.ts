@@ -48,6 +48,22 @@ export const RMS_READ_ONLY_LOGINS_PER_HOUR_CAP = 12;
 export const RMS_LIMITS_REFRESH_MS = 6 * 60 * 60_000;
 export const RMS_LIMITS_RETRY_MS = 5 * 60_000;
 export const RMS_LIMITS_RECONNECT_MIN_MS = 60_000;
+/**
+ * Rozestup čtení po oznámení změny účtu (5. 12. 2026, dřív minuta): Rithmic oznamuje i obchody (viz
+ * `rmsSignalAffectsLimits`) a limity propky se mění řídce — RMS je u brokera vynutí i bez našeho čtení.
+ */
+export const RMS_LIMITS_SIGNAL_MIN_MS = 10 * 60_000;
+
+/**
+ * Může oznámení změny účtu (šablona 358) změnit limity? Log 30. 11. – 5. 12. 2026: všechna oznámení s typem nesla
+ * `update_type=enter_bracket_order` nebo `update_exit_position_status` (vstup se SL/TP, výstup) — každé = nové čtení
+ * výchozího účtu. Tyto dva typy limity nemění; cokoli jiného (i noční `om_process_set_acct_code_rms_settings`) se čte.
+ */
+const RMS_ORDER_SIGNALS: ReadonlySet<string> = new Set(['enter_bracket_order', 'update_exit_position_status']);
+export function rmsSignalAffectsLimits(updateType: string | null | undefined): boolean {
+  // Jen přesné, změřené typy o příkazech (oponentura 5. 12.: podřetězce by spolkly např. změnu limitu pozice).
+  return !RMS_ORDER_SIGNALS.has((updateType ?? '').trim().toLowerCase());
+}
 /** Jak dlouho smí služba pracovat s naposledy přečtenými limity (pak vstupy odmítá, dokud je nepřečte znovu). */
 export const RMS_LIMITS_MAX_AGE_MS = 7 * 60 * 60_000;
 
@@ -80,8 +96,8 @@ export function spendRmsQuery(stored: unknown, now: number, cap: number = RMS_QU
 export function rmsLimitsReadDue(input: { now: number; lastAttemptAt: number | null; lastOk: boolean; epochChanged: boolean; signalAt?: number | null }): boolean {
   if (input.lastAttemptAt === null) return true;
   const since = input.now - input.lastAttemptAt;
-  // Rithmic oznámil změnu účtu po posledním čtení: číst znovu, ale série oznámení nejvýš jedno čtení za minutu.
-  if (input.signalAt != null && input.signalAt > input.lastAttemptAt && since >= RMS_LIMITS_RECONNECT_MIN_MS) return true;
+  // Rithmic oznámil změnu účtu po posledním čtení: číst znovu, ale série oznámení nejvýš jedno čtení za 10 minut.
+  if (input.signalAt != null && input.signalAt > input.lastAttemptAt && since >= RMS_LIMITS_SIGNAL_MIN_MS) return true;
   // Nové přihlášení čte brzy (jinak by po krátkém výpadku stály vstupy), ale kmitající spojení nejvýš jednou za minutu;
   // čtení i samotná přihlášení pak zastaví týdenní strop.
   if (input.epochChanged) return since >= RMS_LIMITS_RECONNECT_MIN_MS;
@@ -119,4 +135,105 @@ export function rmsBudgetBlockText(peek: RmsBudgetPeek): string | null {
   if (peek.kind === 'unreadable') return 'záznam rozpočtu dotazů u Rithmicu nejde přečíst — limity účtu se nečtou, dokud se soubor neopraví (sám se neuvolní)';
   if (peek.kind === 'future-week') return `záznam rozpočtu dotazů u Rithmicu je z budoucího týdne (${peek.week}, posunuté hodiny?) a je vyčerpaný (stav ${peek.count}, čtení limitů tohoto účtu jen do ${peek.cap}) — limity účtu se nečtou, dokud se soubor neopraví`;
   return `týdenní rozpočet dotazů na limity u Rithmicu je vyčerpaný (stav ${peek.count}, čtení limitů tohoto účtu jen do ${peek.cap}) — limity účtu nejde načíst; uvolní se s novým týdnem (pondělí 00:00 UTC)`;
+}
+
+/**
+ * Historie rozpočtu po týdnech a po druzích dotazu (5. 12. 2026) — JEN ZOBRAZENÍ a log: ukazatel v appce a rozpad,
+ * na co se rozpočet utrácí. Nic z toho nerozhoduje o čtení ani přihlášení (o tom dál `spendRmsQuery`). Vlastní soubor
+ * vedle rozpočtu: nečitelná historie se jen začne znovu, rozpočet se jí nikdy nenuluje.
+ */
+export type RmsSpendKind = 'login' | 'limits' | 'accounts';
+export interface RmsWeekHistory { week: string; total: number; login: number; limits: number; accounts: number }
+export const RMS_HISTORY_WEEKS = 8;
+
+const historyRow = (value: unknown): value is RmsWeekHistory => {
+  if (typeof value !== 'object' || value === null) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.week === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.week)
+    && ['total', 'login', 'limits', 'accounts'].every((key) => Number.isSafeInteger(row[key]) && (row[key] as number) >= 0);
+};
+
+/** Přečte historii; cokoli nečitelného = prázdná historie (jen zobrazení). */
+export function parseRmsHistory(stored: unknown): RmsWeekHistory[] {
+  return Array.isArray(stored) ? stored.filter(historyRow).slice(-RMS_HISTORY_WEEKS) : [];
+}
+
+/** Zapíše jeden utracený dotaz do historie (nejnovější týden poslední, nejvýš `RMS_HISTORY_WEEKS` týdnů). */
+export function recordRmsSpend(stored: unknown, now: number, kind: RmsSpendKind): RmsWeekHistory[] {
+  const week = rmsBudgetWeek(now);
+  const rows = parseRmsHistory(stored).filter((row) => row.week <= week);
+  const last = rows[rows.length - 1];
+  const current: RmsWeekHistory = last?.week === week ? { ...last } : { week, total: 0, login: 0, limits: 0, accounts: 0 };
+  current.total += 1;
+  current[kind] += 1;
+  const kept = last?.week === week ? rows.slice(0, -1) : rows;
+  return [...kept, current].slice(-RMS_HISTORY_WEEKS);
+}
+
+/** Ukazatel rozpočtu pro appku — jen zobrazení (INV-UI-01): nic neautorizuje, brány rozhoduje služba. */
+export interface RmsBudgetView {
+  /** ok < 60 %, warn < 85 %, low do stropu, exhausted = strop služby vyčerpaný, unreadable = záznam nejde přečíst. */
+  level: 'ok' | 'warn' | 'low' | 'exhausted' | 'unreadable';
+  count: number | null;
+  cap: number;
+  /** Pondělí 00:00 UTC dalšího týdne (nulování NAŠEHO čítače; čítač Rithmicu nuluje jeho plánovaný restart). */
+  resetAt: number;
+  /** Rozpad tohoto týdne po druzích (od zavedení historie; starší dotazy v něm nejsou). */
+  week: { login: number; limits: number; accounts: number } | null;
+  /** Celkem za minulý týden; null = neznámé. */
+  lastWeek: number | null;
+  /** Od kolika se už nečtou limity jiných než výchozího účtu (rezerva pro přihlášení a výchozí účet). */
+  otherAccountsStopAt?: number;
+}
+
+export function rmsBudgetView(stored: unknown, history: unknown, now: number, cap: number): RmsBudgetView {
+  const week = rmsBudgetWeek(now);
+  const resetAt = Date.parse(`${week}T00:00:00Z`) + 7 * 86_400_000;
+  const rows = parseRmsHistory(history);
+  const current = rows.find((row) => row.week === week) ?? null;
+  const previousWeek = new Date(Date.parse(`${week}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+  const previous = rows.find((row) => row.week === previousWeek) ?? null;
+  const breakdown = current ? { login: current.login, limits: current.limits, accounts: current.accounts } : null;
+  const peek = peekRmsBudget(stored, now, cap);
+  if (peek.kind === 'unreadable') return { level: 'unreadable', count: null, cap, resetAt, week: breakdown, lastWeek: previous?.total ?? null };
+  const count = peek.count;
+  const level = peek.kind !== 'ok' ? 'exhausted' : count >= cap * 0.85 ? 'low' : count >= cap * 0.6 ? 'warn' : 'ok';
+  return { level, count, cap, resetAt, week: breakdown, lastWeek: previous?.total ?? null };
+}
+
+/** Kolik minut před otevřením trhu se limity zase čtou samy (zavřený trh je jinak nečte, 5. 12. 2026). */
+export const RMS_LIMITS_BEFORE_OPEN_MIN = 30;
+/** Zapnutí kopírky chce limity s aspoň touto zbývající platností (5. 12. 2026, jen přísnější). */
+export const RMS_LIMITS_ARM_MIN_LEFT_MS = 60 * 60_000;
+
+/**
+ * Které účty teď číst (rozestupy a rozpočet hlídá volající). Otevřený trh: výchozí účet, členové rozesílané skupiny
+ * a účty, které si o limity řekly. Zavřený trh (víc než `RMS_LIMITS_BEFORE_OPEN_MIN` před otevřením): jen ty, které
+ * si řekly — vstup tam stejně neprojde a limity se stihnou načíst před otevřením.
+ */
+export function rmsLimitsReadNames(input: { names: readonly string[]; first: string | null; groupMembers: ReadonlySet<string>; wanted: (name: string) => boolean; marketClosed: boolean }): string[] {
+  return input.names.filter((name) => (input.marketClosed ? input.wanted(name) : name === input.first || input.groupMembers.has(name) || input.wanted(name)));
+}
+
+/** Mají načtené limity méně než hodinu platnosti? (Brána zapnutí kopírky; chybějící = ano.) */
+export function rmsLimitsExpiringSoon(rmsAt: number | null, now: number): boolean {
+  return rmsAt === null || now - rmsAt >= RMS_LIMITS_MAX_AGE_MS - RMS_LIMITS_ARM_MIN_LEFT_MS;
+}
+
+/**
+ * Odklad obnovy spojení k příkazům po výpadku (6. 12. 2026): každé přihlášení stojí dotaz z týdenního rozpočtu a přes
+ * víkend (údržba Rithmicu, uspávání Macu) jich výpadky spálily desítky. Vrací ms, kolik ještě počkat, nebo null =
+ * přihlásit hned. Čeká se JEN v klidu (`quiet`: služba byla před výpadkem flat bez příkazů, nic nejistého, kopírka
+ * v klidu) — jinak se přihlašuje jako dřív (a s vyčerpaným rozpočtem se adaptér zastaví s incidentem jako dřív).
+ * - otevřený trh → hned, i s vyčerpaným stropem (pak zastavení s incidentem jako dřív — žádné tiché slepé okno;
+ *   critic 6. 12., 1. kolo nález 3, 2. kolo P1);
+ * - zavřený trh → do `marketReopenAt` (30 min před otevřením — shora omezené); otevřená appka odklad ukončí, jen když
+ *   strop není vyčerpaný (s vyčerpaným by přihlášení stejně neprošlo).
+ * Nic neautorizuje: jen oddaluje přihlášení, o kterém dál rozhoduje `loginAllowed`.
+ */
+export function rmsReconnectHoldMs(input: { now: number; quiet: boolean; clients: number; marketReopenAt: number | null; budgetExhausted: boolean }): number | null {
+  if (!input.quiet) return null;
+  if (input.marketReopenAt === null || input.marketReopenAt <= input.now) return null;
+  if (input.clients > 0 && !input.budgetExhausted) return null;
+  return input.marketReopenAt - input.now;
 }

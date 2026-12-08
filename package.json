@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
-    "build:native": "VITE_NATIVE_BUILD=true VITE_API_ORIGIN=https://alphatrade-mentor-15.vercel.app VITE_NATIVE_AUTH_REDIRECT=alphatrade-native://auth/callback vite build --mode native && node scripts/ios/verify-native-bundle.mjs",
+    "build": "vite build && node scripts/check-client-secrets.mjs dist",
+    "build:native": "VITE_NATIVE_BUILD=true VITE_API_ORIGIN=https://alphatrade-mentor-15.vercel.app VITE_NATIVE_AUTH_REDIRECT=alphatrade-native://auth/callback vite build --mode native && node scripts/ios/verify-native-bundle.mjs && node scripts/check-client-secrets.mjs dist-native",
     "ios:doctor": "node scripts/ios/doctor.mjs",
     "ios:sync": "npm run ios:doctor && npm run build:native && cap sync ios && npm run ios:doctor",
     "preview": "vite preview",

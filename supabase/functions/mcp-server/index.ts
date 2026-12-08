@@ -46,7 +46,7 @@ import {
 } from '../../../services/coachMedia.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+const SERVICE_KEY = (JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}').default || Deno.env.get('SUPABASE_SERVICE_ROLE_KEY'))!;
 
 // Jediný uživatel deníku (Filip). Service klíč obchází RLS → scope natvrdo tady.
 const USER_ID = '6fd09385-2400-4643-b6dc-9ab3b4a827cd';
@@ -470,21 +470,23 @@ async function loadCommitmentsText(): Promise<string> {
     `- ${m.content}${m.metadata?.expires_at ? ` (do ${m.metadata.expires_at})` : ''}`).join('\n');
 }
 
-// ── Embedding přes existující embed-query funkci (best-effort) ──────────────
+// ── Embedding přímo přes OpenAI (best-effort) ───────────────────────────────
+// Dřív přes funkci embed-query s klíčem service_role v Authorization. Nový secret klíč
+// (sb_secret_…) není JWT, takže by ho brána embed-query (verify_jwt) odmítla.
+// Stejný model a rozměr jako embed-query, aby vektory seděly k uloženým.
 async function embedText(text: string): Promise<number[] | null> {
+  const openaiKey = Deno.env.get('OPENAI_API_KEY');
+  const query = text.slice(0, 2000).trim();
+  if (!openaiKey || !query) return null;
   try {
-    const res = await fetch(`${SUPABASE_URL}/functions/v1/embed-query`, {
+    const res = await fetch('https://api.openai.com/v1/embeddings', {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${SERVICE_KEY}`,
-        'apikey': SERVICE_KEY,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ query: text }),
+      headers: { 'Authorization': `Bearer ${openaiKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'text-embedding-3-large', input: query, dimensions: 1536 }),
     });
     if (!res.ok) return null;
     const data = await res.json();
-    return data.embedding || null;
+    return data?.data?.[0]?.embedding || null;
   } catch {
     return null;
   }

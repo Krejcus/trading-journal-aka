@@ -33,3 +33,20 @@ describe('LIVE graf: notifikace obchodů (karta B)', () => {
     expect(toasts).toMatch(/Kopírka je vypnutá — followeři se nekopírují/);
   });
 });
+
+describe('doplňkové karty po návratu do LIVE (8. 12. 2026)', () => {
+  const toast = (id: string, sticky: boolean) => ({ id, at: 1, tone: 'amber' as const, badge: 'Pozor', title: id, line: '', pnl: null, accounts: 0, sticky });
+  it('už ukázaná krátká a zavřená karta znovu nevyskočí, nezavřená trvalá ano', async () => {
+    const { createExtraToastMemory } = await import('../lib/liveTradeToasts');
+    const memory = createExtraToastMemory();
+    const first = [toast('legs', false), toast('blocked', true), toast('closed', true)];
+    expect(memory.admit(first).map(item => item.id)).toEqual(['legs', 'blocked', 'closed']);
+    memory.dismiss('closed');
+    // Návrat: komponenta je nová, stejné karty dorazí znovu.
+    expect(memory.admit(first).map(item => item.id)).toEqual(['blocked']);
+    expect(memory.admit([toast('new', false)]).map(item => item.id)).toEqual(['new']);
+    // Stav pominul a vrátil se: nový výskyt se ukáže i po dřívějším zavření.
+    memory.keepOnly(new Set(['blocked']));
+    expect(memory.admit([toast('closed', true)]).map(item => item.id)).toEqual(['closed']);
+  });
+});

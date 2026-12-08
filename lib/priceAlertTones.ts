@@ -77,9 +77,16 @@ export const alertToneUrl = (tone: string | null | undefined): string | null => 
 /** Tóny k přehrání: složený zvuk, jinak záloha (nahrávka ani soubor nejdou pustit). */
 export const alertToneNotes = (tone: string | null | undefined): readonly AlertToneNote[] => BY_ID.get(tone ?? '')?.notes ?? FALLBACK_NOTES;
 
-/** Soubor zvuku v balíčku iOS appky; vlastní soubor z PC tam není, hraje výchozí zvuk systému. */
+/** Jméno vlastního zvuku v `Library/Sounds` v iPhonu; stejné jméno dává server do push zprávy. */
+export const customNotificationSoundName = (id: string) => `custom_${id}.wav`;
+
+/**
+ * Soubor zvuku pro push do iPhonu: nahrávky jsou v balíčku appky, vlastní zvuk appka uloží do `Library/Sounds`
+ * (`services/nativeAlertSoundFiles.ts`). Když tam soubor ještě není, iOS zahraje výchozí zvuk.
+ */
 export const alertToneApnsSound = (tone: string | null | undefined): string => {
-  if (customToneId(tone)) return 'default';
+  const customId = customToneId(tone);
+  if (customId) return customNotificationSoundName(customId);
   return `alert_${BY_ID.has(tone ?? '') ? tone : DEFAULT_ALERT_TONE}.wav`;
 };
 

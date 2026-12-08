@@ -3099,7 +3099,7 @@ existující ochranu.
     Fill kopie před Position blokuje, kopie vyplněná / nezrušená po zrušení leadera za DISARMED = incident
     per záznam; (P3) fill ze streamu rozhodne výsledek zrušení i při REST pozadu po ustálení a opraví
     `working` / `unverified`; (P3) test vyřazeného followera bez načtených pozic (R13); (P3) runbook
-    nasazení: záznamy `cancel` bez `verified` z dosavadního workeru (COPIER_MAC_RUNTIME.md).
+    nasazení: záznamy `cancel` bez `verified` z dosavadního workeru (docs/archive/tradovate/COPIER_MAC_RUNTIME.md).
   - Oponentura kolo 5 (4. 11. 2026): (P2) fill vstupu během rušení je „chráněná SL/TP“ jen nad pozicí,
     kterou fill otevřel (`fillPositionProblem`, INV-BRAKE-01 / INV-TRAD-02); vstup proti pozici na opačné
     straně = incident `fill-unprotected`, nohy se neruší; texty a push bez „pozice je otevřená“
@@ -3415,7 +3415,7 @@ existující ochranu.
   worker ověří čtením (`verified` → push podle výsledku, INV-RESTART). Pořadí nasazení: **nejdřív web
   (watchdog), až potom reinstall workeru s capability** `manual-entry-auto-cancel-v1` — starý watchdog
   capability nezná a u vyplněného vstupu by z `cancel: sent` poslal „zrušený“ (detail INV-MANUAL-01,
-  runbook `docs/COPIER_MAC_RUNTIME.md`).
+  runbook `docs/archive/tradovate/COPIER_MAC_RUNTIME.md`).
 
 ## 3. Kontrolní seznam před změnou jádra
 
@@ -3497,7 +3497,7 @@ Agent-oponent má před schválením změny výslovně odpovědět na každou ot
 - **Nedělní DISARM bez potvrzeného doručení.** Oddělená prioritní linka mohla
   při ztrátě claim/ACK brzdu pohřbít. Brzdy proto používají obnovitelnou FIFO
   v2, ale execution obcházejí lokální command tail. Viz
-  `docs/COPIER_RELAY_RECOVERY_20260913.md` a PROJECT_LOG „balíček 7a-2“.
+  `docs/archive/tradovate/COPIER_RELAY_RECOVERY_20260913.md` a PROJECT_LOG „balíček 7a-2“.
 - **2. 9. — násobek přeskočil na jiný účet při změně leadera.** Konfigurace
   účasti a multiplikátoru je execution stav, nikoli nevinná metadata. Viz
   PROJECT_LOG otevřená otázka/uzavření incidentu a testy
@@ -3513,7 +3513,7 @@ Agent-oponent má před schválením změny výslovně odpovědět na každou ot
   ARM preparation proto používá jen interní read-only preflight a durable
   manual-recovery marker. Review 8. 10. ale našlo stejnou starší chybu stále v
   SHADOW a kompatibilní ARM cestě; viz slabé místo 12 níže a
-  `docs/COPIER_ARM_PREPARATION_20261004.md`.
+  `docs/archive/tradovate/COPIER_ARM_PREPARATION_20261004.md`.
 - **5. 10. — Cancel Completed s `cumQty 6/18` vypadal jako plný Fill.** Zbytek
   entry se followerům nezrušil a Market exit skončil divergencí. Terminální
   status proto na nejasné cestě vyžaduje celý Order+Fill graph. Viz PROJECT_LOG

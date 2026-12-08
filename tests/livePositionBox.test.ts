@@ -76,12 +76,12 @@ describe('createLiveExitAlertDetector', () => {
 
 describe('parseLiveChartAutomation', () => {
   it('výchozí stav a poškozená data', () => {
-    expect(parseLiveChartAutomation(null)).toEqual({ boxFollow: true, fillTone: null, slTone: null, tpTone: null, limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label' });
-    expect(parseLiveChartAutomation('{')).toEqual({ boxFollow: true, fillTone: null, slTone: null, tpTone: null, limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label' });
+    expect(parseLiveChartAutomation(null)).toEqual({ boxFollow: true, fillTone: null, slTone: null, tpTone: null, limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label', autoSnapshots: true });
+    expect(parseLiveChartAutomation('{')).toEqual({ boxFollow: true, fillTone: null, slTone: null, tpTone: null, limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label', autoSnapshots: true });
   });
   it('neznámý tón zahodí, známý a vlastní nechá', () => {
     expect(parseLiveChartAutomation(JSON.stringify({ boxFollow: false, fillTone: 'confirmation_002', slTone: 'nic', tpTone: 'confirmation_001' })))
-      .toEqual({ boxFollow: false, fillTone: 'confirmation_002', slTone: null, tpTone: 'confirmation_001', limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label' });
+      .toEqual({ boxFollow: false, fillTone: 'confirmation_002', slTone: null, tpTone: 'confirmation_001', limitDll: true, limitMll: true, newsLines: true, newsImpact: 'medium', newsMarker: 'label', autoSnapshots: true });
     expect(parseLiveChartAutomation(JSON.stringify({ limitDll: false })).limitDll).toBe(false);
     expect(parseLiveChartAutomation(JSON.stringify({ slTone: 'custom:abc' })).slTone).toBe('custom:abc');
   });
@@ -208,5 +208,26 @@ describe('withoutChartHistory', () => {
     vi.advanceTimersByTime(5_000);
     expect(history.getState().canUndo).toBe(true);
     vi.useRealTimers();
+  });
+});
+
+describe('vazba boxu podle cíle (8. 12. 2026)', () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return { data, getItem: (key: string) => data.get(key) ?? null, setItem: (key: string, value: string) => { data.set(key, value); }, removeItem: (key: string) => { data.delete(key); } };
+  };
+  it('stará vazba jiného cíle neblokuje protahování v pohledu na skupinu', async () => {
+    const { readLiveBoxLink, writeLiveBoxLink } = await import('../hooks/useLivePositionBoxFollow');
+    const storage = memory();
+    storage.setItem('at:live:position-box-link', JSON.stringify({ id: 'old', target: 'ACC-1', side: 'long' }));
+    expect(readLiveBoxLink(storage, 'group')).toBeNull();
+    writeLiveBoxLink(storage, 'group', { id: 'new', target: 'group', side: 'short' });
+    expect(readLiveBoxLink(storage, 'group')).toEqual({ id: 'new', target: 'group', side: 'short' });
+    // Původní cíl si svou vazbu převezme (box pak ukončí sám).
+    expect(readLiveBoxLink(storage, 'ACC-1')).toEqual({ id: 'old', target: 'ACC-1', side: 'long' });
+    expect(storage.data.has('at:live:position-box-link')).toBe(false);
+    writeLiveBoxLink(storage, 'group', null);
+    expect(readLiveBoxLink(storage, 'group')).toBeNull();
+    expect(readLiveBoxLink(storage, 'ACC-1')?.id).toBe('old');
   });
 });

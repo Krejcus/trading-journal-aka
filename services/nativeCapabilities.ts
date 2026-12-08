@@ -78,6 +78,7 @@ interface AlphaTradeNativePlugin {
   setKeepAwakeEnabled(options: { enabled: boolean }): Promise<NativeKeepAwakeState>;
   startDictation(): Promise<{ text: string }>;
   stopDictation(): Promise<{ recording: boolean }>;
+  addListener(event: 'dictationPartial', listener: (data: { text?: string }) => void): Promise<{ remove: () => Promise<void> }>;
   speak(options: { text: string; lang?: string }): Promise<{ spoken: boolean }>;
   stopSpeaking(): Promise<void>;
   getPrivacyState(): Promise<{ enabled: boolean; generation?: number }>;
@@ -223,6 +224,16 @@ export function nativePermissionLabel(state: NativePermissionState): string {
 export async function startNativeDictation(): Promise<string> {
   assertNativeBuild();
   return (await AlphaTradeNative.startDictation()).text;
+}
+
+/**
+ * Průběžný přepis během diktování (celý dosavadní text). Starší build appky
+ * událost neposílá — pak se text ukáže až po ukončení.
+ */
+export async function onNativeDictationPartial(listener: (text: string) => void): Promise<() => void> {
+  assertNativeBuild();
+  const handle = await AlphaTradeNative.addListener('dictationPartial', data => listener(typeof data?.text === 'string' ? data.text : ''));
+  return () => { void handle.remove().catch(() => {}); };
 }
 
 export async function stopNativeDictation(): Promise<void> {

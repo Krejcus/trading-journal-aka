@@ -115,6 +115,7 @@ export function createServerPriceAlertStore(deps: {
   let pulledOnce = false;
   const listeners = new Set<() => void>();
   let state: PriceAlertState = { alerts: [], defaults, sync, events, error };
+  let lastKey: string | null = null;
 
   const rebuild = () => {
     const merged = new Map(server);
@@ -124,7 +125,13 @@ export function createServerPriceAlertStore(deps: {
       else merged.set(id, op.alert);
     }
     const alerts = [...merged.values()].filter(alert => alert.status !== 'expired').sort((a, b) => a.createdAt - b.createdAt).slice(0, 50);
-    state = { alerts, defaults, sync: queue.size || defaultsDirty ? (sync === 'synced' ? 'syncing' : sync) : sync, events, error };
+    const next: PriceAlertState = { alerts, defaults, sync: queue.size || defaultsDirty ? (sync === 'synced' ? 'syncing' : sync) : sync, events, error };
+    // Pravidelné čtení (každou minutu) bez změny: stejný stav = žádný nový objekt ani
+    // oznámení, jinak se celá LIVE obrazovka každou minutu překreslí naprázdno.
+    const key = JSON.stringify([next, [...server.values()], Object.fromEntries(queue)]);
+    if (key === lastKey) return;
+    lastKey = key;
+    state = next;
     write(cacheKey(userId), { alerts: [...server.values()], defaults, events } satisfies Cache);
     write(queueKey(userId), Object.fromEntries(queue));
     listeners.forEach(listener => { try { listener(); } catch { /* posluchač nesmí shodit store */ } });

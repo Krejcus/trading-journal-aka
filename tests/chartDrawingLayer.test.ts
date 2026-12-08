@@ -111,6 +111,17 @@ const line = (id: string, time = T, price = 29_500, span = 600) => ({
 describe('vrstva kreseb — čisté funkce', () => {
   beforeEach(() => { vi.resetModules(); });
 
+  it('schovaná kresba (pre-session analýza) do okna grafu nepatří, ostatní ano', async () => {
+    const { rowForDrawing, rowInWindow, setDrawingLayerHiddenPredicate } = await import('../services/chartDrawingLayer');
+    const tagged = rowForDrawing({ ...line('dw_a'), style: { ...line('dw_a').style, analysis: { id: '2026-10-15:ny' } } }, 1);
+    const plain = rowForDrawing(line('dw_p'), 1);
+    setDrawingLayerHiddenPredicate(drawing => Boolean((drawing.style as { analysis?: unknown } | undefined)?.analysis));
+    expect(rowInWindow(tagged, '2026-10-15', '2026-10-15')).toBe(false);
+    expect(rowInWindow(plain, '2026-10-15', '2026-10-15')).toBe(true);
+    setDrawingLayerHiddenPredicate(null);
+    expect(rowInWindow(tagged, '2026-10-15', '2026-10-15')).toBe(true);
+  });
+
   it('kresba patří do okna, když se s ním časově překrývá; přenesená úroveň i dál', async () => {
     const { rowForDrawing, rowInWindow } = await import('../services/chartDrawingLayer');
     const row = rowForDrawing(line('dw_1'), 1);
@@ -285,6 +296,54 @@ describe('vrstva kreseb — synchronizace se serverem', () => {
     layer.applyPeerRows(USER, [{ ...moved, drawing: line('dw_tab', T, 1), editedAt: moved.editedAt - 1 }]);
     layer.applyPeerRows('jiny-ucet', [{ ...moved, drawing: line('dw_tab', T, 2), editedAt: moved.editedAt + 10 }]);
     expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_600);
+  });
+
+  it('změnu zapsanou zrcadlením nebo vrstvou graf znovu nezapíše (žádná ozvěna staré polohy)', async () => {
+    const layer = await start();
+    const { runExternalDrawingApply } = await import('../lib/drawingApplyGuard');
+    const source = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    const mirror = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    source.get();
+    mirror.get();
+    source.set('x', JSON.stringify([line('dw_box', T, 29_500)]));
+    source.set('x', JSON.stringify([line('dw_box', T, 29_520)]));
+    // Druhý panel dostal zrcadlením starší polohu — vrstva ji nesmí převzít.
+    runExternalDrawingApply(() => mirror.set('x', JSON.stringify([line('dw_box', T, 29_500)])));
+    expect(layer.windowDrawings('2026-10-15', '2026-10-15')[0].points[0].price).toBe(29_520);
+  });
+
+  it('minutové čtení beze změny grafy nebudí; změna ze serveru ano', async () => {
+    const layer = await start();
+    const heard: Array<ReadonlySet<string> | null> = [];
+    layer.subscribeDrawingLayer(changed => { heard.push(changed); });
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(heard).toEqual([]);
+    server.rows.set('dw_srv', serverRow('dw_srv', new Date(Date.now()).toISOString()));
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(heard.length).toBeGreaterThan(0);
+  });
+
+  it('potvrzení odeslání ze serveru grafy nepřestavuje (žádné srovnání celého okna během tahu)', async () => {
+    const layer = await start();
+    const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    kv.get();
+    kv.set('x', JSON.stringify([line('dw_push')]));
+    await vi.advanceTimersByTimeAsync(5);
+    const heard: Array<ReadonlySet<string> | null> = [];
+    layer.subscribeDrawingLayer(changed => { heard.push(changed); });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(server.rows.has('dw_push')).toBe(true);
+    expect(heard).toEqual([]);
+  });
+
+  it('dvě úpravy v téže milisekundě mají rostoucí čas úpravy — odpověď serveru novější nepřepíše', async () => {
+    const layer = await start();
+    const kv = layer.drawingLayerKV('2026-10-15', '2026-10-15');
+    kv.get();
+    kv.set('x', JSON.stringify([line('dw_ms', T, 1)]));
+    const first = layer.drawingLayerRow('dw_ms')!.editedAt;
+    kv.set('x', JSON.stringify([line('dw_ms', T, 2)]));
+    expect(layer.drawingLayerRow('dw_ms')!.editedAt).toBeGreaterThan(first);
   });
 
   it('změna jen bodů se v grafu posune na místě; nová kresba nebo jiný styl chtějí plné srovnání', async () => {

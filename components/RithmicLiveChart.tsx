@@ -3,6 +3,7 @@
 // `copier`, `disarm` a navigace jsou SKUTEČNÉ ze desku — stav kopírky Tradovate, OFF a cesta na
 // Dashboard zůstávají vidět i tady (INV-UI-02). Sdílený zámek příkazů desku se sem nepředává.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { liveAutoSnapshots } from '../services/liveAutoSnapshots';
 import { createPortal } from 'react-dom';
 import { Ban } from 'lucide-react';
 import LiveTradingScreenSlot from './LiveTradingScreenSlot';
@@ -15,6 +16,10 @@ import type { TradeToast } from '../lib/liveTradeToasts';
 import { type LiveAccountBarData } from './LiveAccountBar';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import { buildLiveStatusStrip } from '../services/liveStatusStrip';
+import type { Trade } from '../types';
+import { useJournalLiveFills } from '../hooks/useJournalLiveFills';
+import { liveChartFills } from '../hooks/useLiveChartData';
+import { withJournalFills } from '../lib/liveFillMarkers';
 
 /** Obrazovka počítá riziko a velikost napevno pro MNQ — jiný kontrakt by dával špatná čísla. */
 export function rithmicScreenInstrumentIssue(info: { symbol: string; tickSize: number | null; pointValue: number | null }): string | null {
@@ -37,11 +42,14 @@ interface Props {
   onCrash: () => void;
   /** Výběr účtu / skupiny a P&L dne v horní liště (jen zobrazení, zatím jen lokální simulace). */
   accountBar?: LiveAccountBarData | null;
+  /** Obchody deníku (karty) a všechny obchody — šipky zavřených obchodů i po restartu služby (jen zobrazení). */
+  journalTrades?: readonly Trade[];
+  allTrades?: readonly Trade[];
 }
 
 const card = (id: string, tone: TradeToast['tone'], badge: string, title: string, line: string): TradeToast => ({ id, at: Date.now(), tone, badge, title, line, pnl: null, accounts: 0, sticky: true, wrapLine: true });
 
-const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, navigationBlocked, copier, disarm, onDisarm, onCrash, simulationUrl, accountBar: accountBarProp = null }) => {
+const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, navigationBlocked, copier, disarm, onDisarm, onCrash, simulationUrl, accountBar: accountBarProp = null, journalTrades, allTrades }) => {
   const url = useMemo(() => simulationUrl ?? rithmicLocalUrl(), [simulationUrl]);
   const trading = useRithmicLocalTrading({ url, enabled: open });
   // Upozornění na cenu hlídá služba jen na skutečném trhu (zkušební systém i simulace mají smyšlené ceny).
@@ -53,6 +61,22 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   const accountBar = accountBarProp ?? realAccountBar;
   const [replaying, setReplaying] = useState(false);
   const { link, state, symbol } = trading;
+  // Šipky: obchody z paměti služby + zavřené obchody z deníku (8. 12. 2026). Dřív jen služba, takže po
+  // jejím restartu nebo výpadku spojení šipky na PC zmizely. Obchod, který služba drží, kreslí služba.
+  // Rithmic Test má smyšlené ceny: skutečné obchody z deníku by nad ním lhaly (stejně jako telefon, `appHistory`).
+  const journalFills = useJournalLiveFills(trading.system !== null && trading.system !== 'Rithmic Test' ? journalTrades : undefined, allTrades, 'MNQ');
+  const serviceFills = trading.liveFills;
+  const chartFills = useMemo(() => {
+    if (!journalFills.length) return serviceFills;
+    const merged = withJournalFills(serviceFills.fills.length ? serviceFills : null, journalFills, symbol);
+    if (!merged) return serviceFills;
+    // `liveChartFills` bez právě běžícího obchodu nic nekreslí — klíč pro samé dřívější obchody skládáme tady.
+    return merged.fills.length ? liveChartFills(merged)
+      : { key: JSON.stringify(['journal', merged.symbol ?? null, merged.past]), fills: merged.fills, open: false, ...(merged.symbol ? { symbol: merged.symbol } : {}), ...(merged.past ? { past: merged.past } : {}) };
+  }, [journalFills, serviceFills, symbol]);
+  // Automatický snímek po vstupu: přechod z nuly na pozici (jen zobrazení, simulace se nefotí).
+  const livePositions = state?.positions;
+  useEffect(() => { if (!simulationUrl) liveAutoSnapshots().observePositions(livePositions); }, [livePositions, simulationUrl]);
   const instrumentIssue = rithmicScreenInstrumentIssue({ symbol, tickSize: trading.tickSize, pointValue: trading.pointValue });
   const usable = trading.available && !instrumentIssue;
   const linkNote = link !== 'open' ? 'odpojeno' : !trading.helloFresh ? 'připojuji' : !state?.connected ? 'Rithmic odpojen' : trading.silent ? 'neodpovídá' : trading.readOnly ? 'jen čtení' : trading.closeOnly ? 'jen zavírání' : null;
@@ -198,7 +222,7 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
     // Krátká karta (stav se mění s každým posunem; trvalá by ukazovala staré ceny).
     // Jen pro čtení: příkazy z jiné platformy graf neumí věrně ukázat (role jen odhaduje) → říct to nahlas.
     ...(trading.workingOrders > 0 ? [{ ...card(`rithmic-foreign:${trading.workingOrders}`, 'amber', 'Info', `Na účtu pracuje ${trading.workingOrders} ${trading.workingOrders === 1 ? 'příkaz zadaný' : 'příkazů zadaných'} jinde`, 'Graf je ukazuje tlumenou čarou jen pro zobrazení — z této appky je nejde posunout ani zrušit.'), sticky: false, ms: 10_000 }] : []),
-    ...(trading.legsNote ? [{ ...card(`rithmic-legs:${trading.legsNote}`, 'amber', 'SL/TP', 'Části pozice mají ochranu na různých cenách', `${trading.legsNote}. ${state?.multiEntry === true ? 'Každá část má vlastní čáru a posouvá se zvlášť.' : 'Čára ukazuje tu bližší trhu; posunem srovnáš všechny.'}`), sticky: false, ms: 9_000 }] : []),
+    ...(trading.legsNote ? [{ ...card(`rithmic-legs:${trading.legsNote.replace(/ \([^)]*\)/g, '')}`, 'amber', 'SL/TP', 'Části pozice mají ochranu na různých cenách', `${trading.legsNote}. ${state?.multiEntry === true ? 'Každá část má vlastní čáru a posouvá se zvlášť.' : 'Čára ukazuje tu bližší trhu; posunem srovnáš všechny.'}`), sticky: false, ms: 9_000 }] : []),
     ...(blocked ? [trading.readOnly
       ? card(`rithmic-blocked:${blocked}`, 'amber', 'Info', 'Služba hlásí stav účtu', `${blocked} Účet je připojený jen pro čtení — nic se neposílá.`)
       : card(`rithmic-blocked:${blocked}`, 'red', 'Stop', 'Nové vstupy stojí', `${blocked} Zkontroluj účet a potvrď tlačítkem „Potvrdit incident“.`)] : []),
@@ -262,7 +286,7 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
         manageEntryAvgPrice={trading.averagePrice} manageCloseSupported entryMarketSupported
         entryBareSupported entryBarePendingSupported manageMoveLimitSupported manageMoveBareEntrySupported managePendingLegsSupported
         entryScaleIn={trading.scaleIn}
-        entryMaxContracts={trading.maxContracts} entryFrontContract={symbol} manageLeaderAccountId={RITHMIC_SOLO_ACCOUNT} workingOrders={trading.workingView} liveFills={trading.liveFills}
+        entryMaxContracts={trading.maxContracts} entryFrontContract={symbol} manageLeaderAccountId={RITHMIC_SOLO_ACCOUNT} workingOrders={trading.workingView} liveFills={chartFills}
         entryBlockedReason={blocked ? `Nové vstupy stojí: ${blocked}` : trading.entryBlockedReason}
         accountBar={accountBar} onReplayChange={setReplaying} alertWatch={alertWatch.watching}
       />

@@ -22,6 +22,11 @@ export interface TradingFeatures {
   multiEntry: boolean;
   /** Přikoupení bez SL/TP do pozice bez ochrany (jen když SL není povinný). */
   bareAdd: boolean;
+  /**
+   * Přikoupení Marketem bez SL/TP do pozice se samostatným SL; služba pak SL zvětší na celou pozici (jen když SL není
+   * povinný — přikoupené kusy jsou krátce bez ochrany). Filip 7. 12. 2026.
+   */
+  stopAdd: boolean;
 }
 
 export interface TradingConfig {
@@ -48,7 +53,7 @@ export interface TradingConfig {
   installedCommit: string;
 }
 
-export const NO_FEATURES: TradingFeatures = { pendingAdd: false, multiPairSwap: false, entrySplit: false, multiEntry: false, bareAdd: false };
+export const NO_FEATURES: TradingFeatures = { pendingAdd: false, multiPairSwap: false, entrySplit: false, multiEntry: false, bareAdd: false, stopAdd: false };
 
 export type TradingConfigResult = { ok: true; config: TradingConfig } | { ok: false; problem: string };
 
@@ -105,6 +110,8 @@ export function parseTradingConfig(raw: unknown, expected: { system: string; use
   }
   // Přikoupení bez SL/TP jen když SL není povinný (jinak by obcházelo povinný SL).
   if (features.bareAdd && requireStop) features.bareAdd = false;
+  // Totéž pro přikoupení se zvětšením SL: přikoupený kus je do zvětšení SL bez ochrany.
+  if (features.stopAdd && requireStop) features.stopAdd = false;
   // Plný identifikátor commitu (40 nebo 64 znaků) — prefix by připustil jiný commit se stejným začátkem.
   if (!text(c.installedCommit, 64) || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(c.installedCommit)) return { ok: false, problem: 'konfigurace obchodu nemá platný nainstalovaný commit — spusť instalátor služby' };
   // Followeři jen jako pole (text z lucid.env se do konfigurace převádí v instalátoru). Neplatné = celá konfigurace neplatná.
@@ -270,6 +277,7 @@ export function planInstallConfig(input: { previousRaw: unknown; system: string;
   if (parsed.ok === false) return { ok: false, problem: parsed.problem };
   const config = parsed.config;
   if (features.bareAdd && !config.features.bareAdd) return { ok: false, problem: 'bareAdd jde jen s --sl nepovinny' };
+  if (features.stopAdd && !config.features.stopAdd) return { ok: false, problem: 'stopAdd jde jen s --sl nepovinny' };
   const changes: string[] = [];
   if (!previous) changes.push('první instalace');
   else if (!base) changes.push('předchozí konfigurace je neplatná — počítám od výchozích hodnot');
@@ -318,4 +326,41 @@ export function parseLucidEnv(content: string): LucidEnv {
 export function envValue(content: string, name: string): string | null {
   const parsed = parseLucidEnv(content);
   return parsed.ok && parsed.values[name] ? parsed.values[name] : null;
+}
+
+/** Jak dlouho platí uložený seznam účtů přihlášení pro volbu výchozího účtu před přihlášením. */
+export const KNOWN_ACCOUNTS_MAX_AGE_MS = 14 * 24 * 3_600_000;
+
+/**
+ * Výchozí účet služby se všemi účty přihlášení (8. 12. 2026, rozhodnutí Filipa: účty se točí, služba má fungovat sama).
+ * Nainstalovaný účet platí, dokud ho poslední přihlášení vidělo. Když ho propka z přihlášení odebrala (spálený / zrušený
+ * účet), výchozím se stane leader skupiny kopírky (v pořadí skupin), kterého přihlášení vidí. Nikdy „první účet
+ * přihlášení“ — ten může být nově koupený (critic 1. 12., nález 1). Bez čerstvého seznamu nebo bez leadera = nainstalovaný
+ * účet beze změny (služba pak stojí jako dřív).
+ */
+export function resolveDefaultAccount(input: {
+  installed: string;
+  known: { accounts: readonly string[]; at: number } | null;
+  leaders: readonly string[];
+  now: number;
+}): { account: string; replaced: boolean } {
+  const known = input.known;
+  if (!known || !Number.isFinite(known.at) || input.now - known.at > KNOWN_ACCOUNTS_MAX_AGE_MS || known.accounts.length === 0) return { account: input.installed, replaced: false };
+  if (known.accounts.includes(input.installed)) return { account: input.installed, replaced: false };
+  const leader = input.leaders.find((name) => name !== input.installed && known.accounts.filter((item) => item === name).length === 1);
+  return leader ? { account: leader, replaced: true } : { account: input.installed, replaced: false };
+}
+
+/** Seznam účtů přihlášení uložený službou (null = chybí nebo je neplatný). */
+export function parseKnownAccounts(raw: unknown): { accounts: string[]; at: number } | null {
+  const value = raw as { accounts?: unknown; at?: unknown } | null;
+  if (!value || !Array.isArray(value.accounts) || !value.accounts.every((item) => typeof item === 'string') || typeof value.at !== 'number') return null;
+  return { accounts: value.accounts as string[], at: value.at };
+}
+
+/** Leadeři skupin kopírky z jejího trvalého stavu, v pořadí skupin (neplatný stav = žádní). */
+export function copierLeaders(raw: unknown): string[] {
+  const groups = (raw as { groups?: unknown } | null)?.groups;
+  if (!Array.isArray(groups)) return [];
+  return groups.map((group) => (group as { leader?: unknown } | null)?.leader).filter((name): name is string => typeof name === 'string' && name.length > 0);
 }

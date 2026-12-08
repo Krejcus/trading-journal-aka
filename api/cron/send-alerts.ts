@@ -15,7 +15,7 @@ const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABAS
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Init Web Push
-const publicVapidKey = 'BCwmYrmEguddSKE2FKQX0dv1gPwEDbwmuSXhN7wiNJ8tH0Aw2wHTVHpblm8_bDMUkgVqkvPSLJ32aqY84t_tOO4';
+const publicVapidKey = 'BKQ-fcz_hAJObDELPWHXhIpKzaeWNihyECQJE8IdrEMRu09jQSD0BsuX_A3mzO00ED_m5XWuQiD9pVzGz6JrQas';
 const privateVapidKey = process.env.VAPID_PRIVATE_KEY!;
 
 webpush.setVapidDetails(
@@ -48,7 +48,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const bearerOk = req.headers.authorization === `Bearer ${process.env.CRON_SECRET}`;
     const debugSecretOk = isManualDebug && !!process.env.CRON_SECRET && req.query.secret === process.env.CRON_SECRET;
     if (!bearerOk && !debugSecretOk) {
-        console.log(`[Cron] AUTH FAILED. Has CRON_SECRET: ${!!process.env.CRON_SECRET}, Header: ${req.headers.authorization?.slice(0, 20)}...`);
+        // Nikdy nelogovat obsah hlavičky: prvních pár znaků by byla část CRON_SECRET.
+        console.log(`[Cron] AUTH FAILED. Has CRON_SECRET: ${!!process.env.CRON_SECRET}, Has auth header: ${!!req.headers.authorization}`);
         return res.status(401).end('Unauthorized');
     }
 

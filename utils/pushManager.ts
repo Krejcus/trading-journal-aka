@@ -1,4 +1,4 @@
-export const VAPID_PUBLIC_KEY = 'BCwmYrmEguddSKE2FKQX0dv1gPwEDbwmuSXhN7wiNJ8tH0Aw2wHTVHpblm8_bDMUkgVqkvPSLJ32aqY84t_tOO4';
+export const VAPID_PUBLIC_KEY = 'BKQ-fcz_hAJObDELPWHXhIpKzaeWNihyECQJE8IdrEMRu09jQSD0BsuX_A3mzO00ED_m5XWuQiD9pVzGz6JrQas';
 
 /**
  * Converts VAPID key base64 string to Uint8Array required by PushManager
@@ -16,6 +16,15 @@ export const urlBase64ToUint8Array = (base64String: string) => {
         outputArray[i] = rawData.charCodeAt(i);
     }
     return outputArray;
+};
+
+/** True when the subscription was created with the current VAPID public key (or the browser doesn't tell). */
+export const subscriptionUsesCurrentKey = (sub: PushSubscription): boolean => {
+    const key = sub.options?.applicationServerKey;
+    if (!key) return true;
+    const current = urlBase64ToUint8Array(VAPID_PUBLIC_KEY);
+    const used = new Uint8Array(key);
+    return used.length === current.length && used.every((b, i) => b === current[i]);
 };
 
 export const subscribeUserToPush = async (): Promise<any | null> => {
@@ -93,6 +102,17 @@ export const verifyAndRefreshSubscription = async (
         // Case 1: No active subscription - re-subscribe
         if (!currentSub) {
             console.log('[Push] Subscription lost, re-subscribing...');
+            const newSub = await subscribeUserToPush();
+            if (newSub?.endpoint) {
+                return { subscription: newSub, changed: true };
+            }
+            return null;
+        }
+
+        // Case 1b: Subscription was made with a different (rotated) VAPID key - re-subscribe
+        if (!subscriptionUsesCurrentKey(currentSub)) {
+            console.log('[Push] VAPID key changed, re-subscribing...');
+            await currentSub.unsubscribe().catch(() => undefined);
             const newSub = await subscribeUserToPush();
             if (newSub?.endpoint) {
                 return { subscription: newSub, changed: true };

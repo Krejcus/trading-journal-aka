@@ -49,7 +49,7 @@ export function buildDayAnalysisPrompt(
   lines.push(`- Celkový PnL: ${fmtUSD(totalPnl)}`);
   lines.push(`- Trades: ${realTrades.length} (${wins} W / ${losses} L)`);
   if (trades.length > realTrades.length) {
-    lines.push(`- Zmeškané: ${trades.length - realTrades.length}`);
+    lines.push(`- Nevzaté: ${trades.length - realTrades.length}`);
   }
   lines.push('');
 

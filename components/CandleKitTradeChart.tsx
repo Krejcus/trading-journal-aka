@@ -78,6 +78,8 @@ import {
   type NasdaqFuturesRoot,
 } from '../services/chartInstrumentLegend';
 import { registerLiveLegend } from '../lib/liveLegend';
+import { throttleIndicatorTicks } from '../lib/indicatorTickThrottle';
+import { runExternalDrawingApply } from '../lib/drawingApplyGuard';
 import { thinPriceAxisLabels } from '../services/chartPriceAxisLabels';
 import { useKeepInViewport } from '../hooks/useKeepInViewport';
 import { announceChartProfileChange, dismissChartProfileToast } from '../services/chartProfileToast';
@@ -116,7 +118,9 @@ import {
 } from '../services/marketData';
 import {
   calculateLiquidityLevels,
+  updateSessionVwap,
   EMPTY_LIQUIDITY_DAY_CONTEXT,
+  type SessionVwapState,
   type LiquidityLevelsResult,
 } from '../services/liquidityLevels';
 import {
@@ -3079,7 +3083,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   });
   const previousOverlayRebuildRef = useRef(overlayRebuildSignature);
   const internalIndicatorController = useMemo(
-    () => showIndicatorPicker ? new IndicatorController(createBuiltinRegistry()) : null,
+    () => showIndicatorPicker ? throttleIndicatorTicks(new IndicatorController(createBuiltinRegistry())) : null,
     [showIndicatorPicker],
   );
   const indicatorController = suppliedIndicatorController ?? internalIndicatorController;
@@ -3326,7 +3330,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   // synchronně a chování je stejné jako dřív.
   const levelsEpoch = useThrottledEpoch(candles, replayActive && visibleLevels, REPLAY_LEVELS_THROTTLE_MS);
   const levelsContext = indicatorContextWindow(candles, replayActive ? null : levelViewport, LEVEL_CONTEXT_BARS[nearestBuiltinTimeframe(timeframe)], renderedCandleWindow.end);
-  const liquidityLevels = useMemo(
+  const liquidityLevelsForView = useMemo(
     () => {
       if (!visibleLevels) return EMPTY_LIQUIDITY_LEVELS;
       const source = candlesRef.current;
@@ -3337,6 +3341,21 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     // přehrávání ho přebírá škrcená epocha a data se čtou z refů.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [replayActive ? levelsEpoch : candles, replayActive ? null : levelsContext.start, replayActive ? null : levelsContext.end, indicatorSettings.levels, timeframe, visibleLevels],
+  );
+  // VWAP a pásma mimo přehrávání přes všechna načtená data (do konce okna), ne
+  // jen kolem záběru: po rychlém posunu doprava je čára vidět hned, bez
+  // čekání na přepočet levelů. Levely „aktuálního dne“ se dál řídí záběrem.
+  // Navazuje na předchozí výpočet (nová svíčka = přepočet jen posledního dne).
+  const fullVwapStateRef = useRef<SessionVwapState | null>(null);
+  const fullVwap = useMemo(() => {
+    if (!visibleLevels || !indicatorSettings.levels.showVwap || replayActive) { fullVwapStateRef.current = null; return null; }
+    const next = updateSessionVwap(fullVwapStateRef.current, candleWindowSlice(candles, { start: 0, end: renderedCandleWindow.end }), indicatorSettings.levels);
+    fullVwapStateRef.current = next;
+    return next.bands;
+  }, [candles, indicatorSettings.levels, renderedCandleWindow.end, replayActive, visibleLevels]);
+  const liquidityLevels = useMemo(
+    () => (fullVwap ? { ...liquidityLevelsForView, ...fullVwap } : liquidityLevelsForView),
+    [fullVwap, liquidityLevelsForView],
   );
   const liquidityLevelsRef = useRef(liquidityLevels);
   liquidityLevelsRef.current = liquidityLevels;
@@ -3471,19 +3490,17 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     const firstRenderedTime = visibleCandles[0]?.time ?? Number.NEGATIVE_INFINITY;
     const activeFvgLimit = Math.max(1, Math.min(30, Number(indicatorSettings.fvg.maxCount) || 1));
     const lastCandleTime = candles.at(-1)?.time;
-    let viewport: { from: number; to: number } | null = null;
-    try {
-      const shown = apiRef.current?.controller.getChart().timeScale().getVisibleRange();
-      if (shown && typeof shown.from === 'number' && typeof shown.to === 'number') viewport = { from: shown.from, to: shown.to };
-    } catch { /* chart is being replaced */ }
+    // Posledních N od aktuální svíčky, ať je graf posunutý kamkoli (stejně
+    // jako BOS/CHoCH). V detailu mimo přehrávání „posledních“ k výstupu
+    // obchodu, v přehrávání data končí kurzorem. Posun grafu nic nepřepočítává.
+    const anchorTime = centeredTradeView && !replayActive ? Math.floor(exitMs / 1000) + 30 * 60 : Number.POSITIVE_INFINITY;
     const drawn = [
       ...(visibleFvg
         ? gaps
           // The primitive already displays at most twice the configured
           // active count. Trim before deriving forming times so a replay step
           // does not remap thousands of historical, off-screen gaps.
-          .filter(gap => gap.endTime >= firstRenderedTime)
-          .filter(gap => !viewport || gap.endTime >= viewport.from && gap.startTime <= viewport.to)
+          .filter(gap => gap.endTime >= firstRenderedTime && gap.startTime <= anchorTime)
           .slice(-activeFvgLimit * 2)
           .filter(gap => gap.startTime !== displayedEntryFvg?.startTime)
           .map(gap => ({ gap, isEntry: false }))
@@ -3507,8 +3524,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     const htfLimit = Math.max(1, Math.min(20, Number(indicatorSettings.fvg.htfMaxCount) || 1));
     // Jako Pine: nejvýš 2× Max HTF zón (aktivní i ukončené); kreslí se od prostřední vyšší svíčky.
     const htf = (visibleHtfFvg ? htfGaps : [])
-      .filter(gap => gap.endTime >= firstRenderedTime)
-      .filter(gap => !viewport || gap.endTime >= viewport.from && gap.drawFrom <= viewport.to)
+      .filter(gap => gap.endTime >= firstRenderedTime && gap.drawFrom <= anchorTime)
       .slice(-htfLimit * 2)
       .map(gap => ({ gap, isEntry: false, formingTime: gap.drawFrom }));
     return {
@@ -3532,7 +3548,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     );
   },
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  [candles, displayedEntryFvg, fvgs, htfFvgs, indicatorSettings.fvg.htfMaxCount, indicatorSettings.fvg.maxCount, showEntryFvg, visibleCandles, visibleFvg, visibleHtfFvg]);
+  [candles, centeredTradeView, displayedEntryFvg, exitMs, fvgs, htfFvgs, indicatorSettings.fvg.htfMaxCount, indicatorSettings.fvg.maxCount, replayActive, showEntryFvg, visibleCandles, visibleFvg, visibleHtfFvg]);
   // Do kreslení jen při novém výpočtu: jiný render (rodič, hodiny) nesmí
   // přepsat novější stav z posluchače řady starým (problikávání).
   const renderedFvgsRef = useRef(renderedFvgs);
@@ -4159,12 +4175,31 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   const layerSyncRef = useRef({ layerWindow, layerKV, timeframe });
   layerSyncRef.current = { layerWindow, layerKV, timeframe };
   useEffect(() => {
+    let deferred: ReturnType<typeof setTimeout> | null = null;
+    let deferredChanged: Set<string> | null = new Set();
     const syncFromLayer = (changed: ReadonlySet<string> | null = null) => {
       const active = drawingLayerReady();
       setLayerActive(current => (current === active ? current : active));
       const { layerWindow: window, layerKV: kv, timeframe: frame } = layerSyncRef.current;
+      const controller = apiRef.current?.drawing as unknown as { drag?: unknown } | undefined;
       const engine = apiRef.current?.drawing?.engine;
       if (!window || !kv || !engine) return;
+      // Uživatel v tomhle grafu právě táhne nebo kreslí: jeho poloha je
+      // nejnovější. Změnu z vrstvy (ostatní kresby, jiné zařízení) srovnat až
+      // po puštění — přepsání uprostřed tahu kresbou cuklo zpět.
+      if (controller?.drag || engine.getDraft?.()) {
+        if (changed && deferredChanged) changed.forEach(id => deferredChanged!.add(id));
+        else deferredChanged = null;
+        if (deferred === null) {
+          deferred = setTimeout(() => {
+            deferred = null;
+            const pending = deferredChanged;
+            deferredChanged = new Set();
+            syncFromLayer(pending);
+          }, 120);
+        }
+        return;
+      }
       // Rychlá cesta: oznámení nese změněné kresby. Při tahu myší v jiném
       // panelu se mění jen body jedné kresby — posunout je tady (O(kresba))
       // místo srovnání a importu celého okna v každém snímku.
@@ -4179,14 +4214,19 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       if (signature(manual) === signature(target)) return;
       const autos = current.filter(drawing => drawing.id.startsWith('auto-'));
       kv.markLoaded();
-      engine.import(JSON.stringify([...autos, ...target]));
-      // Runtime pole Fibu (timeframe grafu) se do vrstvy neukládají — dopočítat.
-      applyFibRuntimeTimeframe(engine, frame);
+      runExternalDrawingApply(() => {
+        engine.import(JSON.stringify([...autos, ...target]));
+        // Runtime pole Fibu (timeframe grafu) se do vrstvy neukládají — dopočítat.
+        applyFibRuntimeTimeframe(engine, frame);
+      });
     };
     const unsubscribe = subscribeDrawingLayer(syncFromLayer);
     // Oznámení mohlo přijít mezi prvním renderem a přihlášením k odběru.
     syncFromLayer();
-    return unsubscribe;
+    return () => {
+      unsubscribe();
+      if (deferred !== null) clearTimeout(deferred);
+    };
   }, []);
 
   // Obchod uprostřed a celý vidět; okraje rostou s délkou obchodu (minimum
@@ -5248,14 +5288,9 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
           }, 100);
         }
       }
-      if (visibleFvgRef.current || visibleHtfFvgRef.current) {
-        renderedFvgsRef.current = deriveRenderedFvgsRef.current(
-          fairValueGapsWithFormingBars(fvgAccumulatorRef.current, fvgInputRef.current, fvgFormingBarsRef.current),
-          fvgFormingBarsRef.current,
-          htfFairValueGapsWithFormingBars(htfFvgsRef.current, htfInputLastRef.current?.time, fvgFormingBarsRef.current),
-        );
-        fvgPrimitiveRequestUpdateRef.current?.();
-      }
+      // FVG nezávisí na záběru (posledních N od aktuální svíčky): posun jen
+      // překreslí vrstvu, nic se nepřepočítává.
+      if (visibleFvgRef.current || visibleHtfFvgRef.current) fvgPrimitiveRequestUpdateRef.current?.();
       if (expandingWindowRef.current) return;
       const logicalRange = chart.timeScale().getVisibleLogicalRange();
       if (!logicalRange) return;

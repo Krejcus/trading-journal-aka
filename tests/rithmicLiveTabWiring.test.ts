@@ -189,7 +189,7 @@ describe('hook místního procesu', () => {
     // Nejistou odpověď služby zapisuje příjem odpovědi pro každý příkaz kromě potvrzení incidentu, dohledání
     // a zpráv o upozorněních na cenu (ty nejsou příkaz).
     expect(conn).toMatch(/if \(tracked\(pending\.op\) && !reply\.ok && reply\.sent !== false\) this\.options\.handlers\.onUncertain\(/);
-    expect(conn).toMatch(/const UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts'\]\);/);
+    expect(conn).toMatch(/const UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts', 'trade-journal'\]\);/);
     expect(hook.match(/op: 'flatten'/g)).toHaveLength(2);
   });
 
@@ -205,7 +205,9 @@ describe('hook místního procesu', () => {
     // Bez zapnutých více vstupů ve službě (`state.multiEntry`) platí dosavadní přísné přikoupení.
     expect(hook).toMatch(/if \(!reducing && \(!sameSide \|\| \(!multi && \(!add\?\.canAdd \|\| \(draft\.orderType !== 'Market' && draft\.orderType !== 'Limit'\)\)\)\)\) \{/);
     expect(hook).toMatch(/const multi = stateRef\.current\?\.multiEntry === true;/);
-    expect(hook).toMatch(/const scaleIn = multiEntry \? freeScaleIn : strictScaleIn;/);
+    // Pozice hlídaná jen samostatným SL (`stopAdd`, 7. 12. 2026): přednost má nabídka holého Marketu se zvětšením SL.
+    expect(hook).toMatch(/const scaleIn = growScaleIn \?\? \(multiEntry \? freeScaleIn : strictScaleIn\);/);
+    expect(hook).toMatch(/if \(!net \|\| state\?\.stopAdd !== true\) return null;/);
     expect(hook).toMatch(/const sameSide = held !== 0 && \(draft\.side === 'Buy'\) === \(held > 0\);/);
     // Odebrání z pozice (26. 11. 2026): jen holý Market proti pozici bez SL/TP, s výslovným úmyslem z lišty.
     expect(hook).toMatch(/const reducing = draft\.reduceOnly === true && add != null && !sameSide && add\.stopLoss == null && add\.targetPrice == null\s+&& draft\.orderType === 'Market' && draft\.stopLoss === undefined && draft\.takeProfit === undefined;/);
@@ -278,6 +280,10 @@ describe('hook místního procesu', () => {
     expect(short.stop?.orderId).toBe('a');
     expect(short.target?.orderId).toBe('d');
     expect(rithmicLegView([leg('a', 'stop', 100), leg('b', 'stop', 100)], 2).note).toBeNull();
+    // Jeden vstup vyplněný po částech (sady o tick vedle sebe): žádná karta „různé ceny" (8. 12. 2026).
+    const part = (orderId: string, role: 'stop' | 'target', price: number) => ({ ...(leg(orderId, role, price) as object), entryId: 'e1' }) as never;
+    expect(rithmicLegView([part('a', 'stop', 100), part('b', 'stop', 100), part('c', 'target', 110), part('d', 'target', 110.25)], 2).note).toBeNull();
+    expect(chart).toMatch(/rithmic-legs:\$\{trading\.legsNote\.replace\(/);
     // obě cesty posunu (panel/klávesa i čára) jdou při více nohách přes move-legs s výčtem noh
     // … a jen pro nohy na ceně hlavní čáry (části s jinou cenou mají vlastní čáry); při různých cenách s `subset`.
     expect(hook.match(/send\(\{ op: 'move-legs', symbol: sym, role, price: [a-zA-Z.]+, expect: same\.map\(\(order\) => \(\{ orderId: order\.orderId, price: order\.price! \}\)\), \.\.\.\(same\.length < entryLegs\.length \? \{ subset: true \} : \{\}\) \}\)/g)).toHaveLength(2);
@@ -387,7 +393,9 @@ describe('hook místního procesu', () => {
     expect(hook).toMatch(/const liveFills = useMemo\(\(\) => liveChartFills\(marks && marks\.fills\.length \? \{ fills: marks\.fills, open: marks\.open, symbol, past: pastMarks\.map\(\(item\) => item\.fills\) \} : null\)/);
     // dřívější obchody: jen ZAVŘENÉ záznamy téhož kontraktu za prvním (25. 11. 2026)
     expect(hook).toMatch(/const pastMarks = symbolMarks\.slice\(1\)\.filter\(\(item\) => item\.open === false && item\.fills\.length > 0\)/);
-    expect(chart).toMatch(/liveFills=\{trading\.liveFills\}/);
+    // Šipky služby doplněné o zavřené obchody z deníku (8. 12. 2026).
+    expect(chart).toMatch(/const serviceFills = trading\.liveFills;/);
+    expect(chart).toMatch(/liveFills=\{chartFills\}/);
     // čekající přikoupení Limitem, dělení vstupu, výměna nohy za pár a víc částí: Rithmic Test vždy; skutečný účet jen
     // v obchodním režimu (opsaná věta), nikdy jen pro čtení ani jen pro zavírání — Filip schválil 19. 11. pro test na Lucidu
     expect(server).toContain('...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && !ALWAYS) ? { pendingAdd: true, multiPairSwap: true, entrySplit: true, maxProtectedParts: 20 } : { pendingAdd: false, multiPairSwap: false, entrySplit: false }),');
@@ -552,5 +560,12 @@ describe('LIVE desk jen pro Rithmic (23. 11. 2026)', () => {
   it('pád grafu se zapamatuje a ukáže chybu místo prázdné plochy', () => {
     expect(desk).toContain('rememberLiveChartCrash(); noteChartCrash();');
     expect(desk.match(/<LiveSlotFailure label="Rithmic graf" \/>/g)?.length).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('události obchodu po přepnutí účtu pohledu (8. 12. 2026)', () => {
+  it('nový účet začíná výchozím stavem, ne rozdílem proti flat výchozímu účtu', () => {
+    const block = hook.slice(hook.indexOf('if (scope !== sessionScope) {'), hook.indexOf('sessionScope = scope;'));
+    expect(block).toMatch(/seen\.current = null;/);
   });
 });

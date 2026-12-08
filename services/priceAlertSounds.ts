@@ -2,6 +2,7 @@ import { del, get, set } from 'idb-keyval';
 import { ALERT_SOUND_VOLUME_DEFAULT, CUSTOM_SOUND_MAX_SECONDS, alertToneNotes, alertToneUrl, alertToneVolume, clampAlertSoundVolume, customSoundProblem, customToneId } from '../lib/priceAlertTones';
 import { planSoundSync, type RemoteSound } from '../lib/alertSoundSyncPlan';
 import { liveFillAudio } from './liveFillAudio';
+import { syncNativeAlertSoundFiles } from './nativeAlertSoundFiles';
 import { supabase } from './supabase';
 
 /**
@@ -89,6 +90,7 @@ const tombstones = async (): Promise<string[]> => {
 const MIN_SYNC_GAP_MS = 60_000;
 let syncing: Promise<void> | null = null;
 let lastSyncAt = 0;
+let nativeFiles: Promise<void> = Promise.resolve();
 
 /**
  * Dorovná vlastní zvuky se serverem. Bez přihlášení, bez sítě nebo při chybě tiše skončí — místní zvuky zůstanou.
@@ -160,6 +162,8 @@ export function syncCustomAlertSounds(force = false): Promise<void> {
       /* bez sítě nebo bez serveru: zůstává místní stav */
     } finally {
       syncing = null;
+      // iPhone: vlastní zvuky i jako soubory pro push zprávy (jinak iOS hraje výchozí zvuk).
+      nativeFiles = nativeFiles.then(async () => syncNativeAlertSoundFiles((await listCustomAlertSounds()).map(sound => sound.id), customBlob));
     }
   })();
   return syncing;

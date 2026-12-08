@@ -146,10 +146,17 @@ export interface RithmicBrokerConfig {
    */
   loginAllowed?: () => boolean;
   /**
+   * Odklad obnovy spojení k příkazům (5./6. 12. 2026): zavolá se těsně před pokusem o přihlášení po výpadku. Vrací, kolik
+   * ms ještě počkat (pak se zeptá znovu), nebo null = přihlásit hned. Odklad NENÍ selhání: nepočítá se do stropů,
+   * nepíše incident a nic nezastaví; `wake()` ho kdykoli ukončí (volá ho připojení klienta appky — příkazy a brzdy
+   * chodí jen přes klienta). Bez volby se nečeká.
+   */
+  reconnectHold?: () => number | null;
+  /**
    * Rithmic oznámil změnu účtu (šablona 358) na spojení této relace. Jen signál: volající si limity přečte znovu
    * (se svým rozestupem a rozpočtem). Zpráva pro jiný účet, než má tato relace, se nepředává.
    */
-  onAccountUpdate?: (account: string | null) => void;
+  onAccountUpdate?: (account: string | null, updateType?: string) => void;
   /**
    * Seznam účtů přihlášení hned po očíslování, PŘED výchozím stavem a incidenty (§27 bod 1): volající v něm synchronně
    * vytvoří a připojí instanci pro účet, který vidí poprvé — jinak by prošvihla výchozí příkazy i incident z minula.
@@ -186,6 +193,10 @@ export interface RithmicBrokerPort extends BrokerPort {
   start(): Promise<void>;
   stop(): void;
   isConnected(): boolean;
+  /** Obnova spojení teď čeká na odklad (`reconnectHold`) — jen zobrazení. */
+  reconnectHeld?(): boolean;
+  /** Ukončí odklad obnovy a zkusí se přihlásit hned (volá se při připojení klienta appky). */
+  wake?(): void;
   /** Zastaveno bez automatické obnovy (vynucené odhlášení, neurčitelný stav). */
   isHalted(): boolean;
   accountIds(): number[];
@@ -233,6 +244,11 @@ export interface RithmicBrokerPort extends BrokerPort {
    * dne (sazba RMS × vyplněné kusy; null = nejde spočítat), hotovost bez pozice, hranice likvidace (MLL) a denní limit.
    */
   accountMoney?(accountId: number): { closedPnl: number | null; fees: number | null; cash: number | null; minBalance: number | null; lossLimit: number | null; at: number } | null;
+  /**
+   * Poplatek za jeden vyplněný kus kontraktu (sazba RMS účtu, jinak sazba jiného účtu téhož přihlášení) — JEN pro
+   * záznam obchodů do deníku (7. 12. 2026); null = sazbu služba nezná. Nic se podle ní nerozhoduje.
+   */
+  commissionRate?(accountId: number, symbol: string): number | null;
   placeBracket(request: BrokerBracketRequest): Promise<BrokerBracketAck>;
   /**
    * Dva výstupní příkazy svázané burzou (OCO): SL (Stop) a TP (Limit) na stejné množství. Vyplnění nebo
@@ -343,6 +359,8 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   /** Kniha byla před tímto připojením vymazána (ruční spuštění) — mezera je celá neověřená. */
   let bookWasReset = false;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Obnova čeká na odklad (`reconnectHold`), ne na prodlevu po selhání. */
+  let holding = false;
   let lastHeartbeatAt = 0;
   /** Roste s každou živou notifikací příkazu; baseline podle něj pozná změnu pod rukama. */
   let liveSeq = 0;
@@ -741,6 +759,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     if (active) teardown(active);
     if (reconnectTimer) clearTimeout(reconnectTimer);
     reconnectTimer = null;
+    holding = false;
     clearFillTimers();
     freshBookOnStart = true;
     state = 'halted';
@@ -752,11 +771,28 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       if (now() - connectedAt >= (config.stableSessionMs ?? 60_000)) reconnectDelay = config.reconnectMinMs ?? 2_000;
       connectedAt = null;
     }
+    holding = false; // běžná prodleva po selhání — `wake()` ji nesmí obejít
     const delay = reconnectDelay;
     reconnectDelay = Math.min(reconnectDelay * 2, config.reconnectMaxMs ?? 30_000);
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null;
-      if (state !== 'down') return;
+    reconnectTimer = setTimeout(() => attemptReconnect(), delay);
+    (reconnectTimer as { unref?: () => void }).unref?.();
+  }
+
+  /** Nejvýš tak dlouho jeden krok odkladu — pak se odklad vyhodnotí znovu. */
+  const HOLD_STEP_MS = 5 * 60_000;
+  function attemptReconnect(): void {
+    reconnectTimer = null;
+    if (state !== 'down') return;
+    let hold: number | null = null;
+    try { hold = config.reconnectHold?.() ?? null; } catch { hold = null; }
+    if (hold !== null && hold > 0) {
+      holding = true;
+      reconnectTimer = setTimeout(() => attemptReconnect(), Math.min(hold, HOLD_STEP_MS));
+      (reconnectTimer as { unref?: () => void }).unref?.();
+      return;
+    }
+    holding = false;
+    {
       connectOnce().catch((error) => {
         if (currentState() !== 'down') return; // zastaveno nebo už připojeno jinou cestou
         if (isTransportFailure(error)) {
@@ -787,8 +823,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         }
         scheduleReconnect();
       });
-    }, delay);
-    (reconnectTimer as { unref?: () => void }).unref?.();
+    }
   }
 
   /**
@@ -936,7 +971,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         onAccountUpdate: (update) => {
           if (client !== created) return;
           if (update.accountId && !created.accounts.some((account) => account.accountId === update.accountId)) return;
-          config.onAccountUpdate?.(update.accountId || null);
+          config.onAccountUpdate?.(update.accountId || null, update.updateType || undefined);
         },
         onInstrumentPosition: (position) => handlePosition(created, position),
         onAccountPnl: (pnl) => handleAccountPnl(created, pnl),
@@ -1738,6 +1773,16 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
 
     isConnected: () => state === 'connected',
     isHalted: () => state === 'halted',
+    reconnectHeld: () => state === 'down' && holding,
+    wake(): void {
+      // Jen ukončí odklad (nebo čekání po výpadku) — selhání a stropy dál hlídá attemptReconnect / scheduleReconnect.
+      if (state !== 'down' || !reconnectTimer) return;
+      if (!holding) return;
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+      holding = false;
+      attemptReconnect();
+    },
     accountIds: () => [...textByNumber.keys()],
     accountName: account => textByNumber.get(account) ?? null,
     async readQuantityLimits(account, product) {
@@ -1887,6 +1932,12 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         lossLimit,
         at: pnl.receivedAt,
       };
+    },
+    commissionRate: (account, symbol) => {
+      const product = productOfSymbol(symbol);
+      const own = feeRates.get(account)?.get(product);
+      const rate = own ?? [...feeRates.values()].find((rates) => rates.has(product))?.get(product);
+      return rate !== undefined && Number.isFinite(rate) && rate >= 0 ? rate : null;
     },
     hasPendingWrites(account, symbol) {
       const key = `${account}:${symbol}`;

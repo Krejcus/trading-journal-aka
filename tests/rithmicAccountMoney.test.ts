@@ -122,3 +122,27 @@ describe('DLL nikdy větší než MLL (jen zobrazení)', () => {
     expect(copierRisk({ ...account, realizedToday: 300, drawdownLeft: 2500 }, null, 2)).toEqual({ ddLeft: 2500, dllLeft: 1500 });
   });
 });
+
+describe('spálený účet (8. 12. 2026) — jen zobrazení', () => {
+  it('zůstatek na hranici MLL nebo pod ní = spálený; neznámá rezerva nikdy; problém služby má přednost', async () => {
+    const data = rithmicAccountsBarData({
+      accounts: [
+        { name: 'ZIVY', closedPnl: 0, problem: null, fees: 0, cash: 48759, minBalance: 48000 },
+        { name: 'SPALENY', closedPnl: -800, problem: null, fees: 4, cash: 48759, minBalance: 48000, rmsStatus: 'auto liquidate' },
+        { name: 'PRESNE', closedPnl: 0, problem: null, fees: 0, cash: 48000, minBalance: 48000 },
+        { name: 'NEZNAMY', closedPnl: -5000, problem: null, fees: null, cash: 48759, minBalance: 48000 },
+        { name: 'MIMO', closedPnl: -800, problem: 'přihlášení nevidí účet', fees: 0, cash: 48759, minBalance: 48000 },
+        { name: 'AKTIVNI', closedPnl: 0, problem: null, rmsStatus: 'active' },
+      ],
+      system: 'LucidTrading', viewAccount: 'ZIVY',
+    })!;
+    const status = Object.fromEntries(data.accounts.map((item) => [item.id, item.status ?? 'active']));
+    expect(status).toEqual({ ZIVY: 'active', SPALENY: 'breached', PRESNE: 'breached', NEZNAMY: 'active', MIMO: 'unverifiable', AKTIVNI: 'active' });
+    expect(data.accounts.find((item) => item.id === 'SPALENY')?.brokerStatus).toBe('auto liquidate');
+    expect(data.accounts.find((item) => item.id === 'AKTIVNI')?.brokerStatus).toBeUndefined();
+
+    const { rithmicCopierViewFromService } = await import('../lib/rithmicCopierView');
+    const view = rithmicCopierViewFromService({ accountName: 'S', system: 'x', closedPnl: -800, positionKnown: true, position: null, price: null, pointValue: 2, maxContracts: 1, money: { closedPnl: null, cash: 48759, minBalance: 48000 }, fees: 4 });
+    expect(view?.accounts.S.status).toBe('breached');
+  });
+});

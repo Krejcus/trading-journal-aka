@@ -101,6 +101,27 @@ const store = (fake: ReturnType<typeof fakeClient>, storage = memory()) => creat
 });
 
 describe('serverový store upozornění na cenu', () => {
+  it('pravidelné čtení beze změny neoznamuje a nedává nový stav (LIVE se nepřekresluje)', async () => {
+    const fake = fakeClient();
+    const alerts = store(fake);
+    await settle();
+    alerts.add(newPriceAlert(21480, 21467.5, DEFAULT_PRICE_ALERT, 40_000));
+    await settle();
+    let calls = 0;
+    const unsubscribe = alerts.subscribe(() => { calls += 1; });
+    const before = alerts.getState();
+    await alerts.refresh();
+    await alerts.refresh();
+    expect(calls).toBe(0);
+    expect(alerts.getState()).toBe(before);
+    fake.rows.set('x', { ...fake.rows.values().next().value!, id: 'x', created_at: new Date(2_000).toISOString() });
+    await alerts.refresh();
+    expect(calls).toBe(1);
+    expect(alerts.getState().alerts).toHaveLength(2);
+    unsubscribe();
+    alerts.dispose();
+  });
+
   it('přidání je hned vidět, po zápisu je na serveru; stav spouštění klient neposílá', async () => {
     const fake = fakeClient();
     const alerts = store(fake);

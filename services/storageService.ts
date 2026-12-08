@@ -338,6 +338,7 @@ const TRADE_LIST_FIELDS = `
         invalidReasons:data->invalidReasons,
         invalidNote:data->>invalidNote,
         exitReason:data->>exitReason,
+        missedReason:data->>missedReason,
         copierTradeId:data->>copierTradeId,
         journalSupersededBy:data->>journalSupersededBy,
         copierEpisodeId:data->>copierEpisodeId,
@@ -439,6 +440,7 @@ const mapTradeListRow = (t: any): Trade => ({
   invalidReasons: Array.isArray(t.invalidReasons) ? t.invalidReasons : undefined,
   invalidNote: typeof t.invalidNote === 'string' ? t.invalidNote : undefined,
   exitReason: t.exitReason || undefined,
+  missedReason: t.missedReason || undefined,
   copierTradeId: t.copierTradeId || undefined,
   journalSupersededBy: t.journalSupersededBy || undefined,
   copierEpisodeId: t.copierEpisodeId || undefined,
@@ -769,6 +771,7 @@ export const storageService = {
         invalidReasons: Array.isArray(d.invalidReasons) ? d.invalidReasons : undefined,
         invalidNote: typeof d.invalidNote === 'string' ? d.invalidNote : undefined,
         exitReason: d.exitReason || undefined,
+        missedReason: d.missedReason || undefined,
         copierTradeId: d.copierTradeId || undefined,
         journalSupersededBy: d.journalSupersededBy || undefined,
         copierEpisodeId: d.copierEpisodeId || undefined,
@@ -2026,6 +2029,18 @@ export const storageService = {
     // Use IndexedDB for large data
     const cached = await get(`alphatrade_daily_reviews_${userId}`);
     return cached || [];
+  },
+
+  /**
+   * Čerstvá příprava jednoho dne ze serveru (null = den ještě nemá přípravu).
+   * Při chybě sítě vyhodí — volající pak použije svou verzi.
+   */
+  async getDailyPrepForDate(date: string): Promise<DailyPrep | null> {
+    const userId = await getUserId();
+    if (!userId) throw new Error('Nepřihlášený uživatel');
+    const { data, error } = await supabase.from('daily_preps').select('id, date, data').eq('user_id', userId).eq('date', date).maybeSingle();
+    if (error) throw error;
+    return data ? ({ ...(data.data as DailyPrep), id: data.id, date: data.date } as DailyPrep) : null;
   },
 
   async getDailyPreps(targetUserId?: string): Promise<DailyPrep[]> {

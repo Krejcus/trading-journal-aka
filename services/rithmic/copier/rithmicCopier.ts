@@ -426,6 +426,18 @@ export class RithmicCopier {
     };
   }
 
+  /**
+   * JEN pro záznam obchodů do deníku (7. 12. 2026): leader skupiny, která má na kontraktu běžící kopii a do které
+   * účet patří (leader vrací sám sebe); jinak null. Čisté čtení — nic nemění, nic neautorizuje (INV-UI-01).
+   */
+  episodeLeaderOf(account: string, symbol: string): string | null {
+    const episode = this.durable.episode;
+    if (!episode || episode.symbol !== symbol) return null;
+    const group = this.durable.groups.find((item) => item.id === episode.groupId);
+    if (!group) return null;
+    return group.leader === account || group.followers.some((follower) => follower.account === account) ? group.leader : null;
+  }
+
   /** Skupina pro stav: zapnutá, jinak ta s kopií, jinak skupina s leaderem grafu. */
   private statusGroup(): CopierGroupConfig | null {
     const id = this.armed?.groupId ?? this.durable.episode?.groupId;
@@ -773,6 +785,14 @@ export class RithmicCopier {
     if (command.op === 'reduce') {
       const odd = this.targetsFor(group).filter(({ follower, port }) => follower.multiplier !== 1 && netOf(safeState(port) ?? emptyState(), command.symbol) !== 0);
       if (odd.length > 0) return `částečné zavření kopírka s násobkem ≠ 1 neumí (${odd.map(({ follower }) => follower.account).join(', ')}) — zavři celou pozici nebo odeber z lišty`;
+    }
+    // Přikoupení se zvětšením samostatného SL (`stopAdd`) kopírka nezrcadlí: follower by dostal holý Market bez
+    // zvětšení svého SL (divergence ochrany). Pod rozesíláním proto žádný vstup do pozice se samostatnou ochranou.
+    if (command.op === 'entry' && command.reduceOnly !== true) {
+      const leaderState = safeState(leader);
+      if (!leaderState || leaderState.orders.some((order) => working(order) && order.symbol === command.symbol && order.tag?.startsWith('uiprot-') === true)) {
+        return 'přikoupení do pozice se samostatným SL jde jen s vypnutou kopírkou (zvětšení SL kopírka followerům nezrcadlí)';
+      }
     }
     // Nový obchod z flat, zatímco předchozí kopie ještě běží (Codex 7): nejdřív musí být uzavřená.
     if (command.op === 'entry' && command.reduceOnly !== true && episode && !episode.restored) {
@@ -1759,7 +1779,7 @@ function safeState(port: CopierAccountPort): LocalExecState | null {
 }
 
 function emptyState(): LocalExecState {
-  return { seq: 0, at: 0, connected: false, halted: true, environment: 'demo', accountId: null, positions: [], orders: [], brackets: [], incidents: [], rejections: [], blocked: null, maxParts: 0, bareAdd: false, closes: [], marks: [] };
+  return { seq: 0, at: 0, connected: false, halted: true, environment: 'demo', accountId: null, positions: [], orders: [], brackets: [], incidents: [], rejections: [], blocked: null, maxParts: 0, bareAdd: false, stopAdd: false, closes: [], marks: [] };
 }
 
 function trimLedger(ledger: CopierLedgerEntry[]): CopierLedgerEntry[] {

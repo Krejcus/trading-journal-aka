@@ -15,7 +15,7 @@ import {
   setLiveAccountAlias,
   subscribeLiveAccountAliases,
 } from '../lib/liveAccountAliases';
-import { rithmicMoneyOf } from '../lib/rithmicAccountMoney';
+import { rithmicAccountBlown, rithmicMoneyOf } from '../lib/rithmicAccountMoney';
 
 export type LiveBarAccountStatus = 'active' | 'dll-locked' | 'breached' | 'unverifiable';
 
@@ -32,6 +32,8 @@ export interface LiveBarAccount {
   maxLossLeft?: number;
   /** Poplatky dne v USD, už odečtené v `realizedToday` (Rithmic 3. 12.); chybí = neznámé nebo neodečtené. */
   feesToday?: number;
+  /** Stav účtu u RMS Rithmicu, když není „active“ (např. po spálení) — jen text k zobrazení; chybí = neznámý nebo active. */
+  brokerStatus?: string;
 }
 
 export interface LiveBarGroupFollower {
@@ -145,6 +147,8 @@ export interface RithmicServiceAccount {
   name: string; closedPnl: number | null; problem: string | null;
   /** Peníze účtu z Rithmicu (3. 12. 2026) — jen zobrazení: poplatky dne, hotovost bez pozice, hranice MLL, DLL. */
   fees?: number | null; cash?: number | null; minBalance?: number | null; lossLimit?: number | null;
+  /** Stav účtu u RMS (řádek 304, malými písmeny) z posledního čtení limitů; chybí = služba ho nečetla. Jen zobrazení. */
+  rmsStatus?: string | null;
 }
 
 /** Peníze účtu Rithmicu pro lištu (výpočet sdílený s kopírkou) — jen zobrazení. */
@@ -189,11 +193,18 @@ export function rithmicAccountsBarData(input: {
   const known = new Set(input.accounts.map(item => item.name));
   return {
     tradedAccountId: view,
-    accounts: input.accounts.map(item => ({
-      id: item.name, name: item.name, firm,
-      ...rithmicAccountMoney(item),
-      ...(item.problem ? { status: 'unverifiable' as const } : {}),
-    })),
+    accounts: input.accounts.map(item => {
+      const money = rithmicAccountMoney(item);
+      const rms = item.rmsStatus?.trim();
+      // Spálený = zůstatek na hranici likvidace (MLL) nebo pod ní (8. 12. 2026). Problém služby má přednost (neověřitelný).
+      const blown = rithmicAccountBlown({ maxLossLeft: money.maxLossLeft ?? null });
+      return {
+        id: item.name, name: item.name, firm,
+        ...money,
+        ...(item.problem ? { status: 'unverifiable' as const } : blown ? { status: 'breached' as const } : {}),
+        ...(rms && rms !== 'active' ? { brokerStatus: rms } : {}),
+      };
+    }),
     groups: (input.groups ?? []).filter(group => known.has(group.leader)).map(group => ({
       id: group.id, name: group.name, leaderId: group.leader,
       state: input.killed ? 'KILL' as const : input.armedGroupId === group.id ? 'ARMED' as const : 'DISARMED' as const,
@@ -226,7 +237,7 @@ const leftTone = (value: number | null, limit: number | null | undefined) => {
 const usd = (value: number | null) => (value === null ? '— USD' : `${value >= 0 ? '+' : '−'}${Math.abs(Math.round(value)).toLocaleString('cs-CZ')} USD`);
 const tone = (value: number | null) => (value === null ? 'text-slate-500' : value >= 0 ? 'text-emerald-500' : 'text-rose-500');
 const STATE_DOT: Record<LiveBarGroupState, string> = { ARMED: 'bg-emerald-500', DISARMED: 'bg-amber-500', HALTED: 'bg-rose-500', KILL: 'bg-rose-500' };
-const STATUS_TEXT: Partial<Record<LiveBarAccountStatus, string>> = { 'dll-locked': 'limit dne', breached: 'breached', unverifiable: 'neověřitelný' };
+const STATUS_TEXT: Partial<Record<LiveBarAccountStatus, string>> = { 'dll-locked': 'limit dne', breached: 'spálený', unverifiable: 'neověřitelný' };
 
 interface Props {
   data: LiveAccountBarData;
@@ -255,6 +266,8 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
   const [aliases, setAliases] = useState<Record<string, string>>(() => readLiveAccountAliases());
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
+  // Spálené účty jsou sbalené dole (8. 12. 2026, Filip); rozbalit jde, kdyby na nich bylo co zavřít.
+  const [showBlown, setShowBlown] = useState(false);
   useEffect(() => subscribeLiveAccountAliases(setAliases), []);
   const box = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLDivElement | null>(null);
@@ -287,14 +300,19 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
   const shownDisplay = displayLiveAccountName(shownAccountId, shownAccount?.name ?? shownAccountId, aliases);
 
   const q = query.trim().toLowerCase();
+  const selectedAccountId = selection.kind === 'account' ? selection.id : null;
+  // Spálené účty (mimo vybraný a mimo hledání) jsou sbalené pod „Spálené (n)“ — jen zobrazení, nic se nemaže.
+  const blownHidden = useMemo(() => data.accounts.filter(item => item.status === 'breached' && item.id !== selectedAccountId).length, [data.accounts, selectedAccountId]);
   const firms = useMemo(() => {
     const map = new Map<string, LiveBarAccount[]>();
     for (const item of data.accounts) {
       if (q && !`${item.name} ${item.firm} ${aliases[item.id] ?? ''}`.toLowerCase().includes(q)) continue;
+      if (!q && !showBlown && item.status === 'breached' && item.id !== selectedAccountId) continue;
       map.set(item.firm, [...(map.get(item.firm) ?? []), item]);
     }
-    return [...map.entries()];
-  }, [data.accounts, q, aliases]);
+    // Spálené účty až na konec své firmy (stabilní řazení, jinak pořadí ze služby).
+    return [...map.entries()].map(([firm, list]) => [firm, [...list].sort((a, b) => Number(a.status === 'breached') - Number(b.status === 'breached'))] as [string, LiveBarAccount[]]);
+  }, [data.accounts, q, aliases, showBlown, selectedAccountId]);
 
   const reducedMotion = useReducedMotion();
   const chip = `flex h-[30px] items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-bold ${isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200 bg-white/70'}`;
@@ -364,7 +382,7 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
           animate={{ opacity: 1, x: 0 }}
           transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
         >
-        {tab === 'accounts' ? firms.map(([firm, list]) => <div key={firm}>
+        {tab === 'accounts' ? <>{firms.map(([firm, list]) => <div key={firm}>
           {showFirmHeaders && <div className={`flex items-center px-2 pb-1 pt-1.5 text-[10px] font-extrabold uppercase tracking-[0.08em] ${muted}`}>{firm}<span className="ml-auto">{list.length}</span></div>}
           {list.map(item => {
             const day = liveBarAccountDay(data, item.id, openPnl);
@@ -375,7 +393,8 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
             const role = roleText(item.id);
             const subtitleParts = [
               customName ? item.name : null,
-              dead ? 'vyřazený · do LIVE nejde' : role,
+              dead ? 'spálený · zůstatek na hranici likvidace' : role,
+              item.brokerStatus ? `Rithmic: ${item.brokerStatus}` : null,
             ].filter(Boolean);
             if (editingId === item.id) {
               return <form key={item.id} onSubmit={event => {
@@ -394,8 +413,9 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
               </form>;
             }
             return <div key={item.id} className={`group flex w-full items-center gap-1 pr-1 transition-colors ${on ? rowOn : rowHover}`}>
-              <button type="button" disabled={dead} onClick={() => { setSelection({ kind: 'account', id: item.id }); setOpen(false); }}
-                className="flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left disabled:opacity-40" data-live-bar-account={item.id}>
+              {/* Spálený účet jde dál vybrat (zbytek pozice nebo příkaz musí jít zavřít); jen je ztlumený. */}
+              <button type="button" onClick={() => { setSelection({ kind: 'account', id: item.id }); setOpen(false); }}
+                className={`flex min-w-0 flex-1 items-center gap-2.5 px-2.5 py-2 text-left ${dead ? 'opacity-50' : ''}`} data-live-bar-account={item.id} {...(dead ? { 'data-live-bar-blown': '' } : {})}>
                 <FirmMark firm={liveBarFirmKey(item.firm, item.name)} size={24} />
                 <span className="min-w-0 flex-1"><b className="block truncate text-[12.5px]">{customName || item.name}</b>
                   {subtitleParts.length > 0 && <span className={`block truncate text-[11px] ${muted}`}>{subtitleParts.join(' · ')}</span>}</span>
@@ -417,7 +437,13 @@ const LiveAccountBar: React.FC<Props> = ({ data, openPnl, isDark, compact = fals
               </button>
             </div>;
           })}
-        </div>) : filteredGroups.length > 0 ? filteredGroups.map(item => {
+        </div>)}
+        {!q && blownHidden > 0 && <button type="button" onClick={() => setShowBlown(value => !value)} data-live-bar-blown-toggle
+          className={`mt-1 flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left text-[11px] font-bold ${muted} ${rowHover}`}>
+          <ChevronDown size={12} className={`transition-transform ${showBlown ? 'rotate-180' : ''}`} />
+          {showBlown ? 'Skrýt spálené' : `Spálené (${blownHidden})`}
+        </button>}
+        </> : filteredGroups.length > 0 ? filteredGroups.map(item => {
           const day = liveBarGroupDay(data, item, openPnl);
           const on = selection.kind === 'group' && selection.id === item.id;
           const inPos = item.followers.filter(f => f.copying).length;

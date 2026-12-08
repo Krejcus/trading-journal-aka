@@ -5,6 +5,7 @@ import React, { useMemo, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { rithmicAccountBarData, rithmicAccountsBarData, type LiveAccountBarData } from './LiveAccountBar';
 import type { RithmicServiceAccountInfo } from '../hooks/useRithmicLocalTrading';
+import { rithmicRmsBudgetLabel, type RithmicRmsBudget } from '../lib/rithmicRmsBudget';
 import type { CopierStatus } from '../services/rithmic/copier/rithmicCopier';
 
 interface TradingForBar {
@@ -20,6 +21,23 @@ interface TradingForBar {
   refreshAccounts: () => Promise<{ ok: boolean; changed?: boolean; error?: string }>;
   copier: { status: CopierStatus; at: number } | null;
   localAdmin: boolean;
+  /** Týdenní rozpočet dotazů RMS (jen zobrazení); null = služba ho neposílá. */
+  rmsBudget?: RithmicRmsBudget | null;
+}
+
+/** Ukazatel rozpočtu dotazů RMS pod seznamem účtů — jen zobrazení, nic neautorizuje (INV-UI-01). */
+function RmsBudgetLine({ budget }: { budget: RithmicRmsBudget }) {
+  const label = rithmicRmsBudgetLabel(budget, Date.now());
+  const share = budget.count === null ? 1 : Math.min(1, budget.count / budget.cap);
+  const color = label.tone === 'red' ? 'bg-rose-500' : label.tone === 'warn' ? 'bg-amber-400' : 'bg-emerald-500';
+  const text = label.tone === 'red' ? 'text-rose-400' : label.tone === 'warn' ? 'text-amber-400' : 'text-slate-400';
+  return (
+    <div data-live-bar-rms-budget={budget.level} title={label.detail} className="px-2.5 pb-1 pt-0.5">
+      <div className={`flex items-center justify-between text-[10.5px] font-bold ${text}`}><span>{label.text}</span><span className="font-semibold text-slate-500">týden</span></div>
+      <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-500/20"><div className={`h-full ${color}`} style={{ width: `${Math.round(share * 100)}%` }} /></div>
+      {label.tone === 'red' && <div className="pt-1 text-[10.5px] leading-snug text-rose-300/90">{label.detail.split('. ')[0]}.</div>}
+    </div>
+  );
 }
 
 function RefreshAccountsButton({ refresh }: { refresh: TradingForBar['refreshAccounts'] }) {
@@ -39,7 +57,7 @@ function RefreshAccountsButton({ refresh }: { refresh: TradingForBar['refreshAcc
 
 export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData | null {
   const [groupId, setGroupId] = useState<string | null>(null);
-  const { accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, localAdmin } = trading;
+  const { accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, localAdmin, rmsBudget = null } = trading;
   const copier = trading.copier?.status ?? null;
   return useMemo(() => {
     const closed = silent ? null : accountClosedPnl;
@@ -65,7 +83,7 @@ export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData
           selectAccount(next.id);
         }
       },
-      ...(localAdmin ? { footer: <RefreshAccountsButton refresh={refreshAccounts} /> } : {}),
+      ...(localAdmin || rmsBudget ? { footer: <>{rmsBudget && <RmsBudgetLine budget={rmsBudget} />}{localAdmin && <RefreshAccountsButton refresh={refreshAccounts} />}</> } : {}),
     } satisfies LiveAccountBarData;
-  }, [accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, copier, localAdmin, groupId]);
+  }, [accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, copier, localAdmin, groupId, rmsBudget]);
 }

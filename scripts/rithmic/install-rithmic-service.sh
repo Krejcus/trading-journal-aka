@@ -73,7 +73,12 @@ LOADER="$REPO/node_modules/tsx/dist/loader.mjs"
 grep -q -- "--always-trading" "$REPO/scripts/rithmic/devTradeServer.ts" || die "Checkout služby neumí stálý obchod (--always-trading)."
 security find-generic-password -s alphatrade-rithmic-prop -w >/dev/null 2>&1 || die "Heslo Rithmicu (alphatrade-rithmic-prop) není v Klíčence."
 NODE="$(command -v node)"; [ -x "$NODE" ] || die "Nenašel jsem node."
-for v in "$LUCID_USER" "$LUCID_ACCOUNT" "$TAILSCALE_LOGIN" "$REPO" "$NODE"; do
+# Brána Rithmicu (8. 12. 2026): výchozí Frankfurt; na US open přeposílání z Chicaga zaostávalo o 13–37 s
+# → LUCID_GATEWAY=rprotocol.rithmic.com v lucid.env přepne na Chicago (napřímo). Jen známé brány Rithmicu.
+GATEWAY="${LUCID_GATEWAY:-rprotocol-de.rithmic.com}"
+[[ "$GATEWAY" =~ '^rprotocol(-[a-z0-9]+)?\.rithmic\.com$' ]] || die "Neznámá brána Rithmicu: $GATEWAY"
+echo "Brána Rithmicu: $GATEWAY"
+for v in "$LUCID_USER" "$LUCID_ACCOUNT" "$TAILSCALE_LOGIN" "$REPO" "$NODE" "$GATEWAY"; do
   [[ "$v" =~ '^[A-Za-z0-9@._/ +-]+$' ]] || die "Neočekávaný znak v hodnotě pro plist: $v"
 done
 HELPER=("$NODE" --import "$LOADER" "$REPO/scripts/rithmic/serviceInstall.ts")
@@ -87,7 +92,17 @@ job_query() {
     JQ_STATE=loaded
     JQ_PID="$(print -r -- "$out" | sed -n 's/^[[:space:]]*pid = \([0-9][0-9]*\)$/\1/p' | head -1 || true)"
     # Bez PID jen při VÝSLOVNĚ rozpoznaném neběžícím stavu; cokoli jiného (jiný formát výstupu) = konec (Codex 8. kolo).
-    if [ -z "$JQ_PID" ] && ! print -r -- "$out" | grep -qE '^[[:space:]]*state = not running$'; then die "launchd: stav úlohy $1 nejde jednoznačně určit (PID ani „not running“) — nic neměním."; fi
+    # „spawn scheduled“ (6. 12. 2026) = úloha skončila chybou a launchd ji za chvíli spustí znovu (KeepAlive) — teď
+    # neběží žádný proces. Kdyby launchd mezitím spustil nový, rozhoduje dál zámek účtu (krok 5): drží-li ho, jde se
+    # přes předání, jinak se úloha jen odpojí. Dřív to instalátor odmítl a zaseklou úlohu musel někdo odpojit ručně.
+    if [ -z "$JQ_PID" ] && ! print -r -- "$out" | grep -qE '^[[:space:]]*state = (not running|spawn scheduled)$'; then die "launchd: stav úlohy $1 nejde jednoznačně určit (PID ani „not running“ / „spawn scheduled“) — nic neměním."; fi
+    # Spadlá úloha jiné instance (jiný LUCID_USER) mohla spadnout s pozicí — tu neodpojovat (critic 6. 12.). `--user` z argumentů
+    # úlohy musí být uživatel této instalace; nejde-li to ověřit = konec.
+    if [ -z "$JQ_PID" ] && [ "$1" = "$LABEL" ] && print -r -- "$out" | grep -qE '^[[:space:]]*state = spawn scheduled$'; then
+      local job_user
+      job_user="$(print -r -- "$out" | awk '{ gsub(/^[ \t]+|[ \t]+$/, "") } prev == "--user" { print; exit } { prev = $0 }')"
+      [ -n "$job_user" ] && [ "$job_user" = "$LUCID_USER" ] || die "launchd: úloha $1 čeká na nové spuštění, ale patří jinému uživateli (${job_user:-neověřeno}) — nic neměním."
+    fi
     return 0
   fi
   if [ "$rc" = 113 ] || print -r -- "$out" | grep -q "Could not find service"; then JQ_STATE=absent; return 0; fi
@@ -237,6 +252,7 @@ cat > "$PLIST.new" <<PLIST_EOF
     <string>scripts/rithmic/devTradeServer.ts</string>
     <string>--system</string><string>LucidTrading</string>
     <string>--user</string><string>$LUCID_USER</string>
+    <string>--gateway</string><string>$GATEWAY</string>
     <string>--contract</string><string>MNQ</string>
     <string>--mobile</string>
     <string>--tailscale-login</string><string>$TAILSCALE_LOGIN</string>

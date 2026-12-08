@@ -1,3 +1,5 @@
+import type { SessionAnalysisRecord } from './lib/sessionAnalysis';
+
 // Local type definition to avoid dependency on lightweight-charts if not installed
 export type ChartTime = number | string | { year: number; month: number; day: number };
 
@@ -167,7 +169,8 @@ export interface Account {
   drawdownConfig?: AccountDrawdownConfig;
   /** Trvalá vazba journal účtu na externí OAuth účet. Ukládá se v accounts.meta. */
   oauth?: {
-    provider: 'tradovate';
+    /** `rithmic` = účet založený z obchodů místní služby Rithmicu (`externalAccountId` = jméno účtu, `connectionId` = systém). */
+    provider: 'tradovate' | 'rithmic';
     environment: 'demo' | 'live';
     externalAccountId: string;
     connectionId: string;
@@ -279,6 +282,8 @@ export interface Trade {
   invalidNote?: string;
   /** Brokerem odvozený důvod uzavření copier obchodu. */
   exitReason?: 'sl' | 'tp' | 'manual';
+  /** Nevzatý obchod (`executionStatus: 'Missed'`): proč nebyl vzatý. Výsledek je jen „co by kdyby“. */
+  missedReason?: string;
   /** Stabilní logické ID copier close události; DB `trades.id` zůstává UUID. */
   copierTradeId?: string;
   /** Preserved older review, excluded from confirmed results after exact migration. */
@@ -543,6 +548,11 @@ export interface DailyPrep {
   completed?: boolean;
   /** Hlavní fokus dne (volně psaný) — používá DailyJournal/DailyFocusWidget. */
   dailyFocus?: string;
+  /**
+   * Pre-session analýzy z grafu podle id session (bias, kdy nevstupovat,
+   * změny biasu, vyhodnocení). Poznámka je `scenarios.sessions[].plan`.
+   */
+  sessionAnalyses?: Record<string, SessionAnalysisRecord>;
 }
 
 export interface GoalResult {
