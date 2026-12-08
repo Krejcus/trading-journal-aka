@@ -120,29 +120,61 @@ function VoiceTextarea({ value, onChange, dictate, colour, sheet, rows, classNam
 } & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'rows' | 'className'>) {
   const [live, setLive] = useState<string | null>(null);
   const ref = React.useRef<HTMLTextAreaElement>(null);
-  const shown = live != null ? appendText(value, live) : value;
+  const liveRef = React.useRef<HTMLDivElement>(null);
+  const fieldHeight = React.useRef<number | undefined>(undefined);
+  const onLive = (text: string | null) => {
+    if (text != null && ref.current) fieldHeight.current = ref.current.offsetHeight;
+    setLive(text);
+  };
+  const limit = maxHeight ?? (sheet ? 260 : 220);
   React.useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = 'auto';
-    const limit = maxHeight ?? (sheet ? 260 : 220);
     el.style.height = `${Math.min(el.scrollHeight + 2, limit)}px`;
     el.style.overflowY = el.scrollHeight + 2 > limit ? 'auto' : 'hidden';
-    if (live != null) el.scrollTop = el.scrollHeight;
-  }, [shown, live, maxHeight, sheet]);
+  }, [value, live, limit]);
+  React.useLayoutEffect(() => {
+    if (liveRef.current) liveRef.current.scrollTop = liveRef.current.scrollHeight;
+  }, [live]);
+  const liveWords = live ? live.trim().split(/\s+/).filter(Boolean) : [];
+  const dictatingStyle = { boxShadow: `0 0 0 2px ${colour}55`, borderColor: colour };
   return (
     <div className="relative">
-      <textarea
-        ref={ref}
-        rows={rows}
-        {...rest}
-        className={`${className} resize-none transition-[height,box-shadow] duration-150 ${dictate ? 'pr-10' : ''}`}
-        value={shown}
-        readOnly={rest.readOnly || live != null}
-        onChange={event => onChange(event.target.value)}
-        style={{ ...(rest.style ?? {}), caretColor: colour, ...(live != null ? { boxShadow: `0 0 0 2px ${colour}55`, borderColor: colour } : {}) }}
-      />
-      {dictate && <DictateButton colour={colour} sheet={sheet} onLive={setLive} onText={text => onChange(appendText(value, text))} />}
+      {live != null ? (
+        // Během diktování: nová slova plynule vyplouvají (místo textového pole).
+        <div
+          ref={liveRef}
+          aria-live="polite"
+          className={`${className} whitespace-pre-wrap break-words ${dictate ? 'pr-10' : ''}`}
+          style={{ ...(rest.style ?? {}), ...dictatingStyle, minHeight: fieldHeight.current, maxHeight: limit, overflowY: 'auto' }}
+        >
+          {value.trim() && <span>{value.replace(/\s+$/, '')} </span>}
+          {liveWords.length === 0 && <span className="opacity-50">Poslouchám…</span>}
+          {liveWords.map((word, index) => (
+            <motion.span
+              key={`${index}:${word}`}
+              className="inline-block"
+              initial={{ opacity: 0, y: 4, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+            >
+              {word}{'\u00a0'}
+            </motion.span>
+          ))}
+        </div>
+      ) : (
+        <textarea
+          ref={ref}
+          rows={rows}
+          {...rest}
+          className={`${className} resize-none transition-[height] duration-150 ${dictate ? 'pr-10' : ''}`}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          style={{ ...(rest.style ?? {}), caretColor: colour }}
+        />
+      )}
+      {dictate && <DictateButton colour={colour} sheet={sheet} onLive={onLive} onText={text => onChange(appendText(value, text))} />}
     </div>
   );
 }
