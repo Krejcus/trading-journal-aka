@@ -1319,6 +1319,7 @@ const LiveTradingScreen: React.FC<Props> = ({
               liveOrderEntry={liveOrderEntry}
               livePriceLines={positionLines}
               liveLimitLines={accountBar ? limitLines : null}
+              liveSnapshotRoot={ROOT}
               onClose={() => onNavigate('overview')}
             />
           ) : (

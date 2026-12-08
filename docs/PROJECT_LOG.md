@@ -108,6 +108,46 @@ ne úkoly.
   incidentu (nález 10), test částečného vyplnění Marketu a výpadku spojení uprostřed toku.
 - **NEOVĚŘENO proti brokerovi:** jak Rithmic bere `quantity` při Modify Stopu (celek × zbytek, zachová basket?).
   Před zapnutím na skutečném účtu změřit na Rithmic Test. 6 padajících testů celé sady padá i na `main` (prostředí).
+### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
+
+
+- Filip: spálený účet je u Lucidu prakticky deaktivovaný, v liště nemá smysl; obchody z něj mají zůstat. Lišta
+  spálené účty (mimo právě vybraný a mimo hledání) schová do sbalené řádky „Spálené (n)“ dole; rozkliknutím jdou
+  ukázat (kdyby bylo co zavřít). Jen zobrazení — nic se nemaže, obchody v deníku zůstávají. Ze seznamu služby účet
+  zmizí, až ho Rithmic přestane posílat (nové přihlášení služby nebo „Načíst účty“).
+
+### 2026-12-08 — Claude: automatické snímky obchodu z LIVE grafu (vstup a výstup)
+
+- Filip chce zpět automatické screenshoty (30. 9. je odložil, s Tradovate 23. 11. zmizela i kamera kopírky).
+  Rozhodnutí z karet: fotí otevřená appka (ne skrytý prohlížeč na Macu) a fotí LIVE graf tak, jak ho vidí,
+  vycentrovaný na obchod. Graf z deníku nejde: svíčky z Databenta jsou až ~24 h po trhu.
+- `services/liveAutoSnapshots.ts`: LIVE pracoviště (`AlphaTradeChartWorkspace` prop `liveSnapshotRoot`, jen
+  `LiveTradingScreen`) se zaregistruje jako fotoaparát. Vstup = přechod pozice z nuly (`RithmicLiveChart`,
+  ne simulace), snímek 1,2 s po něm, drží se v paměti. Výstup = služba předá obchod do deníku
+  (`rithmicTradeJournalSync` `onSaved` i pro `exists` — druhé zařízení) a zavření je mladší než 3 min.
+  Ke Snímkům obchodu: výstup první, vstup (±90 s od prvního vstupu), dřívější zůstanou. Soubor má v názvu
+  `_auto-` → obchod, který ho už má, se nefotí znovu (dvě zařízení, opakování). Jedno zavření na víc účtech =
+  jeden obrázek. Vypínač „Automatický snímek obchodu“ v Automatice LIVE grafu (výchozí zapnuto).
+- Záběr: na chvíli `setVisibleLogicalRange` na střed vstupu / celého obchodu (`logicalRangeForSnapshot`),
+  `captureChartWorkspaceSnapshotDataUrl`, pak zpět — jen pokud se záběrem mezitím nikdo nehnul. Nikdy během
+  stisku myši (čeká až 15 s): tažení čáry příkazu se záběrem pod rukou nesmí pohnout. Cenová osa se nemění.
+  Jen zobrazení a deník (INV-UI-01/03), žádný příkaz; chyby se spolknou.
+- Změřeno na zkušební stránce simulace (cloud, Chromium): snímek 390–450 ms, nejdelší blok hlavního vlákna
+  126–141 ms (jednou při vstupu a jednou po zavření). Na Linuxu klon kreslí posuvníky tabu FlexLayoutu
+  (na Macu skryté). NEOVĚŘENO na skutečném obchodu — první obchod po nasazení zkontrolovat.
+
+### 2026-12-08 — Claude: spálený účet Rithmicu se v liště LIVE a v Kopírce ukáže jako spálený
+
+- Filip: „mám spálený účet, ale v appce mi pořád svítí“. Příčina: služba posílala u účtů jen peníze a problém
+  služby; stav účtu (spálený) appka u Rithmicu nikdy neodvozovala — `rithmicAccountsBarData` znal jen `unverifiable`.
+  Stav RMS (řádek 304) služba jen logovala a čte ho jen u účtů, jejichž limity čte.
+- Oprava (JEN ZOBRAZENÍ, INV-UI-01/03): `rithmicAccountBlown` = rezerva do MLL bez pozice ≤ 0 (zůstatek na hranici
+  likvidace nebo pod ní); neznámá rezerva = nespálený. Lišta ukáže „spálený“, účet ztlumí a dá na konec firmy;
+  Kopírka ho ukáže jako breached. Spálený účet jde v liště dál VYBRAT (dřív by byl `disabled`) — zbytek pozice
+  nebo příkaz musí jít zavřít. Služba navíc posílá `rmsStatus` z posledního čtení limitů (bez čtení navíc);
+  lišta ukáže „Rithmic: <stav>“, když není `active`. Nic z toho nevstupuje do bran ani do kopírky ve službě.
+- Neověřeno na živých datech: jestli Lucid po spálení drží `min_account_balance` (pak to funguje) — když ne,
+  pomůže `rmsStatus`, až služba limity toho účtu přečte. Účet v deníku (Účty) se dál archivuje ručně.
 
 ### 2026-12-07 — Claude: obchody z Rithmicu se ukládají do historie obchodů (plnění, posuny SL/TP, poplatky) — PR 57, databáze nasazena 7. 12., služba na Macu čeká na restart bez pozice
 
