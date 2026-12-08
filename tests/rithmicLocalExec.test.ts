@@ -2008,6 +2008,46 @@ describe('místní služba: přikoupení a posun dvou ochran', () => {
     t.broker.stop();
   });
 
+  it('vstup vyplněný po částech (dvě sady SL/TP, Filip 8. 12. 2026): přikoupení jde, pokud sady kryjí celou pozici', async () => {
+    const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, maxProtectedParts: 20 } });
+    const first = await t.run(entry({ quantity: 5, limitPrice: 6990, stopPrice: 6980, targetPrice: 7030 }));
+    expect(first, JSON.stringify(first)).toMatchObject({ ok: true });
+    await flush();
+    t.server.fillSplit((first as { result: { orderId: string } }).result.orderId, 6990, [4, 1]);
+    await sleep(160);
+    expect(t.exec.state().positions).toEqual([expect.objectContaining({ netQuantity: 5 })]);
+    const stops = t.exec.state().orders.filter((o) => o.role === 'stop' && o.status === 'working');
+    expect(stops.map((o) => o.quantity).sort()).toEqual([1, 4]);
+    const prices = stops.map((o) => o.price);
+    const targets = t.exec.state().orders.filter((o) => o.role === 'target' && o.status === 'working').map((o) => o.price);
+    // Přikoupení musí nést některou z cen SL/TP pozice (i druhé sady); cizí cena ne.
+    expect(await t.run(add({ stopPrice: 6970, targetPrice: targets[0] }))).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/SL a TP pozice/) });
+    const reply = await t.run(add({ stopPrice: prices[1], targetPrice: targets[1] }));
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true });
+    t.broker.stop();
+  });
+
+  it('vstup vyplněný po částech se sadami daleko od sebe: přikoupení odmítnuto (nejdřív srovnat posunem); strop částí platí', async () => {
+    const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, maxProtectedParts: 20, scaleInSpreadTicks: 0 } });
+    const first = await t.run(entry({ quantity: 5, limitPrice: 6990, stopPrice: 6980, targetPrice: 7030 }));
+    await flush();
+    t.server.fillSplit((first as { result: { orderId: string } }).result.orderId, 6990, [4, 1]);
+    await sleep(160);
+    const stop = t.exec.state().orders.find((o) => o.role === 'stop' && o.status === 'working')!.price;
+    const target = t.exec.state().orders.find((o) => o.role === 'target' && o.status === 'working')!.price;
+    expect(await t.run(add({ stopPrice: stop, targetPrice: target }))).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/liší víc, než dovoluje skluz/) });
+    t.broker.stop();
+    const capped = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10, maxProtectedParts: 1 } });
+    const one = await capped.run(entry({ quantity: 5, limitPrice: 6990, stopPrice: 6980, targetPrice: 7030 }));
+    await flush();
+    capped.server.fillSplit((one as { result: { orderId: string } }).result.orderId, 6990, [4, 1]);
+    await sleep(160);
+    const s2 = capped.exec.state().orders.find((o) => o.role === 'stop' && o.status === 'working')!.price;
+    const t2 = capped.exec.state().orders.find((o) => o.role === 'target' && o.status === 'working')!.price;
+    expect(await capped.run(add({ stopPrice: s2, targetPrice: t2 }))).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/1 část/) });
+    capped.broker.stop();
+  });
+
   it('přikoupení nejde do pozice bez ochrany, se samostatnou ochranou ani těsně po vyplnění', async () => {
     const bare = await setup({ config: { positionSettleMs: 20 } });
     const placed = await bare.run(entry({ stopPrice: undefined, targetPrice: undefined }));

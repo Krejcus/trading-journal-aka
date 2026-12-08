@@ -1231,11 +1231,28 @@ export class LocalExec {
       const state = this.broker.bracketState(accountId, bracket.entryId).state;
       if (state !== 'protected') return state === 'entry-working' ? 'čeká jiný vstup — přikoupení teď nejde' : 'ochrana pozice není úplná — přikoupení nejde';
     }
-    // Právě jedna potvrzená noha každého druhu na ochranu, na opačné straně než pozice; nic navíc ani nepotvrzeného.
+    // Každá ochrana má potvrzené nohy obou druhů na opačné straně než pozice; nic nepotvrzeného. Vstup vyplněný po
+    // částech (Filip 8. 12. 2026: 4 + 1) má od Rithmicu víc sad SL/TP — platí, když SL i TP téže ochrany kryjí stejné
+    // množství (každá sada je svázaný pár). Krytí celé pozice a rozptyl cen se kontrolují níže.
     const exitSide: OrderSide = net > 0 ? 'Sell' : 'Buy';
     for (const list of [legs.stops, legs.targets]) {
-      if (list.length !== legs.brackets.length || list.some((order) => order.status !== 'working' || order.side !== exitSide)) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
+      if (list.some((order) => order.status !== 'working' || order.side !== exitSide)) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
     }
+    const remaining = (order: BrokerOrder) => order.quantity - order.filledQuantity;
+    const legSets = this.broker.listBrackets(accountId).filter((bracket) => legs.brackets.some((item) => item.entryId === bracket.entryId));
+    if (legSets.length !== legs.brackets.length) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
+    let counted = 0;
+    for (const bracket of legSets) {
+      const working = (role: 'stop' | 'target') => bracket.legs.filter((leg) => leg.role === role).map((leg) => this.orders.get(leg.orderId))
+        .filter((order): order is BrokerOrder => order !== undefined && !TERMINAL.has(order.status));
+      const stops = working('stop');
+      const targets = working('target');
+      if (stops.length === 0 || targets.length === 0) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
+      if (stops.reduce((sum, order) => sum + remaining(order), 0) !== targets.reduce((sum, order) => sum + remaining(order), 0)) return 'SL a TP části pozice nekryjí stejné množství — přikoupení nejde';
+      counted += stops.length + targets.length;
+    }
+    // Všechny nohy na kontraktu patří některé z těchto ochran (nic navíc).
+    if (counted !== legs.stops.length + legs.targets.length) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
     const open = (list: BrokerOrder[]) => list.reduce((sum, order) => sum + (order.quantity - order.filledQuantity), 0);
     if (open(legs.stops) !== Math.abs(net) || open(legs.targets) !== Math.abs(net)) return 'SL/TP nekryjí celou pozici — přikoupení nejde';
     const stopAt = new Set(legs.stops.map((order) => order.stopPrice));

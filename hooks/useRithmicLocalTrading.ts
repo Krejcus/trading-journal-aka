@@ -836,13 +836,15 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (!own(legView.stops) || !own(legView.targets) || !stopOrder || !targetOrder) return null;
     // Čekající přikoupení (Limit do otevřené pozice): vlastní čára s ×; po zavření pozice ho služba sama zruší.
     const waitingAdd = orders.find((order) => order.role === 'entry' && order.status === 'working' && order.tag?.startsWith('ui-add-') && order.price !== undefined);
+    const parts = new Set(legView.stops.map((order) => order.entryId ?? order.orderId)).size;
     const reason = waitingAdd ? 'Čeká přikoupení — další jde až po jeho vyplnění nebo zrušení.'
-      : legView.stops.length >= maxParts ? `Pozice už má ${legView.stops.length} částí — další přikoupení služba nepustí.`
+      // Části = vstupy s ochranou; vstup vyplněný po částech má víc sad SL/TP, ale je to pořád jedna část (8. 12. 2026).
+      : parts >= maxParts ? `Pozice už má ${parts} částí — další přikoupení služba nepustí.`
       : quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.'
       : open(legView.stops) !== quantity || open(legView.targets) !== quantity ? 'SL/TP nekryjí celou pozici — přikoupení nejde.' : null;
     return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: stopOrder.price ?? null, targetPrice: targetOrder.price ?? null, canAdd: reason === null, reason,
       pendingAdd: waitingAdd ? { price: waitingAdd.price ?? null, quantity: waitingAdd.quantity, orderType: 'Limit' } : null };
-  }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.map((order) => order.entryId ?? order.orderId).join('|'), legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
   // Pozice hlídaná jen samostatným SL na celé množství (a nic jiného na kontraktu): přikoupení holým Marketem, služba
   // pak SL zvětší (`stopAdd`, Filip 7. 12. 2026). Jen nabídka v lístku; všechno znovu ověří služba.
   const growStopId = (() => {
