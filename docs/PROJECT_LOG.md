@@ -97,6 +97,8 @@ ne úkoly.
 - **Karty po návratu do LIVE:** po přepnutí na Kopírku a zpět znovu vyskočily dávno ukázané karty stavu
   (např. „Části pozice mají ochranu na různých cenách“), protože se komponenta karet založila znovu.
   `createExtraToastMemory` (modul) pamatuje ukázané a zavřené karty; znovu se ukáže jen nezavřená trvalá.
+- **Karta „Části pozice mají ochranu na různých cenách“:** nohy jednoho vstupu vyplněného po částech se počítají
+  jako jedna cena (`rithmicLegView`), a id karty nenese ceny, takže posun SL ji znovu nevyvolá.
 ### 2026-12-08 — Claude: nevzaté obchody („co by kdyby“) a přejmenování „Zmeškaný“ → „Nevzatý“
 
 - Filip chce zaznamenávat obchody, které neudělal: v grafu natáhne position box, klikne „Nevzatý“ a popíše ho

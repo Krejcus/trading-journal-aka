@@ -172,7 +172,17 @@ export function rithmicLegView(orders: readonly LocalExecOrderView[], net: numbe
   const any = (role: 'stop' | 'target') => orders.find((order) => order.role === role) ?? null;
   const stop = pick(stops, long) ?? any('stop');
   const target = pick(targets, !long) ?? any('target');
-  const prices = (list: LocalExecOrderView[]) => [...new Set(list.map((order) => order.price!))].sort((a, b) => a - b);
+  // Nohy JEDNOHO vstupu vyplněného po částech (Rithmic zakládá sadu SL/TP ke každému vyplnění, ceny se liší o tick
+  // skluzu) nejsou „různé ochrany části pozice" — počítá se jedna cena za vstup (Filip 8. 12. 2026: karta otravovala).
+  const prices = (list: LocalExecOrderView[]) => {
+    const perEntry = new Map<string, number>();
+    for (const order of list) {
+      const key = order.entryId ?? order.orderId;
+      const seen = perEntry.get(key);
+      perEntry.set(key, seen === undefined ? order.price! : Math.min(seen, order.price!));
+    }
+    return [...new Set(perEntry.values())].sort((a, b) => a - b);
+  };
   const note = [prices(stops).length > 1 ? `SL má ${prices(stops).length} ceny (${prices(stops).map((value) => value.toFixed(2)).join(' / ')})` : null,
     prices(targets).length > 1 ? `TP má ${prices(targets).length} ceny (${prices(targets).map((value) => value.toFixed(2)).join(' / ')})` : null].filter(Boolean).join(', ') || null;
   return { stops, targets, stop, target, note };
