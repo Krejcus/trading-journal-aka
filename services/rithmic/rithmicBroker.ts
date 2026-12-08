@@ -1900,6 +1900,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
           if (ended(leg)) continue;
           if (client !== active) { recheck(); return undefined; }
         }
+        if (index > 0) protection.touchRelease(accountId, entryId);
         const waiter = waitForTerminal(accountId, leg.brokerOrderId);
         const key = `${accountId}:${leg.brokerOrderId}`;
         if (index > 0) releaseCancelIds.add(key);
