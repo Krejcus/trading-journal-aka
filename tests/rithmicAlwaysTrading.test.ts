@@ -180,7 +180,9 @@ describe('Codex A–E (29. 11.)', () => {
   it('stálá služba: jiný účet = žádný zápis ani automatika; zastavení a pád = pokus o zrušení čekajících vstupů; odvolaný telefon v poslední kontrole', () => {
     expect(server).toContain("cancelPendingOnStop: follower ? 'previous-run' as const : true,");
     expect(server).toContain('...(installedAccount ? { accountProblem: () => accountWriteProblem(installedAccount, sessionAccounts(), account) } : {}),');
-    expect(server).toContain('const installedAccount = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
+    expect(server).toContain('const installedAccountRaw = LIVE_TRADING && !IS_TEST_SYSTEM ? (() => {');
+    // Točení účtů (8. 12. 2026): výchozí účet nahradí jen leader skupiny kopírky, nikdy první účet přihlášení.
+    expect(server).toContain('resolveDefaultAccount({ installed: installedRawOk.account, known: parseKnownAccounts(readJsonFile(knownAccountsFile)), leaders: copierLeaders(readJsonFile(copierStateFile)), now: Date.now() })');
     expect(server).toContain('return installedAccountOf(raw, envAccount, envFollowers, ALWAYS);');
     expect(server).toContain("const stillAllowed = () => (access.deviceId && !activeDevice(access.deviceId) ? 'zařízení bylo mezitím odvoláno — příkaz neodešel' : null);");
     // Kopírka: leader jde přes ni se stejnou poslední kontrolou klienta; samostatný příkaz s bránou `solo` (§27).
@@ -293,7 +295,7 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
   it('instance všech účtů vzniknou před přihlášením; nový účet v háčku brokera před výchozím stavem (P1-1)', () => {
     expect(server.indexOf('for (const entry of entries) if (entry.system === SYSTEM) ensureExec(entry.accountId);')).toBeLessThan(server.indexOf('  await broker.start();'));
     expect(server).toContain('onAccounts: (names) => onAccountsHook?.(names),');
-    expect(server).toContain('onAccountsHook = (names) => { for (const name of names) ensureExec(name); };');
+    expect(server).toContain('onAccountsHook = (names) => { for (const name of names) ensureExec(name); saveKnownAccounts(names); };');
     // Nová instance: připojit, zdědit blokace adaptéru bez účtu, pak incident z minula / automatika / odběry.
     const ensure = server.slice(server.indexOf('const ensureExec = (name: string): void => {'));
     expect(ensure.indexOf('item.attach();')).toBeLessThan(ensure.indexOf('for (const incident of globalIncidents) item.onIncident(incident);'));
@@ -375,5 +377,15 @@ describe('předání, když výchozí účet zmizel z přihlášení (8. 12. 202
     expect(server).toContain("if (lead === null && (exec?.pinned() ?? false) && !leadGone()) return null;");
     expect(server).toContain('(leadGone() || exec?.canRestart(CONTRACT))');
     expect(server).toContain('console.log(`[předání] odmítnuto: ');
+  });
+});
+
+describe('samoopravný restart při zmizelém výchozím účtu (8. 12. 2026)', () => {
+  it('jen stálá služba se všemi účty, jen v úplném klidu, po dvou kontrolách a nikdy se stejnou volbou', () => {
+    expect(server).toContain('if (SERVICE_JOB && ALL_ACCOUNTS && installedRawOk) {');
+    expect(server).toContain("if (!choice.replaced || choice.account === chartAccountName || !session.includes(choice.account)) { goneChecks = 0; return; }");
+    expect(server).toContain('&& (copier ? copier.restartProblem() === null : copierFileProblem() === null)');
+    expect(server).toContain('if (goneChecks < 2) return;');
+    expect(server).toContain("if (updateType === 'remove_account_from_user' && account) {");
   });
 });
