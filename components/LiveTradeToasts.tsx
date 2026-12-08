@@ -4,8 +4,8 @@ import './day/dayJournal.css';
 import type { CopierCopyEvent } from '../lib/liveCopierTypes';
 import { TRADE_TOAST_MS, capExtraToasts, copyEventToast, createExtraToastMemory, keepStickyToasts, newCopyEvents, type TradeToast, type TradeToastTone } from '../lib/liveTradeToasts';
 
-/** Přežije odchod z LIVE a návrat (komponenta se zakládá znovu). */
-const extraMemory = createExtraToastMemory();
+/** Přežije odchod z LIVE a návrat (komponenta se zakládá znovu). Zvlášť pro LIVE (`capExtra`) a backtest. */
+const extraMemories = { live: createExtraToastMemory(), other: createExtraToastMemory() };
 
 const TONE: Record<TradeToastTone, string> = {
   blue: '#3b82f6', violet: '#8b5cf6', red: '#f43f5e', teal: '#14b8a6', green: '#10b981', amber: '#f59e0b', muted: '#64748b',
@@ -112,7 +112,12 @@ const LiveTradeToasts: React.FC<{
 }> = ({ events, copierArmed, isDark, placement, extra, capExtra = false, hideAccounts = false }) => {
   const [toasts, setToasts] = useState<TradeToast[]>([]);
   const extraSeenRef = useRef(new Set<string>());
+  const extraMemory = capExtra ? extraMemories.live : extraMemories.other;
   useEffect(() => {
+    // Pominulý stav se zapomene, aby se jeho návrat ukázal znovu (i po zavření karty).
+    const current = new Set((extra ?? []).map(toast => toast.id));
+    extraMemory.keepOnly(current);
+    for (const id of [...extraSeenRef.current]) if (!current.has(id)) extraSeenRef.current.delete(id);
     const unseen = (extra ?? []).filter(toast => !extraSeenRef.current.has(toast.id));
     if (!unseen.length) return;
     for (const toast of unseen) extraSeenRef.current.add(toast.id);
@@ -122,7 +127,7 @@ const LiveTradeToasts: React.FC<{
       const all = [...current, ...fresh];
       return keepStickyToasts(capExtra ? capExtraToasts(all, toast => extraSeenRef.current.has(toast.id)) : all);
     });
-  }, [capExtra, extra]);
+  }, [capExtra, extra, extraMemory]);
   const seenRef = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!events) return;
@@ -135,7 +140,7 @@ const LiveTradeToasts: React.FC<{
     if (added.length) setToasts(current => keepStickyToasts([...current, ...added]));
   }, [events]);
   // Stabilní: časovač karty se nesmí restartovat s každým pollem statusu.
-  const dismiss = useCallback((id: string) => { extraMemory.dismiss(id); setToasts(current => current.filter(item => item.id !== id)); }, []);
+  const dismiss = useCallback((id: string) => { extraMemory.dismiss(id); setToasts(current => current.filter(item => item.id !== id)); }, [extraMemory]);
   if (toasts.length === 0) return null;
   return (
     <div className={`pointer-events-none absolute ${placement ? '' : 'bottom-9 left-2 '}z-[640] flex flex-col gap-2`} style={placement} aria-live="polite">

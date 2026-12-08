@@ -140,5 +140,13 @@ export function createExtraToastMemory(limit = 500) {
       return out;
     },
     dismiss(id: string) { dismissed.add(id); trim(dismissed); },
+    /**
+     * Karta, která ze seznamu zmizela (stav pominul), se zapomene: když se stejný stav vrátí, je to nový
+     * výskyt a ukáže se znovu, i po dřívějším zavření (Codex P2 k PR 66).
+     */
+    keepOnly(currentIds: ReadonlySet<string>) {
+      for (const id of [...shown]) if (!currentIds.has(id)) shown.delete(id);
+      for (const id of [...dismissed]) if (!currentIds.has(id)) dismissed.delete(id);
+    },
   };
 }

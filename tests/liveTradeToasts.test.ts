@@ -45,5 +45,8 @@ describe('doplňkové karty po návratu do LIVE (8. 12. 2026)', () => {
     // Návrat: komponenta je nová, stejné karty dorazí znovu.
     expect(memory.admit(first).map(item => item.id)).toEqual(['blocked']);
     expect(memory.admit([toast('new', false)]).map(item => item.id)).toEqual(['new']);
+    // Stav pominul a vrátil se: nový výskyt se ukáže i po dřívějším zavření.
+    memory.keepOnly(new Set(['blocked']));
+    expect(memory.admit([toast('closed', true)]).map(item => item.id)).toEqual(['closed']);
   });
 });
