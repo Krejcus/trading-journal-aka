@@ -44,6 +44,19 @@ describe('vyzvednutí obchodů ze služby Rithmicu do deníku', () => {
     expect(saved[0].data).not.toHaveProperty('executionHistory');
   });
 
+  it('uložený i už existující obchod ohlásí pro automatický snímek (id, trh, vstup, zavření); chyba posluchače nic nezastaví', async () => {
+    const svc = service([record(1), record(2)]);
+    const seen: unknown[] = [];
+    const result = await syncRithmicTradeJournal({ ...cursorBox(), fetchPage: svc.fetchPage,
+      saveTrade: async (payload) => (payload.recordId === 'Lucid|ACC|MNQZ6|f1' ? { status: 'saved', tradeId: 't1' } : { status: 'exists', tradeId: 't2' }),
+      onSaved: (trade) => { seen.push(trade); throw new Error('posluchač'); } });
+    expect(result).toEqual({ saved: 1, skipped: 0, complete: true });
+    expect(seen).toEqual([
+      { tradeId: 't1', instrument: 'MNQ', entryTime: 1_800_000_001_000, closedAt: 1_800_000_061_000 },
+      { tradeId: 't2', instrument: 'MNQ', entryTime: 1_800_000_002_000, closedAt: 1_800_000_062_000 },
+    ]);
+  });
+
   it('přechodná chyba uložení kurzor neposune a příště se pokračuje od neuloženého', async () => {
     const svc = service([record(1), record(2)]);
     const cursor = cursorBox();

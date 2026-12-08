@@ -145,7 +145,8 @@ import ReplayGoToMenu from './ReplayGoToMenu';
 import { ReplayChoiceMenu, ReplayStartMenu } from './ReplayToolbarMenus';
 import { useReplayCandleMode } from '../services/chartReplayCandleMode';
 import ChartWorkspaceStatusRow, { type ChartWorkspaceRange } from './ChartWorkspaceStatusRow';
-import { logicalRangeCenteredOn, logicalRangeForLastSeconds } from '../services/chartWorkspaceRange';
+import { logicalRangeCenteredOn, logicalRangeForLastSeconds, logicalRangeForSnapshot } from '../services/chartWorkspaceRange';
+import { liveAutoSnapshots } from '../services/liveAutoSnapshots';
 import { tradeChartTiming } from '../services/tradeChartData';
 import { prepareBacktestReplayGoTo, prepareBacktestReplayStep, ReplayDataRequestCoordinator } from '../services/backtestReplayData';
 import {
@@ -555,6 +556,8 @@ interface AlphaTradeChartWorkspaceProps {
   livePriceLines?: LivePriceLinesFeed | null;
   /** Čáry limitů propky (DLL / MLL) pro všechny panely včetně exekučního — jen zobrazení. */
   liveLimitLines?: LivePriceLinesFeed | null;
+  /** LIVE: pracoviště fotí automatické snímky obchodu na tomhle kořeni kontraktu (services/liveAutoSnapshots). */
+  liveSnapshotRoot?: string;
   /**
    * Vlastní paměť rozložení (deník dne si pamatuje své panely zvlášť,
    * nezdědí dva grafy z detailu obchodu) a výchozí rozložení pro ni.
@@ -1425,6 +1428,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   resetViewOnOpen = false,
   livePriceLines = null,
   liveLimitLines = null,
+  liveSnapshotRoot,
   liveOrderEntry,
   toolbarEnd,
   toolbarFixedEnd,
@@ -1552,6 +1556,56 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   useLivePriceLinesBinding(!backtestSession && replay.phase !== 'active' ? livePriceLines : null, livePriceLineTargets);
   // Limity propky (DLL / MLL) se kreslí i do exekučního panelu — štítky pozice je nekreslí.
   useLivePriceLinesBinding(!backtestSession && replay.phase !== 'active' ? liveLimitLines : null, liveCandleTargets);
+  // Automatický snímek obchodu (vstup / výstup): záběr na chvíli vycentrovat na obchod, vyfotit, vrátit. Jen
+  // zobrazení — nikdy během stisku myši (tažení čáry příkazu se záběrem pod rukou nesmí pohnout).
+  const snapshotDarkRef = useRef(isDark);
+  snapshotDarkRef.current = isDark;
+  useEffect(() => {
+    if (!liveSnapshotRoot || backtestSession || typeof window === 'undefined') return undefined;
+    let pressed = false;
+    const down = () => { pressed = true; };
+    const up = () => { pressed = false; };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const frames = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const unregister = liveAutoSnapshots().register(liveSnapshotRoot, async (focus) => {
+      for (let waited = 0; pressed; waited += 250) {
+        if (waited >= 15_000) throw new Error('Graf je pořád pod myší.');
+        await wait(250);
+      }
+      const shell = workspaceShellRef.current;
+      const panels = [...panelControlsRef.current.values()];
+      if (!shell || panels.length === 0) throw new Error('Grafy ještě nejsou připravené.');
+      const restore: Array<() => void> = [];
+      for (const control of panels) {
+        const timeScale = control.chartApi?.controller.getChart().timeScale();
+        const before = timeScale?.getVisibleLogicalRange();
+        if (!timeScale || !before) continue;
+        const target = logicalRangeForSnapshot(control.getCandles(), focus.fromMs / 1000, focus.toMs / 1000, before.to - before.from);
+        if (!target) continue;
+        timeScale.setVisibleLogicalRange(target);
+        // Vrátit jen záběr, se kterým mezitím nikdo nehnul.
+        restore.push(() => {
+          const now = timeScale.getVisibleLogicalRange();
+          if (now && Math.abs(now.from - target.from) < 0.01 && Math.abs(now.to - target.to) < 0.01) timeScale.setVisibleLogicalRange({ from: before.from, to: before.to });
+        });
+      }
+      try {
+        await frames();
+        return await captureChartWorkspaceSnapshotDataUrl(shell, snapshotDarkRef.current, { hideControls: true });
+      } finally {
+        if (!pressed) restore.forEach(fn => fn());
+      }
+    });
+    return () => {
+      unregister();
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+  }, [liveSnapshotRoot, backtestSession]);
   const [workspaceHistory] = useState(() => new ChartWorkspaceHistory());
   const restoredSessionLayoutRef = useRef(false);
   const pendingSessionPanelsRef = useRef<WorkspaceSnapshot>({ ...backtestSession?.workspaceState?.panels });

@@ -57,3 +57,25 @@ export const logicalRangeCenteredOn = (
   const span = Number.isFinite(currentSpan) && currentSpan > 1 ? currentSpan : 120;
   return { from: index - span / 2, to: index + span / 2 };
 };
+
+/**
+ * Záběr automatického snímku: střed úseku od–do (vstup, nebo celý obchod) uprostřed grafu. Šířka zůstane jako
+ * teď, jen když se do ní obchod nevejde s rezervou, se rozšíří (obchod zabere nejvýš ~60 % šířky).
+ */
+export const logicalRangeForSnapshot = (
+  candles: readonly MarketCandle[],
+  fromSeconds: number,
+  toSeconds: number,
+  currentSpan: number,
+): ChartLogicalRange | null => {
+  if (candles.length === 0 || !Number.isFinite(fromSeconds) || !Number.isFinite(toSeconds)) return null;
+  const first = candles[0].time;
+  const last = candles[candles.length - 1].time;
+  const clamp = (value: number) => Math.min(last, Math.max(first, value));
+  const from = clamp(Math.min(fromSeconds, toSeconds));
+  const to = clamp(Math.max(fromSeconds, toSeconds));
+  const step = candles.length > 1 ? Math.max(1, (last - first) / (candles.length - 1)) : 60;
+  const tradeBars = (to - from) / step;
+  const span = Math.max(Number.isFinite(currentSpan) && currentSpan > 1 ? currentSpan : 120, tradeBars / 0.6);
+  return logicalRangeCenteredOn(candles, (from + to) / 2, span);
+};
