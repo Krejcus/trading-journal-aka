@@ -81,6 +81,29 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: pre-session analýza v LIVE grafu (PC i telefon, diktování, uložení do daily_preps)
+
+- Filip chce analýzu před session přímo v grafu místo jen v deníku. Rozhodnutí (8. 12.): analýza = jeden celek
+  pro den a session (kresby, bias, kdy nevstupovat, poznámka); nikdy se nemaže, jen schová (ručně nebo X min po
+  konci session); vidět na všech grafech; během session jde dál upravovat, ale viditelně (kresba s časem, změna
+  biasu s časem a důvodem, původní plán zůstává); po session zamčeno + vyhodnocení (fakta ze svíček předvyplněná).
+  Graf a ranní příprava v deníku mají být JEDNA data.
+- Náhled (větev `claude/project-thread-6fhc41`): `lib/sessionAnalysis.ts` (čistá logika + testy), vrstva
+  panel `SessionAnalysisPanel.tsx`, tlačítko Analýza jen v LIVE → Graf. Kreslí se BĚŽNÝMI nástroji grafu (Filip
+  nechtěl vlastní mini nástroje): kresba vzniklá při otevřeném panelu dostane do stylu `analysis: {id: den:session,
+  addedAt?}` (`SessionAnalysisLayer.tsx` přes `engine.onChange`, kresby z vrstvy/zrcadlení se neznačkují) a žije ve
+  sdílené vrstvě `chart_drawings` jako každá jiná. Schování = `setDrawingLayerHiddenPredicate` v
+  `chartDrawingLayer.ts`: schovaná kresba se grafu nedá do okna, takže ji graf nevidí ani nemůže smazat (diff maže
+  jen kresby, které graf měl). Nic nesahá na příkazy ani kopírku.
+- Uložení (Filip „komplet postav a dej na live“): záznam je v `DailyPrep.sessionAnalyses[sessionId]` (jsonb `data`,
+  bez migrace DB), poznámka = `scenarios.sessions[].plan` karty v deníku, bias karty = aktuální bias analýzy
+  (`lib/sessionAnalysisPrep.ts`). Bias z deníku platí, dokud plán není uložený. Store (`sessionAnalysisStore.ts`)
+  zápis ukáže hned a uloží po 700 ms přes `handleSavePrep`, základem je čerstvá příprava dne ze serveru
+  (`storageService.getDailyPrepForDate`), ukládá až po načtení dat uživatele. `handleSavePrep` slučuje
+  `sessionAnalyses` podle `updatedAt`, aby starší verze z deníku nepřepsala novější analýzu. Staré záznamy
+  z localStorage náhledu se jednou převedou. Diktování (useDictation) u poznámek, důvodu biasu a vyhodnocení.
+  Nastavení „schovat po konci session“ zůstává na zařízení (localStorage).
+
 ### 2026-12-07 — Claude: přikoupení do pozice se samostatným SL (`stopAdd`) — NENASAZENO (větev `claude/project-thread-t2vx12`)
 
 - **Proč:** Filip v živém obchodu nemohl přikoupit. SL přidal k pozici zvlášť (`uiprot-`) a služba pak schválně
