@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronDown, ChevronUp, Eye, EyeOff, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronUp, Eye, EyeOff, Loader2, Mic, Square, X } from 'lucide-react';
+import { useDictation } from '../hooks/useDictation';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import { drawingLayerReady } from '../services/chartDrawingLayer';
 import {
@@ -41,6 +42,50 @@ const alpha = (hex: string, a: number) => {
   const n = parseInt(m[1], 16);
   return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
 };
+
+/**
+ * Mikrofon v poli: klepnutí začne diktovat, druhé ukončí a přepis se připíše
+ * na konec textu. V iPhonu rozpoznává řeč telefon, na webu Groq Whisper
+ * (stejně jako diktování poznámek v deníku dne).
+ */
+function DictateButton({ onText, colour, sheet, disabled = false }: { onText: (text: string) => void; colour: string; sheet: boolean; disabled?: boolean }) {
+  const dictation = useDictation();
+  const onTextRef = React.useRef(onText);
+  onTextRef.current = onText;
+  useEffect(() => () => { dictation.cancel(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- jen při odchodu
+  const size = sheet ? 34 : 26;
+  const recording = dictation.phase === 'recording';
+  const busy = dictation.phase === 'transcribing';
+  const toggle = () => {
+    if (recording) { void dictation.stop(); return; }
+    if (busy) return;
+    void dictation.start().then(text => { if (text) onTextRef.current(text); });
+  };
+  return (
+    <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1.5">
+      {recording && (
+        <span className="flex h-4 items-end gap-[2px]" aria-hidden>
+          {dictation.levels.slice(-8).map((level, index) => <span key={index} className="w-[2px] rounded-full transition-[height] duration-75" style={{ height: `${Math.max(15, level * 100)}%`, background: '#f43f5e' }} />)}
+        </span>
+      )}
+      {dictation.phase === 'error' && dictation.error && <span className="max-w-[150px] truncate text-[10.5px] font-semibold text-rose-500" title={dictation.error}>{dictation.error}</span>}
+      <motion.button
+        type="button"
+        disabled={disabled || busy}
+        whileTap={{ scale: 0.9 }}
+        onClick={toggle}
+        aria-label={recording ? 'Ukončit diktování' : 'Diktovat hlasem'}
+        title={recording ? 'Ukončit diktování' : 'Diktovat hlasem'}
+        className={`grid place-items-center rounded-full text-white shadow-md disabled:opacity-60 ${recording ? 'animate-pulse' : ''}`}
+        style={{ width: size, height: size, background: recording ? '#f43f5e' : busy ? '#64748b' : colour }}
+      >
+        {busy ? <Loader2 size={sheet ? 16 : 13} className="animate-spin" /> : recording ? <Square size={sheet ? 13 : 10} fill="currentColor" /> : <Mic size={sheet ? 16 : 13} />}
+      </motion.button>
+    </span>
+  );
+}
+
+const appendText = (current: string, addition: string) => (current.trim() ? `${current.replace(/\s+$/, '')} ${addition.trim()}` : addition.trim());
 
 /** Tlačítko do horní lišty grafu. Svítí barvou session, do které se kreslí. */
 export function SessionAnalysisToolbarButton({ className, isDark, day }: { className: string; isDark: boolean; day: string }) {
@@ -283,8 +328,11 @@ function PanelBody({
           {pendingBias && (
             <motion.div {...item} className="mt-2 overflow-hidden">
               <label className={`text-[11px] ${muted}`} htmlFor="sa-why">Proč měníš bias na <b style={{ color: BIAS_STYLE[pendingBias].bg }}>{BIAS_LABEL[pendingBias]}</b>?</label>
-              <textarea id="sa-why" autoFocus rows={2} className={field} value={why} placeholder="Např. Londýn high nevydržel" onChange={event => setWhy(event.target.value)}
-                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmBias(); } }} />
+              <div className="relative">
+                <textarea id="sa-why" autoFocus rows={2} className={`${field} pr-10`} value={why} placeholder="Např. Londýn high nevydržel" onChange={event => setWhy(event.target.value)}
+                  onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmBias(); } }} />
+                <DictateButton colour={BIAS_STYLE[pendingBias].bg} sheet={sheet} onText={text => setWhy(appendText(why, text))} />
+              </div>
               <div className="mt-1 flex gap-1">
                 <button type="button" className={chip(true)} style={{ background: BIAS_STYLE[pendingBias].bg }} disabled={!why.trim()} onClick={confirmBias}>Uložit změnu {clock(now)}</button>
                 <button type="button" className={chip(false)} onClick={() => setPendingBias(null)}>Zrušit</button>
@@ -339,9 +387,15 @@ function PanelBody({
         )}
 
         <label className={heading} htmlFor="sa-notrade">{dot}Kdy nevstupovat</label>
-        <textarea id="sa-notrade" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={event => save({ noTrade: event.target.value })} style={{ caretColor: colour }} />
+        <div className="relative">
+          <textarea id="sa-notrade" rows={sheet ? 2 : 1} className={`${field} ${phase === 'pre' ? 'pr-10' : ''}`} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={event => save({ noTrade: event.target.value })} style={{ caretColor: colour }} />
+          {phase === 'pre' && <DictateButton colour={colour} sheet={sheet} onText={text => save({ noTrade: appendText(record.noTrade, text) })} />}
+        </div>
         <label className={heading} htmlFor="sa-note">{dot}Poznámka</label>
-        <textarea id="sa-note" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={event => save({ note: event.target.value })} style={{ caretColor: colour }} />
+        <div className="relative">
+          <textarea id="sa-note" rows={sheet ? 2 : 1} className={`${field} ${phase === 'pre' ? 'pr-10' : ''}`} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={event => save({ note: event.target.value })} style={{ caretColor: colour }} />
+          {phase === 'pre' && <DictateButton colour={colour} sheet={sheet} onText={text => save({ note: appendText(record.note, text) })} />}
+        </div>
 
         {phase === 'after' && (
           <motion.div {...item}>
@@ -368,7 +422,10 @@ function PanelBody({
               <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>Na co jsem během session čekal, jsem</p>
               {segment('waited', [['kept', 'dodržel', '#10b981'], ['broken', 'nedodržel', '#f43f5e']])}
             </>}
-            <textarea rows={2} className={`${field} mt-2`} value={record.evaluation?.text ?? ''} placeholder="Co bylo jinak než v plánu" onChange={event => evaluate({ text: event.target.value })} aria-label="Poznámka k vyhodnocení" />
+            <div className="relative mt-2">
+              <textarea rows={2} className={`${field} pr-10`} value={record.evaluation?.text ?? ''} placeholder="Co bylo jinak než v plánu" onChange={event => evaluate({ text: event.target.value })} aria-label="Poznámka k vyhodnocení" />
+              <DictateButton colour={colour} sheet={sheet} onText={text => evaluate({ text: appendText(record.evaluation?.text ?? '', text) })} />
+            </div>
           </motion.div>
         )}
 
