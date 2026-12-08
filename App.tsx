@@ -1,5 +1,6 @@
 import { inReviewQueue, REVIEW_QUEUE_SINCE_MS } from './lib/tradeReviewFacts';
-import { publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
+import { publishDailyPreps, publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
+import { mergeAnalysisMaps } from './lib/sessionAnalysisPrep';
 import { coalescedJournalRead } from './services/coalescedJournalRead';
 import { filterHistoryTrades } from './lib/historyTradeFilter';
 import { aggregateHistoryTrades, tradeDetailMembers } from './lib/tradeHistoryPresentation';
@@ -851,6 +852,8 @@ const App: React.FC = () => {
   }, [isUserFromDb, currentUser]);
 
   const [dailyPreps, setDailyPreps] = useState<DailyPrep[]>([]);
+  const dailyPrepsRef = useRef<DailyPrep[]>([]);
+  dailyPrepsRef.current = dailyPreps;
   const [dailyReviews, setDailyReviews] = useState<DailyReview[]>([]);
 
   const [userEmotions, setUserEmotions] = useState<CustomEmotion[]>([
@@ -1782,6 +1785,13 @@ const App: React.FC = () => {
 
   const handleSavePrep = useCallback((prep: DailyPrep): Promise<void> => {
     isPrepsDirty.current = true;
+    // Analýzy session z grafu: starší verze přípravy (např. otevřený deník)
+    // nesmí přepsat novější záznam analýzy.
+    const previousPrep = dailyPrepsRef.current.find(p => p.date === prep.date);
+    if (previousPrep?.sessionAnalyses || prep.sessionAnalyses) {
+      prep = { ...prep, sessionAnalyses: mergeAnalysisMaps(previousPrep?.sessionAnalyses, prep.sessionAnalyses) };
+    }
+    dailyPrepsRef.current = [...dailyPrepsRef.current.filter(p => p.date !== prep.date), prep];
     setDailyPreps(prev => [...prev.filter(p => p.date !== prep.date), prep]);
 
     if (savingPrepDate.current === prep.date) {
@@ -1813,6 +1823,12 @@ const App: React.FC = () => {
         }
       });
   }, [saveWithRetry]);
+
+  // Analýzy session v grafu se ukládají do ranní přípravy dne (jedna data s deníkem).
+  const sessionAnalysisReady = isInitialLoadDone && !!loadedUserId && loadedUserId === session?.user?.id;
+  useEffect(() => {
+    publishDailyPreps(dailyPreps, sessionAnalysisReady, prep => handleSavePrep(prep), date => storageService.getDailyPrepForDate(date));
+  }, [dailyPreps, sessionAnalysisReady, handleSavePrep]);
 
   const handleSaveReview = useCallback((rev: DailyReview): Promise<void> => {
     isReviewsDirty.current = true;

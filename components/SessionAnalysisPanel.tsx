@@ -98,7 +98,7 @@ export function SessionAnalysisToolbarButton({ className, isDark, day }: { class
       className={`${className} relative`}
       style={editor.open ? { background: alpha(colour, isDark ? 0.22 : 0.12), color: isDark ? '#fff' : colour } : undefined}
       onClick={() => setAnalysisEditor({ open: !editor.open, day })}
-      title="Pre-session analýza: plán a kresby pro session (náhled)"
+      title="Pre-session analýza: plán a kresby pro session"
       aria-pressed={editor.open}
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 19h16M6 15l4-5 4 3 4-7" /></svg>

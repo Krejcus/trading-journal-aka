@@ -1,3 +1,5 @@
+import type { SessionAnalysisRecord } from './lib/sessionAnalysis';
+
 // Local type definition to avoid dependency on lightweight-charts if not installed
 export type ChartTime = number | string | { year: number; month: number; day: number };
 
@@ -544,6 +546,11 @@ export interface DailyPrep {
   completed?: boolean;
   /** Hlavní fokus dne (volně psaný) — používá DailyJournal/DailyFocusWidget. */
   dailyFocus?: string;
+  /**
+   * Pre-session analýzy z grafu podle id session (bias, kdy nevstupovat,
+   * změny biasu, vyhodnocení). Poznámka je `scenarios.sessions[].plan`.
+   */
+  sessionAnalyses?: Record<string, SessionAnalysisRecord>;
 }
 
 export interface GoalResult {

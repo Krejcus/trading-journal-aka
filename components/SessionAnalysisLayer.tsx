@@ -10,7 +10,7 @@ import {
 import { useNowSeconds } from './SessionAnalysisPanel';
 
 /**
- * Pre-session analýza v jednom grafu (náhled).
+ * Pre-session analýza v jednom grafu.
  *
  * 1. Značkování: kresba, kterou uživatel nakreslí běžným nástrojem při
  *    otevřeném panelu analýzy, dostane do stylu `analysis` (den:session

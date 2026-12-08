@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
-import type { SessionConfig } from '../types';
+import type { DailyPrep, SessionConfig } from '../types';
+import { prepWithAnalyses, recordsFromPreps, type AnalysisRecords } from './sessionAnalysisPrep';
 import { DEFAULT_AUTO_HIDE_MINUTES, analysisTagOf, isAnalysisShown, sessionWindow, type SessionAnalysisRecord } from './sessionAnalysis';
 import type { StoredDrawingLike } from '../services/chartAnnotationMigration';
 import {
@@ -7,46 +8,138 @@ import {
 } from '../services/chartDrawingLayer';
 
 /**
- * Úložiště pre-session analýz — NÁHLED: plán (bias, kdy nevstupovat,
- * poznámka, změny, vyhodnocení) je zatím jen v localStorage tohoto
- * prohlížeče. Kresby jsou běžné kresby grafu ve sdílené vrstvě. Po schválení Filipem se analýzy
- * přesunou k ranní přípravě dne (`daily_preps`), aby graf a deník byly jedna
- * data (rozhodnutí 8. 12. 2026).
+ * Úložiště pre-session analýz. Analýza je součást ranní přípravy dne
+ * (`daily_preps`, pole `sessionAnalyses` + karta session v deníku), takže
+ * graf a deník jsou jedna data a vidí ji všechna zařízení (rozhodnutí 8. 12.
+ * 2026). App sem propisuje načtené přípravy a dává funkci na uložení.
+ * Kresby jsou běžné kresby grafu ve sdílené vrstvě.
  *
  * Analýza se nikdy nemaže — úložiště nemá žádnou funkci na smazání.
- * Všechny panely grafu i záložky prohlížeče vidí stejná data (událost
- * v okně + `storage` mezi záložkami).
+ * Zápis z grafu se ukáže hned (lokální vrstva) a uloží se s krátkým
+ * zpožděním, aby psaní neposílalo přípravu po každém písmenu.
  */
 
-const RECORDS_KEY = 'alphatrade:session-analysis:preview-v1';
+/** Dřívější náhled držel analýzy jen v localStorage — jednou se převedou do přípravy. */
+const LEGACY_RECORDS_KEY = 'alphatrade:session-analysis:preview-v1';
 const AUTO_HIDE_KEY = 'alphatrade:session-analysis:auto-hide-minutes';
 const CHANGE_EVENT = 'alphatrade:session-analysis-change';
+const SAVE_DELAY_MS = 700;
 
-type Records = Record<string, SessionAnalysisRecord>;
+type Records = AnalysisRecords;
+type PrepSaver = (prep: DailyPrep) => Promise<void>;
+type PrepLoader = (day: string) => Promise<DailyPrep | null>;
 
-const read = (): Records => {
-  try {
-    const raw = window.localStorage.getItem(RECORDS_KEY);
-    const parsed = raw ? JSON.parse(raw) : {};
-    return parsed && typeof parsed === 'object' ? parsed as Records : {};
-  } catch { return {}; }
-};
+let preps: readonly DailyPrep[] = [];
+let prepsReady = false;
+let saver: PrepSaver | null = null;
+let loader: PrepLoader | null = null;
+/** Zápisy z grafu, které ještě nejsou v propsaných přípravách. */
+const pending = new Map<string, SessionAnalysisRecord>();
+const dirtyDays = new Set<string>();
+let saveTimer: number | null = null;
 
 let cache: Records | null = null;
-const snapshot = (): Records => (cache ??= read());
+const snapshot = (): Records => {
+  if (cache) return cache;
+  const next = recordsFromPreps(preps);
+  for (const record of pending.values()) next[record.id] = record;
+  cache = next;
+  return next;
+};
 
-const emit = () => window.dispatchEvent(new Event(CHANGE_EVENT));
+const emit = () => { cache = null; window.dispatchEvent(new Event(CHANGE_EVENT)); };
+
+const flush = () => {
+  saveTimer = null;
+  if (!saver || !prepsReady) return;
+  for (const day of [...dirtyDays]) {
+    dirtyDays.delete(day);
+    void saveDay(day);
+  }
+};
+
+/**
+ * Uloží analýzy dne do přípravy. Základ je čerstvá příprava ze serveru (ranní
+ * příprava mohla vzniknout na jiném zařízení), při výpadku sítě ta načtená.
+ */
+const saveDay = async (day: string) => {
+  const save = saver;
+  if (!save) return;
+  let base = preps.find(item => item.date === day);
+  if (loader) {
+    try {
+      const fresh = await loader(day);
+      if (fresh) base = fresh;
+    } catch { /* offline: použije se načtená verze */ }
+  }
+  const records = [...pending.values()].filter(record => record.day === day);
+  if (records.length === 0) return;
+  const prep = prepWithAnalyses(base, day, records, tradingSessions, Math.floor(Date.now() / 1000));
+  try {
+    await save(prep);
+  } catch (err) {
+    console.warn('[SessionAnalysis] uložení přípravy selhalo, zkusím znovu při další změně', err);
+    dirtyDays.add(day);
+  }
+};
+const scheduleSave = () => {
+  if (saveTimer != null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(flush, SAVE_DELAY_MS);
+};
 
 export function upsertSessionAnalysis(record: SessionAnalysisRecord): void {
-  const next = { ...snapshot(), [record.id]: record };
-  cache = next;
-  try { window.localStorage.setItem(RECORDS_KEY, JSON.stringify(next)); } catch { /* plné úložiště: zůstane v paměti */ }
+  pending.set(record.id, record);
+  dirtyDays.add(record.day);
   emit();
+  scheduleSave();
+}
+
+const migrateLegacy = () => {
+  let legacy: Records;
+  try {
+    const raw = window.localStorage.getItem(LEGACY_RECORDS_KEY);
+    legacy = raw ? JSON.parse(raw) as Records : {};
+  } catch { legacy = {}; }
+  const current = recordsFromPreps(preps);
+  let moved = 0;
+  for (const record of Object.values(legacy ?? {})) {
+    if (!record?.id || !record.day || !record.sessionId) continue;
+    const existing = current[record.id];
+    if (existing && (existing.updatedAt ?? 0) >= (record.updatedAt ?? 0)) continue;
+    pending.set(record.id, record);
+    dirtyDays.add(record.day);
+    moved += 1;
+  }
+  try { window.localStorage.removeItem(LEGACY_RECORDS_KEY); } catch { /* nic */ }
+  if (moved > 0) { emit(); scheduleSave(); }
+};
+
+/**
+ * App propisuje přípravy a funkci na uložení. `ready` = data uživatele jsou
+ * načtená (dřív se nic neukládá, aby se nepřepsala příprava ze serveru).
+ */
+export function publishDailyPreps(next: readonly DailyPrep[], ready: boolean, save: PrepSaver | null, load: PrepLoader | null = null): void {
+  preps = next;
+  saver = save;
+  loader = load;
+  // Zápis z grafu je hotový, jakmile ho přípravy obsahují v té verzi.
+  for (const [id, record] of pending) {
+    const prep = next.find(item => item.date === record.day);
+    const stored = prep?.sessionAnalyses?.[record.sessionId];
+    if (stored && (stored.updatedAt ?? 0) >= record.updatedAt && !dirtyDays.has(record.day)) pending.delete(id);
+  }
+  const becameReady = ready && !prepsReady;
+  prepsReady = ready;
+  emit();
+  if (becameReady) {
+    migrateLegacy();
+    if (dirtyDays.size > 0) scheduleSave();
+  }
 }
 
 const subscribe = (listener: () => void) => {
   const onStorage = (event: StorageEvent) => {
-    if (event.key === RECORDS_KEY || event.key === AUTO_HIDE_KEY) { cache = null; autoHideCache = null; listener(); }
+    if (event.key === AUTO_HIDE_KEY) { autoHideCache = null; listener(); }
   };
   window.addEventListener(CHANGE_EVENT, listener);
   window.addEventListener('storage', onStorage);

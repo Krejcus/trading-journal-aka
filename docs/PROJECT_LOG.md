@@ -81,7 +81,7 @@ ne úkoly.
 
 ## Deník
 
-### 2026-12-08 — Claude: pre-session analýza v LIVE grafu (náhled na větvi, neslito)
+### 2026-12-08 — Claude: pre-session analýza v LIVE grafu (PC i telefon, diktování, uložení do daily_preps)
 
 - Filip chce analýzu před session přímo v grafu místo jen v deníku. Rozhodnutí (8. 12.): analýza = jeden celek
   pro den a session (kresby, bias, kdy nevstupovat, poznámka); nikdy se nemaže, jen schová (ručně nebo X min po
@@ -94,8 +94,15 @@ ne úkoly.
   addedAt?}` (`SessionAnalysisLayer.tsx` přes `engine.onChange`, kresby z vrstvy/zrcadlení se neznačkují) a žije ve
   sdílené vrstvě `chart_drawings` jako každá jiná. Schování = `setDrawingLayerHiddenPredicate` v
   `chartDrawingLayer.ts`: schovaná kresba se grafu nedá do okna, takže ji graf nevidí ani nemůže smazat (diff maže
-  jen kresby, které graf měl). Plán (bias, změny, vyhodnocení) je ZATÍM jen v localStorage; po schválení do
-  `daily_preps` (DailyPrep.scenarios.sessions), aby deník a graf byly jedna data. Nic nesahá na příkazy ani kopírku.
+  jen kresby, které graf měl). Nic nesahá na příkazy ani kopírku.
+- Uložení (Filip „komplet postav a dej na live“): záznam je v `DailyPrep.sessionAnalyses[sessionId]` (jsonb `data`,
+  bez migrace DB), poznámka = `scenarios.sessions[].plan` karty v deníku, bias karty = aktuální bias analýzy
+  (`lib/sessionAnalysisPrep.ts`). Bias z deníku platí, dokud plán není uložený. Store (`sessionAnalysisStore.ts`)
+  zápis ukáže hned a uloží po 700 ms přes `handleSavePrep`, základem je čerstvá příprava dne ze serveru
+  (`storageService.getDailyPrepForDate`), ukládá až po načtení dat uživatele. `handleSavePrep` slučuje
+  `sessionAnalyses` podle `updatedAt`, aby starší verze z deníku nepřepsala novější analýzu. Staré záznamy
+  z localStorage náhledu se jednou převedou. Diktování (useDictation) u poznámek, důvodu biasu a vyhodnocení.
+  Nastavení „schovat po konci session“ zůstává na zařízení (localStorage).
 
 ### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
 

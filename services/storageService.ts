@@ -2028,6 +2028,18 @@ export const storageService = {
     return cached || [];
   },
 
+  /**
+   * Čerstvá příprava jednoho dne ze serveru (null = den ještě nemá přípravu).
+   * Při chybě sítě vyhodí — volající pak použije svou verzi.
+   */
+  async getDailyPrepForDate(date: string): Promise<DailyPrep | null> {
+    const userId = await getUserId();
+    if (!userId) throw new Error('Nepřihlášený uživatel');
+    const { data, error } = await supabase.from('daily_preps').select('id, date, data').eq('user_id', userId).eq('date', date).maybeSingle();
+    if (error) throw error;
+    return data ? ({ ...(data.data as DailyPrep), id: data.id, date: data.date } as DailyPrep) : null;
+  },
+
   async getDailyPreps(targetUserId?: string): Promise<DailyPrep[]> {
     const userId = targetUserId || await getUserId();
     if (!userId) return [];

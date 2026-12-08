@@ -3,7 +3,7 @@ import type { SessionConfig } from '../types';
 import type { StoredDrawingLike } from '../services/chartAnnotationMigration';
 
 /**
- * Pre-session analýza v grafu (náhled 8. 12. 2026, rozhodnutí Filipa):
+ * Pre-session analýza v grafu (rozhodnutí Filipa 8. 12. 2026):
  *
  * - Analýza patří jednomu dni a jedné session (Asie, Londýn, NY podle
  *   nastavení sessions). Kresby, bias, „kdy nevstupovat“ a poznámka tvoří
