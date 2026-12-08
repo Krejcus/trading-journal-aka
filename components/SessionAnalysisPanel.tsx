@@ -6,7 +6,7 @@ import type { MarketCandle } from '../services/marketDataCalculations';
 import { drawingLayerReady } from '../services/chartDrawingLayer';
 import {
   AUTO_HIDE_OPTIONS, BIAS_LABEL, analysisId, analysisLevels, analysisTagOf, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
-  type AnalysisBias, type AnalysisEvaluation, type SessionAnalysisRecord,
+  type AnalysisAddendum, type AnalysisBias, type AnalysisEvaluation, type AnalysisPhase, type SessionAnalysisRecord,
 } from '../lib/sessionAnalysis';
 import {
   setAnalysisAutoHide, setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
@@ -177,6 +177,58 @@ function VoiceTextarea({ value, onChange, dictate, colour, sheet, rows, classNam
       )}
       {dictate && <DictateButton colour={colour} sheet={sheet} onLive={onLive} onText={text => onChange(appendText(value, text))} />}
     </div>
+  );
+}
+
+/**
+ * Doplnění poznámky během session: původní text je zamčený, nový se přidá
+ * s časem (jako změna biasu), takže je vidět, co přibylo až v session.
+ */
+function Addenda({ field, record, phase, now, colour, sheet, muted, fieldClass, chipClass, onAdd }: {
+  field: AnalysisAddendum['field'];
+  record: SessionAnalysisRecord;
+  phase: AnalysisPhase;
+  now: number;
+  colour: string;
+  sheet: boolean;
+  muted: string;
+  fieldClass: string;
+  chipClass: string;
+  onAdd: (addendum: AnalysisAddendum) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const items = (record.addenda ?? []).filter(item => item.field === field).sort((a, b) => a.at - b.at);
+  const add = () => {
+    if (!draft.trim()) return;
+    onAdd({ at: now, field, text: draft.trim() });
+    setDraft('');
+  };
+  return (
+    <>
+      {items.length > 0 && (
+        <ul className="m-0 mt-1 list-none space-y-1 p-0 text-[12px]">
+          <AnimatePresence initial={false}>
+            {items.map(item => (
+              <motion.li key={item.at} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="flex gap-1.5">
+                <span className="mt-[1px] h-fit shrink-0 rounded-full px-1.5 text-[10px] font-bold tabular-nums" style={{ background: alpha(colour, 0.15), color: colour }}>+{clock(item.at)}</span>
+                <span className="whitespace-pre-wrap break-words">{item.text}</span>
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+      )}
+      {phase === 'during' && (
+        <div className="mt-1">
+          <VoiceTextarea rows={1} className={fieldClass} value={draft} onChange={setDraft} placeholder={`Doplnit (uloží se s časem ${clock(now)})`} aria-label="Doplnit během session"
+            onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); add(); } }}
+            dictate colour={colour} sheet={sheet} />
+          {draft.trim() && (
+            <button type="button" className={`${chipClass} mt-1 w-full`} style={{ background: colour, color: '#fff' }} onClick={add}>Přidat {clock(now)}</button>
+          )}
+        </div>
+      )}
+      {phase === 'during' && items.length === 0 && !draft && <p className={`m-0 mt-0.5 text-[10.5px] ${muted}`}>Původní plán je zamčený, doplnění se ukáže s časem.</p>}
+    </>
   );
 }
 
@@ -481,8 +533,10 @@ function PanelBody({
 
         <label className={heading} htmlFor="sa-notrade">{dot}Kdy nevstupovat</label>
         <VoiceTextarea id="sa-notrade" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={text => save({ noTrade: text })} dictate={phase === 'pre'} colour={colour} sheet={sheet} />
+        <Addenda field="noTrade" record={record} phase={phase} now={now} colour={colour} sheet={sheet} muted={muted} fieldClass={field} chipClass={chip(true)} onAdd={addendum => save({ addenda: [...(record.addenda ?? []), addendum] })} />
         <label className={heading} htmlFor="sa-note">{dot}Poznámka</label>
         <VoiceTextarea id="sa-note" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={text => save({ note: text })} dictate={phase === 'pre'} colour={colour} sheet={sheet} />
+        <Addenda field="note" record={record} phase={phase} now={now} colour={colour} sheet={sheet} muted={muted} fieldClass={field} chipClass={chip(true)} onAdd={addendum => save({ addenda: [...(record.addenda ?? []), addendum] })} />
 
         {phase === 'after' && (
           <motion.div {...item}>
