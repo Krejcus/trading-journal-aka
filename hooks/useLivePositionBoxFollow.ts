@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { LiveChartPosition } from '../lib/liveChartPosition';
-import { createLivePositionBoxFollower, type LiveBoxEngine, type LiveBoxLink } from '../lib/livePositionBox';
+import { createLivePositionBoxFollower, type LiveBoxEngine, type LiveBoxInstrument, type LiveBoxLink } from '../lib/livePositionBox';
 import { withoutChartHistory } from '../services/chartWorkspaceHistory';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
 
@@ -51,6 +51,8 @@ export function useLivePositionBoxFollow(options: {
   position: LiveChartPosition | null | undefined;
   target: string;
   events: readonly { kind: string; at: number }[] | null | undefined;
+  /** Nástroj obchodu: bez něj se automatický box (pozice bez nakresleného boxu) nezakládá. */
+  instrument?: LiveBoxInstrument;
 }): (api: ChartViewApi) => () => void {
   const enabled = useSyncExternalStore(subscribeLiveChartAutomation, () => getLiveChartAutomation().boxFollow, () => false);
   const latest = useRef(options);
@@ -66,7 +68,8 @@ export function useLivePositionBoxFollow(options: {
   const run = useCallback(() => {
     const panes = [...apis.current.entries()].flatMap(([api, since]) => {
       const engine = api.drawing?.engine as unknown as LiveBoxEngine | null | undefined;
-      return engine ? [{ engine, since }] : [];
+      const bars = () => api.controller.getBars().map(bar => ({ time: bar.ts / 1000, high: bar.high, low: bar.low }));
+      return engine ? [{ engine, since, bars }] : [];
     });
     follower.current!.step({ ...latest.current, now: Date.now(), panes });
   }, []);

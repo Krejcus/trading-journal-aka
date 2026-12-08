@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: automatický position box k pozici (Market, limit, přetažený SL/TP)
+
+- **Proč protahování nefungovalo:** box, ze kterého šla objednávka (⚡), appka po přijetí smaže
+  (`removePositionBoxAfterOrder`, výchozí zapnuto), takže protahování nemělo co najít. Market bez boxu box neměl nikdy.
+- **Nově (Filip 8. 12.):** pozice bez nakresleného boxu dostane box sama (`createAutoBox` v `lib/livePositionBox.ts`),
+  jakmile má SL nebo TP. Začíná vstupem (čas poslední události `entry`/`flip`, jinak teď), protahuje se a SL/TP
+  jde za čarami pozice (jen box `style.liveAuto`; nakreslený box se cenově nemění). Rozhodnutí Filipa (karta):
+  bez TP zelená = nejlepší cena od vstupu (jen svíčky celé po vstupu + cena trhu), bez SL červená = nejhorší.
+  SL v zisku (BE+) box neumí → drží dřívější SL. Neověřené příkazy / víc cen = drží dřívější cenu, nikdy „bez SL“.
+  Id `livebox-<směr>-<minuta vstupu>-<vstup v tickách>` je stejné na PC i telefonu (sdílená vrstva kreseb).
+  Smazaný automatický box se pro stejnou pozici znovu nezaloží (`dismissed` ve vazbě). Jen kresba, nic neodesílá
+  a z neověřeného stavu se nezakládá (INV-UI-01). Neověřeno na živé pozici v grafu.
+
 ### 2026-12-08 — Claude: TP k pozici, jejíž SL ze vstupu se vyplnil po částech
 
 - Živě (TEST014→TEST013, kopírka zapnutá): Long 4 MNQ se SL-only bracketem se vyplnil 1 + 3 → dva SL @ 26607
