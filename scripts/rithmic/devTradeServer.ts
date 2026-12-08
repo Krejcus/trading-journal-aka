@@ -1696,9 +1696,16 @@ async function main(): Promise<void> {
    * služba neobsluhuje (nově koupený), restart neblokuje — služba na něj nic nezapsala. null = identita leadera nejde
    * ověřit (skutečný účet) nebo ho přihlášení nevidí → nejde posoudit = riziko.
    */
+  /**
+   * Výchozí účet zmizel z přihlášení (8. 12. 2026: propka spálený účet odebrala, `remove_account_from_user`). Přihlášení
+   * má účty, ale výchozí mezi nimi není — ani tato, ani nová služba na něj nic nezapíše a nic na něm neuvidí. Předání
+   * (restart s jiným výchozím účtem) pak nesmí stát na tomto účtu, jinak by šla služba vyměnit jen ručním zastavením.
+   */
+  const leadGone = (): boolean => ALL_ACCOUNTS && chartAccountName !== undefined && chartAccountName !== UNVERIFIED_ACCOUNT
+    && (exec?.ownAccountId() ?? null) === null && sessionAccounts().length > 0 && !sessionAccounts().includes(chartAccountName);
   const servedIds = (): number[] | null => {
     const lead = exec?.ownAccountId() ?? null;
-    if (lead === null && (exec?.pinned() ?? false)) return null;
+    if (lead === null && (exec?.pinned() ?? false) && !leadGone()) return null;
     const ids = [lead, ...[...followerExecs.values()].map((item) => item.ownAccountId())].filter((id): id is number => typeof id === 'number');
     return ids.length > 0 ? ids : null;
   };
@@ -2306,7 +2313,7 @@ async function main(): Promise<void> {
     // Předání: v režimu se souhlasem vázané na souhlas, ve stálé službě (verze 2, část G) na identitu běhu (`runId`)
     // a PID — `grantUnchanged()` tam vrací true, vazbu nese `runId` v žádosti.
     const mayHandOff = (beforeRead = false) => servedIds() !== null && access.local && LIVE_TRADING && !CLOSE_ONLY && !draining && !activeCommands
-      && uncertainAccounts.size === 0 && grantUnchanged() && restartBudgetAvailable() && exec?.canRestart(CONTRACT)
+      && uncertainAccounts.size === 0 && grantUnchanged() && restartBudgetAvailable() && (leadGone() || exec?.canRestart(CONTRACT))
       // Stejné posouzení jako při ukončení: neznámá pozice kdekoli na účtu ani čerstvě odeslaný zápis (Codex 28. 11., 2. kolo, P1-4).
       && !(servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account, { ignoreSnapshot: beforeRead }) ?? []).length > 0)
       // Monotónní hodiny: posun systémového času nesmí zkrátit lhůtu (Codex 28. 11., 5. kolo, P2-3).
@@ -2378,6 +2385,23 @@ async function main(): Promise<void> {
                 if (accepted) prepared = { commandEpoch: epoch, routeEpoch, until: Date.now() + 1_500 };
               } catch { /* no confirmed flat state */ }
               finally { checkingRestart = false; }
+            }
+            if (!accepted) {
+              // Proč předání neprošlo (8. 12. 2026: odmítnutí bez důvodu se muselo hádat). Jen výpis, nic neřídí.
+              try {
+                const why = [
+                  servedIds() === null ? 'služba nemá účet (výchozí chybí?)' : null,
+                  draining ? 'probíhá ukončování' : null,
+                  activeCommands ? `běží příkazy (${activeCommands})` : null,
+                  uncertainAccounts.size ? `nejistý zápis: ${[...uncertainAccounts].join(', ')}` : null,
+                  !restartBudgetAvailable() ? 'chybí rezerva přihlášení/dotazů' : null,
+                  !(leadGone() || exec?.canRestart(CONTRACT)) ? 'výchozí účet není v klidu (pozice, příkazy, blokace)' : null,
+                  !otherExecsForRestart().every((item) => item.canRestart(CONTRACT)) ? 'jiný účet není v klidu' : null,
+                  copier ? copier.restartProblem() : copierFileProblem(),
+                  lastWriteAt !== null && performance.now() - lastWriteAt < 5_000 ? 'zápis před méně než 5 s' : null,
+                ].filter(Boolean);
+                console.log(`[předání] odmítnuto: ${why.join(' · ') || 'stav se změnil během kontroly'}`);
+              } catch { /* jen výpis */ }
             }
             send(socket, accepted ? { type: 'maintenanceReady' } : { type: 'maintenanceReply', accepted: false });
             return;
