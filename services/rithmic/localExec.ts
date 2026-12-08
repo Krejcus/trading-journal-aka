@@ -2192,18 +2192,28 @@ export class LocalExec {
           }
           const lone = working.length === 1 ? working[0] : null;
           // Druhá noha k ochraně ZE VSTUPU (vstup odešel jen se SL nebo jen s TP, 26. 11. 2026): jediný otevřený vstup
-          // s ochranou, plně vyplněný, a jeho jediná noha opačného druhu kryje celou pozici. Noha se uvolní (adaptér
+          // s ochranou, plně vyplněný, a jeho nohy opačného druhu kryjí celou pozici. Nohy se uvolní (adaptér
           // uzavře záznam ochrany vstupu) a obě se zadají jako svázaný pár — stejný postup jako u samostatné ochrany.
+          // Vstup vyplněný po částech (8. 12. 2026): Rithmic dá ke každému vyplnění vlastní nohu (např. SL 1 + 3 ks).
+          // Bere se jen sada, kde VŠECHNY pracující příkazy kontraktu jsou nohy toho vstupu, stejné role a stejné ceny.
           const soleBracket = this.broker.listBrackets(accountId).filter((bracket) => bracket.symbol === symbol && !bracket.closed);
-          const entryLeg = lone && soleBracket.length === 1 ? soleBracket[0].legs.find((leg) => leg.orderId === lone.brokerOrderId) : undefined;
-          const swapEntryId = lone && entryLeg && soleBracket[0].legs.filter((leg) => { const order = this.orders.get(leg.orderId); return order !== undefined && !TERMINAL.has(order.status); }).length === 1
-            && entryLeg.role === (kind === 'stop' ? 'target' : 'stop')
+          const bracketLegs = soleBracket.length === 1 ? soleBracket[0].legs : [];
+          const legRole = kind === 'stop' ? 'target' : 'stop';
+          const legPrice = (order: BrokerOrder) => (legRole === 'stop' ? order.stopPrice : order.limitPrice);
+          const entryLegSet = working.length > 0 && working.every((order) => bracketLegs.some((leg) => leg.orderId === order.brokerOrderId && leg.role === legRole))
+            && working.every((order) => order.status === 'working' && order.side === exitSide && order.filledQuantity === 0
+              && legPrice(order) !== undefined && legPrice(order) === legPrice(working[0]))
+            && working.reduce((sum, order) => sum + order.quantity, 0) === quantity
+            && bracketLegs.filter((leg) => { const order = this.orders.get(leg.orderId); return order !== undefined && !TERMINAL.has(order.status); }).length === working.length;
+          const swapEntryId = entryLegSet
             && this.broker.bracketState(accountId, soleBracket[0].entryId).state === 'protected'
             && TERMINAL.has(this.orders.get(soleBracket[0].entryId)?.status ?? '')
             && this.broker.unresolvedBracketTags(accountId, symbol).length === 0 ? soleBracket[0].entryId : null;
-          const pairWith = lone && (lone.tag?.startsWith(PROTECT_TAG) ? lone.orderType === (kind === 'stop' ? 'Limit' : 'Stop') : swapEntryId !== null)
-            && lone.status === 'working' && lone.side === exitSide && lone.filledQuantity === 0 && lone.quantity === quantity
-            && (kind === 'stop' ? lone.limitPrice : lone.stopPrice) !== undefined ? lone : null;
+          // Nohy, které výměna zruší (samostatná ochrana = jedna; nohy vstupu = všechny jeho nohy).
+          const pairLegs: BrokerOrder[] = swapEntryId !== null ? working
+            : lone && lone.tag?.startsWith(PROTECT_TAG) && lone.orderType === (kind === 'stop' ? 'Limit' : 'Stop')
+              && lone.status === 'working' && lone.side === exitSide && lone.filledQuantity === 0 && lone.quantity === quantity ? [lone] : [];
+          const pairWith = pairLegs.length > 0 && (kind === 'stop' ? pairLegs[0].limitPrice : pairLegs[0].stopPrice) !== undefined ? pairLegs[0] : null;
           // SL pro NEKRYTÝ zbytek pozice složené z víc částí (některé s ochranou, některé bez): samostatný Stop jen
           // na kusy, které žádný vstup s ochranou nekryje. Kryje jiné kusy než nohy vstupů, takže po vyplnění
           // kterékoli z nich zbytek sedí. Jen SL (TP zbytku by potřeboval svázání se SL — to služba pro část neumí).
@@ -2297,8 +2307,8 @@ export class LocalExec {
               // 1) Zrušit původní nohu a POČKAT na potvrzení stavem. Bez potvrzení se pár nezadává (hrozily by dvě ochrany).
               try {
                 if (swapEntryId !== null && !pairWith.tag?.startsWith(PROTECT_TAG)) {
-                  // Noha vstupu: zruší ji adaptér a záznam ochrany vstupu uzavře. Bez potvrzení se pár nezadává.
-                  const released = await this.broker.releaseBracketLeg(accountId, swapEntryId);
+                  // Nohy vstupu: zruší je adaptér a záznam ochrany vstupu uzavře. Bez potvrzení se pár nezadává.
+                  const released = await this.broker.releaseBracketLeg(accountId, swapEntryId, pairLegs.map((leg) => leg.brokerOrderId));
                   if (!released) return fail('protect-replace-uncertain', `zrušení původního ${kind === 'stop' ? 'TP' : 'SL'} ze vstupu není potvrzené — nový pár nezadávám; ověř u brokera, jakou ochranu pozice má`);
                 } else {
                   await this.broker.cancelOrder(accountId, pairWith.brokerOrderId);
@@ -2310,12 +2320,14 @@ export class LocalExec {
               }
               const deadline = this.now() + (this.config.moveConfirmMs ?? 1_500);
               for (;;) {
-                const old = this.orders.get(pairWith.brokerOrderId);
-                if (old && TERMINAL.has(old.status)) {
-                  if (old.status !== 'canceled' || old.filledQuantity > 0) return fail('protect-replace-interrupted', `původní ${kind === 'stop' ? 'TP' : 'SL'} se mezitím vyplnil — druhou ochranu nezadávám, zkontroluj pozici`);
+                const olds = pairLegs.map((leg) => this.orders.get(leg.brokerOrderId));
+                if (olds.every((old) => old && TERMINAL.has(old.status))) {
+                  if (olds.some((old) => old!.status !== 'canceled' || old!.filledQuantity > 0)) return fail('protect-replace-interrupted', `původní ${kind === 'stop' ? 'TP' : 'SL'} se mezitím vyplnil — druhou ochranu nezadávám, zkontroluj pozici`);
                   // Víc kusů: pozdní dílčí vyplnění staré nohy by dalo pár na víc kusů, než pozice má (obrat pozice).
                   if (quantity > 1) {
-                    const problem = await this.canceledUnfilled(accountId, pairWith.brokerOrderId);
+                    // Všechny nohy naráz: společné usazovací okno, ať pozice není bez ochrany déle, než musí.
+                    const problems = await Promise.all(pairLegs.map((leg) => this.canceledUnfilled(accountId, leg.brokerOrderId)));
+                    const problem = problems.find(Boolean);
                     if (problem) return fail('protect-replace-interrupted', `původní ${kind === 'stop' ? 'TP' : 'SL'} je zrušený, ale ${problem} — nový pár nezadávám, zkontroluj pozici a její ochranu`);
                   }
                   break;
