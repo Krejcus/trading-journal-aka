@@ -94,6 +94,9 @@ ne úkoly.
 - **Position box:** protahování boxu s pozicí (jen kresba) se zastavilo natrvalo, když v `localStorage`
   zůstala vazba s jiným cílem (skupina / účet) — krok skončil hned a vazbu nikdy nesmazal. Vazba je teď
   uložená zvlášť pro každý cíl; stará společná se převezme jen pro svůj cíl. Nic neodesílá (INV-UI).
+- **Karty po návratu do LIVE:** po přepnutí na Kopírku a zpět znovu vyskočily dávno ukázané karty stavu
+  (např. „Části pozice mají ochranu na různých cenách“), protože se komponenta karet založila znovu.
+  `createExtraToastMemory` (modul) pamatuje ukázané a zavřené karty; znovu se ukáže jen nezavřená trvalá.
 ### 2026-12-08 — Claude: nevzaté obchody („co by kdyby“) a přejmenování „Zmeškaný“ → „Nevzatý“
 
 - Filip chce zaznamenávat obchody, které neudělal: v grafu natáhne position box, klikne „Nevzatý“ a popíše ho
