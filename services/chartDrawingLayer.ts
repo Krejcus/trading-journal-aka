@@ -129,8 +129,27 @@ export const drawingWindowBounds = (fromDay: string, toDay: string): DrawingWind
   start: pragueDayStart(fromDay),
   end: pragueDayStart(nextDay(toDay)),
 });
+/**
+ * Schované kresby (pre-session analýza schovaná ručně nebo po konci session).
+ * Graf je nedostane do okna, takže je nevidí a ani je nemůže smazat — diff
+ * okna maže jen kresby, které graf měl. Ve vrstvě i na serveru zůstávají.
+ */
+let hiddenPredicate: ((drawing: StoredDrawingLike) => boolean) | null = null;
+export const setDrawingLayerHiddenPredicate = (predicate: ((drawing: StoredDrawingLike) => boolean) | null): void => {
+  hiddenPredicate = predicate;
+  notify();
+};
+/** Změnilo se, co je schované — grafy si srovnají okno. */
+export const refreshDrawingLayerVisibility = (): void => notify();
+const rowHidden = (row: ChartDrawingRow): boolean => {
+  if (!hiddenPredicate) return false;
+  try { return hiddenPredicate(row.drawing); } catch { return false; }
+};
+/** Živé (nesmazané) řádky vrstvy — pro čtení kreseb analýzy. */
+export const drawingLayerLiveRows = (): ChartDrawingRow[] => Object.values(cache.rows).filter(row => row.deletedAt === null);
 const rowInBounds = (row: ChartDrawingRow, bounds: DrawingWindowBounds): boolean => {
   if (row.deletedAt !== null) return false;
+  if (rowHidden(row)) return false;
   if (row.carryForward) return row.startTime < bounds.end;
   return row.startTime < bounds.end && row.endTime >= bounds.start;
 };

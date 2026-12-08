@@ -1,4 +1,6 @@
 import { inReviewQueue, REVIEW_QUEUE_SINCE_MS } from './lib/tradeReviewFacts';
+import { publishDailyPreps, publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
+import { mergeAnalysisMaps } from './lib/sessionAnalysisPrep';
 import { coalescedJournalRead } from './services/coalescedJournalRead';
 import { filterHistoryTrades } from './lib/historyTradeFilter';
 import { aggregateHistoryTrades, tradeDetailMembers } from './lib/tradeHistoryPresentation';
@@ -242,6 +244,7 @@ const DEFAULT_ACCOUNT: Account = {
 
 // Widget min/max constraints for react-grid-layout (lg = 12 cols)
 const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
+  what_if: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
   avg_win_loss: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
   streak: { minW: 4, minH: 2, maxW: 6, maxH: 4 },
   discipline_streak: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
@@ -270,6 +273,7 @@ const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: num
 
 // Widget constraints for xxl breakpoint (24 cols) — doubled widths
 const WIDGET_CONSTRAINTS_XXL: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
+  what_if: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
   avg_win_loss: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
   streak: { minW: 3, minH: 2, maxW: 12, maxH: 4 },
   discipline_streak: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
@@ -850,6 +854,8 @@ const App: React.FC = () => {
   }, [isUserFromDb, currentUser]);
 
   const [dailyPreps, setDailyPreps] = useState<DailyPrep[]>([]);
+  const dailyPrepsRef = useRef<DailyPrep[]>([]);
+  dailyPrepsRef.current = dailyPreps;
   const [dailyReviews, setDailyReviews] = useState<DailyReview[]>([]);
 
   const [userEmotions, setUserEmotions] = useState<CustomEmotion[]>([
@@ -910,6 +916,10 @@ const App: React.FC = () => {
   }, [dashboardMode]);
   useEffect(() => () => { worldShiftTimers.current.forEach(clearTimeout); }, []);
   const [sessions, setSessions] = useState<SessionConfig[]>(DEFAULT_SESSIONS);
+  // Pre-session analýza v LIVE grafu bere sessions z nastavení (graf je načtený líně, mimo props).
+  useEffect(() => { publishTradingSessions(sessions); }, [sessions]);
+  // Schované pre-session analýzy se grafům nedávají do okna kreseb (nic se nemaže).
+  useEffect(() => startAnalysisVisibilityWatch(), []);
   // Samostatná sada sessionů pro backtest svět. Prázdné = použij živé `sessions` (fallback).
   const [backtestSessions, setBacktestSessions] = useState<SessionConfig[]>([]);
   const [activeBacktestRun, setActiveBacktestRun] = useState<BacktestRun | null>(null);
@@ -1777,6 +1787,13 @@ const App: React.FC = () => {
 
   const handleSavePrep = useCallback((prep: DailyPrep): Promise<void> => {
     isPrepsDirty.current = true;
+    // Analýzy session z grafu: starší verze přípravy (např. otevřený deník)
+    // nesmí přepsat novější záznam analýzy.
+    const previousPrep = dailyPrepsRef.current.find(p => p.date === prep.date);
+    if (previousPrep?.sessionAnalyses || prep.sessionAnalyses) {
+      prep = { ...prep, sessionAnalyses: mergeAnalysisMaps(previousPrep?.sessionAnalyses, prep.sessionAnalyses) };
+    }
+    dailyPrepsRef.current = [...dailyPrepsRef.current.filter(p => p.date !== prep.date), prep];
     setDailyPreps(prev => [...prev.filter(p => p.date !== prep.date), prep]);
 
     if (savingPrepDate.current === prep.date) {
@@ -1808,6 +1825,12 @@ const App: React.FC = () => {
         }
       });
   }, [saveWithRetry]);
+
+  // Analýzy session v grafu se ukládají do ranní přípravy dne (jedna data s deníkem).
+  const sessionAnalysisReady = isInitialLoadDone && !!loadedUserId && loadedUserId === session?.user?.id;
+  useEffect(() => {
+    publishDailyPreps(dailyPreps, sessionAnalysisReady, prep => handleSavePrep(prep), date => storageService.getDailyPrepForDate(date), loadedUserId);
+  }, [dailyPreps, sessionAnalysisReady, handleSavePrep, loadedUserId]);
 
   const handleSaveReview = useCallback((rev: DailyReview): Promise<void> => {
     isReviewsDirty.current = true;
@@ -3280,6 +3303,10 @@ const App: React.FC = () => {
   const baseFilteredTrades = useMemo(() => filterHistoryTrades(
     trades, accounts, archivedAccounts, filters, dashboardMode,
   ), [trades, accounts, archivedAccounts, filters, dashboardMode]);
+  // „Co by kdyby“: stejné filtry, ale nevzaté obchody vždy (jinak je výchozí filtr skryje).
+  const whatIfTrades = useMemo(() => filterHistoryTrades(
+    trades, accounts, archivedAccounts, { ...filters, executionStatuses: ['Valid', 'Invalid', 'Missed'] }, dashboardMode,
+  ), [trades, accounts, archivedAccounts, filters, dashboardMode]);
   const filteredDisplayTrades = useMemo(() => viewMode === 'combined'
     ? aggregateHistoryTrades(baseFilteredTrades) : baseFilteredTrades, [baseFilteredTrades, viewMode]);
   // Deník dne: všechny účty sloučeně, nezávisle na (schovaných) filtrech.
@@ -4437,6 +4464,7 @@ const App: React.FC = () => {
                     <Dashboard
                       labTopLeak={labTopLeak}
                       stats={filteredStatsWithDrawdown}
+                      whatIfTrades={whatIfTrades}
                       theme={theme}
                       preps={dailyPreps}
                       reviews={dailyReviews}

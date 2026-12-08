@@ -1353,7 +1353,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
                         const status = trade.executionStatus || (trade.isValid === false ? 'Invalid' : 'Valid');
                         if (status === 'Missed') return (
                           <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold border flex items-center gap-1 bg-blue-500/10 text-blue-400 border-blue-500/20">
-                            <Clock size={9} strokeWidth={3} /> Missed
+                            <Clock size={9} strokeWidth={3} /> Nevzatý
                           </span>
                         );
                         if (status === 'Invalid') return (
@@ -1601,7 +1601,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
                           isWin ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20' :
                             'bg-rose-500/10 text-rose-500 border-rose-500/20'
                           }`}>
-                          {isMissed ? 'MISSED' : trade.direction}
+                          {isMissed ? 'NEVZATÝ' : trade.direction}
                         </span>
                       </td>
                       <td className="px-6 py-3">

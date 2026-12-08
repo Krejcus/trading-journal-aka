@@ -3,7 +3,7 @@ export const dashboardTradeFields = [
   'entryPrice', 'exitPrice', 'stopLoss', 'takeProfit', 'quantity', 'signal', 'session',
   'backtestRunId', 'confidence', 'rr', 'duration', 'durationMinutes', 'isValid', 'groupId',
   'phase', 'htfConfluence', 'ltfConfluence', 'autoConfluence', 'mistakes', 'emotions',
-  'planAdherence', 'executionStatus', 'needsReview', 'exitReason', 'copierTradeId',
+  'planAdherence', 'executionStatus', 'needsReview', 'exitReason', 'missedReason', 'copierTradeId',
   'copierEpisodeId', 'copierSnapshots', 'journalSupersededBy', 'pnlEstimated', 'setupType', 'miniViewRange',
   'miniViewLayout', 'miniViewSecondaryRange', 'miniViewSecondaryTimeframe',
   'positionSize', 'isMaster', 'masterTradeId', 'entryTime', 'entryDate',

@@ -3,6 +3,7 @@ import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallba
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Trade, TradeStats, DailyPrep, DailyReview, DashboardWidgetConfig, DashboardLayouts, SessionConfig, TimeStat, MonthlyData, IronRule, Account, CustomEmotion, DashboardMode, User, PnLDisplayMode, BusinessPayout, EquityPoint } from '../types';
+import { whatIfStats } from '../lib/missedTrade';
 import { formatPnL, formatTradePnL, formatCurrency } from '../utils/formatPnL';
 import { calculateRStatistics, tradeRMultiple } from '../utils/tradeRisk';
 import { currencyService, ExchangeRates } from '../services/currencyService';
@@ -64,6 +65,8 @@ import { reuseMonteCarloInput, type MonteCarloInput } from '../lib/monteCarloInp
 
 interface DashboardProps {
   stats: TradeStats;
+  /** Obchody pro „Co by kdyby“ včetně nevzatých (výchozí filtr je skrývá). */
+  whatIfTrades?: Trade[];
   /** Top leak z Lab detektorů — počítá App ze STEJNÝCH vstupů jako záložka Lab
    *  (celý svět, merged účty, preps). Widget si ho nesmí počítat z scoped stats. */
   labTopLeak?: LeakFinding | null;
@@ -746,6 +749,47 @@ const PropDrawdownRoomWidget: React.FC<{
   );
 };
 
+// ── Co by kdyby: skutečné obchody vedle nevzatých (executionStatus Missed). Nevzaté se do skutečných nemíchají. ──
+const WhatIfWidget: React.FC<{ trades: Trade[]; theme: any }> = ({ trades, theme }) => {
+  const data = useMemo(() => whatIfStats(trades), [trades]);
+  const maxReason = Math.max(1, ...data.byReason.map(row => Math.abs(row.pnl)));
+  const pct = (value: number) => `${Math.round(value * 100)} %`;
+  const avg = (value: number | null) => value == null ? '' : ` · ${value >= 0 ? '+' : '−'}${Math.abs(value).toFixed(1)}R`;
+  return (
+    <div className="p-6 rounded-[32px] glass-panel h-full flex flex-col min-h-0">
+      <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] mb-3">
+        <Timer size={13} className="text-blue-400" /> Co by kdyby
+        <InfoIcon text="Skutečné obchody vedle nevzatých (position box označený v grafu jako Nevzatý). Nevzaté se do P&L, kalendáře ani limitů nepočítají; výsledek je bez poplatků." theme={theme} />
+      </h3>
+      {data.missed.count === 0 ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-1 text-center">
+          <Timer size={22} className="text-blue-400/70" />
+          <p className="text-xs font-bold text-slate-500">Zatím žádný nevzatý obchod</p>
+          <p className="text-[10px] text-slate-500">V grafu vyber position box a klikni na Nevzatý.</p>
+        </div>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-y-auto">
+          <div className="grid grid-cols-3 gap-2">
+            <div><p className="text-[10px] font-bold text-slate-500">Skutečně</p><p className={`text-lg font-black font-mono ${data.real.pnl >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>{_money(data.real.pnl)}</p><p className="text-[10px] text-slate-500">{data.real.count} · {pct(data.real.winRate)}{avg(data.real.avgR)}</p></div>
+            <div><p className="text-[10px] font-bold text-slate-500">Nevzaté by daly</p><p className="text-lg font-black font-mono text-blue-400">{_money(data.missed.pnl)}</p><p className="text-[10px] text-slate-500">{data.missed.count} · {pct(data.missed.winRate)}{avg(data.missed.avgR)}</p></div>
+            <div><p className="text-[10px] font-bold text-slate-500">Kdybys vzal vše</p><p className="text-lg font-black font-mono text-[var(--text-primary)]">{_money(data.total)}</p></div>
+          </div>
+          <div>
+            <p className="text-[10px] font-bold text-slate-500 mb-1">Podle důvodu</p>
+            {data.byReason.map(row => (
+              <div key={row.reason} className="grid grid-cols-[minmax(0,7rem)_minmax(0,1fr)_auto] items-center gap-2 text-[11px] py-0.5">
+                <span className="truncate font-semibold">{row.reason}</span>
+                <span className="h-2 rounded-full bg-slate-500/15 overflow-hidden"><span className={`block h-full rounded-full ${row.pnl >= 0 ? 'bg-blue-500' : 'bg-rose-500'}`} style={{ width: `${Math.abs(row.pnl) / maxReason * 100}%` }} /></span>
+                <span className={`font-mono font-bold ${row.pnl >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>{_money(row.pnl)}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 const MASTER_WIDGET_LIST = [
   { id: 'avg_win_loss', label: 'Avg Win/Loss', category: 'KPIs', icon: <ArrowUp size={18} />, description: 'Poměr průměrného zisku a ztráty.', preview: <div className="text-emerald-500 font-black text-xl">3.40</div>, defaultRowSpan: 1 },
   { id: 'streak', label: 'Current Streak', category: 'Psychologie', icon: <Zap size={18} />, description: 'Aktuální série výher/proher.', preview: <div className="text-blue-500 font-black text-xs">Streak: 5 days</div>, defaultRowSpan: 1 },
@@ -753,6 +797,7 @@ const MASTER_WIDGET_LIST = [
   { id: 'challenge_target', label: 'Challenge Cíl', category: 'KPIs', icon: <Flag size={18} />, description: 'Sleduje postup k profit targetu (10%).', preview: <div className="text-blue-500 font-black text-xs">Progress: 45%</div>, defaultRowSpan: 1 },
   { id: 'kpi_pnl', label: 'Net P&L', category: 'KPIs', icon: <Trophy size={18} />, description: 'Čistý zisk nebo ztráta účtu.', preview: <div className={`${COLORS.textProfit} font-black text-xl`}>$215,873</div>, defaultRowSpan: 1 },
   { id: 'kpi_winrate', label: 'Trade win %', category: 'KPIs', icon: <Activity size={18} />, description: 'Procento vítězných obchodů.', preview: <div className="text-blue-500 font-black text-xl">57.97%</div>, defaultRowSpan: 1 },
+  { id: 'what_if', label: 'Co by kdyby', category: 'Analýza', icon: <Timer size={18} />, description: 'Skutečné obchody vedle nevzatých a kolik stojí který důvod.', preview: <div className="text-blue-500 font-black text-xs">+$1 187 kdyby</div>, defaultRowSpan: 2 },
   { id: 'kpi_execution_rate', label: 'Execution %', category: 'KPIs', icon: <Target size={18} />, description: 'Procento signálů, které jsi reálně vzal.', preview: <div className="text-orange-500 font-black text-xl">92%</div>, defaultRowSpan: 1 },
   { id: 'kpi_profit_factor', label: 'Profit factor', category: 'KPIs', icon: <BarChart3 size={18} />, description: 'Poměr hrubých zisků a ztrát.', preview: <div className={`${COLORS.textProfit} font-black text-xl`}>19.89</div>, defaultRowSpan: 1 },
   { id: 'kpi_day_winrate', label: 'Day win %', category: 'KPIs', icon: <CalendarIcon size={18} />, description: 'Procento ziskových obchodních dnů.', preview: <div className="text-purple-500 font-black text-xl">62.15%</div>, defaultRowSpan: 1 },
@@ -1028,7 +1073,7 @@ const ProKpiCard: React.FC<{
         { name: `Vítězné ${unit.toLowerCase()}`, value: data.wins || 0, fill: COLORS.profit, unit },
         { name: `BE ${unit.toLowerCase()}`, value: data.be || 0, fill: '#3b82f6', unit },
         { name: `Ztrátové ${unit.toLowerCase()}`, value: data.losses || 0, fill: COLORS.loss, unit },
-        { name: `Zmeškané ${unit.toLowerCase()}`, value: data.missed || 0, fill: '#64748b', unit },
+        { name: `Nevzaté ${unit.toLowerCase()}`, value: data.missed || 0, fill: '#64748b', unit },
       ].filter(d => d.value >= 0);
       const chartData = gaugeData.filter(d => d.value > 0);
       if (chartData.length === 0) chartData.push({ name: 'Žádná data', value: 1, fill: isDark ? '#334155' : '#e2e8f0', unit: '' });
@@ -1092,7 +1137,7 @@ const ProKpiCard: React.FC<{
               </SmartTooltip>
             )}
             {data.missed !== undefined && data.missed > 0 && (
-              <SmartTooltip text={`Zmeškané ${unit.toLowerCase()}`} subtext={`${data.missed} ${unit}`} color="#64748b" theme={theme}>
+              <SmartTooltip text={`Nevzaté ${unit.toLowerCase()}`} subtext={`${data.missed} ${unit}`} color="#64748b" theme={theme}>
                 <div className="relative" onMouseEnter={() => { const idx = chartData.findIndex(d => d.fill === '#64748b'); if (idx >= 0) setActiveIndex(idx); }} onMouseLeave={() => setActiveIndex(-1)}>
                   <span className={`text-[var(--text-muted)] text-[11px] font-bold tabular-nums cursor-help min-w-[18px] text-center block`}>{data.missed}</span>
                 </div>
@@ -1422,7 +1467,7 @@ const EdgeDrilldownModal: React.FC<{
                 </div>
                 <div className="flex items-center gap-2 shrink-0 pl-2">
                   {rr != null && <span className={`text-[10px] font-black font-mono ${rr >= 0 ? 'text-emerald-500/70' : 'text-rose-500/70'}`}>{rr >= 0 ? '+' : ''}{rr.toFixed(2)}R</span>}
-                  <span className={`text-sm font-black font-mono ${isMissed ? 'text-blue-400' : ((t.pnl || 0) >= 0 ? 'text-emerald-500' : 'text-rose-500')}`}>{isMissed ? '±' : formatTradePnl(t)}</span>
+                  <span className={`text-sm font-black font-mono ${isMissed ? 'text-blue-400' : ((t.pnl || 0) >= 0 ? 'text-emerald-500' : 'text-rose-500')}`}>{formatTradePnl(t)}</span>
                 </div>
               </div>
             );
@@ -1640,7 +1685,7 @@ const SessionBreakdownWidget: React.FC<{ trades: any[], theme: 'dark' | 'light' 
 };
 
 const Dashboard: React.FC<DashboardProps> = ({
-  stats, labTopLeak, theme, preps, reviews, layouts: savedLayouts, sessions, ironRules, onUpdateLayouts,
+  stats, whatIfTrades, labTopLeak, theme, preps, reviews, layouts: savedLayouts, sessions, ironRules, onUpdateLayouts,
   isEditing, onCloseEdit, accounts, emotions, viewMode, dashboardMode,
   setDashboardMode, onDeleteTrade, onUpdateTrade, user, pnlDisplayMode, exchangeRates,
   allTrades = [], payouts = [],
@@ -2172,6 +2217,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         );
       }
       case 'prop_drawdown_room': return <PropDrawdownRoomWidget summaries={drawdownSummaries} theme={theme} isCombined={viewMode === 'combined'} />;
+      case 'what_if': return <WhatIfWidget trades={whatIfTrades ?? stats.trades ?? []} theme={theme} />;
       case 'kpi_winrate': {
         const { winCount, beCount, lossCount, totalCount } = kpiData;
         const winRate = totalCount > 0 ? ((winCount / totalCount) * 100).toFixed(1) : '0.0';
@@ -2240,7 +2286,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             data={{ wins: executedSignals, missed: missedSignals }}
             subValue={`${executedSignals}/${allSignals} signálů`}
             icon={<div className="bg-orange-100 text-orange-600 p-1 rounded-lg dark:bg-orange-500/20"><Target size={14} /></div>}
-            info="Procento signálů, které jsi skutečně zexekutoval. Zmeškané obchody snižují toto číslo."
+            info="Procento signálů, které jsi skutečně zexekutoval. Nevzaté obchody snižují toto číslo."
           />
         );
       }
