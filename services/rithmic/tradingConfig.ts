@@ -22,6 +22,11 @@ export interface TradingFeatures {
   multiEntry: boolean;
   /** Přikoupení bez SL/TP do pozice bez ochrany (jen když SL není povinný). */
   bareAdd: boolean;
+  /**
+   * Přikoupení Marketem bez SL/TP do pozice se samostatným SL; služba pak SL zvětší na celou pozici (jen když SL není
+   * povinný — přikoupené kusy jsou krátce bez ochrany). Filip 7. 12. 2026.
+   */
+  stopAdd: boolean;
 }
 
 export interface TradingConfig {
@@ -48,7 +53,7 @@ export interface TradingConfig {
   installedCommit: string;
 }
 
-export const NO_FEATURES: TradingFeatures = { pendingAdd: false, multiPairSwap: false, entrySplit: false, multiEntry: false, bareAdd: false };
+export const NO_FEATURES: TradingFeatures = { pendingAdd: false, multiPairSwap: false, entrySplit: false, multiEntry: false, bareAdd: false, stopAdd: false };
 
 export type TradingConfigResult = { ok: true; config: TradingConfig } | { ok: false; problem: string };
 
@@ -105,6 +110,8 @@ export function parseTradingConfig(raw: unknown, expected: { system: string; use
   }
   // Přikoupení bez SL/TP jen když SL není povinný (jinak by obcházelo povinný SL).
   if (features.bareAdd && requireStop) features.bareAdd = false;
+  // Totéž pro přikoupení se zvětšením SL: přikoupený kus je do zvětšení SL bez ochrany.
+  if (features.stopAdd && requireStop) features.stopAdd = false;
   // Plný identifikátor commitu (40 nebo 64 znaků) — prefix by připustil jiný commit se stejným začátkem.
   if (!text(c.installedCommit, 64) || !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(c.installedCommit)) return { ok: false, problem: 'konfigurace obchodu nemá platný nainstalovaný commit — spusť instalátor služby' };
   // Followeři jen jako pole (text z lucid.env se do konfigurace převádí v instalátoru). Neplatné = celá konfigurace neplatná.
@@ -270,6 +277,7 @@ export function planInstallConfig(input: { previousRaw: unknown; system: string;
   if (parsed.ok === false) return { ok: false, problem: parsed.problem };
   const config = parsed.config;
   if (features.bareAdd && !config.features.bareAdd) return { ok: false, problem: 'bareAdd jde jen s --sl nepovinny' };
+  if (features.stopAdd && !config.features.stopAdd) return { ok: false, problem: 'stopAdd jde jen s --sl nepovinny' };
   const changes: string[] = [];
   if (!previous) changes.push('první instalace');
   else if (!base) changes.push('předchozí konfigurace je neplatná — počítám od výchozích hodnot');

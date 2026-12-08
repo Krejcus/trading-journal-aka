@@ -1019,7 +1019,8 @@ const LiveOrderTicket: React.FC<Props> = ({
     : entryScaleIn && draft.side !== entryScaleIn.side ? 'V pozici jde jen přikoupit na její stranu — zmenšit / otočit ji z panelu nejde (zavři ×).'
     : scaleIn && soloLabel && draft.type !== 'market' ? 'Přikoupit lze Marketem. Čekající příkaz by po zavření pozice mohl otevřít nový obchod.'
     : scaleIn && scaleIn.pendingAdd ? 'Předchozí přikoupení ještě čeká — nejdřív ať se vyplní, nebo ho zruš.'
-    : scaleIn && (draft.stopLoss !== scaleIn.stopLoss || draft.takeProfit !== scaleIn.targetPrice) ? (scaleIn.stopLoss == null && scaleIn.targetPrice == null ? 'Pozice nemá SL/TP — přikoupit jde jen bez nich; ochranu pak přidej na celou pozici.' : 'Přikoupení musí mít SL a TP pozice — nic se neodešle, dokud nesedí.')
+    : scaleIn && scaleIn.growStop === true && draft.type !== 'market' ? 'Do pozice se samostatným SL jde přikoupit jen Marketem (SL se pak zvětší na celou pozici).'
+    : scaleIn && (draft.stopLoss !== scaleIn.stopLoss || draft.takeProfit !== scaleIn.targetPrice) ? (scaleIn.growStop === true ? 'Pozici hlídá samostatný SL — přikup Marketem bez SL/TP; SL se pak sám zvětší na celou pozici.' : scaleIn.stopLoss == null && scaleIn.targetPrice == null ? 'Pozice nemá SL/TP — přikoupit jde jen bez nich; ochranu pak přidej na celou pozici.' : 'Přikoupení musí mít SL a TP pozice — nic se neodešle, dokud nesedí.')
     : scaleIn && draft.type !== 'market' && m && m.quantity > 1 ? 'Čekající přikoupení (Limit/Stop) jde zatím jen po 1 kontraktu — větší množství Marketem.'
     : quantityLimits && draft && m && ((scaleIn ?? freeAdd)?.quantity ?? 0) + m.quantity > quantityLimits[draft.side] ? `Pozice by přesáhla limit ${quantityLimits[draft.side]} kontraktů pro ${draft.side === 'buy' ? 'long' : 'short'}.`
     : !quantityLimits && scaleIn && m && scaleIn.quantity + m.quantity > entryMaxContracts ? `Pozice by měla ${scaleIn.quantity + m.quantity} kontraktů — strop účtu je ${entryMaxContracts}.`

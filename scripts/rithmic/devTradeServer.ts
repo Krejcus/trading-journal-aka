@@ -41,7 +41,7 @@ import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTr
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
-import { LocalExec, type LocalExecCommand, type LocalExecResult, type LocalExecRoute, type ServerPriceUse } from '../../services/rithmic/localExec';
+import { LocalExec, type LocalExecCommand, type LocalExecResult, type LocalExecRoute, type ServerPriceUse, type ReplaceMarkerValue } from '../../services/rithmic/localExec';
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
@@ -1610,6 +1610,9 @@ async function main(): Promise<void> {
     // už jde i první vstup bez SL, takže přikoupení bez SL/TP nic nového nepovoluje.
     ...(LIVE_TRADING && !CLOSE_ONLY && !ALWAYS && startConsent?.requireStop === false ? { bareAdd: true } : {}),
     ...(ALWAYS && features.bareAdd && !alwaysRequireStop ? { bareAdd: true } : {}),
+    // Přikoupení do pozice se samostatným SL se zvětšením SL (Filip 7. 12. 2026): na testu vždy; na skutečném účtu jen
+    // funkcí `stopAdd` v konfiguraci a jen s nepovinným SL. Zvětšení množství SL u brokera zatím neověřené proti burze.
+    ...((IS_TEST_SYSTEM && !(ALWAYS && alwaysRequireStop)) || (ALWAYS && features.stopAdd && !alwaysRequireStop) ? { stopAdd: true } : {}),
     systemName: SYSTEM, allowedSystems: LIVE_TRADING ? [SYSTEM] : ['Rithmic Test'],
     ...(ALWAYS ? { liveTrading: {
       requireStop: alwaysRequireStop,
@@ -1644,7 +1647,7 @@ async function main(): Promise<void> {
       },
     },
     replaceMarker: {
-      read: () => { try { return JSON.parse(readFileSync(markerFile, 'utf8')) as { symbol: string; at: number; resize?: { entryId: string; exitTag: string; expectNet: number } }; } catch { return null; } },
+      read: () => { try { return JSON.parse(readFileSync(markerFile, 'utf8')) as ReplaceMarkerValue; } catch { return null; } },
       write: (value) => {
         // Čtení značku nemění: dokončení dělení vstupu by ji smazalo, ač záznam ochrany (no-op `save`) zůstal starý —
         // další obchodní start by přišel o vazbu vyplnění ↔ ochrana (Codex 28. 11., bod 3).

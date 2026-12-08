@@ -71,6 +71,11 @@ export interface LiveTicketScaleIn {
   unify?: boolean;
   /** Čekající přikoupení (čára s × v grafu); null = žádné. */
   pendingAdd: { price: number | null; quantity: number; orderType: string } | null;
+  /**
+   * Pozici hlídá jen samostatný SL (Filip 7. 12. 2026): přikoupit jde holým Marketem a služba po vyplnění ten SL
+   * zvětší na celou pozici. Jen zobrazení nabídky; rozhoduje služba.
+   */
+  growStop?: boolean;
 }
 
 export function liveTicketScaleIn(position: LiveLeaderPosition): LiveTicketScaleIn {
