@@ -28,23 +28,84 @@ const errorMessage = (reason: unknown) => {
   return reason instanceof Error && reason.message ? reason.message : 'Diktování se nepodařilo.';
 };
 
+export interface DictationStartOptions {
+  /** Průběžný text během diktování (celý dosavadní přepis), pro živé psaní do pole. */
+  onPartial?: (text: string) => void;
+}
+
+/** Živý náhled na webu přes rozpoznávání řeči v prohlížeči (Chrome, Safari). */
+interface LivePreview { text: () => string; stop: () => void }
+
+type SpeechRecognitionLike = {
+  lang: string; continuous: boolean; interimResults: boolean;
+  onresult: ((event: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onend: (() => void) | null; onerror: (() => void) | null;
+  start: () => void; stop: () => void; abort: () => void;
+};
+
+const joinText = (a: string, b: string) => [a.trim(), b.trim()].filter(Boolean).join(' ');
+
+function startLivePreview(onPartial: (text: string) => void): LivePreview | null {
+  const Ctor = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition
+    ?? (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+  if (!Ctor) return null;
+  let committed = '';
+  let current = '';
+  let stopped = false;
+  let restarts = 0;
+  let recognition: SpeechRecognitionLike | null = null;
+  const begin = () => {
+    try {
+      const next = new Ctor();
+      next.lang = 'cs-CZ';
+      next.continuous = true;
+      next.interimResults = true;
+      next.onresult = event => {
+        let text = '';
+        for (let i = 0; i < event.results.length; i += 1) text = joinText(text, event.results[i][0].transcript);
+        current = text;
+        restarts = 0;
+        onPartial(joinText(committed, current));
+      };
+      next.onerror = () => undefined;
+      // Prohlížeč po chvíli ticha rozpoznávání ukončí: dosavadní text uložit a pokračovat.
+      next.onend = () => {
+        committed = joinText(committed, current);
+        current = '';
+        if (!stopped && restarts < 5) { restarts += 1; begin(); }
+      };
+      next.start();
+      recognition = next;
+    } catch { recognition = null; }
+  };
+  begin();
+  if (!recognition) return null;
+  return {
+    text: () => joinText(committed, current),
+    stop: () => { stopped = true; try { recognition?.abort(); } catch { /* nic */ } },
+  };
+}
+
 type Capture =
-  | { kind: 'web'; recorder: Awaited<ReturnType<typeof startRecording>> }
-  | { kind: 'native'; result: Promise<string>; stop: () => Promise<void> };
+  | { kind: 'web'; recorder: Awaited<ReturnType<typeof startRecording>>; live: LivePreview | null }
+  | { kind: 'native'; result: Promise<string>; stop: () => Promise<void>; unlisten: (() => void) | null };
 
 /** Nativní rozpoznávání; `null` = není k dispozici (bez oprávnění, nepodporovaný jazyk). */
-async function startNativeCapture(): Promise<Extract<Capture, { kind: 'native' }> | null> {
+async function startNativeCapture(onPartial?: (text: string) => void): Promise<Extract<Capture, { kind: 'native' }> | null> {
   if (!isNativeBuild) return null;
+  let unlisten: (() => void) | null = null;
   try {
     const native = await import('../services/nativeCapabilities');
     const permission = await native.requestNativeSpeechPermissions();
     if (!permission.speech || !permission.microphone) return null;
+    if (onPartial) unlisten = await native.onNativeDictationPartial(onPartial).catch(() => null);
     const result = native.startNativeDictation();
     // Selhání hned na startu (např. cs-CZ teď nedostupné) → zkusit nahrávku.
     const early = await Promise.race([result.then(() => 'done' as const, () => 'failed' as const), new Promise<'running'>(resolve => setTimeout(() => resolve('running'), 250))]);
-    if (early === 'failed') return null;
-    return { kind: 'native', result, stop: () => native.stopNativeDictation() };
+    if (early === 'failed') { unlisten?.(); return null; }
+    return { kind: 'native', result, stop: () => native.stopNativeDictation(), unlisten };
   } catch {
+    unlisten?.();
     return null;
   }
 }
@@ -71,8 +132,8 @@ export function useDictation() {
 
   const abandon = (capture: Capture | null) => {
     if (!capture) return;
-    if (capture.kind === 'web') void capture.recorder.stop().catch(() => {});
-    else { void capture.stop().catch(() => {}); void capture.result.catch(() => {}); }
+    if (capture.kind === 'web') { capture.live?.stop(); void capture.recorder.stop().catch(() => {}); }
+    else { capture.unlisten?.(); void capture.stop().catch(() => {}); void capture.result.catch(() => {}); }
   };
 
   useEffect(() => () => {
@@ -92,7 +153,7 @@ export function useDictation() {
    * Začne nahrávat. Promise se vyřeší přepisem po `stop()`, `null` po
    * `cancel()` nebo chybě (chyba je v `error`).
    */
-  const start = useCallback(async (): Promise<string | null> => {
+  const start = useCallback(async (options: DictationStartOptions = {}): Promise<string | null> => {
     // Běží nahrávání nebo přepis předchozí nahrávky.
     if (captureRef.current || finishRef.current || startingRef.current) return null;
     const run = ++runRef.current;
@@ -101,8 +162,11 @@ export function useDictation() {
     let capture: Capture | null = null;
     startingRef.current = true;
     try {
-      capture = await startNativeCapture();
-      if (!capture) capture = { kind: 'web', recorder: await startRecording() };
+      capture = await startNativeCapture(options.onPartial);
+      if (!capture) {
+        const recorder = await startRecording();
+        capture = { kind: 'web', recorder, live: options.onPartial ? startLivePreview(options.onPartial) : null };
+      }
     } catch (reason) {
       if (run === runRef.current) { setError(errorMessage(reason)); setPhase('error'); }
       return null;
@@ -171,14 +235,23 @@ export function useDictation() {
     try {
       let text: string;
       if (capture.kind === 'web') {
+        const liveText = capture.live?.text() ?? '';
+        capture.live?.stop();
         const blob = await capture.recorder.stop();
         lastBlobRef.current = blob;
-        text = await transcribeAudio(blob);
+        try {
+          // Whisper přepisuje přesněji; živý náhled je záloha, když přepis selže.
+          text = (await transcribeAudio(blob)).trim() || liveText;
+        } catch (reason) {
+          if (!liveText) throw reason;
+          text = liveText;
+        }
         lastBlobRef.current = null;
       }
       else {
         await capture.stop().catch(() => {});
         text = (await capture.result).trim();
+        capture.unlisten?.();
       }
       if (run !== runRef.current) return;
       if (!text) throw new Error('V nahrávce nebylo nic slyšet. Zkus to znovu blíž k mikrofonu.');

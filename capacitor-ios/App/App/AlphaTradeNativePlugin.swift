@@ -67,6 +67,13 @@ public final class AlphaTradeNativePlugin: CAPPlugin, CAPBridgedPlugin, EKEventE
     private var speechTask: SFSpeechRecognitionTask?
     private var dictationCall: CAPPluginCall?
     private var latestTranscript = ""
+    /// Hotové úseky diktování (iOS po pauze začne nový přepis od nuly — bez
+    /// tohohle by zůstaly jen poslední věty).
+    private var committedTranscript = ""
+    private var currentTranscript = ""
+    private var dictationStopping = false
+    private var dictationRecognizer: SFSpeechRecognizer?
+    private var emptyRestarts = 0
     private var dictationTimeout: DispatchWorkItem?
     private var hasAudioTap = false
     private let speechSynthesizer = AVSpeechSynthesizer()
@@ -936,34 +943,29 @@ public final class AlphaTradeNativePlugin: CAPPlugin, CAPBridgedPlugin, EKEventE
                 try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
                 try session.setActive(true, options: .notifyOthersOnDeactivation)
 
-                let request = SFSpeechAudioBufferRecognitionRequest()
-                request.shouldReportPartialResults = true
-                request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
-                request.contextualStrings = ["AlphaTrade", "MNQ", "NQ", "MES", "ES", "VWAP", "FVG", "long", "short"]
-                self.speechRequest = request
                 self.dictationCall = call
+                self.dictationRecognizer = recognizer
+                self.dictationStopping = false
+                self.committedTranscript = ""
+                self.currentTranscript = ""
                 self.latestTranscript = ""
+                self.emptyRestarts = 0
 
                 let input = self.audioEngine.inputNode
                 let format = input.outputFormat(forBus: 0)
-                input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
-                    request.append(buffer)
+                // Zvuk jde vždy do aktuálního požadavku (po pauze se požadavek vymění).
+                input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+                    self?.speechRequest?.append(buffer)
                 }
                 self.hasAudioTap = true
+                self.startRecognitionTask()
                 self.audioEngine.prepare()
                 try self.audioEngine.start()
 
-                self.speechTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
-                    guard let self else { return }
-                    if let result { self.latestTranscript = result.bestTranscription.formattedString }
-                    if result?.isFinal == true || error != nil {
-                        DispatchQueue.main.async { self.finishDictation(error: error) }
-                    }
-                }
-
+                // Pojistka proti zapomenutému mikrofonu (stejně jako 5 min limit na webu).
                 let timeout = DispatchWorkItem { [weak self] in self?.finishDictation() }
                 self.dictationTimeout = timeout
-                DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: timeout)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 300, execute: timeout)
             } catch {
                 self.cleanupDictationAudio()
                 self.dictationCall = nil
@@ -972,12 +974,68 @@ public final class AlphaTradeNativePlugin: CAPPlugin, CAPBridgedPlugin, EKEventE
         }
     }
 
+    private static func joinTranscript(_ head: String, _ tail: String) -> String {
+        let a = head.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = tail.trimmingCharacters(in: .whitespacesAndNewlines)
+        if a.isEmpty { return b }
+        if b.isEmpty { return a }
+        return a + " " + b
+    }
+
+    /// Nový požadavek rozpoznávání nad běžícím mikrofonem (start, nebo po
+    /// konci úseku, když uživatel ještě mluví).
+    private func startRecognitionTask() {
+        guard let recognizer = dictationRecognizer else { return }
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        request.requiresOnDeviceRecognition = recognizer.supportsOnDeviceRecognition
+        if #available(iOS 16.0, *) { request.addsPunctuation = true }
+        request.contextualStrings = ["AlphaTrade", "MNQ", "NQ", "MES", "ES", "VWAP", "FVG", "long", "short"]
+        speechRequest = request
+        currentTranscript = ""
+        speechTask = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            DispatchQueue.main.async { self?.handleRecognition(result: result, error: error, request: request) }
+        }
+    }
+
+    private func handleRecognition(result: SFSpeechRecognitionResult?, error: Error?, request: SFSpeechAudioBufferRecognitionRequest) {
+        guard dictationCall != nil, request === speechRequest else { return }
+        if let result {
+            let text = result.bestTranscription.formattedString
+            // iOS po delší pauze začne přepis znovu od nuly: předchozí text uložit.
+            if !currentTranscript.isEmpty, text.count * 2 < currentTranscript.count, !currentTranscript.hasPrefix(text) {
+                committedTranscript = Self.joinTranscript(committedTranscript, currentTranscript)
+            }
+            currentTranscript = text
+            latestTranscript = Self.joinTranscript(committedTranscript, currentTranscript)
+            notifyListeners("dictationPartial", data: ["text": latestTranscript])
+        }
+        let ended = result?.isFinal == true || error != nil
+        guard ended else { return }
+        committedTranscript = Self.joinTranscript(committedTranscript, currentTranscript)
+        currentTranscript = ""
+        latestTranscript = committedTranscript
+        if dictationStopping {
+            finishDictation(error: error)
+            return
+        }
+        // Úsek skončil sám (pauza, limit rozpoznávání), uživatel ale diktuje dál.
+        emptyRestarts = (result == nil || result?.bestTranscription.formattedString.isEmpty == true) ? emptyRestarts + 1 : 0
+        if emptyRestarts > 3 {
+            finishDictation(error: error)
+            return
+        }
+        speechTask = nil
+        startRecognitionTask()
+    }
+
     @objc public func stopDictation(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard self.dictationCall != nil else {
                 call.resolve(["recording": false])
                 return
             }
+            self.dictationStopping = true
             self.audioEngine.stop()
             self.removeAudioTapIfNeeded()
             self.speechRequest?.endAudio()
@@ -1033,6 +1091,9 @@ public final class AlphaTradeNativePlugin: CAPPlugin, CAPBridgedPlugin, EKEventE
     private func finishDictation(error: Error? = nil) {
         guard let call = dictationCall else { return }
         dictationCall = nil
+        latestTranscript = Self.joinTranscript(committedTranscript, currentTranscript)
+        dictationStopping = false
+        dictationRecognizer = nil
         cleanupDictationAudio()
         if let error, latestTranscript.isEmpty {
             call.reject("Řeč se nepodařilo rozpoznat.", nil, error)
