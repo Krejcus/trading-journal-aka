@@ -81,6 +81,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
+
+- Filip: spálený účet je u Lucidu prakticky deaktivovaný, v liště nemá smysl; obchody z něj mají zůstat. Lišta
+  spálené účty (mimo právě vybraný a mimo hledání) schová do sbalené řádky „Spálené (n)“ dole; rozkliknutím jdou
+  ukázat (kdyby bylo co zavřít). Jen zobrazení — nic se nemaže, obchody v deníku zůstávají. Ze seznamu služby účet
+  zmizí, až ho Rithmic přestane posílat (nové přihlášení služby nebo „Načíst účty“).
+
 ### 2026-12-08 — Claude: automatické snímky obchodu z LIVE grafu (vstup a výstup)
 
 - Filip chce zpět automatické screenshoty (30. 9. je odložil, s Tradovate 23. 11. zmizela i kamera kopírky).
