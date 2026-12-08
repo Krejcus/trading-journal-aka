@@ -311,3 +311,14 @@ describe('DEMO 10. 11. bod 7: skluz Market vstupu je vidět na štítku SL (ochr
     expect(line.label).toContain('fill o 4.75 b horší');
   });
 });
+
+describe('první natažení SL/TP z holé pozice ukazuje USD (8. 12. 2026)', () => {
+  it('čára pozice nese bracketLabelAt s výsledkem v USD', () => {
+    const lines = livePositionChartLines(summary({ stop: null, target: null }), { ...controls, bareLegs: true });
+    const entry = lines.find(line => line.kind === 'entry')!;
+    expect(entry.addableBrackets).toEqual(['stopLoss', 'takeProfit']);
+    // Short 4 MNQ ze 28975.5: SL o 5 bodů výš = −$40, TP o 10 bodů níž = +$80.
+    expect(entry.bracketLabelAt?.('stopLoss', 28980.5)).toBe('SL 4  −$40.00 · 5.00 b');
+    expect(entry.bracketLabelAt?.('takeProfit', 28965.5)).toBe('TP 4  +$80.00 · 10.00 b');
+  });
+});
