@@ -15,7 +15,7 @@ const supabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABAS
 const supabase = createClient(supabaseUrl, supabaseKey);
 
 // Init Web Push
-const publicVapidKey = 'BCwmYrmEguddSKE2FKQX0dv1gPwEDbwmuSXhN7wiNJ8tH0Aw2wHTVHpblm8_bDMUkgVqkvPSLJ32aqY84t_tOO4';
+const publicVapidKey = 'BKQ-fcz_hAJObDELPWHXhIpKzaeWNihyECQJE8IdrEMRu09jQSD0BsuX_A3mzO00ED_m5XWuQiD9pVzGz6JrQas';
 const privateVapidKey = process.env.VAPID_PRIVATE_KEY!;
 
 webpush.setVapidDetails(
