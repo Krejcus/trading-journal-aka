@@ -786,7 +786,7 @@ const LiveTradingScreen: React.FC<Props> = ({
   // U4/U5: kontrakt grafu — IBKR zdroj nese měsíc, jinak pozice, jinak front podle brokera.
   // Jiný kontrakt (týden rollu) nebo neznámý = šipky ani pracující příkazy se nekreslí.
   const chartContract = previewSymbolFromChartSource(quoteInfo.source) ?? position?.symbol ?? entryFrontContract ?? null;
-  const shownFills = useMemo(() => (liveFills && liveFills.fills.length > 0 && liveFills.symbol != null && liveFills.symbol === chartContract
+  const shownFills = useMemo(() => (liveFills && (liveFills.fills.length > 0 || (liveFills.past?.length ?? 0) > 0) && liveFills.symbol != null && liveFills.symbol === chartContract
     ? { key: liveFills.key, fills: liveFills.fills, open: liveFills.open, ...(liveFills.past ? { past: liveFills.past } : {}) }
     : null), [chartContract, liveFills]);
   const shownWorking = workingOrders && workingOrders.contract != null && workingOrders.contract === chartContract

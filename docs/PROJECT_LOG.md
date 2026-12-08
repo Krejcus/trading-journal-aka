@@ -81,6 +81,18 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: šipky vstupu a výstupu v PC LIVE grafu i z deníku
+
+- Filip: „na PC nevidím šipky vstupu a výstupu“. PC LIVE graf (RithmicLiveChart → LiveTradingScreen →
+  AlphaTradeChartWorkspace) kreslil šipky JEN z paměti služby (`state.marks`). Ta se po restartu služby
+  ztratí a při výpadku spojení s otevřenou pozicí se otevřený obchod zahodí. Telefon (LivePhoneChart)
+  kreslí navíc obchody z deníku, PC ne.
+- Oprava: `useJournalLiveFills` načte zavřené Rithmic obchody z deníku za posledních ~20 h (historie plnění
+  jedním dotazem) a `withJournalFills` je přidá k šipkám služby jako dřívější obchody. Obchod, který služba
+  ještě drží (stejné id plnění), kreslí služba. Jen zobrazení (INV-UI-01/03), žádný příkaz.
+- Známé omezení: deník nenese měsíc kontraktu, v týdnu rollu se obchod ze starého kontraktu nakreslí
+  nad novým (stejně jako na telefonu).
+
 ### 2026-12-08 — Claude: nevzaté obchody („co by kdyby“) a přejmenování „Zmeškaný“ → „Nevzatý“
 
 - Filip chce zaznamenávat obchody, které neudělal: v grafu natáhne position box, klikne „Nevzatý“ a popíše ho
