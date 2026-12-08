@@ -244,6 +244,7 @@ const DEFAULT_ACCOUNT: Account = {
 
 // Widget min/max constraints for react-grid-layout (lg = 12 cols)
 const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
+  what_if: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
   avg_win_loss: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
   streak: { minW: 4, minH: 2, maxW: 6, maxH: 4 },
   discipline_streak: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
@@ -272,6 +273,7 @@ const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: num
 
 // Widget constraints for xxl breakpoint (24 cols) — doubled widths
 const WIDGET_CONSTRAINTS_XXL: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
+  what_if: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
   avg_win_loss: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
   streak: { minW: 3, minH: 2, maxW: 12, maxH: 4 },
   discipline_streak: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
@@ -3301,6 +3303,10 @@ const App: React.FC = () => {
   const baseFilteredTrades = useMemo(() => filterHistoryTrades(
     trades, accounts, archivedAccounts, filters, dashboardMode,
   ), [trades, accounts, archivedAccounts, filters, dashboardMode]);
+  // „Co by kdyby“: stejné filtry, ale nevzaté obchody vždy (jinak je výchozí filtr skryje).
+  const whatIfTrades = useMemo(() => filterHistoryTrades(
+    trades, accounts, archivedAccounts, { ...filters, executionStatuses: ['Valid', 'Invalid', 'Missed'] }, dashboardMode,
+  ), [trades, accounts, archivedAccounts, filters, dashboardMode]);
   const filteredDisplayTrades = useMemo(() => viewMode === 'combined'
     ? aggregateHistoryTrades(baseFilteredTrades) : baseFilteredTrades, [baseFilteredTrades, viewMode]);
   // Deník dne: všechny účty sloučeně, nezávisle na (schovaných) filtrech.
@@ -4458,6 +4464,7 @@ const App: React.FC = () => {
                     <Dashboard
                       labTopLeak={labTopLeak}
                       stats={filteredStatsWithDrawdown}
+                      whatIfTrades={whatIfTrades}
                       theme={theme}
                       preps={dailyPreps}
                       reviews={dailyReviews}

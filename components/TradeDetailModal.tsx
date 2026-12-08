@@ -783,7 +783,7 @@ const TradeDetailModal: React.FC<TradeDetailModalProps> = ({
                         <h2 className={`text-[19px] font-black tracking-tight shrink-0 ${isDark ? 'text-white' : 'text-slate-900'}`}>{activeTrade.instrument}</h2>
                         <span className={`h-6 px-2 rounded-[7px] border inline-flex items-center gap-1 shrink-0 text-[9.5px] font-semibold ${directionColor}`}>
                             {isMissed ? <Clock size={10} /> : (activeTrade.direction === 'Long' ? <ArrowUpRight size={11} strokeWidth={3} /> : <ArrowDownRight size={11} strokeWidth={3} />)}
-                            {isMissed ? 'Missed' : activeTrade.direction}
+                            {isMissed ? 'Nevzatý' : activeTrade.direction}
                         </span>
                         {/* Validita jen jako výjimka — „Validní“ je výchozí stav a jen by zabíral místo. */}
                         {status === 'Invalid' && (

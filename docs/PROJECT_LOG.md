@@ -81,6 +81,16 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: nevzaté obchody („co by kdyby“) a přejmenování „Zmeškaný“ → „Nevzatý“
+
+- Filip chce zaznamenávat obchody, které neudělal: v grafu natáhne position box, klikne „Nevzatý“ a popíše ho
+  jako normální obchod. Zakládá je vždy až po zásahu SL/TP, takže stav „otevřený“ se neukládá (okno ho odmítne).
+- Vyhodnocení `lib/missedTrade.ts` čistě ze svíček grafu: vstup = první svíčka od času boxu, která projde cenou
+  vstupu; pak první zásah SL/TP. SL i TP v jedné svíčce = konzervativně SL a příznak `outcomeAmbiguous`.
+- Ukládá se jako běžný obchod s `executionStatus: 'Missed'` (hodnota v datech zůstává, staré záznamy platí),
+  P&L bez poplatků, `missedReason` v `data` JSON (žádná migrace). Skutečné statistiky je dál vynechávají (výchozí
+  filtr); widget „Co by kdyby“ dostává zvláštní seznam včetně nevzatých.
+- V UI všude „Nevzatý“ místo „Zmeškaný/Missed“; kalendář ukazuje u nevzatých skutečný výsledek s „kdyby“.
 ### 2026-12-08 — Claude: pre-session analýza v LIVE grafu (PC i telefon, diktování, uložení do daily_preps)
 
 - Filip chce analýzu před session přímo v grafu místo jen v deníku. Rozhodnutí (8. 12.): analýza = jeden celek

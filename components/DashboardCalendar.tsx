@@ -419,7 +419,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             <div className="flex flex-col gap-4">
                <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)]">
                   <LayoutGrid size={14} className="text-blue-500" /> Obchodní kalendář
-                  <InfoIcon text="Denní přehled výsledků v kalendářním zobrazení. Zmeškané obchody neovlivňují statistiky ani barvu." theme={theme} />
+                  <InfoIcon text="Denní přehled výsledků v kalendářním zobrazení. Nevzaté obchody neovlivňují statistiky ani barvu." theme={theme} />
                </h3>
                <div className="flex items-center gap-3 select-none ml-0.5">
                   <button onClick={onPrev} disabled={!canPrev} className={`p-1.5 rounded-lg transition-all ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={18} /></button>
@@ -751,11 +751,11 @@ const WeekDetailModal: React.FC<{ week: WeekData; monthName: string; theme: 'dar
                                        <div className={`w-10 h-10 rounded-lg flex items-center justify-center border ${trade.executionStatus === 'Missed' ? 'bg-blue-500/10 border-blue-500/20 text-blue-400' : (trade.pnl >= 0 ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-500' : 'bg-rose-500/10 border-rose-500/20 text-rose-500')}`}>{trade.executionStatus === 'Missed' ? <Clock size={16} /> : (trade.direction === 'Long' ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />)}</div>
                                        <div>
                                           <div className="flex items-center gap-2"><span className="text-xs font-semibold">{trade.instrument}</span><span className="text-[9px] font-mono text-slate-500">{new Date(trade.timestamp).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}</span></div><p className="text-[9px] text-slate-500">{calendarAccountName(trade, accounts)}</p>
-                                          <div className="flex gap-1 mt-0.5">{trade.executionStatus === 'Missed' && <span className="text-[11px] bg-blue-500/20 text-blue-400 px-1.5 rounded font-bold">Zmeškaný</span>}{trade.mistakes && trade.mistakes.length > 0 && <span className="text-[11px] bg-rose-500/20 text-rose-500 px-1.5 rounded font-bold">Chyba</span>}</div>
+                                          <div className="flex gap-1 mt-0.5">{trade.executionStatus === 'Missed' && <span className="text-[11px] bg-blue-500/20 text-blue-400 px-1.5 rounded font-bold">Nevzatý</span>}{trade.mistakes && trade.mistakes.length > 0 && <span className="text-[11px] bg-rose-500/20 text-rose-500 px-1.5 rounded font-bold">Chyba</span>}</div>
                                        </div>
                                     </div>
                                     <div className="text-right"><span className={`text-sm font-black font-mono ${trade.executionStatus === 'Missed' ? 'text-blue-400' : resultTextColor(trade.pnl, pnlFormat, [trade])}`}>
-                                       {trade.executionStatus === 'Missed' ? '±' : formatTradePnL(trade, pnlFormat, accounts.find(a => a.id === trade.accountId)?.initialBalance, tradeRMultiple(trade), true, currency, rates)}
+                                       {formatTradePnL(trade, pnlFormat, accounts.find(a => a.id === trade.accountId)?.initialBalance, tradeRMultiple(trade), true, currency, rates)}
                                     </span></div>
                                  </button>
                               )) : <div className="text-center py-10 opacity-30"><p className="text-[10px] font-semibold">Tento týden bez obchodů</p></div>}
@@ -899,10 +899,10 @@ const DayDeepDiveModal: React.FC<{ day: DayData; theme: 'dark' | 'light' | 'oled
                               {trades.map((t) => (
                                  <button type="button" aria-label={`Otevřít obchod ${calendarAccountName(t, accounts)} · ${t.instrument}`} key={t.id} onClick={() => onOpenTrade ? onOpenTrade(t) : setSelectedTrade(t)} className={`w-full text-left p-3 rounded-xl border flex items-center justify-between cursor-pointer transition-all hover:scale-[1.02] bg-[var(--bg-page)] border-[var(--border-subtle)] hover:shadow-md ${t.executionStatus === 'Missed' ? 'opacity-60' : ''}`}>
                                     <div className="flex items-center gap-3">
-                                       <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${t.executionStatus === 'Missed' ? 'bg-blue-500/20 text-blue-400' : (t.direction === 'Long' ? 'bg-emerald-500/20 text-emerald-500' : 'bg-rose-500/20 text-rose-500')}`}>{t.executionStatus === 'Missed' ? 'Zmeškaný' : t.direction}</span>
+                                       <span className={`text-[9px] font-black px-1.5 py-0.5 rounded ${t.executionStatus === 'Missed' ? 'bg-blue-500/20 text-blue-400' : (t.direction === 'Long' ? 'bg-emerald-500/20 text-emerald-500' : 'bg-rose-500/20 text-rose-500')}`}>{t.executionStatus === 'Missed' ? 'Nevzatý' : t.direction}</span>
                                        <div><p className="text-[10px] font-semibold">{t.instrument}</p><p className="text-[9px] text-slate-500">{calendarAccountName(t, accounts)}</p><p className="text-[9px] text-slate-500 font-mono">{t.duration}</p></div>
                                     </div>
-                                    <div className="flex items-center gap-3"><span className={`text-sm font-black font-mono ${t.executionStatus === 'Missed' ? 'text-blue-400' : resultTextColor(t.pnl, pnlFormat, [t])}`}>{t.executionStatus === 'Missed' ? '±' : formatTradePnL(t, pnlFormat, accounts.find(a => a.id === t.accountId)?.initialBalance, tradeRMultiple(t), true, currency, rates)}</span><ArrowRight size={12} className="text-slate-600" /></div>
+                                    <div className="flex items-center gap-3"><span className={`text-sm font-black font-mono ${t.executionStatus === 'Missed' ? 'text-blue-400' : resultTextColor(t.pnl, pnlFormat, [t])}`}>{formatTradePnL(t, pnlFormat, accounts.find(a => a.id === t.accountId)?.initialBalance, tradeRMultiple(t), true, currency, rates)}</span><ArrowRight size={12} className="text-slate-600" /></div>
                                  </button>
                               ))}
                            </div>
@@ -961,14 +961,14 @@ const TradeDetailOverlay: React.FC<{ trade: Trade, theme: 'dark' | 'light' | 'ol
                <div className="flex items-center gap-6">
                   <div className={`px-3 py-1.5 rounded-lg border flex items-center gap-2 ${directionColor}`}>
                      {isMissed ? <Clock size={14} /> : (trade.direction === 'Long' ? <ArrowUpRight size={14} strokeWidth={3} /> : <ArrowDownRight size={14} strokeWidth={3} />)}
-                     <span className="text-[10px] font-semibold">{isMissed ? 'Missed' : trade.direction}</span>
+                     <span className="text-[10px] font-semibold">{isMissed ? 'Nevzatý' : trade.direction}</span>
                   </div>
                   <div>
                      <h2 className={`text-lg font-black tracking-tighter ${isDark ? 'text-white' : 'text-slate-900'}`}>{trade.instrument}</h2>
                      <p className="text-[11px] font-bold text-slate-500">{new Date(trade.date).toLocaleString('cs-CZ')}</p>
                   </div>
                </div>
-               <div className={`text-3xl font-black font-mono tracking-tighter ${pnlColor}`}>{isMissed ? '±' : formatTradePnL(trade, pnlFormat, accounts.find(a => a.id === trade.accountId)?.initialBalance, tradeRMultiple(trade), true, currency, rates)}</div>
+               <div className={`text-3xl font-black font-mono tracking-tighter ${pnlColor}`}>{formatTradePnL(trade, pnlFormat, accounts.find(a => a.id === trade.accountId)?.initialBalance, tradeRMultiple(trade), true, currency, rates)}{isMissed && <span className="ml-1 text-sm font-semibold opacity-70">kdyby</span>}</div>
                <button onClick={onClose} className="p-2.5 hover:bg-white/10 rounded-full transition-all text-slate-500 hover:text-white"><X size={20} /></button>
             </div>
 
