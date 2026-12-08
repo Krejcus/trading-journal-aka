@@ -1003,7 +1003,12 @@ public final class AlphaTradeNativePlugin: CAPPlugin, CAPBridgedPlugin, EKEventE
         if let result {
             let text = result.bestTranscription.formattedString
             // iOS po delší pauze začne přepis znovu od nuly: předchozí text uložit.
-            if !currentTranscript.isEmpty, text.count * 2 < currentTranscript.count, !currentTranscript.hasPrefix(text) {
+            // Poznat to jde podle velkého zkrácení, nebo podle jiného prvního
+            // slova u kratšího textu (úprava rozpoznávání začátek nemění).
+            let firstWord = { (value: String) in value.split(separator: " ").first.map(String.init)?.lowercased() ?? "" }
+            let shrunk = text.count * 2 < currentTranscript.count && !currentTranscript.hasPrefix(text)
+            let restarted = text.count < currentTranscript.count && firstWord(text) != firstWord(currentTranscript)
+            if !currentTranscript.isEmpty, shrunk || restarted {
                 committedTranscript = Self.joinTranscript(committedTranscript, currentTranscript)
             }
             currentTranscript = text
