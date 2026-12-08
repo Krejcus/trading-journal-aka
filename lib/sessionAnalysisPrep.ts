@@ -1,5 +1,5 @@
 import type { DailyPrep, SessionAnalysis, SessionConfig } from '../types';
-import { analysisId, biasAt, type AnalysisBias, type SessionAnalysisRecord } from './sessionAnalysis';
+import { analysisId, biasAt, emptyAnalysis, type AnalysisBias, type SessionAnalysisRecord } from './sessionAnalysis';
 
 /**
  * Analýza session v grafu a karta session v ranní přípravě deníku jsou jedna
@@ -29,11 +29,27 @@ export function recordFromPrep(prep: DailyPrep, sessionId: string): SessionAnaly
   return record;
 }
 
+/**
+ * Karta session z deníku bez záznamu analýzy (plán psaný jen v deníku) —
+ * graf ji ukáže jako analýzu, aby první úprava v grafu plán nesmazala.
+ */
+export function recordFromCard(prep: DailyPrep, card: SessionAnalysis): SessionAnalysisRecord | null {
+  const note = typeof card.plan === 'string' ? card.plan : '';
+  const bias = card.bias ? BIAS_FROM_CARD[card.bias] : null;
+  if (!note.trim() && !bias) return null;
+  return { ...emptyAnalysis(prep.date, card.id, 0), note, bias };
+}
+
 export function recordsFromPreps(preps: readonly DailyPrep[]): AnalysisRecords {
   const out: AnalysisRecords = {};
   for (const prep of preps) {
     for (const sessionId of Object.keys(prep.sessionAnalyses ?? {})) {
       const record = recordFromPrep(prep, sessionId);
+      if (record) out[record.id] = record;
+    }
+    for (const card of prep.scenarios?.sessions ?? []) {
+      if (prep.sessionAnalyses?.[card.id]) continue;
+      const record = recordFromCard(prep, card);
       if (record) out[record.id] = record;
     }
   }
@@ -66,14 +82,17 @@ export function prepWithAnalyses(
   let cards = [...(base.scenarios?.sessions ?? [])];
   for (const record of records) {
     if (record.day !== day) continue;
-    analyses[record.sessionId] = record;
     const config = sessions.find(item => item.id === record.sessionId);
     const current = biasAt(record, nowSeconds);
     const index = cards.findIndex(item => item.id === record.sessionId);
     const existing: SessionAnalysis = index >= 0
       ? cards[index]
       : { id: record.sessionId, label: config?.name ?? record.sessionId, plan: '', image: '', ...(config?.color ? { color: config.color } : {}) };
-    const nextCard: SessionAnalysis = { ...existing, plan: record.note, ...(current ? { bias: cardBiasOf(current) } : {}) };
+    // Plán psaný jen v deníku (karta bez záznamu) nesmí přepsat prázdná poznámka z grafu.
+    const keepJournalPlan = !base.sessionAnalyses?.[record.sessionId] && !record.note.trim() && !!existing.plan?.trim();
+    const nextRecord = keepJournalPlan ? { ...record, note: existing.plan } : record;
+    analyses[record.sessionId] = nextRecord;
+    const nextCard: SessionAnalysis = { ...existing, plan: nextRecord.note, ...(current ? { bias: cardBiasOf(current) } : {}) };
     cards = index >= 0 ? cards.map((item, i) => (i === index ? nextCard : item)) : [...cards, nextCard];
   }
   return { ...base, scenarios: { ...(base.scenarios ?? { bullish: '', bearish: '' }), sessions: cards }, sessionAnalyses: analyses };

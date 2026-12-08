@@ -33,6 +33,7 @@ let preps: readonly DailyPrep[] = [];
 let prepsReady = false;
 let saver: PrepSaver | null = null;
 let loader: PrepLoader | null = null;
+let ownerId: string | null = null;
 /** Zápisy z grafu, které ještě nejsou v propsaných přípravách. */
 const pending = new Map<string, SessionAnalysisRecord>();
 const dirtyDays = new Set<string>();
@@ -64,6 +65,7 @@ const flush = () => {
  */
 const saveDay = async (day: string) => {
   const save = saver;
+  const owner = ownerId;
   if (!save) return;
   let base = preps.find(item => item.date === day);
   if (loader) {
@@ -72,6 +74,7 @@ const saveDay = async (day: string) => {
       if (fresh) base = fresh;
     } catch { /* offline: použije se načtená verze */ }
   }
+  if (owner !== ownerId) return;
   const records = [...pending.values()].filter(record => record.day === day);
   if (records.length === 0) return;
   const prep = prepWithAnalyses(base, day, records, tradingSessions, Math.floor(Date.now() / 1000));
@@ -106,7 +109,9 @@ const migrateLegacy = () => {
     if (!record?.id || !record.day || !record.sessionId) continue;
     const existing = current[record.id];
     if (existing && (existing.updatedAt ?? 0) >= (record.updatedAt ?? 0)) continue;
-    pending.set(record.id, record);
+    // Plán, který už je v deníku, má přednost před poznámkou z náhledu.
+    const journalNote = existing?.note?.trim() ? existing.note : null;
+    pending.set(record.id, journalNote ? { ...record, note: journalNote } : record);
     dirtyDays.add(record.day);
     moved += 1;
   }
@@ -118,7 +123,16 @@ const migrateLegacy = () => {
  * App propisuje přípravy a funkci na uložení. `ready` = data uživatele jsou
  * načtená (dřív se nic neukládá, aby se nepřepsala příprava ze serveru).
  */
-export function publishDailyPreps(next: readonly DailyPrep[], ready: boolean, save: PrepSaver | null, load: PrepLoader | null = null): void {
+export function publishDailyPreps(next: readonly DailyPrep[], ready: boolean, save: PrepSaver | null, load: PrepLoader | null = null, userId: string | null = null): void {
+  // Jiný účet v tomtéž okně: neuložené analýzy předchozího účtu se zahodí,
+  // aby se nezapsaly do přípravy nového účtu.
+  if (userId !== ownerId) {
+    ownerId = userId;
+    pending.clear();
+    dirtyDays.clear();
+    if (saveTimer != null) { window.clearTimeout(saveTimer); saveTimer = null; }
+    prepsReady = false;
+  }
   preps = next;
   saver = save;
   loader = load;

@@ -39,4 +39,14 @@ describe('analýza session v ranní přípravě', () => {
     expect(mergeAnalysisMaps({ ny: older }, { ny: newer })?.ny.note).toBe('nová');
     expect(mergeAnalysisMaps({ ny: newer }, undefined)?.ny.note).toBe('nová');
   });
+
+  it('plán psaný jen v deníku se v grafu ukáže a první úprava v grafu ho nesmaže', () => {
+    const journal: DailyPrep = { ...emptyPrep(DAY), scenarios: { bullish: '', bearish: '', sessions: [{ id: 'ny', label: 'NY', plan: 'z deníku', image: '', bias: 'Bearish' }] } };
+    const hydrated = recordsFromPreps([journal])[`${DAY}:ny`];
+    expect(hydrated).toMatchObject({ note: 'z deníku', bias: 'S' });
+    const fresh = { ...emptyAnalysis(DAY, 'ny', 5), bias: 'L' as const };
+    const saved = prepWithAnalyses(journal, DAY, [fresh], SESSIONS, 0);
+    expect(saved.scenarios.sessions?.[0].plan).toBe('z deníku');
+    expect(saved.sessionAnalyses?.ny.note).toBe('z deníku');
+  });
 });
