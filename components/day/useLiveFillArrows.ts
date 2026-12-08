@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ISeriesApi } from 'lightweight-charts';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { MarketCandle } from '../../services/marketData';
@@ -7,6 +7,20 @@ import { pointValueUsd } from '../../services/futuresContractSpecs';
 import { liveFillHistory, liveFillKey, type LiveFillMarker } from '../../lib/liveFillMarkers';
 
 const TAP_PX = 8;
+
+/**
+ * Svíčky přesně tak, jak je série grafu vykresluje. Šipky se umisťují podle pořadí svíčky (logical index)
+ * a graf deníku/LIVE drží v sérii jen VÝŘEZ dlouhé historie — s celou řadou by šipka ujela o začátek výřezu
+ * doprava, často až mimo graf (8. 12. 2026, PC LIVE s historií appky). Bez dat série zůstane předaná řada.
+ */
+export function seriesCandles(data: readonly { time: unknown; open?: number; high?: number; low?: number; close?: number }[], fallback: readonly MarketCandle[]): readonly MarketCandle[] {
+  const bars: MarketCandle[] = [];
+  for (const bar of data) {
+    if (typeof bar.time !== 'number' || !Number.isFinite(bar.open) || !Number.isFinite(bar.high) || !Number.isFinite(bar.low) || !Number.isFinite(bar.close)) return fallback;
+    bars.push({ time: bar.time, open: bar.open!, high: bar.high!, low: bar.low!, close: bar.close!, volume: 0 });
+  }
+  return bars.length ? bars : fallback;
+}
 const TAP_MS = 450;
 
 /**
@@ -42,6 +56,22 @@ export function useLiveFillArrows({ api, fills, past, open, candles, intervalSec
   const hasFills = fills.length > 0 || (past ?? []).some(trade => trade.length > 0);
   // Nová svíčka mění promítnutí času na svíčky; tick v téže svíčce ne.
   const candleKey = `${candles.length}:${candles[0]?.time ?? 0}`;
+  // Výřez série se mění i bez změny `candles` (posun grafu, dotažení starší historie) — znovu jen při jiném výřezu.
+  const [seriesKey, setSeriesKey] = useState('');
+  useEffect(() => {
+    if (!api || !enabled || !hasFills) return undefined;
+    let series: ISeriesApi<'Candlestick'>;
+    try { series = api.controller.getSeries() as ISeriesApi<'Candlestick'>; } catch { return undefined; }
+    const onData = () => {
+      try {
+        const data = series.data();
+        setSeriesKey(`${data.length}:${String(data[0]?.time ?? '')}`);
+      } catch { /* graf už je pryč */ }
+    };
+    series.subscribeDataChanged(onData);
+    onData();
+    return () => { try { series.unsubscribeDataChanged(onData); } catch { /* graf už je pryč */ } };
+  }, [api, enabled, hasFills]);
   useEffect(() => {
     if (!api || !enabled || !hasFills || !candlesRef.current.length) return undefined;
     // Poslední (případně otevřený) obchod + dřívější zavřené; každý obchod = vlastní historie a primitiva.
@@ -55,9 +85,10 @@ export function useLiveFillArrows({ api, fills, past, open, candles, intervalSec
       const chart = api.controller.getChart();
       series = api.controller.getSeries() as ISeriesApi<'Candlestick'>;
       element = chart.chartElement();
+      const shown = seriesCandles(series.data() as unknown as readonly { time: unknown }[], candlesRef.current);
       for (const history of histories) {
         const firstEntry = history.fills.find(fill => fill.role === 'entry');
-        const primitive = createJournalChartPrimitive(history, candlesRef.current, intervalSeconds, chart, series, undefined, {
+        const primitive = createJournalChartPrimitive(history, shown, intervalSeconds, chart, series, undefined, {
           direction: firstEntry?.side === 'Sell' ? 'Short' : 'Long',
           resultBox: false, hideResultLabel: true, isDark, tradeLine,
           pointValue: (symbol ? pointValueUsd(symbol) : null) ?? 2, instrument: 'MNQ',
@@ -91,5 +122,5 @@ export function useLiveFillArrows({ api, fills, past, open, candles, intervalSec
       element.removeEventListener('pointerup', onUp);
       for (const primitive of primitives) { try { series.detachPrimitive(primitive); } catch { /* graf už je pryč */ } }
     };
-  }, [api, enabled, hasFills, fillKey, candleKey, open, intervalSeconds, isDark, tradeLine, symbol]);
+  }, [api, enabled, hasFills, fillKey, candleKey, seriesKey, open, intervalSeconds, isDark, tradeLine, symbol]);
 }
