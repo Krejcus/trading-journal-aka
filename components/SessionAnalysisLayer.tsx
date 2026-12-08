@@ -5,7 +5,7 @@ import { containingBarTime } from './ChartNotesLayer';
 import { externalDrawingApplyActive } from '../lib/drawingApplyGuard';
 import { BIAS_LABEL, analysisId, analysisTagOf, biasAt, isAnalysisShown, phaseAt, sessionWindow } from '../lib/sessionAnalysis';
 import {
-  useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
+  upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
 } from '../lib/sessionAnalysisStore';
 import { useNowSeconds } from './SessionAnalysisPanel';
 
@@ -68,6 +68,9 @@ export default function SessionAnalysisLayer({ chartApi, containerRef, barTimes,
             if (known.has(drawing.id) || drawing.id.startsWith('auto-') || analysisTagOf(drawing as never)) continue;
             known.add(drawing.id);
             engine.setStyle(drawing.id, { analysis: { id: analysisId(d, session.id), ...(phase === 'during' ? { addedAt: nowSeconds } : {}) } } as never);
+            // Kreslení do schované analýzy ji zase ukáže (jinak by nová kresba hned zmizela).
+            const record = stateRef.current.records[analysisId(d, session.id)];
+            if (record?.visibility === 'hidden') upsertSessionAnalysis({ ...record, visibility: 'shown', updatedAt: Date.now() });
           }
         }
       }

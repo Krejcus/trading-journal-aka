@@ -117,10 +117,13 @@ export const useAnalysisEditor = (): AnalysisEditorState => useSyncExternalStore
 /** Je analýza `analysisId` (den:session) teď v grafech vidět? */
 export function analysisVisibleNow(id: string, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
   const [day, sessionId] = [id.slice(0, 10), id.slice(11)];
+  const record = snapshot()[id];
+  // Ručně schovaná zůstane schovaná i při otevřeném panelu; jinak se kresby
+  // session, do které se právě kreslí, ukazují (i po automatickém schování).
+  if (record?.visibility === 'hidden') return false;
   if (editor.open && editor.sessionId === sessionId && editor.day === day) return true;
   const session = tradingSessions.find(item => item.id === sessionId);
   if (!session) return true;
-  const record = snapshot()[id];
   return isAnalysisShown(record ?? { visibility: 'auto' }, sessionWindow(day, session), nowSeconds, autoHideSnapshot());
 }
 
