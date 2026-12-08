@@ -83,6 +83,11 @@ ne úkoly.
 
 ### 2026-12-08 — Claude: šipky vstupu a výstupu v PC LIVE grafu i z deníku
 
+- **Hlavní příčina (zjištěno z Filipova PC při otevřeném LONG):** šipka se kreslila, ale ujetá doprava mimo
+  graf. Primitiva deníku umisťuje šipky podle pořadí svíčky (logical index) a `CandleKitTradeChart` drží
+  v sérii jen výřez dlouhé řady (`renderedCandleWindow`); `useLiveFillArrows` dostával celou řadu, takže
+  šipka ujela o začátek výřezu. Na simulaci (krátká řada = celý výřez) se to neprojevilo. Oprava:
+  `useLiveFillArrows` bere svíčky přímo ze série (`seriesCandles`) a překreslí se při změně výřezu.
 - Filip: „na PC nevidím šipky vstupu a výstupu“. PC LIVE graf (RithmicLiveChart → LiveTradingScreen →
   AlphaTradeChartWorkspace) kreslil šipky JEN z paměti služby (`state.marks`). Ta se po restartu služby
   ztratí a při výpadku spojení s otevřenou pozicí se otevřený obchod zahodí. Telefon (LivePhoneChart)

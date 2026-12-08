@@ -43,3 +43,17 @@ describe('šipky z deníku v PC LIVE grafu', () => {
     expect(withJournalFills(null, [], 'MNQZ6')).toBeNull();
   });
 });
+
+import { seriesCandles } from '../components/day/useLiveFillArrows';
+
+describe('šipky podle výřezu série grafu', () => {
+  const full = Array.from({ length: 5 }, (_, i) => ({ time: 1_000 + i * 60, open: 1, high: 2, low: 0.5, close: 1.5, volume: 10 }));
+  it('bere svíčky, které série opravdu vykresluje (výřez dlouhé historie)', () => {
+    const shown = seriesCandles(full.slice(3).map(({ volume: _v, ...bar }) => bar), full);
+    expect(shown.map(bar => bar.time)).toEqual([1_180, 1_240]);
+  });
+  it('bez dat série nebo s prázdnými body zůstane předaná řada', () => {
+    expect(seriesCandles([], full)).toBe(full);
+    expect(seriesCandles([{ time: 1_000 }], full)).toBe(full);
+  });
+});
