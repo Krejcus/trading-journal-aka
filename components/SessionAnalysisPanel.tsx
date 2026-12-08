@@ -4,11 +4,11 @@ import { Check, ChevronDown, ChevronUp, Eye, EyeOff, X } from 'lucide-react';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import { drawingLayerReady } from '../services/chartDrawingLayer';
 import {
-  BIAS_LABEL, analysisId, analysisLevels, analysisTagOf, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
+  AUTO_HIDE_OPTIONS, BIAS_LABEL, analysisId, analysisLevels, analysisTagOf, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
   type AnalysisBias, type AnalysisEvaluation, type SessionAnalysisRecord,
 } from '../lib/sessionAnalysis';
 import {
-  setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
+  setAnalysisAutoHide, setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
 } from '../lib/sessionAnalysisStore';
 
 /** Aktuální čas v unix sekundách, obnovený každých 15 s (stačí pro start/konec session). */
@@ -387,6 +387,20 @@ function PanelBody({
               {shown ? <><EyeOff size={13} /> Schovat</> : <><Eye size={13} /> Zobrazit</>}
             </button>
           )}
+        </div>
+        {/* Schování po konci session — segmentový přepínač ve stylu nastavení appky. */}
+        <div className={`${sheet ? 'mt-4' : 'mt-3'} text-[11px] font-bold ${muted}`}>Schovat po konci session</div>
+        <div role="radiogroup" aria-label="Schovat po konci session" className={`mt-1.5 grid grid-cols-6 gap-0.5 rounded-lg border p-0.5 ${isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200 bg-slate-50'}`}>
+          {AUTO_HIDE_OPTIONS.map(minutes => {
+            const on = autoHide === minutes;
+            return (
+              <button key={minutes} type="button" role="radio" aria-checked={on} onClick={() => setAnalysisAutoHide(minutes)}
+                className={`relative ${sheet ? 'h-9 text-[12.5px]' : 'h-7 text-[11px]'} rounded-md font-semibold transition-colors ${on ? (isDark ? 'text-white' : 'text-slate-900') : `${muted} hover:text-current`}`}>
+                {on && <motion.span layoutId="sa-autohide" className={`absolute inset-0 rounded-md shadow-sm ${isDark ? 'bg-white/15' : 'bg-white'}`} transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
+                <span className="relative">{minutes < 0 ? 'Nikdy' : minutes === 0 ? 'Hned' : `${minutes}m`}</span>
+              </button>
+            );
+          })}
         </div>
       </div>}
     </>
