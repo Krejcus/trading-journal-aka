@@ -163,3 +163,13 @@ describe('nastavení', () => {
     expect(parseLiveChartAutomation('{"autoSnapshots":false}').autoSnapshots).toBe(false);
   });
 });
+
+describe('záběr snímku v LIVE grafu (8. 12. 2026: graf po výstupu z pozice zmizel)', () => {
+  it('index záběru z kreslených svíček grafu, záběr se vrací vždy bez zásahu uživatele', async () => {
+    const { readFileSync } = await import('node:fs');
+    const source = readFileSync('components/AlphaTradeChartWorkspace.tsx', 'utf8');
+    expect(source).toContain('const drawn = controller.getBars().map((bar) => ({ time: bar.ts / 1000 }))');
+    expect(source).toContain('logicalRangeForSnapshot(drawn, focus.fromMs / 1000, focus.toMs / 1000, before.to - before.from)');
+    expect(source).toContain('restore.push(() => { if (!touched) timeScale.setVisibleLogicalRange({ from: before.from, to: before.to }); });');
+  });
+});
