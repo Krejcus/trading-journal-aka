@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, Eye, EyeOff, PenLine, X } from 'lucide-react';
+import { Check, Eye, EyeOff, X } from 'lucide-react';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import { drawingLayerReady } from '../services/chartDrawingLayer';
 import {
@@ -166,14 +166,6 @@ function PanelBody({
   const dot = <span className="h-1.5 w-1.5 rounded-full" style={{ background: colour }} />;
   const item = reduceMotion ? {} : { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, height: 0 }, transition: { duration: 0.18 } };
 
-  const status = phase === 'pre'
-    ? record.savedAt != null && !record.savedAutomatically
-      ? `Uloženo ${clock(record.savedAt)}. Do startu v ${clock(win.start)} jde ještě upravovat.`
-      : `Rozpracováno. V ${clock(win.start)} se uloží samo jako původní plán.`
-    : phase === 'during'
-      ? 'Session běží. Původní plán zůstává, nové kresby dostanou čas a změna biasu chce důvod.'
-      : record.evaluation?.plan ? 'Session skončila a je vyhodnocená.' : 'Session skončila. Analýza je zamčená a čeká na vyhodnocení.';
-
   const pickBias = (bias: AnalysisBias) => {
     if (phase === 'pre') { save({ bias }); return; }
     if (phase === 'during' && bias !== currentBias) { setPendingBias(bias); setWhy(''); }
@@ -233,18 +225,11 @@ function PanelBody({
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
-        <motion.p key={phase} {...item} className="mt-2 rounded-lg px-2.5 py-2 text-[11.5px] leading-snug" style={{ background: alpha(colour, isDark ? 0.14 : 0.08), borderLeft: `3px solid ${colour}` }}>{status}</motion.p>
 
         {!drawingLayerReady() && (
           <p className="mt-2 rounded-lg px-2.5 py-2 text-[11.5px] leading-snug" style={{ background: alpha('#f59e0b', 0.14), color: isDark ? '#fcd34d' : '#92400e' }}>
             Kresby se na tomhle zařízení ještě neukládají do společné vrstvy kreseb, takže je analýza neumí schovat ani přiřadit. Plán a bias fungují.
           </p>
-        )}
-        {phase !== 'after' && (
-          <div className="mt-3 flex items-start gap-2 rounded-lg border border-dashed px-2.5 py-2 text-[11.5px] leading-snug" style={{ borderColor: alpha(colour, 0.6) }}>
-            <PenLine size={14} className="mt-0.5 shrink-0" style={{ color: colour }} />
-            <span>Kresli <b>běžnými nástroji</b> vlevo. Co nakreslíš, když je tenhle panel otevřený, patří do analýzy <b style={{ color: colour }}>{sessionName(session.name)}</b>{phase === 'during' ? ' a dostane čas přidání' : ''}.</span>
-          </div>
         )}
 
         <div className={heading}>{dot}Bias</div>
@@ -374,7 +359,6 @@ function PanelBody({
             {AUTO_HIDE_OPTIONS.map(minutes => <option key={minutes} value={minutes}>{minutes < 0 ? 'nikdy' : minutes === 0 ? 'hned' : `za ${minutes} min`}</option>)}
           </select>
         </label>
-        <p className={`mb-0 mt-3 text-[10.5px] leading-snug ${muted}`}>Náhled: plán analýzy se zatím ukládá jen v tomto prohlížeči, kresby normálně jako ostatní. Analýzu nejde smazat, jen schovat. Automatické schování platí až po konci session; při otevřeném panelu kresby té session vidíš, dokud je ručně neschováš.</p>
       </div>
     </>
   );
