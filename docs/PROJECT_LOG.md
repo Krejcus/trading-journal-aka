@@ -81,6 +81,21 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: TP k pozici, jejíž SL ze vstupu se vyplnil po částech
+
+- Živě (TEST014→TEST013, kopírka zapnutá): Long 4 MNQ se SL-only bracketem se vyplnil 1 + 3 → dva SL @ 26607
+  k jednomu vstupu. Přidání TP (výměna nohy vstupu za svázaný pár SL+TP) chtělo právě jednu nohu → odmítnuto
+  (v appce i ve službě). Teď: všechny pracující příkazy kontraktu = nohy jediného vstupu, stejné role a ceny,
+  součet = pozice → `releaseBracketLeg` je zruší po jedné (sestru, kterou Rithmic zrušil sám, přeskočí; pozdní
+  CANCELLATION_FAILED u takové nohy není chyba), pak jeden pár na celou pozici. Volající předává ověřenou sadu ID.
+  Různé ceny noh = odmítnutí. Chování Rithmicu při rušení noh různých částí jednoho vstupu NEOVĚŘENO naostro
+  (fake modeluje kaskádu i bez kaskády, i pozdní kaskádu).
+- Dotčená pravidla: INV-OUTBOX-01, INV-OUTBOX-03, INV-TRAD-02, INV-DEFAULT-02/03, INV-DIVERGENCE-01,
+  INV-BRAKE-01/02, INV-RECON-01, INV-FRESH-01, INV-UI-01/02. `copier-design-critic`: OPRAVIT PŘED COMMITEM →
+  opraveno (P1 pozdní kaskáda, P2 souběžné `canceledUnfilled`, sada ID pro adaptér, testy: 3 nohy, pozdní
+  kaskáda, vyplnění druhé nohy během uvolňování). Zbývá: hlídač `releasing` (tolerance 10 s) u ≥ 6 noh hlásí
+  planý incident; follower s jinými cenami noh = `follower-mismatch`.
+
 ### 2026-12-08 — Claude: šipky vstupu a výstupu v PC LIVE grafu i z deníku
 
 - **Hlavní příčina (zjištěno z Filipova PC při otevřeném LONG):** šipka se kreslila, ale ujetá doprava mimo

@@ -1127,7 +1127,11 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
       const others = list.filter((order) => order.status === 'working' || order.status === 'pending');
       // Totéž k jediné noze ZE VSTUPU (vstup odešel jen se SL nebo jen s TP) na celou pozici.
       const opposite = role === 'stop' ? 'target' : 'stop';
-      const soleEntryLeg = others.length === 1 && others[0].entryId !== undefined && others[0].role === opposite && others[0].quantity - others[0].filledQuantity === heldNow;
+      // Vstup vyplněný po částech má jednu nohu za každé vyplnění (SL 1 + 3 ks, 8. 12. 2026): bere se celá sada
+      // nohou JEDNOHO vstupu se stejnou cenou, která dohromady kryje celou pozici.
+      const soleEntryLeg = others.length >= 1 && others[0].entryId !== undefined
+        && others.every((order) => order.entryId === others[0].entryId && order.role === opposite && order.price === others[0].price)
+        && others.reduce((sum, order) => sum + order.quantity - order.filledQuantity, 0) === heldNow;
       if (others.length > 0 && !soleEntryLeg && !(others.length === 1 && others[0].tag?.startsWith('uiprot-') && others[0].role === opposite)) {
         return blocked('Pozice už má pracující příkazy (SL/TP ze vstupu nebo čekající vstup) — další ochranu přidat nejde.');
       }

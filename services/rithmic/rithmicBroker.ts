@@ -216,13 +216,13 @@ export interface RithmicBrokerPort extends BrokerPort {
   beginBracketResize(accountId: number, entryBrokerOrderId: string, quantity: number): Promise<void>;
   endBracketResize(accountId: number, entryBrokerOrderId: string, exitedQuantity: number): Promise<void>;
   /**
-   * Zruší JEDINOU pracující nohu ochrany vlastního (plně vyplněného) vstupu při otevřené pozici a záznam ochrany
+   * Zruší pracující nohy ochrany (jedné role; po vyplnění po částech jich je víc) vlastního (plně vyplněného) vstupu při otevřené pozici a záznam ochrany
    * uzavře — krok výměny za svázaný pár SL+TP (vstup měl jen SL nebo jen TP). Záměr se uloží před zrušením.
    * Vrací konečný stav nohy (zrušená / vyplněná), nebo `undefined`, když zrušení do lhůty nikdo nepotvrdil
    * (záměr pak zůstává a po krátké toleranci se hlásí skutečný stav). Pozice je po úspěchu BEZ ochrany —
    * volající musí hned zadat pár, nebo ohlásit incident. Nic se neopakuje.
    */
-  releaseBracketLeg(accountId: number, entryBrokerOrderId: string): Promise<BrokerOrder | undefined>;
+  releaseBracketLeg(accountId: number, entryBrokerOrderId: string, expectedLegIds?: readonly string[]): Promise<BrokerOrder | undefined>;
   /** Pozice ze snímku a potvrzených exekucí. Při chybějícím údaji vrací null. */
   executionNet(accountId: number, symbol: string): number | null;
   hasPendingWrites(accountId: number, symbol: string): boolean;
@@ -345,6 +345,8 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   const flattening = new Map<string, Promise<BrokerLiquidateResult>>();
   /** Příkazy rušené zavíráním — jejich CANCELLATION_FAILED (sestra už skončila) není incident. */
   const flattenCancelIds = new Set<string>();
+  /** Další nohy uvolňované ochrany vstupu: Rithmic je mohl zrušit sám se sestrou — „CANCELLATION_FAILED" pak není chyba. */
+  const releaseCancelIds = new Set<string>();
 
   let state: State = 'idle';
   let client: RithmicClient | null = null;
@@ -528,7 +530,10 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     liveSeq += 1;
     for (const waiter of [...orderWaiters]) waiter(update);
     if (update.source === 'rithmic' && (update.notifyType === 'CANCELLATION_FAILED' || update.notifyType === 'MODIFICATION_FAILED')) {
-      const expected = update.notifyType === 'CANCELLATION_FAILED' && account !== undefined && flattenCancelIds.has(`${account}:${update.basketId}`);
+      const key = `${account}:${update.basketId}`;
+      const gone = account !== undefined ? book.get(account, update.basketId) : undefined;
+      const expected = update.notifyType === 'CANCELLATION_FAILED' && account !== undefined
+        && (flattenCancelIds.has(key) || (releaseCancelIds.has(key) && gone?.status === 'canceled' && gone.filledQuantity === 0));
       if (!expected) incident(update.notifyType === 'CANCELLATION_FAILED' ? 'cancel-failed' : 'modify-failed', `${update.notifyType} u příkazu ${update.basketId}: ${update.text || 'bez důvodu'}`);
       return;
     }
@@ -1856,7 +1861,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         await new Promise((resolve) => setTimeout(resolve, 20));
       }
     },
-    async releaseBracketLeg(accountId, entryId) {
+    async releaseBracketLeg(accountId, entryId, expectedLegIds) {
       const active = activeClient();
       const text = accountText(accountId, true);
       const intent = protection.bracketByEntry(accountId, entryId);
@@ -1866,43 +1871,74 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       if (!entry || entry.status !== 'filled' || entry.filledQuantity !== entry.quantity) throw new BrokerRequestNotSentError('Rithmic: vstup není celý vyplněný — nohu neuvolňuji');
       const legsNow = () => protection.legsOf(accountId, entryId).map((leg) => book.get(accountId, leg.orderId)).filter((order): order is BrokerOrder => order !== undefined && !TERMINAL.has(order.status));
       const legs = legsNow();
-      if (legs.length !== 1 || legs[0].status !== 'working' || legs[0].filledQuantity !== 0) throw new BrokerRequestNotSentError('Rithmic: ochrana vstupu nemá právě jednu pracující nevyplněnou nohu');
-      const leg = legs[0];
+      // Vstup vyplněný po částech má jednu nohu za každé vyplnění (8. 12. 2026): uvolňují se všechny, jedné role.
+      if (legs.length === 0 || legs.some((leg) => leg.status !== 'working' || leg.filledQuantity !== 0)) throw new BrokerRequestNotSentError('Rithmic: ochrana vstupu nemá jen pracující nevyplněné nohy');
+      // Obrana do hloubky: uvolní se přesně ta sada, kterou volající ověřil (cena, součet proti pozici).
+      if (expectedLegIds && (expectedLegIds.length !== legs.length || legs.some((leg) => !expectedLegIds.includes(leg.brokerOrderId)))) throw new BrokerRequestNotSentError('Rithmic: nohy ochrany vstupu se mezitím změnily — neodesílám');
+      const roles = new Set(legs.map((leg) => protection.legsOf(accountId, entryId).find((item) => item.orderId === leg.brokerOrderId)?.role));
+      if (roles.size !== 1 || roles.has(undefined)) throw new BrokerRequestNotSentError('Rithmic: nohy ochrany vstupu nejsou jedné role');
       assertNotFlattening(accountId, intent.symbol, 'uvolnění nohy ochrany');
       if (!protection.beginRelease(accountId, entryId)) throw new BrokerRequestNotSentError('Rithmic: jiná změna ochrany tohoto vstupu už běží');
       if (!(await saveProtection())) {
         protection.endRelease(accountId, entryId, false);
         throw new BrokerRequestNotSentError('Rithmic: záznam o uvolnění nohy nejde uložit — neodesílám');
       }
-      const still = book.get(accountId, leg.brokerOrderId);
-      if (client !== active || !still || still.status !== 'working' || still.filledQuantity !== 0) {
+      const changed = legs.some((leg) => { const still = book.get(accountId, leg.brokerOrderId); return !still || still.status !== 'working' || still.filledQuantity !== 0; });
+      if (client !== active || changed) {
         protection.endRelease(accountId, entryId, false);
         void saveProtection();
         throw new BrokerRequestNotSentError('Rithmic: noha se během ukládání změnila — neodesílám');
       }
-      const waiter = waitForTerminal(accountId, leg.brokerOrderId);
-      try {
-        await active.cancelOrder(text, leg.brokerOrderId);
-      } catch (error) {
-        waiter.cancel();
-        // Prokazatelně odmítnuto / neodesláno = noha pracuje dál; jinak záměr zůstává a rozhodne volající (incident).
-        if (error instanceof RithmicRequestError && error.outcome !== 'unknown') { protection.endRelease(accountId, entryId, false); void saveProtection(); }
-        return rethrowWrite(error, 'uvolnění nohy ochrany');
-      }
-      // Bez potvrzení záměr zůstává: po toleranci se zkontroluje skutečný stav (pozdě zrušená noha → záznam se uzavře,
-      // pracující noha → běžný stav „chráněno").
       const recheck = () => { if (client === active) scheduleBracketCheck(active, accountId, entryId); };
-      if (!(await waiter.promise)) { recheck(); return undefined; }
-      const order = book.get(accountId, leg.brokerOrderId);
-      if (!order || !TERMINAL.has(order.status)) { recheck(); return undefined; }
-      // Zrušená bez plnění → ochrana vstupu končí (pozici dál chrání pár, který zadá volající). Vyplněná noha = běžný
+      const ended = (leg: BrokerOrder) => { const order = book.get(accountId, leg.brokerOrderId); return order !== undefined && TERMINAL.has(order.status); };
+      // Nohy se ruší po jedné a každá se čeká stavem. Zrušení jedné nohy může u Rithmicu zrušit i další nohy téhož
+      // vstupu (sestry) — ty se už neruší znovu (zrušení hotového příkazu = CANCELLATION_FAILED).
+      for (const [index, leg] of legs.entries()) {
+        if (index > 0) {
+          const graceUntil = now() + 200;
+          while (!ended(leg) && now() < graceUntil) await new Promise((resolve) => setTimeout(resolve, 20));
+          if (ended(leg)) continue;
+          if (client !== active) { recheck(); return undefined; }
+        }
+        if (index > 0) protection.touchRelease(accountId, entryId);
+        const waiter = waitForTerminal(accountId, leg.brokerOrderId);
+        const key = `${accountId}:${leg.brokerOrderId}`;
+        if (index > 0) releaseCancelIds.add(key);
+        try {
+          await active.cancelOrder(text, leg.brokerOrderId);
+        } catch (error) {
+          // První noha prokazatelně neodeslaná/odmítnutá = nic se nezměnilo. Po zrušení dřívější nohy je pozice už
+          // jen částečně chráněná → vždy „neznámý výsledek" (volající hlásí incident, nic se neopakuje) — leda noha
+          // mezitím skončila zrušená bez plnění (pozdní zrušení sestry Rithmicem): pak se pokračuje.
+          if (index > 0) {
+            await waiter.promise;
+            const gone = book.get(accountId, leg.brokerOrderId);
+            if (gone?.status === 'canceled' && gone.filledQuantity === 0) { setTimeout(() => releaseCancelIds.delete(key), 5_000); continue; }
+            releaseCancelIds.delete(key);
+            recheck();
+            throw new Error('Rithmic: uvolnění další nohy ochrany selhalo po zrušení předchozí — ověř stav čtením');
+          }
+          waiter.cancel();
+          if (error instanceof RithmicRequestError && error.outcome !== 'unknown') { protection.endRelease(accountId, entryId, false); void saveProtection(); }
+          return rethrowWrite(error, 'uvolnění nohy ochrany');
+        }
+        // Bez potvrzení záměr zůstává: po toleranci se zkontroluje skutečný stav (pozdě zrušená noha → záznam se
+        // uzavře, pracující noha → běžný stav „chráněno").
+        const confirmed = await waiter.promise;
+        if (index > 0) setTimeout(() => releaseCancelIds.delete(key), 5_000);
+        if (!confirmed) { recheck(); return undefined; }
+      }
+      const orders = legs.map((leg) => book.get(accountId, leg.brokerOrderId));
+      if (orders.some((order) => !order || !TERMINAL.has(order.status))) { recheck(); return undefined; }
+      // Zrušené bez plnění → ochrana vstupu končí (pozici dál chrání pár, který zadá volající). Vyplněná noha = běžný
       // konec ochrany: záměr se jen smaže a stav dohlédne hlídač.
-      protection.endRelease(accountId, entryId, order.status === 'canceled' && order.filledQuantity === 0);
-      // Neuložený záznam výsledek nemění (noha je prokazatelně pryč): po restartu ho z knihy dohledá hlídač
-      // (starý záměr + noha zrušená bez plnění → uzavřít) a nedokončenou výměnu hlásí značka výměny.
+      const clean = orders.every((order) => order!.status === 'canceled' && order!.filledQuantity === 0);
+      protection.endRelease(accountId, entryId, clean);
+      // Neuložený záznam výsledek nemění (nohy jsou prokazatelně pryč): po restartu ho z knihy dohledá hlídač
+      // (starý záměr + nohy zrušené bez plnění → uzavřít) a nedokončenou výměnu hlásí značka výměny.
       await saveProtection();
       if (client) scheduleBracketCheck(client, accountId, entryId);
-      return order;
+      return orders.find((order) => order!.status !== 'canceled' || order!.filledQuantity > 0) ?? orders[0];
     },
     async endBracketResize(accountId, entryId, exitedQuantity) {
       protection.endResize(accountId, entryId, exitedQuantity);

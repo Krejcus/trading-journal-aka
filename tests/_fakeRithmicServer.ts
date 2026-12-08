@@ -7,6 +7,7 @@ import { decodeRithmicFrames, encodeRithmicFrame, type RithmicFields } from '../
 import type { RithmicSocketLike } from '../services/rithmic/rithmicPlant';
 
 export interface FakeOrder {
+  cascadePending?: boolean;
   basketId: string;
   accountId: string;
   userTag: string;
@@ -98,6 +99,10 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
     delayExitFill: false,
     /** Zrušení odpoví „ok", ale příkaz pracuje dál. */
     cancelStuck: false,
+    /** Zrušení nohy ruší jen její svázanou sestru (`linked`), ne nohy jiných částí téhož vstupu. */
+    cancelLinkedOnly: false,
+    /** Sestry zruší Rithmic až později: naše zrušení sestry pak „prohraje" (zrušeno + CANCELLATION_FAILED). */
+    cascadeLate: false,
     /** Zavření pozice (3504): 'ignore' = bez odpovědi, text = odmítnutí. */
     exitPosition: 'ok' as 'ok' | 'ignore' | string,
     /** Snímek P&L bez řádků pozic i bez ukončení (pro test neúplného snímku). */
@@ -293,7 +298,7 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
    * Vstup s ochranou vyplněný po částech (Filip 8. 12. 2026, živě 4 + 1): každá část dostane vlastní sadu SL/TP
    * na své množství (svázaný pár), všechny s vazbou na tentýž vstup.
    */
-  function fillSplit(basketId: string, price: number, parts: number[]): void {
+  function fillSplit(basketId: string, price: number, parts: number[], options: { samePrice?: boolean } = {}): void {
     const order = orders.get(basketId);
     if (!order || order.status !== 'open') throw new Error(`fake: příkaz ${basketId} nejde vyplnit`);
     const opposite = order.side === 1 ? 2 : 1;
@@ -309,9 +314,10 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
       for (const s of sockets.filter((x) => x.readyState === 1 && x.infra === 4)) {
         s.push(450, { account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, net_quantity: net, avg_open_fill_price: price });
       }
+      const shift = options.samePrice ? 0 : index * direction * tickSize;
       const legs = [
-        createOrder({ account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, transaction_type: opposite, price_type: 4, quantity: part, trigger_price: price - direction * (order.stopTicks ?? 0) * tickSize - index * direction * tickSize }),
-        createOrder({ account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, transaction_type: opposite, price_type: 1, quantity: part, price: price + direction * (order.targetTicks ?? 0) * tickSize - index * direction * tickSize }),
+        ...(order.stopTicks ? [createOrder({ account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, transaction_type: opposite, price_type: 4, quantity: part, trigger_price: price - direction * order.stopTicks * tickSize - shift })] : []),
+        ...(order.targetTicks ? [createOrder({ account_id: order.accountId, symbol: order.symbol, exchange: order.exchange, transaction_type: opposite, price_type: 1, quantity: part, price: price + direction * order.targetTicks * tickSize - shift })] : []),
       ];
       for (const leg of legs) {
         leg.bracketType = order.bracketType ?? 6;
@@ -324,8 +330,9 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
     for (const socket of orderSockets()) {
       socket.push(353, {
         account_id: order.accountId, basket_id: order.basketId,
-        stop_ticks: order.stopTicks, stop_quantity: order.quantity, stop_quantity_released: order.quantity,
-        target_ticks: order.targetTicks, target_quantity: order.quantity, target_quantity_released: order.quantity,
+        stop_ticks: order.stopTicks, stop_quantity: order.stopTicks ? order.quantity : undefined, stop_quantity_released: order.stopTicks ? order.quantity : undefined,
+        target_ticks: order.targetTicks, target_quantity: order.targetTicks ? order.quantity : undefined,
+        target_quantity_released: order.targetTicks ? order.quantity : undefined,
       });
     }
   }
@@ -487,10 +494,18 @@ export function createFakeRithmicServer(options: FakeRithmicOptions = {}) {
         }
         ok();
         if (controls.cancelStuck) return;
+        if (order.cascadePending) {
+          order.status = 'cancelled';
+          notify(order, 3, 15);
+          for (const s of orderSockets()) s.push(351, { account_id: order.accountId, basket_id: order.basketId, transaction_type: order.side, notify_type: 17, status: 'Cancellation Failed', text: 'Cancellation rejected by the Order Management System' });
+          return;
+        }
         // Změřeno: zrušení jedné nohy bracketu zruší i sestru.
-        const group = order.parent ? [...orders.values()].filter((o) => o.parent === order.parent && o.status === 'open')
+        const group = order.parent && controls.cancelLinkedOnly && order.linked ? [...orders.values()].filter((o) => order.linked!.split(',').includes(o.basketId) && o.status === 'open')
+          : order.parent ? [...orders.values()].filter((o) => o.parent === order.parent && o.status === 'open')
           : order.oco ? [...orders.values()].filter((o) => o.oco === order.oco && o.status === 'open') : [order];
         for (const member of [order, ...group.filter((o) => o !== order)]) {
+          if (member !== order && controls.cascadeLate) { member.cascadePending = true; continue; }
           member.status = 'cancelled';
           notify(member, 3, 15);
         }

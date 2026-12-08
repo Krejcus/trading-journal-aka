@@ -3126,6 +3126,85 @@ describe('místní služba: druhá noha k ochraně ZE VSTUPU (vstup jen se SL ne
     t.broker.stop();
   });
 
+  async function filledSplit(samePrice: boolean, linkedOnly = false, parts = [1, 1]) {
+    const total = parts.reduce((a, b) => a + b, 0);
+    const t = await setup({ config: { protectiveGraceMs: 40, positionSettleMs: 20, moveConfirmMs: 200, maxQuantity: total, maxPosition: total } });
+    t.server.controls.cancelLinkedOnly = linkedOnly;
+    const placed = await t.run(entry({ targetPrice: undefined, quantity: total }));
+    expect(placed.ok).toBe(true);
+    await flush();
+    t.server.fillSplit((placed as { result: { orderId: string } }).result.orderId, 6990, parts, { samePrice });
+    await sleep(150);
+    return t;
+  }
+
+  it.each([false, true])('vstup jen se SL vyplněný po částech (SL 1 + 1 na stejné ceně), potom TP: obě nohy se zruší a zadá se pár na celou pozici (8. 12. 2026; zrušení jen sestry: %s)', async (linkedOnly) => {
+    const t = await filledSplit(true, linkedOnly);
+    expect(t.exec.state().orders.map((o) => o.role)).toEqual(['stop', 'stop']);
+    expect(t.exec.state().positions).toMatchObject([{ netQuantity: 2 }]);
+    const added = await t.run(protect());
+    expect(added).toMatchObject({ ok: true, result: { paired: true, quantity: 2 } });
+    await sleep(400);
+    const now = open(t);
+    expect(now).toHaveLength(2);
+    expect(now.every((o) => o.userTag.startsWith('uiprot-') && o.oco !== undefined && o.quantity === 2)).toBe(true);
+    expect(now.find((o) => o.priceType === 4)!.triggerPrice).toBe(6980);
+    expect(now.find((o) => o.priceType === 1)!.price).toBe(7010);
+    const state = t.exec.state();
+    expect(state.blocked).toBeNull();
+    expect(state.incidents).toEqual([]);
+    t.broker.stop();
+  });
+
+  it('tři nohy (1 + 1 + 2) a pozdní zrušení sestry Rithmicem: pár na celou pozici, žádný incident (critic P1)', async () => {
+    const t = await filledSplit(true, false, [1, 1, 2]);
+    expect(t.exec.state().orders.map((o) => o.role)).toEqual(['stop', 'stop', 'stop']);
+    t.server.controls.cascadeLate = true;
+    expect(await t.run(protect())).toMatchObject({ ok: true, result: { paired: true, quantity: 4 } });
+    await sleep(400);
+    const now = open(t);
+    expect(now).toHaveLength(2);
+    expect(now.every((o) => o.userTag.startsWith('uiprot-') && o.quantity === 4)).toBe(true);
+    expect(t.exec.state().incidents).toEqual([]);
+    expect(t.exec.state().blocked).toBeNull();
+    t.broker.stop();
+  });
+
+  it('druhá noha se během uvolňování vyplní: pár se nezadá, incident a blok (nic se neopakuje)', async () => {
+    const t = await filledSplit(true, true);
+    const [first, second] = t.exec.state().orders.map((o) => o.orderId);
+    t.server.hooks.onRequest = (templateId, fields) => {
+      if (templateId === 316 && String(fields.basket_id) === first) { t.server.hooks.onRequest = undefined; t.server.fill(second, 6980); }
+    };
+    const added = await t.run(protect());
+    expect(added).toMatchObject({ ok: false, sent: 'unknown' });
+    await sleep(200);
+    expect(open(t).filter((o) => o.userTag.startsWith('uiprot-'))).toEqual([]);
+    expect(t.exec.state().blocked).not.toBeNull();
+    t.broker.stop();
+  });
+
+  it('adaptér uvolní jen sadu noh, kterou ověřil volající; jinak nic neodešle', async () => {
+    const t = await filledSplit(true);
+    const frames0 = t.frames();
+    // Adaptér sám nepustí jinou sadu, než jakou ověřil volající (obrana do hloubky).
+    const account = t.broker.accountIds()[0];
+    const entryId = t.exec.state().brackets[0].entryId;
+    await expect(t.broker.releaseBracketLeg(account, entryId, ['jiná'])).rejects.toThrow(/se mezitím změnily/);
+    expect(t.frames()).toBe(frames0);
+    t.broker.stop();
+  });
+
+  it('vstup po částech se SL na různých cenách: TP se nepřidá a nic se neruší', async () => {
+    const t = await filledSplit(false);
+    expect(t.exec.state().orders.map((o) => o.role)).toEqual(['stop', 'stop']);
+    const frames = t.frames();
+    expect(await t.run(protect())).toMatchObject({ ok: false, sent: false });
+    expect(t.frames()).toBe(frames);
+    expect(open(t)).toHaveLength(2);
+    t.broker.stop();
+  });
+
   it('restart po výměně: uzavřený záznam ochrany vstupu a pár → žádný incident, TP dál zavírá pozici', async () => {
     const protectionStore = memoryProtectionStore();
     const config = { protectiveGraceMs: 40, positionSettleMs: 20, moveConfirmMs: 200 };
