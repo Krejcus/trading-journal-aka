@@ -408,7 +408,7 @@ export default function LivePhoneChart({ trades, allTrades, sessions, isDark, on
   // Pozici kreslí štítky jako na PC (LivePhoneOrderLines) v každém okně grafu (U3).
   const chartPosition = slots.position;
   // Telefon nemá výběr účtu, pohled je pro zařízení vždy tentýž.
-  const registerBoxFollow = useLivePositionBoxFollow({ position: chartPosition, target: 'phone', events: slots.copyEvents });
+  const registerBoxFollow = useLivePositionBoxFollow({ position: chartPosition, target: 'phone', events: slots.copyEvents, instrument: LIVE_PHONE_INSTRUMENT });
   // Šipky plnění: jen dnešní den a jen plnění, která deník ještě nekreslí (stejné id plnění u brokera).
   const journalFillIds = useMemo(() => new Set(ctl.chart.chartTrades.flatMap(trade => trade.executionHistory?.fills.map(fill => String(fill.id)) ?? [])), [ctl.chart.chartTrades]);
   // Kontrakt grafu dává zdroj trhu ve slotu (konkrétní měsíc).

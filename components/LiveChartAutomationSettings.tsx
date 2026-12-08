@@ -96,7 +96,9 @@ const LiveChartAutomationSettings: React.FC<{ isDark: boolean }> = ({ isDark }) 
         />
       </label>
       <p style={{ margin: '0 0 8px', fontSize: 11.5, color: muted }}>
-        Box se stejným směrem, ve kterém leží vstup pozice, roste s obchodem a skončí s jeho zavřením.
+        Box se stejným směrem, ve kterém leží vstup pozice, roste s obchodem a skončí s jeho zavřením. Bez
+        nakresleného boxu (Market, limit) ho appka založí sama od vstupu, jakmile má pozice SL nebo TP, a SL/TP
+        v něm drží podle čar. Bez TP ukazuje zelená část nejlepší cenu od vstupu, bez SL červená nejhorší.
       </p>
       <label style={{ ...row, cursor: 'pointer' }}>
         <span style={label}>Čára DLL v grafu</span>
