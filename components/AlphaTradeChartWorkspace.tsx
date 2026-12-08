@@ -3526,7 +3526,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           title={workspaceHistoryState.redoLabel ? `Dopředu: ${workspaceHistoryState.redoLabel} (Shift+⌘/Ctrl+Z)` : 'Dopředu (Shift+⌘/Ctrl+Z)'}
           aria-label="Opakovat poslední změnu workspace"
         ><Redo2 size={15} /></button>
-        {sessionAnalysisDay && <SessionAnalysisToolbarButton className={topButton} isDark={isDark} />}
+        {sessionAnalysisDay && <SessionAnalysisToolbarButton className={topButton} isDark={isDark} day={sessionAnalysisDay} />}
         {toolbarEnd}
         <span className="hidden 2xl:block text-[8px] font-bold uppercase tracking-wider text-slate-600">{status}</span>
           </div>

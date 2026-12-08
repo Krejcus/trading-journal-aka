@@ -1,5 +1,5 @@
 import { inReviewQueue, REVIEW_QUEUE_SINCE_MS } from './lib/tradeReviewFacts';
-import { publishTradingSessions } from './lib/sessionAnalysisStore';
+import { publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
 import { coalescedJournalRead } from './services/coalescedJournalRead';
 import { filterHistoryTrades } from './lib/historyTradeFilter';
 import { aggregateHistoryTrades, tradeDetailMembers } from './lib/tradeHistoryPresentation';
@@ -913,6 +913,8 @@ const App: React.FC = () => {
   const [sessions, setSessions] = useState<SessionConfig[]>(DEFAULT_SESSIONS);
   // Pre-session analýza v LIVE grafu bere sessions z nastavení (graf je načtený líně, mimo props).
   useEffect(() => { publishTradingSessions(sessions); }, [sessions]);
+  // Schované pre-session analýzy se grafům nedávají do okna kreseb (nic se nemaže).
+  useEffect(() => startAnalysisVisibilityWatch(), []);
   // Samostatná sada sessionů pro backtest svět. Prázdné = použij živé `sessions` (fallback).
   const [backtestSessions, setBacktestSessions] = useState<SessionConfig[]>([]);
   const [activeBacktestRun, setActiveBacktestRun] = useState<BacktestRun | null>(null);

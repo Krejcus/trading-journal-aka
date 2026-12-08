@@ -89,10 +89,13 @@ ne úkoly.
   biasu s časem a důvodem, původní plán zůstává); po session zamčeno + vyhodnocení (fakta ze svíček předvyplněná).
   Graf a ranní příprava v deníku mají být JEDNA data.
 - Náhled (větev `claude/project-thread-6fhc41`): `lib/sessionAnalysis.ts` (čistá logika + testy), vrstva
-  `components/SessionAnalysisLayer.tsx` (vlastní SVG nad grafem, ne CandleKit kresby — skupina, schování a čas
-  přidání by se do sdílené vrstvy `chart_drawings` vešly špatně), panel `SessionAnalysisPanel.tsx`, tlačítko
-  Analýza jen v LIVE → Graf. Ukládá se ZATÍM jen do localStorage prohlížeče; po schválení se data přesunou do
-  `daily_preps` (DailyPrep.scenarios.sessions) a deník je ukáže. Nic z toho nesahá na příkazy ani kopírku.
+  panel `SessionAnalysisPanel.tsx`, tlačítko Analýza jen v LIVE → Graf. Kreslí se BĚŽNÝMI nástroji grafu (Filip
+  nechtěl vlastní mini nástroje): kresba vzniklá při otevřeném panelu dostane do stylu `analysis: {id: den:session,
+  addedAt?}` (`SessionAnalysisLayer.tsx` přes `engine.onChange`, kresby z vrstvy/zrcadlení se neznačkují) a žije ve
+  sdílené vrstvě `chart_drawings` jako každá jiná. Schování = `setDrawingLayerHiddenPredicate` v
+  `chartDrawingLayer.ts`: schovaná kresba se grafu nedá do okna, takže ji graf nevidí ani nemůže smazat (diff maže
+  jen kresby, které graf měl). Plán (bias, změny, vyhodnocení) je ZATÍM jen v localStorage; po schválení do
+  `daily_preps` (DailyPrep.scenarios.sessions), aby deník a graf byly jedna data. Nic nesahá na příkazy ani kopírku.
 
 ### 2026-12-08 — Claude: spálené účty v liště LIVE sbalené pod „Spálené (n)“
 

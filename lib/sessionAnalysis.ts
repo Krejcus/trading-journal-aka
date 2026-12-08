@@ -1,5 +1,6 @@
 import { wallClockToUnix } from '../services/replayGoTo';
 import type { SessionConfig } from '../types';
+import type { StoredDrawingLike } from '../services/chartAnnotationMigration';
 
 /**
  * Pre-session analýza v grafu (náhled 8. 12. 2026, rozhodnutí Filipa):
@@ -13,24 +14,32 @@ import type { SessionConfig } from '../types';
  * - Po konci session je analýza zamčená a čeká na vyhodnocení.
  * - Analýza se nikdy nemaže, jen schová (ručně nebo X minut po konci session).
  *
+ * Kreslí se běžnými nástroji grafu. Kresba, která vznikne při otevřeném
+ * panelu analýzy, dostane do stylu značku `analysis` (den:session, případně
+ * čas přidání během session) a žije ve sdílené vrstvě kreseb jako každá jiná —
+ * proto je vidět ve všech grafech a na všech zařízeních.
+ *
  * Tady je jen čistá logika (časy, viditelnost, bias v čase, fakta ze svíček).
  */
 
 export type AnalysisBias = 'L' | 'N' | 'S';
-export type AnalysisTool = 'level' | 'zone' | 'line' | 'text';
 export type AnalysisVisibility = 'auto' | 'shown' | 'hidden';
 export type AnalysisPhase = 'pre' | 'during' | 'after';
 
-export interface AnalysisDrawing {
+/** Značka ve stylu kresby: kresba patří analýze `id` (den:session). */
+export interface AnalysisTag {
   id: string;
-  kind: AnalysisTool;
-  /** Unix sekundy a cena prvního bodu. */
-  t1: number;
+  /** Unix sekundy — jen u kresby přidané během session. */
+  addedAt?: number;
+}
+
+/** Úroveň plánu odvozená z kresby (vodorovná čára = level, obdélník = zóna). */
+export interface AnalysisLevel {
+  id: string;
+  kind: 'level' | 'zone';
   p1: number;
-  t2?: number;
   p2?: number;
   text?: string;
-  /** Unix sekundy — vyplněné jen u kresby přidané během session. */
   addedAt?: number;
 }
 
@@ -50,7 +59,6 @@ export interface SessionAnalysisRecord {
   bias: AnalysisBias | null;
   noTrade: string;
   note: string;
-  drawings: AnalysisDrawing[];
   biasChanges: BiasChange[];
   createdAt: number;
   /** Uložení původního plánu (ručně, nebo samo při startu session). */
@@ -102,34 +110,49 @@ export function isAnalysisShown(record: Pick<SessionAnalysisRecord, 'visibility'
   return !(autoHideMinutes >= 0 && now >= window.end + autoHideMinutes * 60);
 }
 
-/** Kresba se do grafu kreslí až od chvíle, kdy vznikla (přehrávání a historie dne). */
-export const drawingExistsAt = (drawing: AnalysisDrawing, at: number): boolean => drawing.addedAt === undefined || drawing.addedAt <= at;
+export function analysisTagOf(drawing: Pick<StoredDrawingLike, 'style'>): AnalysisTag | null {
+  const tag = (drawing.style as { analysis?: unknown } | undefined)?.analysis as Partial<AnalysisTag> | undefined;
+  if (!tag || typeof tag !== 'object' || typeof tag.id !== 'string') return null;
+  return { id: tag.id, ...(typeof tag.addedAt === 'number' && Number.isFinite(tag.addedAt) ? { addedAt: tag.addedAt } : {}) };
+}
+
+const LEVEL_TOOLS = new Set(['HorizontalLine', 'HorizontalRay']);
+const ZONE_TOOLS = new Set(['Rectangle']);
+
+/** Levely a zóny analýzy z jejích kreseb, od nejvyšší ceny. */
+export function analysisLevels(drawings: readonly StoredDrawingLike[]): AnalysisLevel[] {
+  const levels: AnalysisLevel[] = [];
+  for (const drawing of drawings) {
+    const tag = analysisTagOf(drawing);
+    const text = typeof drawing.style?.text === 'string' && drawing.style.text.trim() ? drawing.style.text.trim() : undefined;
+    const base = { id: drawing.id, ...(text ? { text } : {}), ...(tag?.addedAt !== undefined ? { addedAt: tag.addedAt } : {}) };
+    if (LEVEL_TOOLS.has(drawing.tool) && drawing.points[0]) levels.push({ ...base, kind: 'level', p1: drawing.points[0].price });
+    else if (ZONE_TOOLS.has(drawing.tool) && drawing.points.length >= 2) {
+      const [a, b] = drawing.points;
+      levels.push({ ...base, kind: 'zone', p1: Math.min(a.price, b.price), p2: Math.max(a.price, b.price) });
+    }
+  }
+  return levels.sort((a, b) => Math.max(b.p1, b.p2 ?? b.p1) - Math.max(a.p1, a.p2 ?? a.p1));
+}
 
 /** Při startu session se rozpracovaná analýza uloží jako původní plán. */
-export function autoSaveAtStart(record: SessionAnalysisRecord, window: SessionWindow, now: number): SessionAnalysisRecord {
+export function autoSaveAtStart(record: SessionAnalysisRecord, window: SessionWindow, now: number, hasDrawings = false): SessionAnalysisRecord {
   if (record.savedAt != null || now < window.start) return record;
-  const hasContent = record.drawings.length > 0 || record.bias != null || record.noTrade.trim() !== '' || record.note.trim() !== '';
+  const hasContent = hasDrawings || record.bias != null || record.noTrade.trim() !== '' || record.note.trim() !== '';
   if (!hasContent) return record;
   return { ...record, savedAt: window.start, savedAutomatically: true };
 }
 
 export const emptyAnalysis = (day: string, sessionId: string, now: number): SessionAnalysisRecord => ({
   id: analysisId(day, sessionId), day, sessionId, bias: null, noTrade: '', note: '',
-  drawings: [], biasChanges: [], createdAt: now, savedAt: null, visibility: 'auto', updatedAt: now,
+  biasChanges: [], createdAt: now, savedAt: null, visibility: 'auto', updatedAt: now,
 });
-
-/** Úrovně plánu (level a zóna), od nejvyšší ceny. */
-export function analysisLevels(record: Pick<SessionAnalysisRecord, 'drawings'>, at: number): AnalysisDrawing[] {
-  return record.drawings
-    .filter(drawing => (drawing.kind === 'level' || drawing.kind === 'zone') && drawingExistsAt(drawing, at))
-    .sort((a, b) => Math.max(b.p1, b.p2 ?? b.p1) - Math.max(a.p1, a.p2 ?? a.p1));
-}
 
 export interface SessionFacts {
   move: number;
   high: number;
   low: number;
-  touched: AnalysisDrawing[];
+  touched: AnalysisLevel[];
   originalOk: boolean | null;
   finalBias: AnalysisBias | null;
   finalOk: boolean | null;
@@ -150,6 +173,7 @@ export function sessionFacts(
   candles: readonly { time: number; open: number; high: number; low: number; close: number }[],
   window: SessionWindow,
   record: SessionAnalysisRecord,
+  levels: readonly AnalysisLevel[],
   now: number,
 ): SessionFacts | null {
   const until = Math.min(window.end, now);
@@ -158,7 +182,7 @@ export function sessionFacts(
   const move = inside[inside.length - 1].close - inside[0].open;
   let high = -Infinity, low = Infinity;
   for (const candle of inside) { high = Math.max(high, candle.high); low = Math.min(low, candle.low); }
-  const touched = analysisLevels(record, now).filter(drawing => {
+  const touched = levels.filter(drawing => {
     const top = Math.max(drawing.p1, drawing.p2 ?? drawing.p1);
     const bottom = Math.min(drawing.p1, drawing.p2 ?? drawing.p1);
     return bottom <= high && top >= low;
@@ -172,5 +196,3 @@ export function sessionFacts(
     changed: record.biasChanges.some(change => change.at <= until),
   };
 }
-
-export const newAnalysisDrawingId = (): string => `sa-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

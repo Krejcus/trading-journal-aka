@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Eye, EyeOff, Minus, MousePointer2, RectangleHorizontal, Slash, Type, Undo2, X } from 'lucide-react';
+import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { Check, Eye, EyeOff, PenLine, X } from 'lucide-react';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import {
-  AUTO_HIDE_OPTIONS, BIAS_LABEL, analysisId, analysisLevels, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
+  AUTO_HIDE_OPTIONS, BIAS_LABEL, analysisId, analysisLevels, analysisTagOf, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
   type AnalysisBias, type AnalysisEvaluation, type SessionAnalysisRecord,
 } from '../lib/sessionAnalysis';
 import {
-  setAnalysisAutoHide, setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
+  setAnalysisAutoHide, setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
 } from '../lib/sessionAnalysisStore';
 
 /** Aktuální čas v unix sekundách, obnovený každých 15 s (stačí pro start/konec session). */
@@ -23,27 +24,40 @@ const clock = (unix: number) => new Intl.DateTimeFormat('cs-CZ', { timeZone: 'Eu
 const fmtPrice = (price: number) => price.toLocaleString('cs-CZ', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const SESSION_NAMES: Record<string, string> = { Asia: 'Asie', London: 'Londýn', 'New York': 'New York' };
 const sessionName = (name: string) => SESSION_NAMES[name] ?? name;
+const TOOL_NAMES: Record<string, string> = {
+  HorizontalLine: 'Level', HorizontalRay: 'Level', Rectangle: 'Zóna', TrendLine: 'Čára', Ray: 'Paprsek', ExtendedLine: 'Čára',
+  Text: 'Text', Arrow: 'Šipka', FibRetracement: 'Fibo', FibExtension: 'Fibo', LongPosition: 'Long box', ShortPosition: 'Short box',
+  VerticalLine: 'Svislá čára', Path: 'Štětec', Circle: 'Kruh', Triangle: 'Trojúhelník', ParallelChannel: 'Kanál', PriceRange: 'Rozsah', Emoji: 'Emoji',
+};
+const BIAS_STYLE: Record<AnalysisBias, { bg: string; ring: string }> = {
+  L: { bg: '#10b981', ring: 'rgba(16,185,129,0.35)' },
+  N: { bg: '#64748b', ring: 'rgba(100,116,139,0.35)' },
+  S: { bg: '#f43f5e', ring: 'rgba(244,63,94,0.35)' },
+};
+const alpha = (hex: string, a: number) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${a})`;
+};
 
-const TOOLS = [
-  { id: 'level', label: 'Level', Icon: Minus },
-  { id: 'zone', label: 'Zóna', Icon: RectangleHorizontal },
-  { id: 'line', label: 'Čára', Icon: Slash },
-  { id: 'text', label: 'Text', Icon: Type },
-] as const;
-
-/** Tlačítko do horní lišty grafu. */
-export function SessionAnalysisToolbarButton({ className, isDark }: { className: string; isDark: boolean }) {
+/** Tlačítko do horní lišty grafu. Svítí barvou session, do které se kreslí. */
+export function SessionAnalysisToolbarButton({ className, isDark, day }: { className: string; isDark: boolean; day: string }) {
   const editor = useAnalysisEditor();
+  const sessions = useTradingSessions();
+  const colour = sessions.find(item => item.id === editor.sessionId)?.color ?? '#6366f1';
   return (
     <button
       type="button"
-      className={`${className} ${editor.open ? (isDark ? 'bg-indigo-500/20 text-indigo-200' : 'bg-indigo-50 text-indigo-700') : ''}`}
-      onClick={() => setAnalysisEditor({ open: !editor.open, tool: null })}
+      className={`${className} relative`}
+      style={editor.open ? { background: alpha(colour, isDark ? 0.22 : 0.12), color: isDark ? '#fff' : colour } : undefined}
+      onClick={() => setAnalysisEditor({ open: !editor.open, day })}
       title="Pre-session analýza: plán a kresby pro session (náhled)"
       aria-pressed={editor.open}
     >
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 19h16M6 15l4-5 4 3 4-7" /></svg>
       <span className="hidden md:inline">Analýza</span>
+      {editor.open && <span className="absolute right-1 top-1 h-1.5 w-1.5 animate-pulse rounded-full" style={{ background: colour }} />}
     </button>
   );
 }
@@ -53,19 +67,24 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
   const sessions = useTradingSessions();
   const autoHide = useAnalysisAutoHide();
   const editor = useAnalysisEditor();
+  const drawingsById = useAnalysisDrawings();
   const now = useNowSeconds();
+  const reduceMotion = useReducedMotion();
   const [pendingBias, setPendingBias] = useState<AnalysisBias | null>(null);
   const [why, setWhy] = useState('');
+  const [savedFlash, setSavedFlash] = useState(0);
 
   // Při startu session se rozpracovaná analýza sama uloží jako původní plán.
   useEffect(() => {
     for (const session of sessions) {
-      const record = records[analysisId(day, session.id)];
+      const id = analysisId(day, session.id);
+      const hasDrawings = (drawingsById.get(id)?.length ?? 0) > 0;
+      const record = records[id] ?? (hasDrawings ? emptyAnalysis(day, session.id, now) : null);
       if (!record) continue;
-      const next = autoSaveAtStart(record, sessionWindow(day, session), now);
+      const next = autoSaveAtStart(record, sessionWindow(day, session), now, hasDrawings);
       if (next !== record) upsertSessionAnalysis({ ...next, updatedAt: Date.now() });
     }
-  }, [day, now, records, sessions]);
+  }, [day, drawingsById, now, records, sessions]);
 
   // Výchozí session: ta, která právě běží nebo začne nejdřív.
   const defaultSession = useMemo(() => {
@@ -76,39 +95,82 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
     return (upcoming[0] ?? { session: sessions[sessions.length - 1] }).session?.id ?? null;
   }, [day, now, sessions]);
   useEffect(() => {
-    if (editor.open && (!editor.sessionId || !sessions.some(s => s.id === editor.sessionId))) setAnalysisEditor({ sessionId: defaultSession });
-  }, [defaultSession, editor.open, editor.sessionId, sessions]);
+    if (editor.open && (editor.day !== day || !editor.sessionId || !sessions.some(s => s.id === editor.sessionId))) {
+      setAnalysisEditor({ day, sessionId: editor.sessionId && sessions.some(s => s.id === editor.sessionId) ? editor.sessionId : defaultSession });
+    }
+  }, [day, defaultSession, editor.day, editor.open, editor.sessionId, sessions]);
   useEffect(() => { setPendingBias(null); setWhy(''); }, [editor.sessionId]);
 
-  if (!editor.open) return null;
   const session = sessions.find(item => item.id === editor.sessionId) ?? sessions[0];
-  if (!session) return null;
+  const open = editor.open && Boolean(session);
+  const motionProps = reduceMotion ? {} : { initial: { opacity: 0, x: 28 }, animate: { opacity: 1, x: 0 }, exit: { opacity: 0, x: 28 }, transition: { type: 'spring' as const, stiffness: 380, damping: 34 } };
+
+  return (
+    <AnimatePresence>
+      {open && session && (
+        <motion.aside
+          key="session-analysis"
+          {...motionProps}
+          data-snapshot-hide
+          className={`absolute bottom-7 right-2 top-2 z-[657] flex w-[304px] flex-col overflow-hidden rounded-xl border shadow-2xl backdrop-blur ${isDark ? 'border-white/10 bg-[#0b1018]/95 text-slate-100' : 'border-slate-200 bg-white/95 text-slate-900'}`}
+          style={{ boxShadow: `0 18px 50px -18px ${alpha(session.color, 0.55)}` }}
+          aria-label="Pre-session analýza"
+        >
+          <PanelBody
+            key={session.id}
+            {...{ day, isDark, candles, records, sessions, autoHide, now, reduceMotion: Boolean(reduceMotion), pendingBias, setPendingBias, why, setWhy, savedFlash, setSavedFlash }}
+            session={session}
+            drawings={drawingsById.get(analysisId(day, session.id)) ?? []}
+            drawingsById={drawingsById}
+          />
+        </motion.aside>
+      )}
+    </AnimatePresence>
+  );
+}
+
+function PanelBody({
+  day, isDark, candles, records, sessions, autoHide, now, reduceMotion, session, drawings, drawingsById,
+  pendingBias, setPendingBias, why, setWhy, savedFlash, setSavedFlash,
+}: {
+  day: string; isDark: boolean; candles: readonly MarketCandle[];
+  records: Record<string, SessionAnalysisRecord>; sessions: ReturnType<typeof useTradingSessions>; autoHide: number; now: number; reduceMotion: boolean;
+  session: ReturnType<typeof useTradingSessions>[number];
+  drawings: ReturnType<typeof useAnalysisDrawings> extends Map<string, infer V> ? V : never;
+  drawingsById: ReturnType<typeof useAnalysisDrawings>;
+  pendingBias: AnalysisBias | null; setPendingBias: (value: AnalysisBias | null) => void;
+  why: string; setWhy: (value: string) => void;
+  savedFlash: number; setSavedFlash: (value: number) => void;
+}) {
   const win = sessionWindow(day, session);
   const phase = phaseAt(win, now);
   const id = analysisId(day, session.id);
   const record: SessionAnalysisRecord = records[id] ?? emptyAnalysis(day, session.id, now);
+  const exists = Boolean(records[id]) || drawings.length > 0;
   const save = (patch: Partial<SessionAnalysisRecord>) => upsertSessionAnalysis({ ...record, ...patch, updatedAt: Date.now() });
-  const shown = records[id] ? isAnalysisShown(record, win, now, autoHide) : true;
+  const shown = isAnalysisShown(record, win, now, autoHide);
   const currentBias = biasAt(record, now);
-  const levels = analysisLevels(record, now);
-  const facts = phase === 'after' ? sessionFacts(candles, win, record, now) : null;
-  const ownUndoable = record.drawings.filter(drawing => phase === 'pre' || (phase === 'during' && drawing.addedAt !== undefined));
+  const levels = analysisLevels(drawings);
+  const facts = phase === 'after' ? sessionFacts(candles, win, record, levels, now) : null;
+  const colour = session.color;
+  const progress = phase === 'during' ? (now - win.start) / (win.end - win.start) : phase === 'after' ? 1 : 0;
 
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
-  const surface = isDark ? 'border-white/10 bg-[#0b1018]/95 text-slate-100' : 'border-slate-200 bg-white/95 text-slate-900';
-  const field = `w-full rounded-md border px-2 py-1.5 text-[12.5px] leading-snug outline-none focus:border-indigo-500 ${isDark ? 'border-white/10 bg-white/5 text-slate-100 placeholder:text-slate-500' : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'} read-only:opacity-70`;
-  const chip = (on: boolean) => `h-8 flex-1 rounded-md border text-[11.5px] font-bold transition-colors disabled:cursor-default disabled:opacity-40 ${on
-    ? 'border-indigo-500 bg-indigo-500 text-white'
-    : isDark ? 'border-white/10 bg-white/5 text-slate-300 hover:border-white/25' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`;
-  const biasTone: Record<AnalysisBias, string> = { L: 'border-emerald-500 bg-emerald-500 text-white', N: 'border-slate-500 bg-slate-500 text-white', S: 'border-rose-500 bg-rose-500 text-white' };
-  const heading = `mb-1.5 mt-3.5 text-[11px] font-bold ${muted}`;
+  const line = isDark ? 'border-white/10' : 'border-slate-200';
+  const field = `w-full rounded-lg border px-2.5 py-1.5 text-[12.5px] leading-snug outline-none transition-colors ${isDark ? 'border-white/10 bg-white/[0.04] text-slate-100 placeholder:text-slate-500' : 'border-slate-200 bg-white text-slate-900 placeholder:text-slate-400'} read-only:opacity-70`;
+  const chip = (on: boolean) => `relative h-8 flex-1 rounded-lg border text-[11.5px] font-bold transition-colors disabled:cursor-default disabled:opacity-40 ${on
+    ? 'border-transparent text-white'
+    : isDark ? 'border-white/10 bg-white/[0.04] text-slate-300 hover:border-white/25' : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300'}`;
+  const heading = `mb-1.5 mt-4 flex items-center gap-1.5 text-[11px] font-bold ${muted}`;
+  const dot = <span className="h-1.5 w-1.5 rounded-full" style={{ background: colour }} />;
+  const item = reduceMotion ? {} : { initial: { opacity: 0, y: 6 }, animate: { opacity: 1, y: 0 }, exit: { opacity: 0, height: 0 }, transition: { duration: 0.18 } };
 
   const status = phase === 'pre'
     ? record.savedAt != null && !record.savedAutomatically
-      ? `Uloženo ${clock(record.savedAt)}. Do startu session v ${clock(win.start)} jde ještě upravovat.`
-      : `Rozpracováno. V ${clock(win.start)}, kdy začíná session, se uloží jako původní plán.`
+      ? `Uloženo ${clock(record.savedAt)}. Do startu v ${clock(win.start)} jde ještě upravovat.`
+      : `Rozpracováno. V ${clock(win.start)} se uloží samo jako původní plán.`
     : phase === 'during'
-      ? 'Session běží. Původní plán zůstává, každá změna se uloží s časem, změna biasu i s důvodem. Nové kresby jsou tečkované.'
+      ? 'Session běží. Původní plán zůstává, nové kresby dostanou čas a změna biasu chce důvod.'
       : record.evaluation?.plan ? 'Session skončila a je vyhodnocená.' : 'Session skončila. Analýza je zamčená a čeká na vyhodnocení.';
 
   const pickBias = (bias: AnalysisBias) => {
@@ -121,151 +183,182 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
     setPendingBias(null); setWhy('');
   };
   const evaluate = (patch: Partial<AnalysisEvaluation>) => save({ evaluation: { ...record.evaluation, ...patch } });
-  const segment = <K extends keyof AnalysisEvaluation>(key: K, options: readonly [AnalysisEvaluation[K], string][]) => (
+  const segment = <K extends keyof AnalysisEvaluation>(key: K, options: readonly [AnalysisEvaluation[K], string, string][]) => (
     <div className="flex gap-1">
-      {options.map(([value, text]) => (
-        <button key={String(value)} type="button" className={chip(record.evaluation?.[key] === value)} onClick={() => evaluate({ [key]: value } as Partial<AnalysisEvaluation>)}>{text}</button>
-      ))}
+      {options.map(([value, text, tone]) => {
+        const on = record.evaluation?.[key] === value;
+        return (
+          <motion.button key={String(value)} type="button" whileTap={reduceMotion ? undefined : { scale: 0.94 }} className={chip(on)} style={on ? { background: tone } : undefined} onClick={() => evaluate({ [key]: value } as Partial<AnalysisEvaluation>)}>{text}</motion.button>
+        );
+      })}
     </div>
   );
+  const drawn = [...drawings].sort((a, b) => (analysisTagOf(a)?.addedAt ?? 0) - (analysisTagOf(b)?.addedAt ?? 0));
 
   return (
-    <aside
-      data-snapshot-hide
-      className={`absolute bottom-7 right-2 top-2 z-[657] flex w-[300px] flex-col overflow-hidden rounded-xl border shadow-2xl backdrop-blur ${surface}`}
-      aria-label="Pre-session analýza"
-    >
-      <div className={`flex items-center gap-2 border-b px-3 py-2 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
-        <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-extrabold">Analýza session</div>
-          <div className={`text-[11px] ${muted}`}>{new Date(`${day}T12:00:00`).toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'numeric' })}</div>
+    <>
+      {/* Hlavička v barvě session s průběhem session. */}
+      <div className="relative shrink-0 overflow-hidden px-3 pb-2.5 pt-2.5" style={{ background: `linear-gradient(135deg, ${alpha(colour, isDark ? 0.28 : 0.16)}, ${alpha(colour, 0)} 75%)` }}>
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13.5px] font-extrabold tracking-tight">Analýza session</div>
+            <div className={`text-[11px] ${muted}`}>{new Date(`${day}T12:00:00`).toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'numeric' })}</div>
+          </div>
+          <button type="button" className={`grid h-7 w-7 place-items-center rounded-md ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`} onClick={() => setAnalysisEditor({ open: false })} aria-label="Zavřít analýzu"><X size={15} /></button>
         </div>
-        <button type="button" className={`grid h-7 w-7 place-items-center rounded-md ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'}`} onClick={() => setAnalysisEditor({ open: false, tool: null })} aria-label="Zavřít analýzu"><X size={15} /></button>
-      </div>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-2.5">
-        <div className={`grid gap-1 rounded-lg border p-0.5 ${isDark ? 'border-white/10 bg-white/5' : 'border-slate-200 bg-slate-50'}`} style={{ gridTemplateColumns: `repeat(${sessions.length}, minmax(0, 1fr))` }}>
-          {sessions.map(item => {
-            const rec = records[analysisId(day, item.id)];
-            const itemShown = rec ? isAnalysisShown(rec, sessionWindow(day, item), now, autoHide) : true;
+        <div className={`mt-2.5 grid gap-1 rounded-xl p-1 ${isDark ? 'bg-black/30' : 'bg-white/70'}`} style={{ gridTemplateColumns: `repeat(${sessions.length}, minmax(0, 1fr))` }}>
+          {sessions.map(tab => {
+            const tabId = analysisId(day, tab.id);
+            const has = Boolean(records[tabId]) || (drawingsById.get(tabId)?.length ?? 0) > 0;
+            const tabShown = isAnalysisShown(records[tabId] ?? { visibility: 'auto' }, sessionWindow(day, tab), now, autoHide);
+            const active = tab.id === session.id;
             return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setAnalysisEditor({ sessionId: item.id })}
-                className={`flex h-8 items-center justify-center gap-1.5 rounded-md text-[11.5px] font-bold ${item.id === session.id ? (isDark ? 'bg-white/10 text-white' : 'bg-white text-slate-900 shadow-sm') : muted}`}
-                title={rec ? (itemShown ? 'Analýza je v grafu vidět' : 'Analýza je v grafu schovaná') : 'Bez analýzy'}
-              >
-                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: item.color, opacity: rec ? 1 : 0.4 }} />
-                <span className="truncate">{sessionName(item.name)}</span>
-                {rec && !itemShown && <EyeOff size={11} className="shrink-0 opacity-70" />}
+              <button key={tab.id} type="button" onClick={() => setAnalysisEditor({ sessionId: tab.id, day })} className={`relative flex h-8 items-center justify-center gap-1.5 rounded-lg text-[11.5px] font-bold transition-colors ${active ? 'text-white' : muted}`}>
+                {active && <motion.span layoutId="sa-tab" className="absolute inset-0 rounded-lg" style={{ background: tab.color }} transition={{ type: 'spring', stiffness: 500, damping: 38 }} />}
+                <span className="relative h-2 w-2 shrink-0 rounded-full" style={{ background: active ? '#fff' : tab.color, opacity: has || active ? 1 : 0.35 }} />
+                <span className="relative truncate">{sessionName(tab.name)}</span>
+                {has && !tabShown && <EyeOff size={11} className="relative shrink-0 opacity-80" />}
               </button>
             );
           })}
         </div>
-        <p className={`mt-2.5 rounded-md px-2.5 py-2 text-[11.5px] leading-snug ${phase === 'during' ? (isDark ? 'bg-indigo-500/15 text-indigo-100' : 'bg-indigo-50 text-indigo-900') : isDark ? 'bg-white/5 text-slate-300' : 'bg-slate-100 text-slate-700'}`}>
-          <b style={{ color: session.color }}>{sessionName(session.name)} {clock(win.start)}–{clock(win.end)}.</b> {status}
-        </p>
-
-        {phase !== 'after' && <>
-          <div className={heading}>Kreslit do grafu</div>
-          <div className="flex gap-1">
-            <button type="button" className={chip(editor.tool === null)} onClick={() => setAnalysisEditor({ tool: null })} title="Kurzor (Esc)" aria-label="Kurzor"><MousePointer2 size={13} className="mx-auto" /></button>
-            {TOOLS.map(({ id: toolId, label, Icon }) => (
-              <button key={toolId} type="button" className={chip(editor.tool === toolId)} onClick={() => setAnalysisEditor({ tool: editor.tool === toolId ? null : toolId })} title={label}>
-                <span className="inline-flex items-center gap-1"><Icon size={12} />{label}</span>
-              </button>
-            ))}
-            <button type="button" className={chip(false)} disabled={ownUndoable.length === 0} onClick={() => {
-              const last = ownUndoable[ownUndoable.length - 1];
-              if (last) save({ drawings: record.drawings.filter(drawing => drawing.id !== last.id) });
-            }} title={phase === 'during' ? 'Vrátit poslední kresbu z této session (původní plán zůstává)' : 'Vrátit poslední kresbu'} aria-label="Zpět"><Undo2 size={13} className="mx-auto" /></button>
+        <div className="mt-2.5 flex items-center gap-2 text-[10.5px] font-semibold tabular-nums">
+          <span style={{ color: colour }}>{clock(win.start)}</span>
+          <div className={`relative h-1.5 flex-1 overflow-hidden rounded-full ${isDark ? 'bg-white/10' : 'bg-black/10'}`}>
+            <motion.div className="absolute inset-y-0 left-0 rounded-full" style={{ background: colour }} initial={false} animate={{ width: `${Math.round(progress * 100)}%` }} transition={{ duration: 0.6 }} />
           </div>
-          {editor.tool && <p className={`mt-1 text-[11px] ${muted}`}>{editor.tool === 'level' ? 'Klikni do grafu na cenu.' : editor.tool === 'text' ? 'Klikni do grafu a napiš text.' : 'Táhni v grafu.'} Esc ukončí kreslení.</p>}
-        </>}
-
-        <div className={heading}>Bias</div>
-        <div className="flex gap-1">
-          {(['L', 'N', 'S'] as const).map(bias => (
-            <button key={bias} type="button" disabled={phase === 'after'} className={`${chip(false)} ${(pendingBias ?? currentBias) === bias ? biasTone[bias] : ''}`} onClick={() => pickBias(bias)}>{BIAS_LABEL[bias]}</button>
-          ))}
+          <span className={muted}>{clock(win.end)}</span>
         </div>
-        {pendingBias && (
-          <div className="mt-2">
-            <label className={`text-[11px] ${muted}`} htmlFor="sa-why">Proč měníš bias na {BIAS_LABEL[pendingBias]}?</label>
-            <textarea id="sa-why" autoFocus rows={2} className={field} value={why} placeholder="Např. Londýn high nevydržel" onChange={event => setWhy(event.target.value)}
-              onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmBias(); } }} />
-            <div className="mt-1 flex gap-1">
-              <button type="button" className={chip(true)} disabled={!why.trim()} onClick={confirmBias}>Uložit změnu {clock(now)}</button>
-              <button type="button" className={chip(false)} onClick={() => setPendingBias(null)}>Zrušit</button>
-            </div>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3">
+        <motion.p key={phase} {...item} className="mt-2 rounded-lg px-2.5 py-2 text-[11.5px] leading-snug" style={{ background: alpha(colour, isDark ? 0.14 : 0.08), borderLeft: `3px solid ${colour}` }}>{status}</motion.p>
+
+        {phase !== 'after' && (
+          <div className="mt-3 flex items-start gap-2 rounded-lg border border-dashed px-2.5 py-2 text-[11.5px] leading-snug" style={{ borderColor: alpha(colour, 0.6) }}>
+            <PenLine size={14} className="mt-0.5 shrink-0" style={{ color: colour }} />
+            <span>Kresli <b>běžnými nástroji</b> vlevo. Co nakreslíš, když je tenhle panel otevřený, patří do analýzy <b style={{ color: colour }}>{sessionName(session.name)}</b>{phase === 'during' ? ' a dostane čas přidání' : ''}.</span>
           </div>
         )}
+
+        <div className={heading}>{dot}Bias</div>
+        <div className="flex gap-1">
+          {(['L', 'N', 'S'] as const).map(bias => {
+            const on = (pendingBias ?? currentBias) === bias;
+            return (
+              <motion.button key={bias} type="button" disabled={phase === 'after'} whileTap={reduceMotion ? undefined : { scale: 0.94 }} className={chip(on)} onClick={() => pickBias(bias)}
+                style={on ? { background: BIAS_STYLE[bias].bg, boxShadow: `0 0 0 3px ${BIAS_STYLE[bias].ring}` } : undefined}>
+                {BIAS_LABEL[bias]}
+              </motion.button>
+            );
+          })}
+        </div>
+        <AnimatePresence>
+          {pendingBias && (
+            <motion.div {...item} className="mt-2 overflow-hidden">
+              <label className={`text-[11px] ${muted}`} htmlFor="sa-why">Proč měníš bias na <b style={{ color: BIAS_STYLE[pendingBias].bg }}>{BIAS_LABEL[pendingBias]}</b>?</label>
+              <textarea id="sa-why" autoFocus rows={2} className={field} value={why} placeholder="Např. Londýn high nevydržel" onChange={event => setWhy(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmBias(); } }} />
+              <div className="mt-1 flex gap-1">
+                <button type="button" className={chip(true)} style={{ background: BIAS_STYLE[pendingBias].bg }} disabled={!why.trim()} onClick={confirmBias}>Uložit změnu {clock(now)}</button>
+                <button type="button" className={chip(false)} onClick={() => setPendingBias(null)}>Zrušit</button>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {(record.biasChanges.length > 0 || (phase !== 'pre' && record.bias)) && <>
-          <div className={heading}>Historie plánu</div>
-          <ul className="m-0 list-none p-0 text-[12px]">
-            <li className={`flex justify-between gap-2 border-b border-dashed py-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}><span>Před session{record.savedAt != null ? ` (${clock(record.savedAt)})` : ''}</span><b>{record.bias ? BIAS_LABEL[record.bias] : 'bez biasu'}</b></li>
-            {[...record.biasChanges].sort((a, b) => a.at - b.at).map(change => (
-              <li key={change.at} className={`flex justify-between gap-2 border-b border-dashed py-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}><span className="min-w-0">{clock(change.at)} „{change.why}“</span><b className="shrink-0">→ {BIAS_LABEL[change.bias]}</b></li>
-            ))}
-          </ul>
+          <div className={heading}>{dot}Historie plánu</div>
+          <ol className="relative m-0 list-none border-l-2 py-0.5 pl-3 text-[12px]" style={{ borderColor: alpha(colour, 0.4) }}>
+            <li className="relative py-1">
+              <span className="absolute -left-[17px] top-2 h-2.5 w-2.5 rounded-full border-2" style={{ borderColor: colour, background: isDark ? '#0b1018' : '#fff' }} />
+              <span className={muted}>Před session{record.savedAt != null ? ` · ${clock(record.savedAt)}` : ''}</span> <b style={{ color: record.bias ? BIAS_STYLE[record.bias].bg : undefined }}>{record.bias ? BIAS_LABEL[record.bias] : 'bez biasu'}</b>
+            </li>
+            <AnimatePresence initial={false}>
+              {[...record.biasChanges].sort((a, b) => a.at - b.at).map(change => (
+                <motion.li key={change.at} {...item} className="relative py-1">
+                  <span className="absolute -left-[17px] top-2 h-2.5 w-2.5 rounded-full" style={{ background: BIAS_STYLE[change.bias].bg }} />
+                  <span className="tabular-nums">{clock(change.at)}</span> → <b style={{ color: BIAS_STYLE[change.bias].bg }}>{BIAS_LABEL[change.bias]}</b>
+                  <div className={`text-[11.5px] ${muted}`}>„{change.why}“</div>
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ol>
         </>}
 
-        <div className={heading}>Klíčové levely</div>
-        {levels.length === 0 ? <p className={`m-0 text-[11.5px] ${muted}`}>Nakresli level nebo zónu, objeví se tady.</p> : (
+        <div className={heading}>{dot}Klíčové levely</div>
+        {levels.length === 0 ? <p className={`m-0 text-[11.5px] ${muted}`}>Vodorovná čára je level, obdélník zóna. Popisek jim dáš v nastavení kresby (text).</p> : (
           <ul className="m-0 list-none p-0 text-[12px]">
-            {levels.map(level => {
-              const editable = phase === 'pre' || (phase === 'during' && level.addedAt !== undefined);
-              return (
-                <li key={level.id} className={`flex items-center justify-between gap-2 border-b border-dashed py-1 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
-                  <input
-                    aria-label="Název levelu"
-                    className={`min-w-0 flex-1 bg-transparent outline-none ${editable ? '' : 'pointer-events-none'}`}
-                    value={level.text ?? ''}
-                    placeholder={level.kind === 'zone' ? 'Zóna' : 'Level'}
-                    readOnly={!editable}
-                    maxLength={40}
-                    onChange={event => save({ drawings: record.drawings.map(drawing => drawing.id === level.id ? { ...drawing, text: event.target.value } : drawing) })}
-                  />
-                  {level.addedAt !== undefined && <span className={`text-[10.5px] ${muted}`}>{clock(level.addedAt)}</span>}
-                  <b className="shrink-0 tabular-nums">{level.kind === 'zone' && level.p2 != null ? `${fmtPrice(Math.min(level.p1, level.p2))} – ${fmtPrice(Math.max(level.p1, level.p2))}` : fmtPrice(level.p1)}</b>
-                </li>
-              );
-            })}
+            <AnimatePresence initial={false}>
+              {levels.map(level => (
+                <motion.li key={level.id} {...item} className={`flex items-center justify-between gap-2 border-b border-dashed py-1.5 ${line}`}>
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className={level.kind === 'zone' ? 'h-2.5 w-3 rounded-sm' : 'h-0.5 w-3 rounded'} style={{ background: level.kind === 'zone' ? alpha(colour, 0.45) : colour }} />
+                    <span className="truncate">{level.text || (level.kind === 'zone' ? 'Zóna' : 'Level')}</span>
+                    {level.addedAt !== undefined && <span className="rounded-full px-1.5 text-[10px] font-bold" style={{ background: alpha(colour, 0.15), color: colour }}>+{clock(level.addedAt)}</span>}
+                  </span>
+                  <b className="shrink-0 tabular-nums">{level.kind === 'zone' && level.p2 != null ? `${fmtPrice(level.p1)} – ${fmtPrice(level.p2)}` : fmtPrice(level.p1)}</b>
+                </motion.li>
+              ))}
+            </AnimatePresence>
           </ul>
         )}
+        {drawn.length > levels.length && (
+          <div className="mt-2 flex flex-wrap gap-1">
+            {drawn.filter(drawing => !levels.some(level => level.id === drawing.id)).map(drawing => {
+              const tag = analysisTagOf(drawing);
+              return <span key={drawing.id} className="rounded-full px-2 py-0.5 text-[10.5px] font-semibold" style={{ background: alpha(colour, 0.12), color: isDark ? '#e2e8f0' : '#334155' }}>{TOOL_NAMES[drawing.tool] ?? drawing.tool}{tag?.addedAt !== undefined ? ` · ${clock(tag.addedAt)}` : ''}</span>;
+            })}
+          </div>
+        )}
 
-        <label className={`${heading} block`} htmlFor="sa-notrade">Kdy nevstupovat</label>
-        <textarea id="sa-notrade" rows={2} className={field} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={event => save({ noTrade: event.target.value })} />
-        <label className={`${heading} block`} htmlFor="sa-note">Poznámka</label>
-        <textarea id="sa-note" rows={2} className={field} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={event => save({ note: event.target.value })} />
+        <label className={heading} htmlFor="sa-notrade">{dot}Kdy nevstupovat</label>
+        <textarea id="sa-notrade" rows={2} className={field} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={event => save({ noTrade: event.target.value })} style={{ caretColor: colour }} />
+        <label className={heading} htmlFor="sa-note">{dot}Poznámka</label>
+        <textarea id="sa-note" rows={2} className={field} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={event => save({ note: event.target.value })} style={{ caretColor: colour }} />
 
-        {phase === 'after' && <>
-          <div className={heading}>Vyhodnocení po session</div>
-          {facts ? (
-            <ul className="m-0 mb-2 pl-4 text-[12px] leading-snug">
-              <li>Session šla <b>{facts.move >= 0 ? '+' : '−'}{Math.abs(Math.round(facts.move))} b</b>{record.bias && <>, původní bias {BIAS_LABEL[record.bias]} <b className={facts.originalOk ? 'text-emerald-500' : 'text-rose-500'}>{facts.originalOk ? 'sedí' : 'nesedí'}</b></>}</li>
-              {facts.changed && facts.finalBias && <li>Po změně během session ({BIAS_LABEL[facts.finalBias]}) <b className={facts.finalOk ? 'text-emerald-500' : 'text-rose-500'}>{facts.finalOk ? 'sedí' : 'nesedí'}</b></li>}
-              {levels.length > 0 && <li>Cena se dotkla {facts.touched.length} z {levels.length} levelů{facts.touched.length ? `: ${facts.touched.map(level => level.text || fmtPrice(level.p1)).join(', ')}` : ''}</li>}
-            </ul>
-          ) : <p className={`m-0 mb-2 text-[11.5px] ${muted}`}>Svíčky session v tomhle grafu nejsou, fakta nejde spočítat.</p>}
-          <p className={`m-0 mb-1 text-[11px] ${muted}`}>Plán vyšel?</p>
-          {segment('plan', [['yes', 'Ano'], ['partial', 'Částečně'], ['no', 'Ne']])}
-          <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>„Kdy nevstupovat“ jsem</p>
-          {segment('rule', [['kept', 'dodržel'], ['broken', 'porušil']])}
-          {record.drawings.some(drawing => drawing.addedAt !== undefined) && <>
-            <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>Na co jsem během session čekal, jsem</p>
-            {segment('waited', [['kept', 'dodržel'], ['broken', 'nedodržel']])}
-          </>}
-          <textarea rows={2} className={`${field} mt-2`} value={record.evaluation?.text ?? ''} placeholder="Co bylo jinak než v plánu" onChange={event => evaluate({ text: event.target.value })} aria-label="Poznámka k vyhodnocení" />
-        </>}
+        {phase === 'after' && (
+          <motion.div {...item}>
+            <div className={heading}>{dot}Vyhodnocení po session</div>
+            {facts ? (
+              <div className="mb-2 grid grid-cols-2 gap-1.5">
+                <div className="rounded-lg p-2" style={{ background: alpha(facts.move >= 0 ? '#10b981' : '#f43f5e', 0.12) }}>
+                  <div className={`text-[10.5px] ${muted}`}>Session šla</div>
+                  <div className="text-[18px] font-extrabold tabular-nums" style={{ color: facts.move >= 0 ? '#10b981' : '#f43f5e' }}>{facts.move >= 0 ? '+' : '−'}{Math.abs(Math.round(facts.move))} b</div>
+                </div>
+                <div className="rounded-lg p-2" style={{ background: alpha(colour, 0.12) }}>
+                  <div className={`text-[10.5px] ${muted}`}>Levely zasažené</div>
+                  <div className="text-[18px] font-extrabold tabular-nums">{facts.touched.length} z {levels.length}</div>
+                </div>
+                {record.bias && <div className="col-span-2 text-[12px]">Původní bias {BIAS_LABEL[record.bias]} <b className={facts.originalOk ? 'text-emerald-500' : 'text-rose-500'}>{facts.originalOk ? 'sedí' : 'nesedí'}</b>
+                  {facts.changed && facts.finalBias && <>, po změně ({BIAS_LABEL[facts.finalBias]}) <b className={facts.finalOk ? 'text-emerald-500' : 'text-rose-500'}>{facts.finalOk ? 'sedí' : 'nesedí'}</b></>}</div>}
+              </div>
+            ) : <p className={`m-0 mb-2 text-[11.5px] ${muted}`}>Svíčky session v grafu nejsou, fakta nejde spočítat.</p>}
+            <p className={`m-0 mb-1 text-[11px] ${muted}`}>Plán vyšel?</p>
+            {segment('plan', [['yes', 'Ano', '#10b981'], ['partial', 'Částečně', '#f59e0b'], ['no', 'Ne', '#f43f5e']])}
+            <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>„Kdy nevstupovat“ jsem</p>
+            {segment('rule', [['kept', 'dodržel', '#10b981'], ['broken', 'porušil', '#f43f5e']])}
+            {drawings.some(drawing => analysisTagOf(drawing)?.addedAt !== undefined) && <>
+              <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>Na co jsem během session čekal, jsem</p>
+              {segment('waited', [['kept', 'dodržel', '#10b981'], ['broken', 'nedodržel', '#f43f5e']])}
+            </>}
+            <textarea rows={2} className={`${field} mt-2`} value={record.evaluation?.text ?? ''} placeholder="Co bylo jinak než v plánu" onChange={event => evaluate({ text: event.target.value })} aria-label="Poznámka k vyhodnocení" />
+          </motion.div>
+        )}
 
-        <div className="mt-3 flex gap-1.5">
+        <div className="mt-4 flex gap-1.5">
           {phase === 'pre' && (record.savedAt == null || record.savedAutomatically) && (
-            <button type="button" className="h-9 flex-1 rounded-md bg-indigo-500 text-[12px] font-bold text-white hover:bg-indigo-400" onClick={() => save({ savedAt: now, savedAutomatically: false })}>Uložit analýzu</button>
+            <motion.button type="button" whileTap={reduceMotion ? undefined : { scale: 0.96 }} className="h-9 flex-1 rounded-lg text-[12px] font-bold text-white" style={{ background: colour, boxShadow: `0 8px 20px -10px ${colour}` }}
+              onClick={() => { save({ savedAt: now, savedAutomatically: false }); setSavedFlash(Date.now()); }}>Uložit analýzu</motion.button>
           )}
-          {records[id] && (
+          {phase === 'pre' && record.savedAt != null && !record.savedAutomatically && (
+            <motion.span key={savedFlash} initial={reduceMotion ? false : { scale: 0.6, opacity: 0 }} animate={{ scale: 1, opacity: 1 }} className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg text-[12px] font-bold" style={{ background: alpha('#10b981', 0.14), color: '#10b981' }}>
+              <Check size={14} /> Uloženo {clock(record.savedAt)}
+            </motion.span>
+          )}
+          {exists && (
             <button type="button" className={`${chip(false)} h-9 inline-flex items-center justify-center gap-1.5`} onClick={() => save({ visibility: shown ? 'hidden' : 'shown' })}>
-              {shown ? <><EyeOff size={13} /> Schovat v grafu</> : <><Eye size={13} /> Zobrazit v grafu</>}
+              {shown ? <><EyeOff size={13} /> Schovat</> : <><Eye size={13} /> Zobrazit</>}
             </button>
           )}
         </div>
@@ -275,8 +368,8 @@ export default function SessionAnalysisPanel({ day, isDark, candles }: { day: st
             {AUTO_HIDE_OPTIONS.map(minutes => <option key={minutes} value={minutes}>{minutes < 0 ? 'nikdy' : minutes === 0 ? 'hned' : `za ${minutes} min`}</option>)}
           </select>
         </label>
-        <p className={`mb-0 mt-3 text-[10.5px] leading-snug ${muted}`}>Náhled: analýzy se zatím ukládají jen v tomto prohlížeči. Smazat nejde, jen schovat.</p>
+        <p className={`mb-0 mt-3 text-[10.5px] leading-snug ${muted}`}>Náhled: plán analýzy se zatím ukládá jen v tomto prohlížeči, kresby normálně jako ostatní. Analýzu nejde smazat, jen schovat; když je panel otevřený, schované kresby té session vidíš.</p>
       </div>
-    </aside>
+    </>
   );
 }

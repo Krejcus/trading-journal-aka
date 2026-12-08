@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  autoSaveAtStart, biasAt, drawingExistsAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
+  analysisLevels, analysisTagOf, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
   type SessionAnalysisRecord,
 } from '../lib/sessionAnalysis';
 
@@ -52,9 +52,18 @@ describe('sessionAnalysis', () => {
     expect(saved.savedAutomatically).toBe(true);
   });
 
-  it('kresba z doby během session je vidět až od svého času', () => {
-    expect(drawingExistsAt({ id: 'a', kind: 'level', t1: 0, p1: 1 }, 0)).toBe(true);
-    expect(drawingExistsAt({ id: 'a', kind: 'level', t1: 0, p1: 1, addedAt: 500 }, 499)).toBe(false);
+  it('značka analýzy a levely z běžných kreseb grafu', () => {
+    const drawings = [
+      { id: 'h', tool: 'HorizontalLine', points: [{ time: 1, price: 120 }], style: { text: 'PDH', analysis: { id: 'd:ny' } } },
+      { id: 'r', tool: 'Rectangle', points: [{ time: 1, price: 96 }, { time: 2, price: 90 }], style: { analysis: { id: 'd:ny', addedAt: 50 } } },
+      { id: 't', tool: 'TrendLine', points: [{ time: 1, price: 1 }, { time: 2, price: 2 }], style: { analysis: { id: 'd:ny' } } },
+    ];
+    expect(analysisTagOf(drawings[1])).toEqual({ id: 'd:ny', addedAt: 50 });
+    expect(analysisTagOf({ style: { color: 'red' } })).toBeNull();
+    expect(analysisLevels(drawings)).toEqual([
+      { id: 'h', kind: 'level', p1: 120, text: 'PDH' },
+      { id: 'r', kind: 'zone', p1: 90, p2: 96, addedAt: 50 },
+    ]);
   });
 
   it('fakta session: pohyb, zasažené levely, původní i upravený bias', () => {
@@ -68,13 +77,13 @@ describe('sessionAnalysis', () => {
     const record: SessionAnalysisRecord = {
       ...emptyAnalysis('d', 'ny', 0), bias: 'S',
       biasChanges: [{ at: 1150, bias: 'L', why: 'break' }],
-      drawings: [
-        { id: '1', kind: 'level', t1: 0, p1: 120 },
-        { id: '2', kind: 'level', t1: 0, p1: 150 },
-        { id: '3', kind: 'zone', t1: 0, p1: 90, p2: 96 },
-      ],
     };
-    const facts = sessionFacts(candles, win, record, 5000);
+    const levels = [
+      { id: '1', kind: 'level' as const, p1: 120 },
+      { id: '2', kind: 'level' as const, p1: 150 },
+      { id: '3', kind: 'zone' as const, p1: 90, p2: 96 },
+    ];
+    const facts = sessionFacts(candles, win, record, levels, 5000);
     expect(facts?.move).toBe(30);
     expect(facts?.originalOk).toBe(false);
     expect(facts?.finalBias).toBe('L');

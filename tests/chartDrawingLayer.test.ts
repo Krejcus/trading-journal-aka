@@ -111,6 +111,17 @@ const line = (id: string, time = T, price = 29_500, span = 600) => ({
 describe('vrstva kreseb — čisté funkce', () => {
   beforeEach(() => { vi.resetModules(); });
 
+  it('schovaná kresba (pre-session analýza) do okna grafu nepatří, ostatní ano', async () => {
+    const { rowForDrawing, rowInWindow, setDrawingLayerHiddenPredicate } = await import('../services/chartDrawingLayer');
+    const tagged = rowForDrawing({ ...line('dw_a'), style: { ...line('dw_a').style, analysis: { id: '2026-10-15:ny' } } }, 1);
+    const plain = rowForDrawing(line('dw_p'), 1);
+    setDrawingLayerHiddenPredicate(drawing => Boolean((drawing.style as { analysis?: unknown } | undefined)?.analysis));
+    expect(rowInWindow(tagged, '2026-10-15', '2026-10-15')).toBe(false);
+    expect(rowInWindow(plain, '2026-10-15', '2026-10-15')).toBe(true);
+    setDrawingLayerHiddenPredicate(null);
+    expect(rowInWindow(tagged, '2026-10-15', '2026-10-15')).toBe(true);
+  });
+
   it('kresba patří do okna, když se s ním časově překrývá; přenesená úroveň i dál', async () => {
     const { rowForDrawing, rowInWindow } = await import('../services/chartDrawingLayer');
     const row = rowForDrawing(line('dw_1'), 1);

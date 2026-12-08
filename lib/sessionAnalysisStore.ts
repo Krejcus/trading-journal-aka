@@ -1,10 +1,15 @@
 import { useSyncExternalStore } from 'react';
 import type { SessionConfig } from '../types';
-import { DEFAULT_AUTO_HIDE_MINUTES, type SessionAnalysisRecord } from './sessionAnalysis';
+import { DEFAULT_AUTO_HIDE_MINUTES, analysisTagOf, isAnalysisShown, sessionWindow, type SessionAnalysisRecord } from './sessionAnalysis';
+import type { StoredDrawingLike } from '../services/chartAnnotationMigration';
+import {
+  drawingLayerLiveRows, refreshDrawingLayerVisibility, setDrawingLayerHiddenPredicate, subscribeDrawingLayer,
+} from '../services/chartDrawingLayer';
 
 /**
- * Úložiště pre-session analýz — NÁHLED: zatím jen localStorage tohoto
- * prohlížeče (nic se neposílá do Supabase). Po schválení Filipem se analýzy
+ * Úložiště pre-session analýz — NÁHLED: plán (bias, kdy nevstupovat,
+ * poznámka, změny, vyhodnocení) je zatím jen v localStorage tohoto
+ * prohlížeče. Kresby jsou běžné kresby grafu ve sdílené vrstvě. Po schválení Filipem se analýzy
  * přesunou k ranní přípravě dne (`daily_preps`), aby graf a deník byly jedna
  * data (rozhodnutí 8. 12. 2026).
  *
@@ -89,12 +94,12 @@ export const useTradingSessions = (): SessionConfig[] => useSyncExternalStore(su
 // ── Stav editoru (sdílený panelem analýzy a vrstvami v grafech) ────────────
 export interface AnalysisEditorState {
   open: boolean;
+  /** Den (YYYY-MM-DD) a session, do které se kreslí. */
+  day: string | null;
   sessionId: string | null;
-  /** Aktivní kreslicí nástroj; null = kreslení vypnuté. */
-  tool: 'level' | 'zone' | 'line' | 'text' | null;
 }
 const EDITOR_EVENT = 'alphatrade:session-analysis-editor';
-let editor: AnalysisEditorState = { open: false, sessionId: null, tool: null };
+let editor: AnalysisEditorState = { open: false, day: null, sessionId: null };
 export function setAnalysisEditor(patch: Partial<AnalysisEditorState>): void {
   editor = { ...editor, ...patch };
   window.dispatchEvent(new Event(EDITOR_EVENT));
@@ -104,3 +109,77 @@ const subscribeEditor = (listener: () => void) => {
   return () => window.removeEventListener(EDITOR_EVENT, listener);
 };
 export const useAnalysisEditor = (): AnalysisEditorState => useSyncExternalStore(subscribeEditor, () => editor, () => editor);
+
+// ── Kresby analýzy ve sdílené vrstvě kreseb ────────────────────────────────
+// Kresby analýzy jsou běžné kresby grafu se značkou `style.analysis`. Schovaná
+// analýza se grafům do okna nedává (vrstva je nemaže, jen je graf nevidí).
+
+/** Je analýza `analysisId` (den:session) teď v grafech vidět? */
+export function analysisVisibleNow(id: string, nowSeconds = Math.floor(Date.now() / 1000)): boolean {
+  const [day, sessionId] = [id.slice(0, 10), id.slice(11)];
+  if (editor.open && editor.sessionId === sessionId && editor.day === day) return true;
+  const session = tradingSessions.find(item => item.id === sessionId);
+  if (!session) return true;
+  const record = snapshot()[id];
+  return isAnalysisShown(record ?? { visibility: 'auto' }, sessionWindow(day, session), nowSeconds, autoHideSnapshot());
+}
+
+let visibilitySignature = '';
+const hiddenIdsSignature = (): string => {
+  const now = Math.floor(Date.now() / 1000);
+  const ids = new Set<string>();
+  for (const row of drawingLayerLiveRows()) {
+    const tag = analysisTagOf(row.drawing);
+    if (tag) ids.add(tag.id);
+  }
+  return [...ids].filter(id => !analysisVisibleNow(id, now)).sort().join('|');
+};
+const recheckVisibility = () => {
+  const next = hiddenIdsSignature();
+  if (next === visibilitySignature) return;
+  visibilitySignature = next;
+  refreshDrawingLayerVisibility();
+};
+
+let watching = false;
+/** Zapne schovávání kreseb analýz v grafech (volá App jednou po startu). */
+export function startAnalysisVisibilityWatch(): () => void {
+  if (watching) return () => undefined;
+  watching = true;
+  setDrawingLayerHiddenPredicate(drawing => {
+    const tag = analysisTagOf(drawing);
+    return tag ? !analysisVisibleNow(tag.id) : false;
+  });
+  visibilitySignature = hiddenIdsSignature();
+  // Automatické schování po konci session: stačí kontrola jednou za 20 s.
+  const timer = window.setInterval(recheckVisibility, 20_000);
+  window.addEventListener(CHANGE_EVENT, recheckVisibility);
+  window.addEventListener(EDITOR_EVENT, recheckVisibility);
+  window.addEventListener(SESSIONS_EVENT, recheckVisibility);
+  return () => {
+    watching = false;
+    window.clearInterval(timer);
+    window.removeEventListener(CHANGE_EVENT, recheckVisibility);
+    window.removeEventListener(EDITOR_EVENT, recheckVisibility);
+    window.removeEventListener(SESSIONS_EVENT, recheckVisibility);
+    setDrawingLayerHiddenPredicate(null);
+  };
+}
+
+/** Kresby analýz (i schovaných) podle `analysisId`, živě z vrstvy. */
+let drawingsCache: Map<string, StoredDrawingLike[]> | null = null;
+const drawingsSnapshot = (): Map<string, StoredDrawingLike[]> => {
+  if (drawingsCache) return drawingsCache;
+  const map = new Map<string, StoredDrawingLike[]>();
+  for (const row of drawingLayerLiveRows()) {
+    const tag = analysisTagOf(row.drawing);
+    if (!tag) continue;
+    const list = map.get(tag.id) ?? [];
+    list.push(row.drawing);
+    map.set(tag.id, list);
+  }
+  drawingsCache = map;
+  return map;
+};
+const subscribeDrawings = (listener: () => void) => subscribeDrawingLayer(() => { drawingsCache = null; listener(); });
+export const useAnalysisDrawings = (): Map<string, StoredDrawingLike[]> => useSyncExternalStore(subscribeDrawings, drawingsSnapshot, drawingsSnapshot);
