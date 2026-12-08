@@ -96,6 +96,23 @@ ne úkoly.
   kaskáda, vyplnění druhé nohy během uvolňování). Zbývá: hlídač `releasing` (tolerance 10 s) u ≥ 6 noh hlásí
   planý incident; follower s jinými cenami noh = `follower-mismatch`.
 
+### 2026-12-08 — Claude: šipky vstupu a výstupu v PC LIVE grafu i z deníku
+
+- **Hlavní příčina (zjištěno z Filipova PC při otevřeném LONG):** šipka se kreslila, ale ujetá doprava mimo
+  graf. Primitiva deníku umisťuje šipky podle pořadí svíčky (logical index) a `CandleKitTradeChart` drží
+  v sérii jen výřez dlouhé řady (`renderedCandleWindow`); `useLiveFillArrows` dostával celou řadu, takže
+  šipka ujela o začátek výřezu. Na simulaci (krátká řada = celý výřez) se to neprojevilo. Oprava:
+  `useLiveFillArrows` bere svíčky přímo ze série (`seriesCandles`) a překreslí se při změně výřezu.
+- Filip: „na PC nevidím šipky vstupu a výstupu“. PC LIVE graf (RithmicLiveChart → LiveTradingScreen →
+  AlphaTradeChartWorkspace) kreslil šipky JEN z paměti služby (`state.marks`). Ta se po restartu služby
+  ztratí a při výpadku spojení s otevřenou pozicí se otevřený obchod zahodí. Telefon (LivePhoneChart)
+  kreslí navíc obchody z deníku, PC ne.
+- Oprava: `useJournalLiveFills` načte zavřené Rithmic obchody z deníku za posledních ~20 h (historie plnění
+  jedním dotazem) a `withJournalFills` je přidá k šipkám služby jako dřívější obchody. Obchod, který služba
+  ještě drží (stejné id plnění), kreslí služba. Jen zobrazení (INV-UI-01/03), žádný příkaz.
+- Známé omezení: deník nenese měsíc kontraktu, v týdnu rollu se obchod ze starého kontraktu nakreslí
+  nad novým (stejně jako na telefonu).
+
 ### 2026-12-08 — Claude: vlastní zvuk upozornění na cenu v iPhonu (push)
 
 - Příčina: u vlastního zvuku (`custom:<id>`) posílal server do APNs `sound: 'default'`; iOS umí přehrát jen

@@ -107,3 +107,61 @@ export function liveFillsNotInJournal(fills: readonly LiveFillMarker[], journalF
   // (jinak by zbyla půlka obchodu, např. jen výstup).
   return fills.some(fill => journalFillIds.has(fill.id)) ? [] : [...fills];
 }
+
+/** Jak staré zavřené obchody z deníku kreslí PC LIVE graf — stejně jako dřívější obchody služby (20 h). */
+export const JOURNAL_FILLS_MAX_AGE_MS = 20 * 60 * 60 * 1000;
+const JOURNAL_FILLS_MAX_TRADES = 40;
+
+/**
+ * Šipky zavřených obchodů z deníku pro PC LIVE graf (8. 12. 2026). Dřív kreslil PC jen obchody z paměti
+ * služby, takže po restartu služby nebo výpadku spojení šipky zmizely (telefon je bere i z deníku).
+ * Jen zobrazení: plnění brokera uložená v deníku (`executionHistory`), nic z ceny grafu (INV-UI-01/03).
+ * Jen obchody daného trhu (`root`), zavřené a ne starší než `maxAgeMs`; každý obchod = jedna vrstva.
+ */
+export function journalLiveFillTrades(trades: readonly {
+  instrument?: string | null;
+  executionHistory?: { fills: readonly { id: string | number; orderId: string | number; at: number; price: number; side: 'Buy' | 'Sell'; quantity: number; role: 'entry' | 'exit' }[]; position?: { status: string } } | null;
+}[], input: { root: string; now: number; maxAgeMs?: number }): LiveFillMarker[][] {
+  const maxAge = input.maxAgeMs ?? JOURNAL_FILLS_MAX_AGE_MS;
+  const result: { last: number; fills: LiveFillMarker[] }[] = [];
+  const seen = new Set<string>();
+  for (const trade of trades) {
+    const history = trade.executionHistory;
+    if (!history || (trade.instrument ?? '').toUpperCase() !== input.root.toUpperCase()) continue;
+    if (history.position && history.position.status !== 'closed') continue;
+    const fills = history.fills
+      .filter(fill => Number.isFinite(fill.at) && Number.isFinite(fill.price) && fill.price > 0 && fill.quantity > 0)
+      .map(fill => ({ id: String(fill.id), orderId: String(fill.orderId), at: fill.at, price: fill.price, side: fill.side, role: fill.role, quantity: fill.quantity }))
+      .sort((a, b) => a.at - b.at);
+    // Celý obchod: aspoň jeden vstup i výstup (půlka obchodu by se tvářila jako celý).
+    if (!fills.some(fill => fill.role === 'entry') || !fills.some(fill => fill.role === 'exit')) continue;
+    const last = fills[fills.length - 1].at;
+    if (input.now - last > maxAge || last > input.now + LIVE_FILLS_FUTURE_MS) continue;
+    // Stejný obchod dvakrát (sloučená karta i její člen) se nekreslí přes sebe.
+    if (fills.some(fill => seen.has(fill.id))) continue;
+    for (const fill of fills) seen.add(fill.id);
+    result.push({ last, fills });
+  }
+  return result.sort((a, b) => b.last - a.last).slice(0, JOURNAL_FILLS_MAX_TRADES).map(item => item.fills);
+}
+
+/**
+ * Šipky služby doplněné o obchody z deníku. Obchod, který služba ještě drží (stejné id plnění),
+ * kreslí služba — z deníku se vynechá, aby se nezdvojil. Bez šipek služby zůstanou jen obchody
+ * z deníku jako dřívější (`fills` prázdné, `open: false`).
+ */
+export function withJournalFills<T extends { fills: readonly LiveFillMarker[]; open: boolean | undefined; symbol?: string; past?: readonly (readonly LiveFillMarker[])[] }>(
+  live: T | null | undefined, journal: readonly (readonly LiveFillMarker[])[], symbol: string | null | undefined,
+): { fills: readonly LiveFillMarker[]; open: boolean | undefined; symbol?: string; past?: readonly (readonly LiveFillMarker[])[] } | null {
+  const liveFills = live?.fills ?? [];
+  const livePast = live?.past ?? [];
+  const serviceIds = new Set([liveFills, ...livePast].flatMap(trade => trade.map(fill => fill.id)));
+  const extra = journal.filter(trade => trade.length > 0 && !trade.some(fill => serviceIds.has(fill.id)));
+  if (!extra.length) return live ?? null;
+  const contract = live?.symbol ?? symbol ?? undefined;
+  // Pořadí jen pro vrstvy; každý obchod je samostatná historie, na pořadí nezáleží.
+  const past = [...livePast, ...extra];
+  return liveFills.length
+    ? { fills: liveFills, open: live?.open, ...(contract ? { symbol: contract } : {}), past }
+    : { fills: [], open: false, ...(contract ? { symbol: contract } : {}), past };
+}

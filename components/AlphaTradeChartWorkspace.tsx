@@ -1124,7 +1124,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
     open: liveFills?.open === true,
     candles,
     intervalSeconds: timeframeMinutes(config.timeframe) * 60,
-    enabled: Boolean(liveFills && liveFills.open !== undefined && liveFills.fills.length > 0) && context.replay.phase === 'off',
+    enabled: Boolean(liveFills && liveFills.open !== undefined && (liveFills.fills.length > 0 || (liveFills.past?.length ?? 0) > 0)) && context.replay.phase === 'off',
     isDark: context.isDark,
     tradeLine: context.tradingSettings.tradeLines,
     symbol: config.root,

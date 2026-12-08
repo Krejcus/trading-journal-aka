@@ -395,7 +395,9 @@ describe('hook místního procesu', () => {
     expect(hook).toMatch(/const liveFills = useMemo\(\(\) => liveChartFills\(marks && marks\.fills\.length \? \{ fills: marks\.fills, open: marks\.open, symbol, past: pastMarks\.map\(\(item\) => item\.fills\) \} : null\)/);
     // dřívější obchody: jen ZAVŘENÉ záznamy téhož kontraktu za prvním (25. 11. 2026)
     expect(hook).toMatch(/const pastMarks = symbolMarks\.slice\(1\)\.filter\(\(item\) => item\.open === false && item\.fills\.length > 0\)/);
-    expect(chart).toMatch(/liveFills=\{trading\.liveFills\}/);
+    // Šipky služby doplněné o zavřené obchody z deníku (8. 12. 2026).
+    expect(chart).toMatch(/const serviceFills = trading\.liveFills;/);
+    expect(chart).toMatch(/liveFills=\{chartFills\}/);
     // čekající přikoupení Limitem, dělení vstupu, výměna nohy za pár a víc částí: Rithmic Test vždy; skutečný účet jen
     // v obchodním režimu (opsaná věta), nikdy jen pro čtení ani jen pro zavírání — Filip schválil 19. 11. pro test na Lucidu
     expect(server).toContain('...(IS_TEST_SYSTEM || (LIVE_TRADING && !CLOSE_ONLY && !ALWAYS) ? { pendingAdd: true, multiPairSwap: true, entrySplit: true, maxProtectedParts: 20 } : { pendingAdd: false, multiPairSwap: false, entrySplit: false }),');

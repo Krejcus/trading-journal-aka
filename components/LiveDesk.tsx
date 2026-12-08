@@ -11,6 +11,7 @@ import { LivePhoneHeader, LivePhoneMenu } from './LivePhoneChrome';
 import { rememberLiveChartCrash } from './LiveTradingScreenSlot';
 import type { LiveTradingTab } from './LiveTradingScreen';
 import type { LivePhoneChartSlots } from './day/LivePhoneChart';
+import type { Trade } from '../types';
 import { useLiveLayout } from '../hooks/useLiveLayout';
 import { isNativeShell } from '../utils/nativeShell';
 import { rithmicLocalAvailable, rithmicPairingOffered } from '../lib/rithmicLocalLink';
@@ -24,6 +25,9 @@ interface LiveDeskProps {
   theme: string;
   /** Telefonní graf dneška z deníku; Rithmic do něj posílá vlastní trh, pozici a příkazy. */
   phoneChart?: (slots: LiveDeskPhoneChartSlots) => React.ReactNode;
+  /** Obchody deníku pro šipky v PC grafu (zavřené obchody i po restartu služby). */
+  journalTrades?: readonly Trade[];
+  allTrades?: readonly Trade[];
 }
 
 type DeskTab = 'chart' | 'copier';
@@ -39,7 +43,7 @@ const initialTab = (): DeskTab => {
   return new URLSearchParams(window.location.search).get('liveTab') === 'copier' ? 'copier' : 'chart';
 };
 
-const LiveDesk: React.FC<LiveDeskProps> = ({ userId, theme, phoneChart }) => {
+const LiveDesk: React.FC<LiveDeskProps> = ({ userId, theme, phoneChart, journalTrades, allTrades }) => {
   const isDark = theme !== 'light';
   const { narrow } = useLiveLayout();
   const phoneLayout = narrow || isNativeShell();
@@ -102,6 +106,8 @@ const LiveDesk: React.FC<LiveDeskProps> = ({ userId, theme, phoneChart }) => {
               onNavigate={navigateToTab}
               copier={NO_LIVE_COPIER}
               disarm={null}
+              journalTrades={journalTrades}
+              allTrades={allTrades}
             />
           </ErrorBoundary>
         )

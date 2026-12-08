@@ -4752,6 +4752,8 @@ const App: React.FC = () => {
                       key={currentUser.id}
                       userId={currentUser.id}
                       theme={theme}
+                      journalTrades={journalDayTrades}
+                      allTrades={trades}
                       phoneChart={slots => (
                         <React.Suspense fallback={null}>
                           <LazyLivePhoneChart trades={journalDayTrades} allTrades={trades} sessions={activeSessions}

@@ -44,22 +44,41 @@ const alpha = (hex: string, a: number) => {
 };
 
 /**
- * Mikrofon v poli: klepnutí začne diktovat, druhé ukončí a přepis se připíše
- * na konec textu. V iPhonu rozpoznává řeč telefon, na webu Groq Whisper
- * (stejně jako diktování poznámek v deníku dne).
+ * Mikrofon v poli: klepnutí začne diktovat, druhé ukončí. Text se do pole
+ * píše průběžně, jak mluvíš (v iPhonu rozpoznává telefon, na webu prohlížeč);
+ * na webu ho po ukončení ještě zpřesní Groq Whisper.
  */
-function DictateButton({ onText, colour, sheet, disabled = false }: { onText: (text: string) => void; colour: string; sheet: boolean; disabled?: boolean }) {
+function DictateButton({ onText, onLive, colour, sheet, disabled = false }: {
+  onText: (text: string) => void;
+  onLive: (text: string | null) => void;
+  colour: string;
+  sheet: boolean;
+  disabled?: boolean;
+}) {
   const dictation = useDictation();
   const onTextRef = React.useRef(onText);
   onTextRef.current = onText;
-  useEffect(() => () => { dictation.cancel(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- jen při odchodu
+  const onLiveRef = React.useRef(onLive);
+  onLiveRef.current = onLive;
+  const liveRef = React.useRef('');
+  const unmounted = React.useRef(false);
+  useEffect(() => () => { unmounted.current = true; dictation.cancel(); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- jen při odchodu
   const size = sheet ? 34 : 26;
   const recording = dictation.phase === 'recording';
   const busy = dictation.phase === 'transcribing';
   const toggle = () => {
     if (recording) { void dictation.stop(); return; }
     if (busy) return;
-    void dictation.start().then(text => { if (text) onTextRef.current(text); });
+    liveRef.current = '';
+    onLiveRef.current('');
+    void dictation.start({ onPartial: text => { liveRef.current = text; onLiveRef.current(text); } }).then(text => {
+      if (unmounted.current) return;
+      onLiveRef.current(null);
+      // Když přepis na konci selže, nezahodit to, co už bylo vidět.
+      const final = text ?? liveRef.current;
+      liveRef.current = '';
+      if (final.trim()) onTextRef.current(final);
+    });
   };
   return (
     <span className="absolute bottom-1.5 right-1.5 flex items-center gap-1.5">
@@ -82,6 +101,81 @@ function DictateButton({ onText, colour, sheet, disabled = false }: { onText: (t
         {busy ? <Loader2 size={sheet ? 16 : 13} className="animate-spin" /> : recording ? <Square size={sheet ? 13 : 10} fill="currentColor" /> : <Mic size={sheet ? 16 : 13} />}
       </motion.button>
     </span>
+  );
+}
+
+/**
+ * Pole s diktováním: během diktování ukazuje text, jak přibývá, a samo se
+ * natahuje podle délky textu (i při psaní).
+ */
+function VoiceTextarea({ value, onChange, dictate, colour, sheet, rows, className, maxHeight, ...rest }: {
+  value: string;
+  onChange: (value: string) => void;
+  dictate: boolean;
+  colour: string;
+  sheet: boolean;
+  rows: number;
+  className: string;
+  maxHeight?: number;
+} & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'rows' | 'className'>) {
+  const [live, setLive] = useState<string | null>(null);
+  const ref = React.useRef<HTMLTextAreaElement>(null);
+  const liveRef = React.useRef<HTMLDivElement>(null);
+  const fieldHeight = React.useRef<number | undefined>(undefined);
+  const onLive = (text: string | null) => {
+    if (text != null && ref.current) fieldHeight.current = ref.current.offsetHeight;
+    setLive(text);
+  };
+  const limit = maxHeight ?? (sheet ? 260 : 220);
+  React.useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight + 2, limit)}px`;
+    el.style.overflowY = el.scrollHeight + 2 > limit ? 'auto' : 'hidden';
+  }, [value, live, limit]);
+  React.useLayoutEffect(() => {
+    if (liveRef.current) liveRef.current.scrollTop = liveRef.current.scrollHeight;
+  }, [live]);
+  const liveWords = live ? live.trim().split(/\s+/).filter(Boolean) : [];
+  const dictatingStyle = { boxShadow: `0 0 0 2px ${colour}55`, borderColor: colour };
+  return (
+    <div className="relative">
+      {live != null ? (
+        // Během diktování: nová slova plynule vyplouvají (místo textového pole).
+        <div
+          ref={liveRef}
+          aria-live="polite"
+          className={`${className} whitespace-pre-wrap break-words ${dictate ? 'pr-10' : ''}`}
+          style={{ ...(rest.style ?? {}), ...dictatingStyle, minHeight: fieldHeight.current, maxHeight: limit, overflowY: 'auto' }}
+        >
+          {value.trim() && <span>{value.replace(/\s+$/, '')} </span>}
+          {liveWords.length === 0 && <span className="opacity-50">Poslouchám…</span>}
+          {liveWords.map((word, index) => (
+            <motion.span
+              key={`${index}:${word}`}
+              className="inline-block"
+              initial={{ opacity: 0, y: 4, filter: 'blur(4px)' }}
+              animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
+              transition={{ duration: 0.35, ease: 'easeOut' }}
+            >
+              {word}{'\u00a0'}
+            </motion.span>
+          ))}
+        </div>
+      ) : (
+        <textarea
+          ref={ref}
+          rows={rows}
+          {...rest}
+          className={`${className} resize-none transition-[height] duration-150 ${dictate ? 'pr-10' : ''}`}
+          value={value}
+          onChange={event => onChange(event.target.value)}
+          style={{ ...(rest.style ?? {}), caretColor: colour }}
+        />
+      )}
+      {dictate && <DictateButton colour={colour} sheet={sheet} onLive={onLive} onText={text => onChange(appendText(value, text))} />}
+    </div>
   );
 }
 
@@ -328,11 +422,9 @@ function PanelBody({
           {pendingBias && (
             <motion.div {...item} className="mt-2 overflow-hidden">
               <label className={`text-[11px] ${muted}`} htmlFor="sa-why">Proč měníš bias na <b style={{ color: BIAS_STYLE[pendingBias].bg }}>{BIAS_LABEL[pendingBias]}</b>?</label>
-              <div className="relative">
-                <textarea id="sa-why" autoFocus rows={2} className={`${field} pr-10`} value={why} placeholder="Např. Londýn high nevydržel" onChange={event => setWhy(event.target.value)}
-                  onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmBias(); } }} />
-                <DictateButton colour={BIAS_STYLE[pendingBias].bg} sheet={sheet} onText={text => setWhy(appendText(why, text))} />
-              </div>
+              <VoiceTextarea id="sa-why" autoFocus rows={2} className={field} value={why} placeholder="Např. Londýn high nevydržel" onChange={setWhy}
+                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); confirmBias(); } }}
+                dictate colour={BIAS_STYLE[pendingBias].bg} sheet={sheet} />
               <div className="mt-1 flex gap-1">
                 <button type="button" className={chip(true)} style={{ background: BIAS_STYLE[pendingBias].bg }} disabled={!why.trim()} onClick={confirmBias}>Uložit změnu {clock(now)}</button>
                 <button type="button" className={chip(false)} onClick={() => setPendingBias(null)}>Zrušit</button>
@@ -387,15 +479,9 @@ function PanelBody({
         )}
 
         <label className={heading} htmlFor="sa-notrade">{dot}Kdy nevstupovat</label>
-        <div className="relative">
-          <textarea id="sa-notrade" rows={sheet ? 2 : 1} className={`${field} ${phase === 'pre' ? 'pr-10' : ''}`} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={event => save({ noTrade: event.target.value })} style={{ caretColor: colour }} />
-          {phase === 'pre' && <DictateButton colour={colour} sheet={sheet} onText={text => save({ noTrade: appendText(record.noTrade, text) })} />}
-        </div>
+        <VoiceTextarea id="sa-notrade" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={text => save({ noTrade: text })} dictate={phase === 'pre'} colour={colour} sheet={sheet} />
         <label className={heading} htmlFor="sa-note">{dot}Poznámka</label>
-        <div className="relative">
-          <textarea id="sa-note" rows={sheet ? 2 : 1} className={`${field} ${phase === 'pre' ? 'pr-10' : ''}`} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={event => save({ note: event.target.value })} style={{ caretColor: colour }} />
-          {phase === 'pre' && <DictateButton colour={colour} sheet={sheet} onText={text => save({ note: appendText(record.note, text) })} />}
-        </div>
+        <VoiceTextarea id="sa-note" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={text => save({ note: text })} dictate={phase === 'pre'} colour={colour} sheet={sheet} />
 
         {phase === 'after' && (
           <motion.div {...item}>
@@ -422,9 +508,8 @@ function PanelBody({
               <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>Na co jsem během session čekal, jsem</p>
               {segment('waited', [['kept', 'dodržel', '#10b981'], ['broken', 'nedodržel', '#f43f5e']])}
             </>}
-            <div className="relative mt-2">
-              <textarea rows={2} className={`${field} pr-10`} value={record.evaluation?.text ?? ''} placeholder="Co bylo jinak než v plánu" onChange={event => evaluate({ text: event.target.value })} aria-label="Poznámka k vyhodnocení" />
-              <DictateButton colour={colour} sheet={sheet} onText={text => evaluate({ text: appendText(record.evaluation?.text ?? '', text) })} />
+            <div className="mt-2">
+              <VoiceTextarea rows={2} className={field} value={record.evaluation?.text ?? ''} placeholder="Co bylo jinak než v plánu" onChange={text => evaluate({ text })} aria-label="Poznámka k vyhodnocení" dictate colour={colour} sheet={sheet} />
             </div>
           </motion.div>
         )}

@@ -327,3 +327,40 @@ export function envValue(content: string, name: string): string | null {
   const parsed = parseLucidEnv(content);
   return parsed.ok && parsed.values[name] ? parsed.values[name] : null;
 }
+
+/** Jak dlouho platí uložený seznam účtů přihlášení pro volbu výchozího účtu před přihlášením. */
+export const KNOWN_ACCOUNTS_MAX_AGE_MS = 14 * 24 * 3_600_000;
+
+/**
+ * Výchozí účet služby se všemi účty přihlášení (8. 12. 2026, rozhodnutí Filipa: účty se točí, služba má fungovat sama).
+ * Nainstalovaný účet platí, dokud ho poslední přihlášení vidělo. Když ho propka z přihlášení odebrala (spálený / zrušený
+ * účet), výchozím se stane leader skupiny kopírky (v pořadí skupin), kterého přihlášení vidí. Nikdy „první účet
+ * přihlášení“ — ten může být nově koupený (critic 1. 12., nález 1). Bez čerstvého seznamu nebo bez leadera = nainstalovaný
+ * účet beze změny (služba pak stojí jako dřív).
+ */
+export function resolveDefaultAccount(input: {
+  installed: string;
+  known: { accounts: readonly string[]; at: number } | null;
+  leaders: readonly string[];
+  now: number;
+}): { account: string; replaced: boolean } {
+  const known = input.known;
+  if (!known || !Number.isFinite(known.at) || input.now - known.at > KNOWN_ACCOUNTS_MAX_AGE_MS || known.accounts.length === 0) return { account: input.installed, replaced: false };
+  if (known.accounts.includes(input.installed)) return { account: input.installed, replaced: false };
+  const leader = input.leaders.find((name) => name !== input.installed && known.accounts.filter((item) => item === name).length === 1);
+  return leader ? { account: leader, replaced: true } : { account: input.installed, replaced: false };
+}
+
+/** Seznam účtů přihlášení uložený službou (null = chybí nebo je neplatný). */
+export function parseKnownAccounts(raw: unknown): { accounts: string[]; at: number } | null {
+  const value = raw as { accounts?: unknown; at?: unknown } | null;
+  if (!value || !Array.isArray(value.accounts) || !value.accounts.every((item) => typeof item === 'string') || typeof value.at !== 'number') return null;
+  return { accounts: value.accounts as string[], at: value.at };
+}
+
+/** Leadeři skupin kopírky z jejího trvalého stavu, v pořadí skupin (neplatný stav = žádní). */
+export function copierLeaders(raw: unknown): string[] {
+  const groups = (raw as { groups?: unknown } | null)?.groups;
+  if (!Array.isArray(groups)) return [];
+  return groups.map((group) => (group as { leader?: unknown } | null)?.leader).filter((name): name is string => typeof name === 'string' && name.length > 0);
+}
