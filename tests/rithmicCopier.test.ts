@@ -10,7 +10,7 @@ const SYM = 'MNQZ6';
 function baseState(): LocalExecState {
   return {
     seq: 0, at: 0, connected: true, halted: false, environment: 'demo', accountId: 1, positions: [], orders: [], brackets: [],
-    incidents: [], rejections: [], blocked: null, maxParts: 20, bareAdd: false, closes: [], marks: [],
+    incidents: [], rejections: [], blocked: null, maxParts: 20, bareAdd: false, stopAdd: false, closes: [], marks: [],
   };
 }
 
@@ -1368,5 +1368,25 @@ describe('noha SL/TP bez vazby na vstup (dílčí vyplnění, falešný cizí p�
     leaderBefore.orders = [{ orderId: 'Ls', symbol: SYM, side: 'Sell', quantity: 1, filledQuantity: 0, status: 'working', role: 'stop', entryId: 'L1', price: 100 }];
     const single = translateForFollower({ command: { op: 'move', orderId: 'Ls', price: 105 } as LocalExecCommand, leaderBefore, follower, config: GROUP.followers[0], episode: { sentOpen: 2, sidelined: null, links: [['L1', 'A1']] }, leaderNet: 1, nonce: 'n2' });
     expect(single).toMatchObject({ kind: 'mismatch', reason: expect.stringMatching(/vazbu/) });
+  });
+});
+
+describe('přikoupení do pozice se samostatným SL (stopAdd, 7. 12. 2026)', () => {
+  it('pod rozesíláním kopírka vstup do pozice se samostatným SL odmítne; bez zapnutí jde leaderovi beze změny', async () => {
+    const off = setup();
+    off.leader.setPosition(1);
+    off.leader.setOrders([{ orderId: 'S1', role: 'stop', tag: 'uiprot-p1', price: 90 }]);
+    const bare = entry(1, { stopPrice: undefined, targetPrice: undefined, expectedPosition: undefined });
+    const passed = await off.copier.executeLeader(bare);
+    expect(passed.copier).toBeNull();
+    expect(off.leader.calls).toHaveLength(1);
+    const on = setup();
+    expect(on.copier.arm('g1')).toEqual({ ok: true });
+    on.leader.setPosition(1);
+    on.leader.setOrders([{ orderId: 'S1', role: 'stop', tag: 'uiprot-p1', price: 90 }]);
+    const refused = await on.copier.executeLeader(bare);
+    expect(refused.leader).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/vypnutou kopírkou/) });
+    expect(on.leader.calls).toHaveLength(0);
+    expect(on.f1.calls).toHaveLength(0);
   });
 });
