@@ -63,7 +63,8 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   const { link, state, symbol } = trading;
   // Šipky: obchody z paměti služby + zavřené obchody z deníku (8. 12. 2026). Dřív jen služba, takže po
   // jejím restartu nebo výpadku spojení šipky na PC zmizely. Obchod, který služba drží, kreslí služba.
-  const journalFills = useJournalLiveFills(journalTrades, allTrades, 'MNQ');
+  // Rithmic Test má smyšlené ceny: skutečné obchody z deníku by nad ním lhaly (stejně jako telefon, `appHistory`).
+  const journalFills = useJournalLiveFills(trading.system !== null && trading.system !== 'Rithmic Test' ? journalTrades : undefined, allTrades, 'MNQ');
   const serviceFills = trading.liveFills;
   const chartFills = useMemo(() => {
     if (!journalFills.length) return serviceFills;
