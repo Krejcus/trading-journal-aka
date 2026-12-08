@@ -1,7 +1,7 @@
 // Obrazovka kopírky pro Rithmic (příprava, 22. 11. 2026): datový model a výpočty pro zobrazení.
 // JEN ZOBRAZENÍ: nic odtud neposílá příkazy ani nerozhoduje o riziku. Brány zapnutí tady jen ukazují,
 // co by služba kontrolovala; skutečné ARM / DISARM a zápisy u brokera patří do jádra kopírky ve službě.
-import { rithmicMoneyOf, type RithmicMoneySource } from './rithmicAccountMoney';
+import { rithmicAccountBlown, rithmicMoneyOf, type RithmicMoneySource } from './rithmicAccountMoney';
 
 export type CopierAccountStatus = 'active' | 'dll-locked' | 'breached' | 'unverifiable';
 export type CopierGroupState = 'armed' | 'disarmed' | 'halted' | 'kill';
@@ -311,7 +311,7 @@ export function rithmicCopierViewFromService(input: {
     realizedToday: money.realizedToday,
     dailyLossLimit: money.dailyLossLimit, drawdownLeft: money.maxLossLeft, drawdownMax: null,
     position: p && p.quantity > 0 && p.entry != null ? { side: p.side, quantity: p.quantity, averagePrice: p.entry, stop: p.stop, target: p.target } : null,
-    status: 'active', copyOn: true, ratio: 1, maxContracts: Math.max(0, input.maxContracts), latencyMs: null,
+    status: rithmicAccountBlown(money) ? 'breached' : 'active', copyOn: true, ratio: 1, maxContracts: Math.max(0, input.maxContracts), latencyMs: null,
   };
   return {
     accounts: { [name]: account },
@@ -369,7 +369,8 @@ export function rithmicCopierViewFromStatus(status: import('../services/rithmic/
       // Celou šíři MLL Rithmic neposílá (jen hranici) — ukazatel ji nehádá.
       drawdownMax: null,
       position: held ? { side: long ? 'long' : 'short', quantity: Math.abs(held.netQuantity), averagePrice: held.averagePrice ?? Number.NaN, stop: pick('stop'), target: pick('target') } : null,
-      status: item.available && item.connected && !item.blocked ? 'active' : 'unverifiable',
+      // Spálený účet (zůstatek na hranici MLL, 8. 12. 2026) — jen zobrazení; neověřitelný má přednost.
+      status: !(item.available && item.connected && !item.blocked) ? 'unverifiable' : rithmicAccountBlown(money) ? 'breached' : 'active',
       copyOn: item.role === 'leader' ? true : item.role === 'follower' ? item.enabled : false,
       ratio: item.multiplier ?? 1,
       maxContracts: item.maxContracts,

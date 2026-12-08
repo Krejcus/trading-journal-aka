@@ -62,6 +62,8 @@ const parseHalt = (raw: unknown): RithmicTradingHalt | null => {
 export interface RithmicServiceAccountInfo {
   name: string; closedPnl: number | null; problem: string | null;
   fees?: number | null; cash?: number | null; minBalance?: number | null; lossLimit?: number | null;
+  /** Stav účtu u RMS z posledního čtení limitů (jen zobrazení); chybí = služba ho nečetla. */
+  rmsStatus?: string | null;
 }
 const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
 const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isArray(raw) ? raw : [])
@@ -72,6 +74,7 @@ const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isAr
     ...('cash' in item ? { cash: finite(item.cash) } : {}),
     ...('minBalance' in item ? { minBalance: finite(item.minBalance) } : {}),
     ...('lossLimit' in item ? { lossLimit: finite(item.lossLimit) } : {}),
+    ...(typeof item.rmsStatus === 'string' && item.rmsStatus.trim() ? { rmsStatus: item.rmsStatus.trim().slice(0, 40) } : {}),
   }));
 /** Účet, který si obsluha vybrala v liště (po zařízení a systému) — jen zobrazení; služba pohled ověří a příkaz znovu. */
 const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;

@@ -1538,13 +1538,15 @@ async function main(): Promise<void> {
     const money = id === undefined || id < 0 ? null : broker.accountMoney?.(id) ?? null;
     return money ? { fees: money.fees, cash: money.cash, minBalance: money.minBalance, lossLimit: money.lossLimit } : null;
   };
-  const accountsList = (): Array<{ name: string; closedPnl: number | null; problem: string | null } & Partial<AccountMoneyView>> => {
+  const accountsList = (): Array<{ name: string; closedPnl: number | null; problem: string | null; rmsStatus?: string } & Partial<AccountMoneyView>> => {
     const first = defaultName();
     const names = ALL_ACCOUNTS ? accountNames().filter((name) => execFor(name) !== null) : first ? [first] : [];
     return names.map((name) => {
       const id = name === first ? chartId() : idOfName(name);
       const pnl = id === undefined || id < 0 ? null : broker.accountClosedPnl?.(id) ?? null;
-      return { name, closedPnl: typeof pnl?.closedPnl === 'number' ? pnl.closedPnl : null, problem: closeBlockedFor(name), ...(moneyOf(id) ?? {}) };
+      // Stav účtu u RMS z posledního čtení limitů (8. 12. 2026) — jen zobrazení v liště, žádné čtení navíc.
+      const rmsStatus = limitSlots.get(name)?.status ?? null;
+      return { name, closedPnl: typeof pnl?.closedPnl === 'number' ? pnl.closedPnl : null, problem: closeBlockedFor(name), ...(moneyOf(id) ?? {}), ...(rmsStatus ? { rmsStatus } : {}) };
     });
   };
   // Značka rozdělané výměny ochrany ZVLÁŠŤ pro každý účet (oponentura N3); účet grafu si nechává původní soubor.
