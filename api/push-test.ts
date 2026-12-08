@@ -18,7 +18,7 @@ import { handleNativeCors } from '../server/nativeCors.js';
 const supabaseUrl = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL!;
 const supabaseAnonKey = process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY!;
 
-const publicVapidKey = 'BCwmYrmEguddSKE2FKQX0dv1gPwEDbwmuSXhN7wiNJ8tH0Aw2wHTVHpblm8_bDMUkgVqkvPSLJ32aqY84t_tOO4';
+const publicVapidKey = 'BKQ-fcz_hAJObDELPWHXhIpKzaeWNihyECQJE8IdrEMRu09jQSD0BsuX_A3mzO00ED_m5XWuQiD9pVzGz6JrQas';
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (handleNativeCors(req, res, ['POST'])) return;
