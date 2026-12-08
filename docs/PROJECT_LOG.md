@@ -90,6 +90,7 @@ ne úkoly.
   `Library/Sounds/custom_<id>.wav` (`services/nativeAlertSoundFiles.ts`, @capacitor/filesystem už v buildu je);
   server posílá `custom_<id>.wav`. Chybí-li soubor, iOS zahraje výchozí zvuk — horší to být nemůže.
 - Potřebuje nový iPhone build (JS je v balíčku appky). Kopírky se netýká.
+
 ### 2026-12-08 — Claude: „Vstup vyplněn“ po každém návratu do appky
 
 - Po připojení služba ohlásí výchozí účet (u Filipa vyřazený flat TEST012) a appka hned přepne na uložený účet
