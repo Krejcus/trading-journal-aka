@@ -295,10 +295,14 @@ export function createLivePositionBoxFollower(deps: LiveBoxFollowDeps) {
       function createAutoBox(current: LiveChartPositionSummary, side: 'long' | 'short'): LiveBoxLink | null {
         const tick = instrument?.tickSize;
         if (!instrument || !tick || !settled || current.unverified || current.entry == null) return null;
-        const id = liveAutoBoxId(side, entryAtMs / 1000, current.entry, tick);
-        // Box stejného obchodu už je (druhé zařízení, sdílená vrstva kreseb, nebo ukončený dřív).
-        const existing = panes.flatMap(pane => drawingsOf(pane.engine)).find(item => item.id === id);
-        if (existing) return existing.style.liveEndedAt == null ? { id, target, side } : null;
+        const baseId = liveAutoBoxId(side, entryAtMs / 1000, current.entry, tick);
+        const all = panes.flatMap(pane => drawingsOf(pane.engine));
+        // Box stejného obchodu už je (druhé zařízení přes sdílenou vrstvu kreseb): převezme se. Ukončený box
+        // stejného id je z dřívějšího obchodu (zavřeno a znovu otevřeno ve stejné minutě za stejnou cenu):
+        // nový dostane další pořadí, na PC i telefonu stejné.
+        let id = baseId;
+        for (let n = 2; all.some(item => item.id === id && item.style.liveEndedAt != null); n += 1) id = `${baseId}-${n}`;
+        if (all.some(item => item.id === id)) return { id, target, side };
         const pane = panes.find(({ engine }) => engine.commit && !engine.getDraft?.() && !engine.getActiveTool?.());
         if (!pane) return null;
         const entryTime = floorMinute(entryAtMs);

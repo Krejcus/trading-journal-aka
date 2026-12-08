@@ -327,9 +327,10 @@ describe('automatický box pozice bez nakresleného boxu (8. 12. 2026)', async (
     follow.step(null, START + 5 * 60_000, [{ kind: 'entry', at: START }, { kind: 'exit', at: START + 5 * 60_000 - 10_000 }]);
     expect(box.style.liveEndedAt).toBeDefined();
     expect(follow.link()).toBeNull();
-    // Ukončený box se pro stejný obchod znovu nezakládá.
+    // Nová pozice se stejným vstupem ve stejné minutě dostane vlastní box, ukončený zůstane.
     follow.step(summaryOf(), START + 6 * 60_000);
-    expect(pane.drawings).toHaveLength(1);
+    expect(pane.drawings.map(item => item.id)).toEqual([box.id, `${box.id}-2`]);
+    expect(box.style.liveEndedAt).toBeDefined();
   });
 
   it('nezakládá při rozkreslené kresbě, před načtením kreseb ani z neověřeného stavu', () => {
