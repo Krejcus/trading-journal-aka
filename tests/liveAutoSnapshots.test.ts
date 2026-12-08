@@ -120,6 +120,28 @@ describe('automatické snímky LIVE grafu', () => {
   });
 });
 
+describe('opakování', () => {
+  it('přechodná chyba nahrání a zápisu se zkusí znovu z téhož obrázku, bez nového focení', async () => {
+    let uploadFails = 1;
+    let saveFails = 1;
+    const saved: string[][] = [];
+    let shots = 0;
+    const waits: number[] = [];
+    const snaps = createLiveAutoSnapshots({
+      enabled: () => true, now: () => T0,
+      schedule: (fn, ms) => { waits.push(ms); fn(); return null; },
+      upload: async (dataUrl) => { if (uploadFails-- > 0) throw new Error('síť'); return `u/${dataUrl}`; },
+      loadTrade: async (id) => ({ id } as Trade),
+      saveShots: async (_id, patch) => { if (saveFails-- > 0) throw new Error('síť'); saved.push(patch.screenshots ?? []); },
+    });
+    snaps.register('MNQ', async () => { shots += 1; return `s${shots}`; });
+    await snaps.journalTradeSaved({ tradeId: 't', instrument: 'MNQ', entryTime: null, closedAt: T0 });
+    expect(shots).toBe(1);
+    expect(saved).toEqual([['u/s1']]);
+    expect(waits).toEqual([3_000, 3_000]);
+  });
+});
+
 describe('záběr snímku', () => {
   const candles = Array.from({ length: 300 }, (_, index) => ({ time: 1_000_000 + index * 60, open: 1, high: 1, low: 1, close: 1, volume: 0 }));
   it('vstup uprostřed, šířka jako teď', () => {

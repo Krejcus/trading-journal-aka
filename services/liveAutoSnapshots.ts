@@ -45,6 +45,7 @@ export const ENTRY_MATCH_MS = 90_000;
 /** Jedno zavření na víc účtech (kopírka) = jeden snímek výstupu pro všechny. */
 const EXIT_SHARE_MS = 60_000;
 const ENTRY_DELAY_MS = 1_200;
+const RETRY_DELAYS_MS = [3_000, 15_000];
 const ENTRY_KEEP_MS = 12 * 60 * 60_000;
 const ENTRY_MAX = 12;
 
@@ -75,6 +76,17 @@ export function createLiveAutoSnapshots(deps: LiveAutoSnapshotDeps) {
   let lastExit: ExitShot | null = null;
   let chain: Promise<void> = Promise.resolve();
 
+  // Přechodná chyba nahrání nebo zápisu: zkusit znovu z už pořízeného obrázku (nové focení by ukázalo jiný graf).
+  const retry = async <T,>(work: () => Promise<T>): Promise<T> => {
+    for (let attempt = 0; ; attempt += 1) {
+      try { return await work(); }
+      catch (error) {
+        if (attempt >= RETRY_DELAYS_MS.length) throw error;
+        await new Promise<void>(resolve => { deps.schedule(resolve, RETRY_DELAYS_MS[attempt]); });
+      }
+    }
+  };
+
   const capture = (root: string, focus: LiveSnapshotFocus): Promise<string> | null =>
     workspace && snapshotIndexRoot(workspace.root) === root ? workspace.capture(focus) : null;
 
@@ -101,7 +113,7 @@ export function createLiveAutoSnapshots(deps: LiveAutoSnapshotDeps) {
     if (!exit) {
       const shot = capture(root, { fromMs: trade.entryTime ?? trade.closedAt, toMs: trade.closedAt });
       if (!shot) return;
-      exit = shot.then(dataUrl => deps.upload(dataUrl, `${trade.tradeId}${AUTO_SNAPSHOT_MARK}exit`));
+      exit = shot.then(dataUrl => retry(() => deps.upload(dataUrl, `${trade.tradeId}${AUTO_SNAPSHOT_MARK}exit`)));
       lastExit = { root, at: trade.closedAt, url: exit };
       exit.catch(() => { if (lastExit?.url === exit) lastExit = null; });
     }
@@ -112,7 +124,7 @@ export function createLiveAutoSnapshots(deps: LiveAutoSnapshotDeps) {
         .filter(item => item.root === root && Math.abs(item.at - trade.entryTime!) <= ENTRY_MATCH_MS)
         .sort((a, b) => Math.abs(a.at - trade.entryTime!) - Math.abs(b.at - trade.entryTime!))[0];
       if (match) {
-        match.url ??= deps.upload(match.dataUrl, `${trade.tradeId}${AUTO_SNAPSHOT_MARK}entry`);
+        match.url ??= retry(() => deps.upload(match.dataUrl, `${trade.tradeId}${AUTO_SNAPSHOT_MARK}entry`));
         entry = match.url;
         match.url.catch(() => { if (match.url === entry) match.url = undefined; });
       }
@@ -120,9 +132,11 @@ export function createLiveAutoSnapshots(deps: LiveAutoSnapshotDeps) {
 
     const urls = [await exit, ...(entry ? [await entry.catch(() => null)] : [])].filter((url): url is string => typeof url === 'string');
     // Mezitím mohl snímek uložit druhý stroj nebo ruka — přečíst znovu těsně před zápisem.
-    const fresh = await deps.loadTrade(trade.tradeId);
-    if (!fresh || hasAutoSnapshot(fresh)) return;
-    await deps.saveShots(trade.tradeId, withAutoSnapshots(fresh, urls));
+    await retry(async () => {
+      const fresh = await deps.loadTrade(trade.tradeId);
+      if (!fresh || hasAutoSnapshot(fresh)) return;
+      await deps.saveShots(trade.tradeId, withAutoSnapshots(fresh, urls));
+    });
   };
 
   return {
