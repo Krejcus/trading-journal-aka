@@ -1827,8 +1827,8 @@ const App: React.FC = () => {
   // Analýzy session v grafu se ukládají do ranní přípravy dne (jedna data s deníkem).
   const sessionAnalysisReady = isInitialLoadDone && !!loadedUserId && loadedUserId === session?.user?.id;
   useEffect(() => {
-    publishDailyPreps(dailyPreps, sessionAnalysisReady, prep => handleSavePrep(prep), date => storageService.getDailyPrepForDate(date));
-  }, [dailyPreps, sessionAnalysisReady, handleSavePrep]);
+    publishDailyPreps(dailyPreps, sessionAnalysisReady, prep => handleSavePrep(prep), date => storageService.getDailyPrepForDate(date), loadedUserId);
+  }, [dailyPreps, sessionAnalysisReady, handleSavePrep, loadedUserId]);
 
   const handleSaveReview = useCallback((rev: DailyReview): Promise<void> => {
     isReviewsDirty.current = true;
