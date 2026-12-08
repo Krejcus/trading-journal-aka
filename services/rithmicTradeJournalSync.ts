@@ -11,7 +11,10 @@ import { isRithmicTradeRecord, rithmicJournalTrade } from '../lib/rithmicTradeJo
 
 export interface RithmicJournalCursor { epoch: string; seq: number }
 export interface RithmicJournalPage { epoch: string; head: number; records: unknown[]; more: boolean }
-export type RithmicJournalSave = { status: 'saved' | 'exists' } | { status: 'invalid' };
+export type RithmicJournalSave = { status: 'saved' | 'exists'; tradeId?: string } | { status: 'invalid' };
+
+/** Obchod je v deníku (uložený teď, nebo už dřív jiným zařízením). */
+export interface RithmicJournalSaved { tradeId: string; instrument: string; entryTime: number | null; closedAt: number }
 
 export interface RithmicJournalSyncDeps {
   /** null = služba záznam neumí nebo neodpověděla (zkusí se později). */
@@ -20,6 +23,8 @@ export interface RithmicJournalSyncDeps {
   saveTrade(payload: Record<string, unknown>): Promise<RithmicJournalSave>;
   loadCursor(): RithmicJournalCursor | null;
   saveCursor(cursor: RithmicJournalCursor): void;
+  /** Jen pro automatický snímek; chyba nic nezastaví. */
+  onSaved?(trade: RithmicJournalSaved): void;
 }
 
 const MAX_PAGES = 25;
@@ -52,6 +57,11 @@ export async function syncRithmicTradeJournal(deps: RithmicJournalSyncDeps): Pro
         const outcome = await deps.saveTrade({ recordId, system, account, environment, firm: rithmicJournalFirm(system), cash, instrument, direction, pnl, date, timestamp, data, history });
         if (outcome.status === 'saved') saved += 1;
         else if (outcome.status === 'invalid') skipped += 1;
+        if (outcome.status !== 'invalid' && outcome.tradeId && deps.onSaved) {
+          const entryTime = (data as { entryTime?: unknown } | null)?.entryTime;
+          try { deps.onSaved({ tradeId: outcome.tradeId, instrument, entryTime: typeof entryTime === 'number' ? entryTime : null, closedAt: timestamp }); }
+          catch { /* snímek nesmí zastavit deník */ }
+        }
       }
       cursor = { epoch: page.epoch, seq };
       deps.saveCursor(cursor);
@@ -133,6 +143,7 @@ export function createRithmicJournalSync(input: {
     const storage = input.storage ?? window.localStorage;
     return syncRithmicTradeJournal({
       ...rithmicJournalCursorStore(storage, userId, input.system),
+      onSaved: (trade) => { void import('./liveAutoSnapshots').then(({ liveAutoSnapshots }) => liveAutoSnapshots().journalTradeSaved(trade)); },
       fetchPage: async (after) => {
         const reply = await input.send({ op: 'trade-journal', ...(after ? { after } : {}) });
         return reply.ok ? parseRithmicJournalPage(reply.result) : null;
@@ -146,7 +157,8 @@ export function createRithmicJournalSync(input: {
         }
         const status = (result as { status?: unknown } | null)?.status;
         if (status !== 'saved' && status !== 'exists') throw new Error('save_rithmic_trade: neznámá odpověď');
-        return { status };
+        const tradeId = (result as { tradeId?: unknown }).tradeId;
+        return typeof tradeId === 'string' && tradeId ? { status, tradeId } : { status };
       },
     });
   });

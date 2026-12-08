@@ -88,6 +88,26 @@ ne úkoly.
   ukázat (kdyby bylo co zavřít). Jen zobrazení — nic se nemaže, obchody v deníku zůstávají. Ze seznamu služby účet
   zmizí, až ho Rithmic přestane posílat (nové přihlášení služby nebo „Načíst účty“).
 
+### 2026-12-08 — Claude: automatické snímky obchodu z LIVE grafu (vstup a výstup)
+
+- Filip chce zpět automatické screenshoty (30. 9. je odložil, s Tradovate 23. 11. zmizela i kamera kopírky).
+  Rozhodnutí z karet: fotí otevřená appka (ne skrytý prohlížeč na Macu) a fotí LIVE graf tak, jak ho vidí,
+  vycentrovaný na obchod. Graf z deníku nejde: svíčky z Databenta jsou až ~24 h po trhu.
+- `services/liveAutoSnapshots.ts`: LIVE pracoviště (`AlphaTradeChartWorkspace` prop `liveSnapshotRoot`, jen
+  `LiveTradingScreen`) se zaregistruje jako fotoaparát. Vstup = přechod pozice z nuly (`RithmicLiveChart`,
+  ne simulace), snímek 1,2 s po něm, drží se v paměti. Výstup = služba předá obchod do deníku
+  (`rithmicTradeJournalSync` `onSaved` i pro `exists` — druhé zařízení) a zavření je mladší než 3 min.
+  Ke Snímkům obchodu: výstup první, vstup (±90 s od prvního vstupu), dřívější zůstanou. Soubor má v názvu
+  `_auto-` → obchod, který ho už má, se nefotí znovu (dvě zařízení, opakování). Jedno zavření na víc účtech =
+  jeden obrázek. Vypínač „Automatický snímek obchodu“ v Automatice LIVE grafu (výchozí zapnuto).
+- Záběr: na chvíli `setVisibleLogicalRange` na střed vstupu / celého obchodu (`logicalRangeForSnapshot`),
+  `captureChartWorkspaceSnapshotDataUrl`, pak zpět — jen pokud se záběrem mezitím nikdo nehnul. Nikdy během
+  stisku myši (čeká až 15 s): tažení čáry příkazu se záběrem pod rukou nesmí pohnout. Cenová osa se nemění.
+  Jen zobrazení a deník (INV-UI-01/03), žádný příkaz; chyby se spolknou.
+- Změřeno na zkušební stránce simulace (cloud, Chromium): snímek 390–450 ms, nejdelší blok hlavního vlákna
+  126–141 ms (jednou při vstupu a jednou po zavření). Na Linuxu klon kreslí posuvníky tabu FlexLayoutu
+  (na Macu skryté). NEOVĚŘENO na skutečném obchodu — první obchod po nasazení zkontrolovat.
+
 ### 2026-12-08 — Claude: spálený účet Rithmicu se v liště LIVE a v Kopírce ukáže jako spálený
 
 - Filip: „mám spálený účet, ale v appce mi pořád svítí“. Příčina: služba posílala u účtů jen peníze a problém

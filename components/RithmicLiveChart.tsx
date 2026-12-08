@@ -3,6 +3,7 @@
 // `copier`, `disarm` a navigace jsou SKUTEČNÉ ze desku — stav kopírky Tradovate, OFF a cesta na
 // Dashboard zůstávají vidět i tady (INV-UI-02). Sdílený zámek příkazů desku se sem nepředává.
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { liveAutoSnapshots } from '../services/liveAutoSnapshots';
 import { createPortal } from 'react-dom';
 import { Ban } from 'lucide-react';
 import LiveTradingScreenSlot from './LiveTradingScreenSlot';
@@ -53,6 +54,9 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   const accountBar = accountBarProp ?? realAccountBar;
   const [replaying, setReplaying] = useState(false);
   const { link, state, symbol } = trading;
+  // Automatický snímek po vstupu: přechod z nuly na pozici (jen zobrazení, simulace se nefotí).
+  const livePositions = state?.positions;
+  useEffect(() => { if (!simulationUrl) liveAutoSnapshots().observePositions(livePositions); }, [livePositions, simulationUrl]);
   const instrumentIssue = rithmicScreenInstrumentIssue({ symbol, tickSize: trading.tickSize, pointValue: trading.pointValue });
   const usable = trading.available && !instrumentIssue;
   const linkNote = link !== 'open' ? 'odpojeno' : !trading.helloFresh ? 'připojuji' : !state?.connected ? 'Rithmic odpojen' : trading.silent ? 'neodpovídá' : trading.readOnly ? 'jen čtení' : trading.closeOnly ? 'jen zavírání' : null;
