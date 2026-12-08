@@ -81,6 +81,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: „Vstup vyplněn“ po každém návratu do appky
+
+- Po připojení služba ohlásí výchozí účet (u Filipa vyřazený flat TEST012) a appka hned přepne na uložený účet
+  pohledu. Při změně účtu se resetoval stav, ale ne `seen` pro události obchodu, takže rozdíl flat → pozice
+  vypadal jako nové vyplnění. Teď první stav nového účtu je výchozí. Jen zobrazení (INV-UI).
+
 ### 2026-12-08 — Claude: přikoupení do pozice vyplněné po částech + protahování position boxu
 
 - **Přikoupení:** živý short 5 MNQ (TEST013→TEST014, kopírka zapnutá) se vyplnil po částech 4 + 1; Rithmic
