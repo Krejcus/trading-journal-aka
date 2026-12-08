@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: spálený účet Rithmicu se v liště LIVE a v Kopírce ukáže jako spálený
+
+- Filip: „mám spálený účet, ale v appce mi pořád svítí“. Příčina: služba posílala u účtů jen peníze a problém
+  služby; stav účtu (spálený) appka u Rithmicu nikdy neodvozovala — `rithmicAccountsBarData` znal jen `unverifiable`.
+  Stav RMS (řádek 304) služba jen logovala a čte ho jen u účtů, jejichž limity čte.
+- Oprava (JEN ZOBRAZENÍ, INV-UI-01/03): `rithmicAccountBlown` = rezerva do MLL bez pozice ≤ 0 (zůstatek na hranici
+  likvidace nebo pod ní); neznámá rezerva = nespálený. Lišta ukáže „spálený“, účet ztlumí a dá na konec firmy;
+  Kopírka ho ukáže jako breached. Spálený účet jde v liště dál VYBRAT (dřív by byl `disabled`) — zbytek pozice
+  nebo příkaz musí jít zavřít. Služba navíc posílá `rmsStatus` z posledního čtení limitů (bez čtení navíc);
+  lišta ukáže „Rithmic: <stav>“, když není `active`. Nic z toho nevstupuje do bran ani do kopírky ve službě.
+- Neověřeno na živých datech: jestli Lucid po spálení drží `min_account_balance` (pak to funguje) — když ne,
+  pomůže `rmsStatus`, až služba limity toho účtu přečte. Účet v deníku (Účty) se dál archivuje ručně.
+
 ### 2026-12-07 — Claude: obchody z Rithmicu se ukládají do historie obchodů (plnění, posuny SL/TP, poplatky) — PR 57, databáze nasazena 7. 12., služba na Macu čeká na restart bez pozice
 
 - **Proč:** Filip: „obchody se neukládají… do historie obchodů, aby tam fungovalo to zkontrolovat, posuny SL/TP, kompletně

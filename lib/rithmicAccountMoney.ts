@@ -57,3 +57,12 @@ export function rithmicMoneyOf(item: RithmicMoneySource): RithmicMoney {
     balance,
   };
 }
+
+/**
+ * Spálený účet (8. 12. 2026, Filip: „spálený účet mi v appce pořád svítí“): zůstatek bez pozice je na hranici likvidace
+ * (MLL) nebo pod ní. JEN ZOBRAZENÍ — nic neblokuje ani nepovoluje; neznámá rezerva (chybí hotovost, hranice nebo
+ * poplatky) = nespálený, nikdy se nehádá.
+ */
+export function rithmicAccountBlown(money: Pick<RithmicMoney, 'maxLossLeft'>): boolean {
+  return money.maxLossLeft !== null && money.maxLossLeft <= 0;
+}
