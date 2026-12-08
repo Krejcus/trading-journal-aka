@@ -172,7 +172,17 @@ export function rithmicLegView(orders: readonly LocalExecOrderView[], net: numbe
   const any = (role: 'stop' | 'target') => orders.find((order) => order.role === role) ?? null;
   const stop = pick(stops, long) ?? any('stop');
   const target = pick(targets, !long) ?? any('target');
-  const prices = (list: LocalExecOrderView[]) => [...new Set(list.map((order) => order.price!))].sort((a, b) => a - b);
+  // Nohy JEDNOHO vstupu vyplněného po částech (Rithmic zakládá sadu SL/TP ke každému vyplnění, ceny se liší o tick
+  // skluzu) nejsou „různé ochrany části pozice" — počítá se jedna cena za vstup (Filip 8. 12. 2026: karta otravovala).
+  const prices = (list: LocalExecOrderView[]) => {
+    const perEntry = new Map<string, number>();
+    for (const order of list) {
+      const key = order.entryId ?? order.orderId;
+      const seen = perEntry.get(key);
+      perEntry.set(key, seen === undefined ? order.price! : Math.min(seen, order.price!));
+    }
+    return [...new Set(perEntry.values())].sort((a, b) => a - b);
+  };
   const note = [prices(stops).length > 1 ? `SL má ${prices(stops).length} ceny (${prices(stops).map((value) => value.toFixed(2)).join(' / ')})` : null,
     prices(targets).length > 1 ? `TP má ${prices(targets).length} ceny (${prices(targets).map((value) => value.toFixed(2)).join(' / ')})` : null].filter(Boolean).join(', ') || null;
   return { stops, targets, stop, target, note };
@@ -836,13 +846,15 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (!own(legView.stops) || !own(legView.targets) || !stopOrder || !targetOrder) return null;
     // Čekající přikoupení (Limit do otevřené pozice): vlastní čára s ×; po zavření pozice ho služba sama zruší.
     const waitingAdd = orders.find((order) => order.role === 'entry' && order.status === 'working' && order.tag?.startsWith('ui-add-') && order.price !== undefined);
+    const parts = new Set(legView.stops.map((order) => order.entryId ?? order.orderId)).size;
     const reason = waitingAdd ? 'Čeká přikoupení — další jde až po jeho vyplnění nebo zrušení.'
-      : legView.stops.length >= maxParts ? `Pozice už má ${legView.stops.length} částí — další přikoupení služba nepustí.`
+      // Části = vstupy s ochranou; vstup vyplněný po částech má víc sad SL/TP, ale je to pořád jedna část (8. 12. 2026).
+      : parts >= maxParts ? `Pozice už má ${parts} částí — další přikoupení služba nepustí.`
       : quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.'
       : open(legView.stops) !== quantity || open(legView.targets) !== quantity ? 'SL/TP nekryjí celou pozici — přikoupení nejde.' : null;
     return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: stopOrder.price ?? null, targetPrice: targetOrder.price ?? null, canAdd: reason === null, reason,
       pendingAdd: waitingAdd ? { price: waitingAdd.price ?? null, quantity: waitingAdd.quantity, orderType: 'Limit' } : null };
-  }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.map((order) => order.entryId ?? order.orderId).join('|'), legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
   // Pozice hlídaná jen samostatným SL na celé množství (a nic jiného na kontraktu): přikoupení holým Marketem, služba
   // pak SL zvětší (`stopAdd`, Filip 7. 12. 2026). Jen nabídka v lístku; všechno znovu ověří služba.
   const growStopId = (() => {

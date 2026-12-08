@@ -120,3 +120,33 @@ export function keepStickyToasts<T extends { sticky: boolean }>(all: readonly T[
   const normal = room ? all.filter(toast => !toast.sticky).slice(-room) : [];
   return all.filter(toast => toast.sticky || normal.includes(toast));
 }
+
+/**
+ * Paměť doplňkových karet (stav služby, upozornění) přes odchod a návrat do LIVE (Filip 8. 12. 2026: po
+ * přepnutí na Kopírku a zpět znovu vyskočily dávno ukázané karty). Komponenta karet se při návratu zakládá
+ * znovu, takže si to pamatuje modul. Znovu se ukáže jen trvalá karta, kterou obsluha nezavřela (pořád
+ * platí a byla vidět i při odchodu); krátké karty a zavřené karty se nevracejí. Jen zobrazení (INV-UI).
+ */
+export function createExtraToastMemory(limit = 500) {
+  const shown = new Set<string>();
+  const dismissed = new Set<string>();
+  const trim = (set: Set<string>) => { while (set.size > limit) set.delete(set.values().next().value as string); };
+  return {
+    /** Karty k ukázání teď; zbytek už byl vidět. */
+    admit(toasts: readonly TradeToast[]): TradeToast[] {
+      const out = toasts.filter(toast => !shown.has(toast.id) || (toast.sticky === true && !dismissed.has(toast.id)));
+      for (const toast of toasts) shown.add(toast.id);
+      trim(shown);
+      return out;
+    },
+    dismiss(id: string) { dismissed.add(id); trim(dismissed); },
+    /**
+     * Karta, která ze seznamu zmizela (stav pominul), se zapomene: když se stejný stav vrátí, je to nový
+     * výskyt a ukáže se znovu, i po dřívějším zavření (Codex P2 k PR 66).
+     */
+    keepOnly(currentIds: ReadonlySet<string>) {
+      for (const id of [...shown]) if (!currentIds.has(id)) shown.delete(id);
+      for (const id of [...dismissed]) if (!currentIds.has(id)) dismissed.delete(id);
+    },
+  };
+}
