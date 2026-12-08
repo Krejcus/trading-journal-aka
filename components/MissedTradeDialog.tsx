@@ -107,11 +107,11 @@ export default function MissedTradeDialog({ drawing, instrument, candles, isDark
   const resultClass = done?.kind === 'tp' ? 'text-emerald-500' : done?.kind === 'sl' ? 'text-rose-500' : 'text-blue-500';
 
   return (
-    <div data-snapshot-hide data-chart-overlay-menu className="absolute inset-0 z-[720] flex items-start justify-center overflow-y-auto bg-black/30 p-3 sm:items-center"
+    <div data-snapshot-hide data-chart-overlay-menu className="absolute inset-0 z-[720] flex items-start justify-center overflow-y-auto bg-black/30 p-3"
       onPointerDown={event => { event.stopPropagation(); if (event.target === event.currentTarget) onClose(); }}
       onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); onClose(); } }}
       onWheel={event => event.stopPropagation()}>
-      <section role="dialog" aria-label="Nevzatý obchod" className={`w-[400px] max-w-full rounded-2xl border p-4 shadow-2xl ${panel}`}>
+      <section role="dialog" aria-label="Nevzatý obchod" className={`my-auto w-[400px] max-w-full rounded-2xl border p-4 shadow-2xl ${panel}`}>
         <header className="flex items-center gap-2">
           <Timer size={16} className="text-blue-500" />
           <h2 className="text-[15px] font-bold">Nevzatý obchod</h2>
