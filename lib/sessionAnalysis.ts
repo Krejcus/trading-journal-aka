@@ -142,7 +142,7 @@ export function analysisLevels(drawings: readonly StoredDrawingLike[]): Analysis
 /** Při startu session se rozpracovaná analýza uloží jako původní plán. */
 export function autoSaveAtStart(record: SessionAnalysisRecord, window: SessionWindow, now: number, hasDrawings = false): SessionAnalysisRecord {
   if (record.savedAt != null || now < window.start) return record;
-  const hasContent = hasDrawings || record.bias != null || record.noTrade.trim() !== '' || record.note.trim() !== '';
+  const hasContent = hasDrawings || record.bias != null || record.noTrade.trim() !== '' || record.note.trim() !== '' || (record.addenda?.length ?? 0) > 0;
   if (!hasContent) return record;
   return { ...record, savedAt: window.start, savedAutomatically: true };
 }
