@@ -605,9 +605,9 @@ function PanelBody({
           )}
         </div>
         {/* Analýza napsaná do jiné session, než se myslela: přesun i s kresbami. */}
-        {phase !== 'after' && analysisHasContent(record, drawings.length) && (() => {
+        {analysisHasContent(record, drawings.length) && (() => {
+          // I do session, která už skončila (analýza napsaná omylem jinam se zjistí pozdě).
           const targets = sessions.filter(tab => tab.id !== session.id
-            && sessionWindow(day, tab).end > now
             && !analysisHasContent(records[analysisId(day, tab.id)], drawingsById.get(analysisId(day, tab.id))?.length ?? 0));
           if (targets.length === 0) return null;
           return (
