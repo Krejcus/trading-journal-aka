@@ -56,12 +56,12 @@ const RithmicCopierTab: React.FC<{ open: boolean; narrow: boolean; isDark: boole
     ...(trading.accountClosedFees !== undefined ? { fees: trading.silent ? null : trading.accountClosedFees } : {}),
   }), [trading.accountName, trading.system, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, trading.silent, positionKnown, summary?.side, summary?.quantity, summary?.entry, summary?.stop, summary?.target, trading.price, trading.pointValue, trading.maxContracts]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusView = useMemo(() => (status ? rithmicCopierViewFromStatus(status, {
-    system: trading.system, symbol: trading.symbol || null, price: trading.price, pointValue: trading.pointValue, chartClosedPnl: trading.silent ? null : trading.accountClosedPnl,
+    system: trading.system, symbol: trading.symbol || null, price: trading.price, pointValue: trading.pointValue, chartClosedPnl: trading.silent ? null : trading.accountClosedPnl, viewAccount: trading.accountName ?? null,
     ...(trading.accountClosedFees !== undefined ? { chartFees: trading.silent ? null : trading.accountClosedFees } : {}),
     // Peníze ostatních účtů ze seznamu služby (jen zobrazení); bez odezvy služby se neukazují.
     serviceAccounts: trading.silent ? [] : trading.serviceAccounts,
     aliases,
-  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, aliases]);
+  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountName, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, aliases]);
 
   const actions = useMemo<CopierActions>(() => {
     if (!status) return NO_SERVICE_ACTIONS;

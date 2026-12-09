@@ -327,8 +327,13 @@ export function rithmicCopierViewFromService(input: {
  */
 export function rithmicCopierViewFromStatus(status: import('../services/rithmic/copier/rithmicCopier').CopierStatus, input: {
   system: string | null; symbol: string | null; price: number | null; pointValue: number | null;
-  /** Realizovaný P&L účtu grafu z PnL streamu (jen zobrazení; čerstvější než seznam účtů). */
+  /** Realizovaný P&L účtu POHLEDU appky z tepu (jen zobrazení; čerstvější než seznam účtů). */
   chartClosedPnl: number | null | undefined;
+  /**
+   * Účet, ke kterému patří `chartClosedPnl` (účet pohledu appky). Tep nese P&L účtu, na který se appka dívá — ne
+   * nutně účtu grafu služby. 9. 12. 2026: Filip obchodoval TEST015 a kopírka u TEST014 ukazovala −834 z TEST015.
+   */
+  viewAccount?: string | null;
   /** Poplatky dne účtu grafu z tepu; undefined = služba je neposílá. */
   chartFees?: number | null;
   /** Peníze všech účtů přihlášení ze služby (3. 12. 2026): P&L, poplatky, hotovost, MLL, DLL — jen zobrazení. */
@@ -354,9 +359,10 @@ export function rithmicCopierViewFromStatus(status: import('../services/rithmic/
       const prices = legs.map((order) => order.price as number);
       return role === 'stop' ? (long ? Math.min(...prices) : Math.max(...prices)) : (long ? Math.min(...prices) : Math.max(...prices));
     };
-    // Účet grafu: uzavřený P&L (a poplatky) z tepu, je čerstvější; ostatní účty ze seznamu účtů služby.
+    // Účet pohledu: uzavřený P&L (a poplatky) z tepu, je čerstvější; ostatní účty ze seznamu účtů služby.
     const listed = moneyByName.get(item.account);
-    const chart = item.account === status.chartAccount && typeof input.chartClosedPnl === 'number';
+    const owner = input.viewAccount !== undefined ? input.viewAccount : status.chartAccount;
+    const chart = owner !== null && item.account === owner && typeof input.chartClosedPnl === 'number';
     const money = rithmicMoneyOf({
       ...(listed ?? { closedPnl: null }),
       ...(chart ? { closedPnl: input.chartClosedPnl as number, ...(input.chartFees !== undefined ? { fees: input.chartFees } : {}) } : {}),
