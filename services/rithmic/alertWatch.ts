@@ -255,6 +255,32 @@ export function createRithmicAlertWatch(deps: AlertWatchDeps) {
       core.resetBaseline();
       publish();
     },
+    /**
+     * Upozornění do iPhonu ze služby (Filip 9. 12. 2026: kopírka se vypnula incidentem a nikdo si toho nevšiml).
+     * Jen oznámení: nic nerozhoduje o příkazech. Podepsané stejným klíčem jako upozornění na cenu; stejné `eventId`
+     * server doručí nejvýš jednou. Bez klíče se jen zapíše do logu (appka klíč předá při příštím otevření).
+     */
+    notifyService(kind: 'copier-disarmed' | 'incident', text: string): boolean {
+      if (!userId || !key) { deps.log(`upozornění služby (${kind}) neodešlo — chybí klíč, otevři appku`); return false; }
+      const owner = userId;
+      const ownerKey = key;
+      const body = JSON.stringify({ action: 'service-alert', eventId: deps.uuid(), kind, text: text.slice(0, 300) });
+      const attempt = async (left: number): Promise<void> => {
+        try {
+          const reply = await deps.post(`${deps.apiBase}/api/price-alerts/watch`, {
+            'Content-Type': 'application/json',
+            'x-alphatrade-alert-auth': deps.sign({ userId: owner, key: ownerKey, body, ts: now() }),
+          }, JSON.stringify({ payload: body }));
+          if (reply.status === 200) { deps.log(`upozornění služby (${kind}) odesláno do telefonu`); return; }
+          if (reply.status === 401 || reply.status === 400 || left <= 0) { deps.log(`upozornění služby (${kind}) server odmítl (${reply.status})`); return; }
+        } catch (reason) {
+          if (left <= 0) { deps.log(`upozornění služby (${kind}) neodešlo (${reason instanceof Error ? reason.message : String(reason)})`); return; }
+        }
+        setTimer(() => { void attempt(left - 1).catch(() => undefined); }, RETRY_DELAYS_MS[RETRY_DELAYS_MS.length - left] ?? 20_000);
+      };
+      void attempt(RETRY_DELAYS_MS.length).catch(() => undefined);
+      return true;
+    },
     status,
   };
 }

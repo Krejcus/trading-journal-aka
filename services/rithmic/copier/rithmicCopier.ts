@@ -161,6 +161,8 @@ export interface RithmicCopierOptions {
   closeConfirmMs?: number;
   log?: (line: string) => void;
   onChange?: () => void;
+  /** Zapnutá kopírka se právě vypnula (jakýkoli důvod). Jen oznámení — nesmí nic shodit ani zdržet. */
+  onDisarm?: (reason: string) => void;
 }
 
 export type CopierMode = 'off' | 'armed' | 'manage' | 'kill';
@@ -519,6 +521,7 @@ export class RithmicCopier {
     this.generation += 1;
     this.lastDisarm = { reason, at: this.now() };
     if (was) this.log(`VYPNUTO: ${reason}`);
+    if (was) { try { this.options.onDisarm?.(reason); } catch { /* jen oznámení */ } }
     // Čekající kopie vstupů followerů se zruší (by se jinak vyplnily bez kopírky, N14) — hlídač je zruší, jakmile je
     // kniha followera ukáže (i kopii, jejíž potvrzení ještě nedorazilo). Pozice a ochrany zůstávají.
     this.wantCancelPendingCopies();

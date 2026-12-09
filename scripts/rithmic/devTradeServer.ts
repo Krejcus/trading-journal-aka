@@ -48,7 +48,7 @@ import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, 
 import { historyToOrderFlow, nextGapWindow, verifiedMinutes } from '../../services/rithmic/orderFlowGapFill';
 import { historyPauseDeadline } from '../../services/rithmic/cmeBreak';
 import { TradeRecorder } from '../../services/rithmic/tradeRecorder';
-import { isNoiseIncident } from '../../services/rithmic/incidentNoise';
+import { copierDisarmNeedsAlert, isNoiseIncident } from '../../services/rithmic/incidentNoise';
 import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, writeFileDurable, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../../services/rithmic/serviceRecovery';
 
@@ -2060,6 +2060,12 @@ async function main(): Promise<void> {
     try {
     copier = new RithmicCopier({
       store: fileCopierStore(copierFile),
+      // Vypnutí, které obsluha sama nezvolila (incident, spojení, souhlas, zastavení), do telefonu: 9. 12. 2026 se
+      // kopírka vypnula incidentem, nikdo si toho nevšiml a další obchod šel jen na leadera.
+      onDisarm: (reason) => {
+        if (!copierDisarmNeedsAlert(reason)) return;
+        alertWatch?.notifyService('copier-disarmed', `Kopírka se vypnula: ${reason}. Další obchody se nekopírují — zkontroluj účty a zapni ji znovu.`);
+      },
       port: (name) => portFor(name),
       chartAccount: chartName,
       accountNames: () => (ALL_ACCOUNTS ? accountNames().filter((name) => execFor(name) !== null) : [...ports.keys()]),

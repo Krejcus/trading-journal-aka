@@ -4,6 +4,7 @@ import { PRICE_ALERT_WATCH_HEADER, priceAlertWatchGrant, verifyPriceAlertWatchRe
 import { drainPriceAlertOutbox } from '../../server/priceAlertOutbox.js';
 import { prewarmApns } from '../../server/apns.js';
 import { handleNativeCors } from '../../server/nativeCors.js';
+import { drainNotificationDeliveries, enqueueNotificationDelivery, notificationEventKey } from '../../server/notificationDelivery.js';
 
 /**
  * Hlídání upozornění na cenu službou Rithmic na Macu (24. 11. 2026).
@@ -47,6 +48,19 @@ export function parsePriceAlertTriggers(value: unknown, now: number): WatchTrigg
   return out;
 }
 
+const SERVICE_ALERT_TITLE = { 'copier-disarmed': 'Kopírka se vypnula', incident: 'Incident ve službě' } as const;
+
+/** Upozornění služby: jen známé druhy, krátký čistý text a jednorázové `eventId`. */
+export function parseServiceAlert(value: Record<string, unknown>): { eventId: string; kind: keyof typeof SERVICE_ALERT_TITLE; text: string } | null {
+  if (typeof value.eventId !== 'string' || !UUID.test(value.eventId)) return null;
+  if (value.kind !== 'copier-disarmed' && value.kind !== 'incident') return null;
+  if (typeof value.text !== 'string') return null;
+  // eslint-disable-next-line no-control-regex
+  const text = value.text.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, 300);
+  if (!text) return null;
+  return { eventId: value.eventId, kind: value.kind, text };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (handleNativeCors(req, res, ['POST'])) return;
   res.setHeader('Cache-Control', 'no-store');
@@ -71,12 +85,29 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!payloadText) return res.status(400).json({ error: 'invalid-payload' });
     let payload: Record<string, unknown>;
     try { payload = JSON.parse(payloadText) as Record<string, unknown>; } catch { return res.status(400).json({ error: 'invalid-payload' }); }
-    if (payload?.action !== 'trigger' && payload?.action !== 'warm') return res.status(400).json({ error: 'invalid-action' });
+    if (payload?.action !== 'trigger' && payload?.action !== 'warm' && payload?.action !== 'service-alert') return res.status(400).json({ error: 'invalid-action' });
     const auth = verifyPriceAlertWatchRequest(req.headers[PRICE_ALERT_WATCH_HEADER], payloadText, now);
     if (!auth) return res.status(401).json({ error: 'invalid-alert-auth' });
     // `warm`: služba hlásí, že cena je blízko úrovně — jen probudit funkci a udržet spojení ze služby. Nic nečte,
     // nezapisuje a k Applu se nepřipojuje.
     if (payload.action === 'warm') return res.status(200).json({ warm: true, serverNow: now });
+    // `service-alert`: služba hlásí stav, o kterém musí obchodník vědět hned (vypnutá kopírka). Jen oznámení do
+    // iPhonu majitele klíče; stejné `eventId` se doručí nejvýš jednou.
+    if (payload.action === 'service-alert') {
+      const alert = parseServiceAlert(payload);
+      if (!alert) return res.status(400).json({ error: 'invalid-service-alert' });
+      const db = createClient(supabaseUrl(), requiredEnv('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false, autoRefreshToken: false } });
+      const { data: devices, error } = await db.from('native_push_subscriptions').select('id').eq('user_id', auth.userId).is('expired_at', null);
+      if (error) return res.status(500).json({ error: 'service-alert-devices-failed' });
+      const eventKey = notificationEventKey('service-alert', auth.userId, alert.eventId);
+      for (const device of devices ?? []) {
+        await enqueueNotificationDelivery({ db, userId: auth.userId, channel: 'apns', subscriptionId: (device as { id: string }).id, eventKey,
+          payload: { title: SERVICE_ALERT_TITLE[alert.kind], body: alert.text, route: 'live', threadId: 'alphatrade-service',
+            category: 'ALPHATRADE_GENERAL', interruptionLevel: 'time-sensitive' } });
+      }
+      const delivery = devices?.length ? await drainNotificationDeliveries({ db, userId: auth.userId, eventKey, channel: 'apns' }) : { sent: 0 };
+      return res.status(200).json({ devices: devices?.length ?? 0, sent: delivery.sent, serverNow: now });
+    }
     const triggers = parsePriceAlertTriggers(payload.triggers, now);
     if (!triggers) return res.status(400).json({ error: 'invalid-triggers' });
 

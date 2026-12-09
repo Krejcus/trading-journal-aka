@@ -15,3 +15,11 @@ export function isNoiseIncident(incident: Pick<RithmicIncident, 'kind' | 'messag
   if (incident.kind === 'late-snapshot-row') return true;
   return false;
 }
+
+/**
+ * Vypnutí kopírky, o kterém musí obsluha vědět hned (upozornění do telefonu). Ne: vypnutí, které zvolila sama
+ * (ručně, kill switch, zámek dne) nebo které je plánované (konec obchodního dne, restart služby).
+ */
+export function copierDisarmNeedsAlert(reason: string): boolean {
+  return !/^(ručně|kill switch|zámek dne|konec obchodního dne|probíhá restart)/.test(reason);
+}

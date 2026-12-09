@@ -526,6 +526,15 @@ describe('hlídač (návrh §6, N6–N9)', () => {
     await tick(10);
     expect(copier.status().incident?.kind).toBe('follower-foreign');
   });
+  it('vypnutí zapnuté kopírky incidentem ohlásí onDisarm (upozornění do telefonu)', async () => {
+    const reasons: string[] = [];
+    const { copier, leader, tick } = await inTrade();
+    (copier as unknown as { options: { onDisarm?: (reason: string) => void } }).options.onDisarm = (reason) => reasons.push(reason);
+    leader.setOrders([{ orderId: 'R9', role: 'other', side: 'Sell' }]);
+    await tick(10);
+    expect(reasons).toHaveLength(1);
+    expect(reasons[0]).toMatch(/^incident: /);
+  });
   it('Zavřít: účet je už flat, ale zavírací Market ještě nehlásí „hotovo“ → není cizí příkaz (8. 12. 2026)', async () => {
     const { copier, leader, f1, tick } = await inTrade();
     await copier.executeLeader({ op: 'flatten', clientId: 'fx', symbol: SYM });

@@ -40,3 +40,23 @@ describe('zapojení ve službě', () => {
     expect(kinds).toContain("'bracket-legs-missing'");
   });
 });
+
+describe('upozornění na vypnutou kopírku', () => {
+  it('vypnutí, které obsluha nezvolila, jde do telefonu; ruční a plánované ne', async () => {
+    const { copierDisarmNeedsAlert } = await import('../services/rithmic/incidentNoise');
+    expect(copierDisarmNeedsAlert('incident: move-legs: LFE050-6Y2HZ58K-TEST013 — posun nebyl potvrzen')).toBe(true);
+    expect(copierDisarmNeedsAlert('spojení: F1 není připojený')).toBe(true);
+    expect(copierDisarmNeedsAlert('ručně (iPhone)')).toBe(false);
+    expect(copierDisarmNeedsAlert('kill switch (tento Mac)')).toBe(false);
+    expect(copierDisarmNeedsAlert('konec obchodního dne')).toBe(false);
+  });
+  it('server přijme jen známý druh, UUID a čistý krátký text', async () => {
+    const { parseServiceAlert } = await import('../api/price-alerts/watch');
+    const id = '0b9d1c64-1f0a-4c55-9d21-6a3f7e2b8c11';
+    expect(parseServiceAlert({ eventId: id, kind: 'copier-disarmed', text: 'a\nb' })).toEqual({ eventId: id, kind: 'copier-disarmed', text: 'a b' });
+    expect(parseServiceAlert({ eventId: 'x', kind: 'copier-disarmed', text: 'a' })).toBeNull();
+    expect(parseServiceAlert({ eventId: id, kind: 'other', text: 'a' })).toBeNull();
+    expect(parseServiceAlert({ eventId: id, kind: 'incident', text: '   ' })).toBeNull();
+    expect(parseServiceAlert({ eventId: id, kind: 'incident', text: 'x'.repeat(500) })!.text).toHaveLength(300);
+  });
+});
