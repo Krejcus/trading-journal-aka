@@ -526,6 +526,27 @@ describe('hlídač (návrh §6, N6–N9)', () => {
     await tick(10);
     expect(copier.status().incident?.kind).toBe('follower-foreign');
   });
+  it('Zavřít: účet je už flat, ale zavírací Market ještě nehlásí „hotovo“ → není cizí příkaz (8. 12. 2026)', async () => {
+    const { copier, leader, f1, tick } = await inTrade();
+    await copier.executeLeader({ op: 'flatten', clientId: 'fx', symbol: SYM });
+    // Rithmic: vyplnění dorazí dřív než „complete“ — pozice 0, příkaz ještě pracuje (vyplněný).
+    leader.setPosition(0);
+    leader.setOrders([{ orderId: 'XL', role: 'other', side: 'Sell', orderType: 'Market', quantity: 1, filledQuantity: 1, status: 'working' }]);
+    f1.setPosition(0);
+    f1.setOrders([{ orderId: 'XF', role: 'other', side: 'Sell', orderType: 'Market', quantity: 2, filledQuantity: 2, status: 'working' }]);
+    await tick(5);
+    expect(copier.status().incident).toBeNull();
+  });
+  it('Zavřít: nevyplněný zavírací Market na flat účtu dostane krátkou lhůtu, pak je cizí', async () => {
+    const { copier, f1, tick } = await inTrade();
+    await copier.executeLeader({ op: 'flatten', clientId: 'fx', symbol: SYM });
+    f1.setPosition(0);
+    f1.setOrders([{ orderId: 'XF', role: 'other', side: 'Sell', orderType: 'Market', quantity: 2 }]);
+    await tick(5);
+    expect(copier.status().incident).toBeNull();
+    await tick(1_200);
+    expect(copier.status().incident?.kind).toBe('follower-foreign');
+  });
   it('vlastní noha ochrany bez značky není cizí příkaz', async () => {
     const { copier, f1, tick } = await inTrade();
     f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100 }]);
