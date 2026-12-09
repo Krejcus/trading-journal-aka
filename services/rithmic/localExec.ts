@@ -2611,11 +2611,21 @@ export class LocalExec {
             }
             return { ok: false, sent, error: `${moved.length ? `posunuto: ${moved.join(', ')}; ` : ''}${why} — zbytek neodesílám, zkontroluj ceny SL/TP` };
           };
+          // Noha, která se během posunu VYPLNILA (trh ji spustil dřív, než změna doběhla), je známý výsledek, ne nejistota:
+          // ochrana udělala svou práci a pozice se o ni zmenšila. 9. 12. 2026 to na TEST013 (SL posunutý zpět nad vstup,
+          // 1 ks se mezitím spustil) založilo `move-legs-uncertain`, kopírka se vypnula a další obchod se nezkopíroval.
+          const filledLegs = (): string[] => ids.filter((id) => this.orders.get(id)?.status === 'filled');
+          const triggered = (hit: string[]): LocalExecResult => {
+            this.changed();
+            return { ok: true, result: { moved, unchanged: 0, triggered: hit, notMoved: ids.filter((id) => !moved.includes(id) && !hit.includes(id)) } };
+          };
           this.legsMoving.add(symbol);
           try {
             for (const legId of ids) {
               const current = this.orders.get(legId);
               if (current && priceOf(current) === price && current.status === 'working') continue; // už na ceně
+              const hitBefore = filledLegs();
+              if (hitBefore.length > 0) return triggered(hitBefore);
               // Před KAŽDÝM zápisem: stejné nohy, stejná pozice, žádné nové vyplnění, dost času.
               const again = legsNow();
               const netNow = this.positions.get(symbol)?.netQuantity ?? 0;
@@ -2637,6 +2647,8 @@ export class LocalExec {
                 await this.broker.modifyOrder(accountId, legId, { quantity: current.quantity, orderType: role === 'stop' ? 'Stop' : 'Limit', ...(role === 'stop' ? { stopPrice: price } : { limitPrice: price }) });
               } catch (error) {
                 const notSent = error instanceof BrokerRequestNotSentError;
+                const hitOnError = filledLegs();
+                if (hitOnError.length > 0) return triggered(hitOnError);
                 // Po první chybě konec — další zápis po neodeslaném nebo nejistém by šel naslepo.
                 return stop(notSent && moved.length === 0 ? false : 'unknown', `noha ${legId}: ${error instanceof Error ? error.message : String(error)}`);
               }
@@ -2644,12 +2656,16 @@ export class LocalExec {
               for (;;) {
                 const after = this.orders.get(legId);
                 if (after && priceOf(after) === price) break;
+                const hitDuring = filledLegs();
+                if (hitDuring.length > 0) return triggered(hitDuring);
                 if (this.now() >= deadline) return stop('unknown', `noha ${legId}: posun nebyl potvrzen stavem`);
                 await new Promise((resolve) => setTimeout(resolve, 25));
               }
               moved.push(legId);
             }
             // Závěrem znovu: všechny původní nohy pracují na nové ceně.
+            const hitAfter = filledLegs();
+            if (hitAfter.length > 0) return triggered(hitAfter);
             const final = legsNow();
             if (!final || final.length !== ids.length || !final.every((order) => ids.includes(order.brokerOrderId) && priceOf(order) === price && order.status === 'working')
               || (this.positions.get(symbol)?.netQuantity ?? 0) !== net0 || this.lastFillAt.get(symbol) !== fillMark) {

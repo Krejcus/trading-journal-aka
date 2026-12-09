@@ -210,6 +210,23 @@ describe('místní služba: opakované přikoupení (víc než dvě části) a p
     t.broker.stop();
   });
 
+  it('noha, kterou trh během posunu spustí (vyplní), není nejistota: posun skončí ok bez blokace (9. 12. 2026, TEST013)', async () => {
+    const t = await parts(3, { maxProtectedParts: 6, moveConfirmMs: 150 });
+    const stops = working(t, 'stop');
+    // Druhá noha se místo změny vyplní (Rithmic: „Modification rejected … Order is complete“).
+    let modifies = 0;
+    const original = t.broker.modifyOrder.bind(t.broker);
+    t.broker.modifyOrder = (async (...args: Parameters<typeof original>) => {
+      modifies += 1;
+      if (modifies === 2) { t.server.fill(t.server.orders.get(stops[1].orderId)!.basketId, 6980); return undefined; }
+      return original(...args);
+    }) as typeof original;
+    const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) });
+    expect(moved).toMatchObject({ ok: true, result: { triggered: [stops[1].orderId] } });
+    expect(t.exec.state().blocked).toBeNull();
+    t.broker.stop();
+  });
+
   it('přikoupení bez SL/TP je ve výchozím stavu vypnuté (skutečný účet): holá pozice zvětšit nejde a nic neodejde', async () => {
     const t = await setup({ config: { positionSettleMs: 20, maxQuantity: 10, maxPosition: 10 } });
     await fillOf(t, await t.run(entry({ stopPrice: undefined, targetPrice: undefined })), 6990);
