@@ -154,7 +154,7 @@ function DayInsightsCard({ ctl, trades }: { ctl: DayController; trades: readonly
     <section style={{ borderRadius: 14, border: '1px solid rgba(245,158,11,0.3)', background: 'rgba(245,158,11,0.06)', padding: '12px 14px' }}>
       <p style={{ margin: '0 0 6px', fontSize: 12.5, fontWeight: 700, color: '#fbbf24' }}>Automatické postřehy</p>
       {insights.map((insight, i) => (
-        <button key={insight.id} type="button" onClick={() => ctl.setSelected({ kind: 'trade', id: String(insight.tradeIds[insight.tradeIds.length - 1]) })}
+        <button key={insight.id} type="button" onClick={() => ctl.setSelected({ kind: 'trade', id: String(insight.tradeIds[0]) })}
           style={{ display: 'flex', gap: 8, width: '100%', textAlign: 'left', padding: '7px 0', border: 0, borderTop: i ? '1px solid rgba(245,158,11,0.15)' : 0, background: 'transparent', cursor: 'pointer', color: 'inherit', fontFamily: 'inherit', animation: `dj-rise .35s ${i * 0.05}s ease both` }}>
           <span style={{ marginTop: 5, width: 7, height: 7, borderRadius: 99, flex: 'none', background: dot[insight.severity] }} />
           <span style={{ minWidth: 0 }}>

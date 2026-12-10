@@ -37,7 +37,7 @@ import { lookupBacktestTradeIdentities } from './services/backtestTradeIdentityL
 import { getBacktestRunOwnerId } from './services/backtestRunService';
 import { safeSetItem } from './utils/safeStorage';
 import { isSidebarToggleShortcut, readSidebarHidden, writeSidebarHidden } from './lib/sidebarMode';
-import CommandPalette, { isPaletteShortcut, type PaletteAction, type PalettePage } from './components/CommandPalette';
+import CommandPalette, { isEditableTarget, isPaletteShortcut, type PaletteAction, type PalettePage } from './components/CommandPalette';
 import { readRestoredNavigation, saveNavigation } from './lib/navigationRestore';
 import { businessDataFingerprint, mergePayoutImages, stripPayoutImagesForCache } from './utils/businessPayoutSync';
 import { clearAppStorage } from './utils/appStorage';
@@ -1557,7 +1557,7 @@ const App: React.FC = () => {
   useEffect(() => {
     if (inNativeShell) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!isPaletteShortcut(event)) return;
+      if (!isPaletteShortcut(event) || isEditableTarget(event.target)) return;
       event.preventDefault();
       setPaletteOpen(open => !open);
     };

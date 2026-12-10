@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
+  behaviorImpact, breakdown, collapseCopies, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -256,5 +256,30 @@ describe('sessionGuard', () => {
   });
   it('splněný denní cíl', () => {
     expect(sessionGuard([trade('2026-12-10', 15, 0, 500)], stopRuleAnalysis([]), { dailyTarget: 400 }).level).toBe('caution');
+  });
+});
+
+describe('collapseCopies', () => {
+  it('kopie na různých účtech = jedno rozhodnutí se sečtenými penězi; stejný účet se neslučuje', () => {
+    const a = trade('2026-12-01', 15, 0, 100, { accountId: 'A', riskAmount: 50, positionSize: 2 });
+    const b = trade('2026-12-01', 15, 0, 200, { accountId: 'B', riskAmount: 100, positionSize: 4 });
+    const scaleIn = trade('2026-12-01', 15, 0, 30, { accountId: 'A', riskAmount: 50, positionSize: 1 });
+    const out = collapseCopies([a, b, scaleIn]);
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ pnl: 300, riskAmount: 150, positionSize: 6 });
+    expect(out[1].pnl).toBe(30);
+  });
+  it('skóre a rozpad nepočítají kopie jako víc obchodů', () => {
+    const rows = breakdown([trade('2026-12-01', 15, 0, 100, { accountId: 'A' }), trade('2026-12-01', 15, 0, 100, { accountId: 'B' })], 'setup');
+    expect(rows[0].trades).toBe(1);
+    expect(rows[0].net).toBe(200);
+  });
+  it('přikoupení ve stejné minutě na jednom účtu není „na 2 účtech“', () => {
+    const insights = detectInsights([
+      trade('2026-12-04', 15, 0, -100, { accountId: 'A', durationMinutes: 1 }),
+      trade('2026-12-04', 15, 2, -50, { accountId: 'A', durationMinutes: 1, direction: 'Short' }),
+      trade('2026-12-04', 15, 2, -50, { accountId: 'A', durationMinutes: 1, direction: 'Short' }),
+    ]);
+    expect(insights.every(i => !i.detail.includes('účtech'))).toBe(true);
   });
 });

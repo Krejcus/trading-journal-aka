@@ -25,6 +25,45 @@ export function executedTrades(trades: readonly Trade[]): Trade[] {
     .map(x => x.t);
 }
 
+/**
+ * Sloučí kopie téhož obchodu na víc účtech (stejná minuta vstupu i výstupu,
+ * směr a instrument, ale RŮZNÉ účty) do jednoho rozhodnutí: P&L, riziko
+ * a velikost se sečtou, takže peníze sedí a R zůstává. Dva obchody téhož
+ * účtu (třeba přikoupení) se nikdy nesloučí. Výsledek je seřazený podle vstupu.
+ */
+export function collapseCopies(trades: readonly Trade[]): Trade[] {
+  const list = executedTrades(trades);
+  const groups = new Map<string, Array<{ accounts: Set<string>; members: Trade[] }>>();
+  const order: Array<{ accounts: Set<string>; members: Trade[] }> = [];
+  for (const t of list) {
+    const key = `${Math.floor(entryMs(t) / 60_000)}:${Math.floor(exitMs(t) / 60_000)}:${t.direction}:${(t.instrument || t.symbol || '').toUpperCase()}`;
+    const account = String(t.accountId ?? '');
+    const bucket = groups.get(key) ?? [];
+    let group = bucket.find(g => !g.accounts.has(account));
+    if (!group) { group = { accounts: new Set(), members: [] }; bucket.push(group); order.push(group); groups.set(key, bucket); }
+    group.accounts.add(account);
+    group.members.push(t);
+  }
+  return order.map(({ members }) => {
+    if (members.length === 1) return members[0];
+    const [first] = members;
+    const total = (pick: (t: Trade) => number | undefined) => {
+      const values = members.map(pick);
+      return values.every(v => Number.isFinite(v)) ? sum(values as number[]) : undefined;
+    };
+    const isBE = members.every(isBreakEvenTrade);
+    return {
+      ...first,
+      pnl: sum(members.map(t => t.pnl || 0)),
+      riskAmount: total(t => t.riskAmount),
+      positionSize: total(t => t.positionSize),
+      isBE: isBE || undefined,
+      outcome: isBE ? 'BE' : undefined,
+      combinedTradeIds: members.map(t => t.id),
+    } as Trade;
+  });
+}
+
 export function entryMs(t: Trade): number {
   return getTradeEntryDate(t).getTime();
 }
@@ -150,22 +189,12 @@ const SCORE_WEIGHTS: Record<ScoreAxisId, number> = {
 
 const fmtNum = (v: number, digits = 2) => v.toLocaleString('cs-CZ', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 
-function maxDrawdownOf(trades: readonly Trade[]): number {
-  let equity = 0, peak = 0, maxDd = 0;
-  for (const t of trades) {
-    equity += t.pnl || 0;
-    peak = Math.max(peak, equity);
-    maxDd = Math.max(maxDd, peak - equity);
-  }
-  return maxDd;
-}
-
 function scoreAxes(trades: readonly Trade[]): ScoreAxis[] {
   const m = groupMetrics(trades);
   const wr = m.winRate ?? 0;
   const pf = m.profitFactor === null ? 0 : m.profitFactor === Infinity ? 3 : m.profitFactor;
   const payoff = m.avgLoss < 0 ? m.avgWin / Math.abs(m.avgLoss) : m.avgWin > 0 ? 3 : 0;
-  const maxDd = maxDrawdownOf(trades);
+  const maxDd = Math.abs(underwater(trades).maxDrawdown);
   const recovery = maxDd > 0 ? m.net / maxDd : m.net > 0 ? 5 : 0;
   const days = dailySeries(trades);
   const greenDays = days.filter(d => d.net > 0);
@@ -191,7 +220,7 @@ function scoreAxes(trades: readonly Trade[]): ScoreAxis[] {
 const weighted = (axes: ScoreAxis[]) => Math.round(sum(axes.map(a => a.score * SCORE_WEIGHTS[a.id])));
 
 export function computeTraderScore(trades: readonly Trade[], window = 50): TraderScore {
-  const list = executedTrades(trades);
+  const list = collapseCopies(trades);
   const axes = scoreAxes(list);
   if (list.length < TRADER_SCORE_MIN_SAMPLE) return { total: null, axes, sample: list.length, minSample: TRADER_SCORE_MIN_SAMPLE, delta: null };
   let delta: number | null = null;
@@ -270,8 +299,13 @@ const money = (n: number) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.round(n)).
 export function detectInsights(trades: readonly Trade[], options: Partial<InsightOptions> = {}): Insight[] {
   const byAccount = groupBy(executedTrades(trades), t => t.accountId ?? '');
   const merged = new Map<string, Insight & { accounts: number }>();
-  for (const list of byAccount.values()) {
-    for (const insight of detectAccountInsights(list, options)) {
+  for (const [account, list] of byAccount.entries()) {
+    const seen = new Map<string, number>();
+    for (const raw of detectAccountInsights(list, options)) {
+      // Dva stejné postřehy na jednom účtu (např. přikoupení ve stejné minutě) zůstanou oddělené.
+      const n = seen.get(raw.id) ?? 0;
+      seen.set(raw.id, n + 1);
+      const insight = n ? { ...raw, id: `${raw.id}#${account}#${n}` } : raw;
       const existing = merged.get(insight.id);
       if (!existing) { merged.set(insight.id, { ...insight, accounts: 1 }); continue; }
       existing.accounts += 1;
@@ -467,7 +501,7 @@ export interface BreakdownRow extends GroupMetrics { key: string; order: number;
 
 export function breakdown(trades: readonly Trade[], dim: BreakdownDimension): BreakdownRow[] {
   const groups = new Map<string, { order: number; list: Trade[] }>();
-  for (const t of executedTrades(trades)) {
+  for (const t of collapseCopies(trades)) {
     for (const { key, order } of dimensionKeys(t, dim)) {
       const g = groups.get(key) ?? { order, list: [] };
       g.list.push(t);
@@ -487,7 +521,7 @@ export interface HeatCell { weekday: number; hour: number; net: number; trades: 
 export function timeHeatmap(trades: readonly Trade[]): { cells: HeatCell[]; hours: number[]; maxAbs: number } {
   const map = new Map<string, Trade[]>();
   const hourSet = new Set<number>();
-  for (const t of executedTrades(trades)) {
+  for (const t of collapseCopies(trades)) {
     const d = getTradeEntryDate(t);
     const weekday = (d.getDay() + 6) % 7;
     const hour = d.getHours();
@@ -532,7 +566,7 @@ export function underwater(trades: readonly Trade[], initialBalance = 0): Underw
   const points: UnderwaterPoint[] = [];
   for (const d of days) {
     const at = Date.parse(`${d.day}T12:00:00Z`);
-    if (!points.length) peakAt = at;
+    if (!points.length) peakAt = at - DAY_MS;
     equity += d.net;
     if (equity >= peak) {
       if (inDrawdown) recoveries.push(Math.round((at - peakAt) / DAY_MS));
@@ -580,7 +614,7 @@ export interface Distribution {
 }
 
 export function resultDistribution(trades: readonly Trade[], prefer: 'auto' | 'R' | 'USD' = 'auto'): Distribution {
-  const list = executedTrades(trades);
+  const list = collapseCopies(trades);
   const rs = list.map(t => tradeRMultiple(t)).filter((v): v is number => v !== null);
   const useR = prefer === 'R' ? rs.length > 0 : prefer === 'USD' ? false : list.length > 0 && rs.length / list.length >= 0.7;
   const values = useR ? rs : list.map(t => t.pnl || 0);
@@ -603,7 +637,8 @@ export function resultDistribution(trades: readonly Trade[], prefer: 'auto' | 'R
       const hi = Math.ceil((sorted[sorted.length - 1] + 1e-9) / step) * step;
       for (let from = lo; from < hi; from += step) {
         const to = from + step;
-        buckets.push({ from, to, label: `${Math.round(from)}`, count: values.filter(v => v >= from && v < to).length, positive: from >= 0 });
+        const label = Math.abs(step) >= 1 ? `${Math.round(from)}` : from.toFixed(2);
+        buckets.push({ from, to, label, count: values.filter(v => v >= from && v < to).length, positive: from >= 0 });
       }
     }
     // Ořízni prázdné okraje.
@@ -746,7 +781,7 @@ export interface SessionGuardLimits {
  * a nesmí se použít jako riziková brána (ta je jen u brokera).
  */
 export function sessionGuard(todayTrades: readonly Trade[], history: StopRuleAnalysis, limits: SessionGuardLimits = {}): SessionGuard {
-  const list = executedTrades(todayTrades);
+  const list = collapseCopies(todayTrades);
   const net = sum(list.map(t => t.pnl || 0));
   let lossStreak = 0;
   for (const t of list) lossStreak = isLossTrade(t) ? lossStreak + 1 : isWinTrade(t) ? 0 : lossStreak;

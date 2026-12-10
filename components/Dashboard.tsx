@@ -2122,6 +2122,10 @@ const Dashboard: React.FC<DashboardProps> = ({
       const bottom = bpLayout.filter(w => w.visible && Number.isFinite(w.y)).reduce((m, w) => Math.max(m, w.y + w.h), 0);
       let next = bpLayout.map(w => ids.includes(w.id) ? { ...w, visible: true } : w);
       let row = bottom;
+      const wide = bp === 'lg' || bp === 'xxl';
+      // Ostatní klíče (telefon, střední šířky) dostanou konečné pořadí na konec — ne Infinity,
+      // které by JSON uložil jako null a widgety by po načtení skočily nahoru.
+      const tail = bpLayout.reduce((m, w) => Number.isFinite(w.y) ? Math.max(m, w.y + (w.h || 1)) : m, 0);
       ids.filter(id => !bpLayout.some(w => w.id === id)).forEach((id, index) => {
         const base = newWidgetConfig(id, bp);
         if (!base) return;
@@ -2129,7 +2133,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         const h = tall.has(id) ? 5 : short.has(id) ? 3 : 4;
         const x = index % 2 === 0 ? 0 : half;
         if (index > 0 && index % 2 === 0) row += 5;
-        next = [...next, { ...base, x, y: bp === 'lg' || bp === 'xxl' ? row : Infinity, w: half, h }];
+        next = [...next, wide ? { ...base, x, y: row, w: half, h } : { ...base, y: tail + index * h }];
       });
       result[bp] = next;
     }
@@ -2428,8 +2432,8 @@ const Dashboard: React.FC<DashboardProps> = ({
           )}
         </div>
 
-        {!isEditing && !isMobileEditing && missingEdgeWidgets.length === EDGE_WIDGET_IDS.length && (
-          <NewWidgetsBanner missing={[...missingEdgeWidgets]} onAddAll={() => addWidgetsAtEnd([...missingEdgeWidgets])} />
+        {!isEditing && !isMobileEditing && activeLayout.length > 0 && missingEdgeWidgets.length === EDGE_WIDGET_IDS.length && (
+          <NewWidgetsBanner scope={dashboardMode ?? 'live'} missing={[...missingEdgeWidgets]} onAddAll={() => addWidgetsAtEnd([...missingEdgeWidgets])} />
         )}
 
         {/* Desktop bez vlastního bočního odsazení: widgety lícují s ostatními stránkami (i v režimu bez sidebaru). */}

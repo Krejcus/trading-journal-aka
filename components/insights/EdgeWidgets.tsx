@@ -60,7 +60,7 @@ export const TraderScoreWidget: React.FC<WidgetProps> = ({ trades }) => {
   const tone = scoreTone(score.total ?? 0);
   const weakest = [...score.axes].sort((a, b) => a.score - b.score)[0];
   return (
-    <Shell title="Skóre tradera" icon={<Gauge size={16} className="text-violet-400" />} info="Jedno číslo 0–100 ze šesti os: win rate, profit factor, poměr výhra/ztráta, zotavení z propadu, konzistence dnů a disciplína. Šipka = posledních 50 obchodů proti předchozím 50.">
+    <Shell title="Skóre tradera" icon={<Gauge size={16} className="text-violet-400" />} info="Jedno číslo 0–100 ze šesti os: win rate, profit factor, poměr výhra/ztráta, zotavení z propadu, konzistence dnů a disciplína. Kopie jednoho obchodu na víc účtech se počítají jako jedno rozhodnutí. Šipka = posledních 50 obchodů proti předchozím 50.">
       {score.total === null ? <Empty text={`Skóre se ukáže od ${score.minSample} obchodů (zatím ${score.sample}).`} /> : (
         <div className="flex-1 min-h-0 grid grid-cols-1 @sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] gap-3 items-center">
           <div className="flex flex-col items-center justify-center gap-1">
@@ -134,7 +134,7 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
           <ul className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5">
             {shown.map(i => (
               <li key={i.id}>
-                <button disabled={!onOpenTrade || !i.tradeIds.length} onClick={() => onOpenTrade?.(i.tradeIds[i.tradeIds.length - 1])}
+                <button disabled={!onOpenTrade || !i.tradeIds.length} onClick={() => onOpenTrade?.(i.tradeIds[0])}
                   className="w-full text-left flex items-start gap-2.5 rounded-2xl px-3 py-2 bg-white/[0.02] hover:bg-white/[0.05] border border-[var(--border-subtle)] transition-colors disabled:cursor-default group">
                   <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${SEVERITY_DOT[i.severity]}`} />
                   <span className="flex-1 min-w-0">
@@ -298,7 +298,7 @@ export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number 
             {stat('Max propad', `${fmtMoney(u.maxDrawdown)}${u.maxDrawdownPct !== null ? ` (${u.maxDrawdownPct.toFixed(1).replace('.', ',')} %)` : ''}`, 'text-rose-400')}
             {stat('Teď', u.currentDrawdown < 0 ? fmtMoney(u.currentDrawdown) : 'na vrcholu', u.currentDrawdown < 0 ? 'text-rose-400' : 'text-emerald-400')}
             {stat('Nejdéle pod', `${u.longestDays} dní`)}
-            {stat('Ø zotavení', u.avgRecoveryDays === null ? '–' : `${Math.round(u.avgRecoveryDays)} dní`)}
+            {stat('Ø délka propadu', u.avgRecoveryDays === null ? '–' : `${Math.round(u.avgRecoveryDays)} dní`)}
           </div>
           <div className="flex-1 min-h-[90px]">
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
@@ -361,7 +361,7 @@ export const DistributionWidget: React.FC<WidgetProps> = ({ trades }) => {
                   return <div className="rounded-lg border border-white/10 bg-[#0b1220]/95 px-2.5 py-1.5 text-[11px] text-slate-200">{p.label}: <b>{p.count}</b> obch.</div>;
                 }} />
                 <Bar dataKey="count" radius={[6, 6, 0, 0]} isAnimationActive={false}>
-                  {d.buckets.map(b => <Cell key={b.label} fill={b.positive ? PROFIT : LOSS} fillOpacity={0.85} />)}
+                  {d.buckets.map((b, i) => <Cell key={i} fill={b.positive ? PROFIT : LOSS} fillOpacity={0.85} />)}
                 </Bar>
               </BarChart>
             </ResponsiveContainer>
