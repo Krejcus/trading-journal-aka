@@ -81,21 +81,24 @@ export function planLiveCandleUpdate(input: {
   rawCandles: readonly MarketCandle[];
   /** Kontrakt ceny a dat je potvrzený stejný: širší pojistka. */
   widenJump?: boolean;
+  /** Jen měření: proč se nic nekreslí. */
+  onSkip?: (reason: 'empty' | 'timeframe' | 'jump' | 'older' | 'gap') => void;
 }): MarketCandle | null {
+  const skip = (reason: 'empty' | 'timeframe' | 'jump' | 'older' | 'gap') => { input.onSkip?.(reason); return null; };
   const { lastBar, live, timeframe, rawCandles } = input;
-  if (!lastBar || !Number.isFinite(lastBar.ts)) return null;
+  if (!lastBar || !Number.isFinite(lastBar.ts)) return skip('empty');
   const minutes = timeframeMinutes(timeframe);
-  if (!Number.isFinite(minutes) || minutes < 1) return null;
+  if (!Number.isFinite(minutes) || minutes < 1) return skip('timeframe');
   const lastTime = Math.floor(lastBar.ts / 1_000);
   const prior = previousCandle(rawCandles, live.time);
   const reference = prior?.close ?? lastBar.close ?? null;
   const jumpRatio = input.widenJump ? LIVE_CANDLE_MATCHED_JUMP_RATIO : LIVE_CANDLE_MAX_JUMP_RATIO;
-  if (reference == null || !Number.isFinite(reference) || Math.abs(live.open - reference) > Math.abs(reference) * jumpRatio) return null;
+  if (reference == null || !Number.isFinite(reference) || Math.abs(live.open - reference) > Math.abs(reference) * jumpRatio) return skip('jump');
   const bar = minutes === 1
     ? live
     : formingReplayBar(formingReplayBase(rawCandles, live.time - 60, timeframe), live, timeframe);
-  if (bar.time < lastTime) return null;
-  if (bar.time > lastTime + minutes * 60 + LIVE_CANDLE_MAX_GAP_SEC) return null;
+  if (bar.time < lastTime) return skip('older');
+  if (bar.time > lastTime + minutes * 60 + LIVE_CANDLE_MAX_GAP_SEC) return skip('gap');
   // Objem kanál nenese — u rozpracované 1m svíčky zůstane ten, který graf má.
   if (minutes === 1 && bar.time === lastTime) return { ...bar, volume: lastBar.volume ?? 0 };
   return bar;
