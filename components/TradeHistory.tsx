@@ -20,8 +20,9 @@ import {
   Maximize2, ArrowRight, Gauge, Hash, Ruler, Percent,
   Compass, Hourglass, Cpu, Terminal, Layers, ArrowUpRight, ArrowDownRight,
   Share2, Check, Copy, LayoutGrid, List, AlertOctagon, Clock, Timer, CheckCircle2, UploadCloud, Sparkles,
-  MoreHorizontal, CheckSquare, Inbox, CalendarRange
+  MoreHorizontal, CheckSquare, Inbox, CalendarRange, Flame
 } from 'lucide-react';
+import { detectInsights, flaggedTradeKinds, insightKindTitle, type InsightKind } from '../lib/edgeInsights';
 import { tradeNeedsEnrichment } from '../services/importedTrades';
 
 import TradeDetailModal from './TradeDetailModal';
@@ -181,6 +182,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
   // --- ENRICHMENT (doplnění importovaných obchodů) ---
   const [enrichFilter, setEnrichFilter] = useState(false); // filtr „K doplnění"
   const [copierReviewFilter, setCopierReviewFilter] = useState(false);
+  const [riskFilter, setRiskFilter] = useState(false); // filtr „Rizikové chování“ z automatických postřehů
   // Review týdne: fullscreen graf + pás obchodů týdne a rychlé hodnocení.
   const [weeklyReviewOpen, setWeeklyReviewOpen] = useState(false);
   const [wizardMode, setWizardMode] = useState(false);      // průvodce: po zavření detailu otevři další
@@ -494,13 +496,29 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
     [trades]
   );
 
+  // Automatické postřehy (revenge, tilt, navýšení po ztrátě…) počítané z celé historie,
+  // aby kontext sekvence nezávisel na aktuálním filtru. Jen zobrazení.
+  const riskKinds = useMemo(
+    () => flaggedTradeKinds(detectInsights(allTrades.length > 0 ? allTrades : trades)),
+    [allTrades, trades],
+  );
+  // Kombinovaná karta (kopie na více účtech) přebírá postřehy svých členů.
+  const riskKindsOf = useCallback((trade: Trade) => {
+    const ids = trade.combinedTradeIds?.length ? trade.combinedTradeIds : [trade.id];
+    const kinds = new Set<InsightKind>();
+    for (const id of ids) for (const kind of riskKinds.get(String(id)) ?? []) kinds.add(kind);
+    return [...kinds];
+  }, [riskKinds]);
+  const riskCount = useMemo(() => trades.filter(trade => riskKindsOf(trade).length > 0).length, [trades, riskKindsOf]);
+
   // Řazeno podle ENTRY času (otevření pozice), nejnovější nahoře — ne podle exitu.
   const sortedTrades = useMemo(() => {
     const base = copierReviewFilter
       ? trades.filter(trade => trade.source === 'copier' && trade.needsReview === true)
-      : enrichFilter ? trades.filter(tradeNeedsEnrichment) : trades;
+      : enrichFilter ? trades.filter(tradeNeedsEnrichment)
+      : riskFilter ? trades.filter(trade => riskKindsOf(trade).length > 0) : trades;
     return [...base].sort((a, b) => entryMs(b) - entryMs(a));
-  }, [trades, enrichFilter, copierReviewFilter]);
+  }, [trades, enrichFilter, copierReviewFilter, riskFilter, riskKindsOf]);
 
   const initialDetailWarmTrades = useMemo(() => {
     const selected: Trade[] = [];
@@ -584,6 +602,9 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
   useEffect(() => {
     if (copierReviewFilter && copierReviewCount === 0) setCopierReviewFilter(false);
   }, [copierReviewCount, copierReviewFilter]);
+  useEffect(() => {
+    if (riskFilter && riskCount === 0) setRiskFilter(false);
+  }, [riskCount, riskFilter]);
 
   // --- PRŮVODCE DOPLNĚNÍM ---
   // Otevři frontu od prvního nedoplněného obchodu.
@@ -990,7 +1011,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
       <div className="flex items-center gap-3 mb-4 px-2">
         {!isMultiSelectMode && enrichCount > 0 && (
           <button
-            onClick={() => { setEnrichFilter(v => !v); setCopierReviewFilter(false); }}
+            onClick={() => { setEnrichFilter(v => !v); setCopierReviewFilter(false); setRiskFilter(false); }}
             className={`flex items-center gap-1.5 px-4 py-2 rounded-lg font-bold text-sm transition-all active:scale-95 ${
               enrichFilter
                 ? 'bg-amber-500 text-white'
@@ -1014,11 +1035,22 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
 
         {!isMultiSelectMode && copierReviewCount > 0 && (
           <button
-            onClick={() => { setCopierReviewFilter(value => !value); setEnrichFilter(false); }}
+            onClick={() => { setCopierReviewFilter(value => !value); setEnrichFilter(false); setRiskFilter(false); }}
             className={`flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-bold transition-all active:scale-95 ${copierReviewFilter ? 'bg-indigo-600 text-white' : 'border border-indigo-500/30 bg-indigo-500/15 text-indigo-400 hover:bg-indigo-500/25'}`}
             title="Zobrazit jen automatické drafty z kopírky"
           >
             <Inbox size={14} /> Nezkontrolované ({copierReviewCount})
+          </button>
+        )}
+
+        {!isMultiSelectMode && riskCount > 0 && (
+          <button
+            onClick={() => { setRiskFilter(value => !value); setEnrichFilter(false); setCopierReviewFilter(false); }}
+            aria-pressed={riskFilter}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-bold transition-all active:scale-95 ${riskFilter ? 'bg-rose-600 text-white' : 'border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'}`}
+            title="Obchody, u kterých automatické postřehy našly rizikový vzorec (revenge, tilt, navýšení po ztrátě, přetrading…)"
+          >
+            <Flame size={14} /> Rizikové chování ({riskCount})
           </button>
         )}
 
@@ -1295,6 +1327,19 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
               >
                 {/* Badge „k doplnění" pro importované obchody bez kontextu */}
                 {needsEnrich && !isMultiSelectMode && <EnrichBadge variant="card" />}
+                {/* Při filtru „Rizikové chování“ ukaž, který vzorec obchod označil */}
+                {riskFilter && !isMultiSelectMode && (() => {
+                  const kinds = riskKindsOf(trade);
+                  return kinds.length > 0 ? (
+                    <div className="absolute bottom-3 right-3 z-20 flex max-w-[70%] flex-wrap justify-end gap-1">
+                      {kinds.map(kind => (
+                        <span key={kind} className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white shadow-lg shadow-rose-600/30">
+                          {insightKindTitle(kind)}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null;
+                })()}
                 {/* Badge „čeká se" — excursion se teprve dopočítá (den nedojel do konce) */}
                 {(trade as any).excursionComplete === false && !isMultiSelectMode && <PendingBadge variant="card" />}
 

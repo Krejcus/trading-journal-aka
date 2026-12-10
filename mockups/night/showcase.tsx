@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import '../../index.css';
 import Dashboard from '../../components/Dashboard';
 import CommandPalette from '../../components/CommandPalette';
+import TradeHistory from '../../components/TradeHistory';
 import { calculateStats } from '../../services/analysis';
 import { DEMO_ACCOUNT, buildDemoTrades, buildDemoPreps, buildDemoReviews } from './mockJournal';
 import type { DashboardLayouts, DashboardWidgetConfig } from '../../types';
@@ -31,6 +32,15 @@ function App() {
   const initial = params.get('view') === 'banner' ? BASE_LG : [...BASE_LG, ...EDGE_LG];
   const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: initial });
   const [palette, setPalette] = useState(params.get('view') === 'palette');
+  const demoUser = { id: 'demo', email: 'demo@example.com', name: 'Demo', currency: 'USD', language: 'cs' } as never;
+  if (params.get('view') === 'history') {
+    return (
+      <div className={`min-h-screen p-4 md:p-6 ${params.get('theme') === 'light' ? 'text-slate-900' : 'text-slate-100'}`}>
+        <TradeHistory trades={trades} allTrades={trades} accounts={[DEMO_ACCOUNT]} onDelete={() => {}} onClear={() => {}}
+          theme={(params.get('theme') as 'dark' | 'light') || 'dark'} emotions={[]} viewMode="grid" user={demoUser} exchangeRates={null as never} />
+      </div>
+    );
+  }
   return (
     <div className={`min-h-screen p-4 md:p-6 ${params.get('theme') === 'light' ? 'text-slate-900' : 'text-slate-100'}`}>
       <CommandPalette open={palette} onClose={() => setPalette(false)} trades={trades} onNavigate={() => {}} onOpenTrade={() => {}}

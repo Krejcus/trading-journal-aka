@@ -425,6 +425,20 @@ const severityRank = (s: Insight['severity']) => (s === 'high' ? 0 : s === 'medi
 
 export interface InsightSummary { kind: InsightKind; title: string; count: number; impact: number }
 
+/** Obchody, kterých se týká nějaký postřeh (dopad), s druhy postřehů. Jen pro zobrazení a filtr. */
+export function flaggedTradeKinds(insights: readonly Insight[]): Map<string, InsightKind[]> {
+  const out = new Map<string, InsightKind[]>();
+  for (const insight of insights) {
+    for (const id of insight.tradeIds) {
+      const key = String(id);
+      const kinds = out.get(key) ?? [];
+      if (!kinds.includes(insight.kind)) kinds.push(insight.kind);
+      out.set(key, kinds);
+    }
+  }
+  return out;
+}
+
 /** Souhrn podle druhu: kolik výskytů a kolik stály (součet P&L dotčených obchodů). */
 export function summarizeInsights(insights: readonly Insight[]): InsightSummary[] {
   const byKind = new Map<InsightKind, InsightSummary>();

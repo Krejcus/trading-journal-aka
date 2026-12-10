@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, collapseCopies, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
+  behaviorImpact, breakdown, collapseCopies, computeTraderScore, dailySeries, detectInsights, executedTrades, flaggedTradeKinds, groupMetrics, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -281,5 +281,15 @@ describe('collapseCopies', () => {
       trade('2026-12-04', 15, 2, -50, { accountId: 'A', durationMinutes: 1, direction: 'Short' }),
     ]);
     expect(insights.every(i => !i.detail.includes('účtech'))).toBe(true);
+  });
+});
+
+describe('flaggedTradeKinds', () => {
+  it('vrátí označené obchody s druhy postřehů bez duplicit', () => {
+    const loss = trade('2026-12-01', 15, 0, -200, { durationMinutes: 5 });
+    const revenge = trade('2026-12-01', 15, 7, -300, { positionSize: 4 });
+    const flagged = flaggedTradeKinds(detectInsights([loss, revenge]));
+    expect(flagged.has(String(loss.id))).toBe(false);
+    expect([...(flagged.get(String(revenge.id)) ?? [])].sort()).toEqual(['revenge', 'size_up_after_loss']);
   });
 });
