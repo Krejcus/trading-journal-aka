@@ -20,6 +20,10 @@ interface TradingForBar {
   selectAccount: (account: string) => boolean;
   refreshAccounts: () => Promise<{ ok: boolean; changed?: boolean; error?: string }>;
   copier: { status: CopierStatus; at: number } | null;
+  /** Kontrakt grafu, poslední cena a hodnota bodu — otevřený P&L ostatních účtů z jejich pozic (jen zobrazení). */
+  symbol?: string | null;
+  price?: number | null;
+  pointValue?: number | null;
   localAdmin: boolean;
   /** Týdenní rozpočet dotazů RMS (jen zobrazení); null = služba ho neposílá. */
   rmsBudget?: RithmicRmsBudget | null;
@@ -59,6 +63,7 @@ export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData
   const [groupId, setGroupId] = useState<string | null>(null);
   const { accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, localAdmin, rmsBudget = null } = trading;
   const copier = trading.copier?.status ?? null;
+  const { symbol = null, price = null, pointValue = null } = trading;
   return useMemo(() => {
     const closed = silent ? null : accountClosedPnl;
     if (!accountViews) return rithmicAccountBarData({ accountName, system, closedPnl: closed });
@@ -66,8 +71,16 @@ export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData
     const accounts = serviceAccounts.map((item) => (item.name === accountName
       ? { ...item, closedPnl: typeof closed === 'number' ? closed : item.closedPnl, ...(typeof closed === 'number' && accountClosedFees !== undefined ? { fees: silent ? null : accountClosedFees } : {}) }
       : item));
-    const base = rithmicAccountsBarData({ accounts, system, viewAccount: accountName, groups: copier?.groups ?? [], armedGroupId: copier?.armedGroupId ?? null, killed: copier?.mode === 'kill' });
-    if (!base) return null;
+    const built = rithmicAccountsBarData({ accounts, system, viewAccount: accountName, groups: copier?.groups ?? [], armedGroupId: copier?.armedGroupId ?? null, killed: copier?.mode === 'kill' });
+    if (!built) return null;
+    // Otevřený P&L ostatních účtů z jejich VLASTNÍ pozice (stav kopírky): dřív se bral jen u followerů zapnuté skupiny,
+    // takže po vypnutí kopírky (správa kopie) ukazovali followeři s otevřenou pozicí jen realizované (10. 12. 2026).
+    const base = { ...built, accounts: built.accounts.map((item) => {
+      if (item.id === accountName) return item;
+      const held = copier?.accounts.find((row) => row.account === item.id)?.position.find((position) => position.symbol === symbol);
+      const open = rithmicPositionOpenPnl(held, price, pointValue);
+      return open === null ? item : { ...item, openPnl: open };
+    }) };
     const group = groupId ? base.groups.find((item) => item.id === groupId && item.leaderId === accountName) ?? null : null;
     return {
       ...base,
@@ -85,5 +98,12 @@ export function useRithmicAccountBar(trading: TradingForBar): LiveAccountBarData
       },
       ...(localAdmin || rmsBudget ? { footer: <>{rmsBudget && <RmsBudgetLine budget={rmsBudget} />}{localAdmin && <RefreshAccountsButton refresh={refreshAccounts} />}</> } : {}),
     } satisfies LiveAccountBarData;
-  }, [accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, copier, localAdmin, groupId, rmsBudget]);
+  }, [accountName, system, accountClosedPnl, accountClosedFees, silent, serviceAccounts, accountViews, selectAccount, refreshAccounts, copier, localAdmin, groupId, rmsBudget, symbol, price, pointValue]);
+}
+
+/** Otevřený P&L pozice v USD z čisté pozice a průměru; null = nejde poctivě spočítat (chybí cena, průměr nebo hodnota bodu). */
+export function rithmicPositionOpenPnl(position: { netQuantity: number; averagePrice?: number } | undefined, price: number | null, pointValue: number | null): number | null {
+  if (!position || position.netQuantity === 0) return position ? 0 : null;
+  if (typeof position.averagePrice !== 'number' || !Number.isFinite(position.averagePrice) || price === null || !Number.isFinite(price) || pointValue === null || !(pointValue > 0)) return null;
+  return Math.round((price - position.averagePrice) * position.netQuantity * pointValue * 100) / 100;
 }

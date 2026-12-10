@@ -34,6 +34,8 @@ export interface LiveBarAccount {
   feesToday?: number;
   /** Stav účtu u RMS Rithmicu, když není „active“ (např. po spálení) — jen text k zobrazení; chybí = neznámý nebo active. */
   brokerStatus?: string;
+  /** Otevřený P&L vlastní pozice účtu v USD (ostatní účty než obchodovaný); chybí = neznámý. Jen zobrazení. */
+  openPnl?: number;
 }
 
 export interface LiveBarGroupFollower {
@@ -75,6 +77,9 @@ export type LiveBarSelection = { kind: 'account'; id: string } | { kind: 'group'
 export function liveBarOpenPnl(data: LiveAccountBarData, accountId: string, tradedOpenPnl: number | null): number {
   const open = tradedOpenPnl ?? 0;
   if (accountId === data.tradedAccountId) return open;
+  // Účet s vlastní známou pozicí (stav kopírky) — platí i po vypnutí kopírky, kdy kopie dál běží.
+  const own = data.accounts.find(item => item.id === accountId)?.openPnl;
+  if (typeof own === 'number' && Number.isFinite(own)) return own;
   const group = data.groups.find(item => item.leaderId === data.tradedAccountId && item.state === 'ARMED');
   const follower = group?.followers.find(item => item.accountId === accountId);
   return follower?.copying ? open * follower.ratio : 0;

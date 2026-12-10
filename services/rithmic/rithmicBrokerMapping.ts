@@ -287,14 +287,17 @@ export class RithmicOrderBook {
       if (update.notifyType === 'FILL') {
         const size = update.fillSize ?? 0;
         if (update.fillId && size > 0 && update.fillPrice !== null) {
-          const fillKey = `${accountId}:${update.fillId}`;
+          // Lucid/Rithmic `fill_id` NENÍ jedinečné na účtu: 10. 12. 2026 přišlo totéž 1386435 u dvou různých příkazů
+          // TEST016 (07:52 a 08:08) a druhé vyplnění se zahodilo jako duplicita → `fill-missing`, odpojení, vypnutá
+          // kopírka. Jedinečné je až s příkazem.
+          const fillKey = `${accountId}:${update.basketId}:${update.fillId}`;
           if (!this.fillIds.has(fillKey)) {
             this.fillIds.add(fillKey);
             this.accounted.set(key, (this.accounted.get(key) ?? 0) + size);
             next.filledQuantity = Math.max(next.filledQuantity, (previous?.filledQuantity ?? 0) + (update.totalFillSize === null ? size : 0));
             delta.fill = {
-              // Jádro deduplikuje filly jen podle fillId napříč účty — proto s účtem.
-              fillId: `rithmic:${accountId}:${update.fillId}`,
+              // Jádro deduplikuje filly jen podle fillId napříč účty a příkazy — proto s účtem i příkazem.
+              fillId: `rithmic:${accountId}:${update.basketId}:${update.fillId}`,
               tag: next.tag,
               brokerOrderId: next.brokerOrderId,
               accountId,

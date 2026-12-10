@@ -297,7 +297,7 @@ describe('chybějící exekuce', () => {
     t.broker.stop();
   });
 
-  it('záznam notifikací: každá zpráva s výsledkem knihy; stejné ID vyplnění u JINÉHO příkazu je vidět jako duplikát s chybějícím kusem', async () => {
+  it('záznam notifikací: každá zpráva s výsledkem knihy; stejné ID vyplnění u JINÉHO příkazu je nové vyplnění (10. 12. 2026)', async () => {
     const journal: Array<{ basket: string; notify: string; fill: boolean; duplicateFill: boolean; gap: number | null }> = [];
     const t = await setup({ config: { reconnectMinMs: 5_000, onOrderJournal: (entry) => journal.push({ basket: entry.update.basketId, notify: entry.update.notifyType, fill: entry.fill, duplicateFill: entry.duplicateFill, gap: entry.gap }) } });
     const first = await t.broker.placeOrder(limit(t.account(), 'tag-j1', 1));
@@ -308,10 +308,12 @@ describe('chybějící exekuce', () => {
     t.server.notifyLive(second.brokerOrderId, 5, fillExtra('SAME', 1, 1));
     await sleep(140);
     const fills = journal.filter((row) => row.notify === 'FILL');
-    expect(fills.map((row) => [row.basket, row.fill, row.duplicateFill])).toEqual([[first.brokerOrderId, true, false], [second.brokerOrderId, false, true]]);
-    expect(fills[1].gap).toBe(1);
-    // Dnešní chování (zdokumentované, ne žádoucí): kolize ID končí jako fill-missing a odpojení.
-    expect(t.kinds()).toContain('fill-missing');
+    expect(fills.map((row) => [row.basket, row.fill, row.duplicateFill])).toEqual([[first.brokerOrderId, true, false], [second.brokerOrderId, true, false]]);
+    expect(fills[1].gap).toBe(0);
+    // Lucid ID vyplnění opakuje u různých příkazů téhož účtu (TEST016, 10. 12. 2026) — žádný fill-missing ani odpojení.
+    await sleep(200);
+    expect(t.kinds()).not.toContain('fill-missing');
+    expect(t.broker.isConnected()).toBe(true);
     t.broker.stop();
   });
 
