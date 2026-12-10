@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
   behaviorImpact, breakdown, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
-  stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
+  sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
 let seq = 0;
@@ -226,5 +226,35 @@ describe('yearGrid', () => {
     expect(g.cells.find(c => c.day === '2026-12-08')).toMatchObject({ net: 100, trades: 2 });
     expect(g.cells.find(c => c.day === '2026-12-09')!.net).toBeNull();
     expect(g.maxAbs).toBe(100);
+  });
+});
+
+describe('sessionGuard', () => {
+  const history = () => {
+    const trades: Trade[] = [];
+    for (let d = 1; d <= 9; d++) {
+      const day = `2026-10-${String(d).padStart(2, '0')}`;
+      trades.push(trade(day, 15, 0, -100), trade(day, 15, 30, -80), trade(day, 16, 0, 200));
+    }
+    return stopRuleAnalysis(trades);
+  };
+  it('bez obchodů je v normě', () => {
+    expect(sessionGuard([], history())).toMatchObject({ level: 'ok', trades: 0, net: 0, reasons: [] });
+  });
+  it('po ztrátě, která v historii vede k dalším ztrátám, řekne stop', () => {
+    const g = sessionGuard([trade('2026-12-10', 15, 0, -100)], history());
+    expect(g.level).toBe('stop');
+    expect(g.lossStreak).toBe(1);
+    expect(g.reasons[0]).toContain('1 ztráta v řadě');
+  });
+  it('denní limit ztráty', () => {
+    const empty = stopRuleAnalysis([]);
+    expect(sessionGuard([trade('2026-12-10', 15, 0, -300)], empty, { dailyLoss: 400 }).level).toBe('caution');
+    const g = sessionGuard([trade('2026-12-10', 15, 0, -450)], empty, { dailyLoss: 400 });
+    expect(g.level).toBe('stop');
+    expect(g.reasons[0]).toContain('vyčerpaný');
+  });
+  it('splněný denní cíl', () => {
+    expect(sessionGuard([trade('2026-12-10', 15, 0, 500)], stopRuleAnalysis([]), { dailyTarget: 400 }).level).toBe('caution');
   });
 });

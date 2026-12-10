@@ -717,3 +717,69 @@ export function yearGrid(trades: readonly Trade[], endDay: string, weeks = 53): 
   }
   return { cells, maxAbs: Math.max(0, ...cells.map(c => Math.abs(c.net ?? 0))), months };
 }
+
+// ── Strážce session (jen zobrazení, nic neblokuje) ───────────────────────────
+
+export type GuardLevel = 'ok' | 'caution' | 'stop';
+
+export interface SessionGuard {
+  level: GuardLevel;
+  net: number;
+  trades: number;
+  lossStreak: number;
+  /** Krátká hlavní zpráva. */
+  headline: string;
+  /** Důvody z osobních dat (prázdné = vše v normě). */
+  reasons: string[];
+}
+
+export interface SessionGuardLimits {
+  /** Denní limit ztráty v $ (kladné číslo), volitelně. */
+  dailyLoss?: number;
+  /** Denní cíl v $, po jehož dosažení stačí skončit, volitelně. */
+  dailyTarget?: number;
+}
+
+/**
+ * Stav dnešní session vůči tvým vlastním datům (z `stopRuleAnalysis` nad historií)
+ * a volitelným limitům. Čistě informativní ukazatel — nikdy neblokuje příkaz
+ * a nesmí se použít jako riziková brána (ta je jen u brokera).
+ */
+export function sessionGuard(todayTrades: readonly Trade[], history: StopRuleAnalysis, limits: SessionGuardLimits = {}): SessionGuard {
+  const list = executedTrades(todayTrades);
+  const net = sum(list.map(t => t.pnl || 0));
+  let lossStreak = 0;
+  for (const t of list) lossStreak = isLossTrade(t) ? lossStreak + 1 : isWinTrade(t) ? 0 : lossStreak;
+  const reasons: string[] = [];
+  let level = 'ok' as GuardLevel;
+  const raise = (l: GuardLevel) => { if (l === 'stop' || (l === 'caution' && level === 'ok')) level = l; };
+  const MIN = 8;
+
+  const streakRow = history.byLossStreak.find(r => r.key === String(Math.min(3, lossStreak)));
+  if (lossStreak > 0 && streakRow && streakRow.metrics.trades >= MIN && streakRow.metrics.avg < 0) {
+    raise('stop');
+    reasons.push(`${lossStreak} ${lossStreak === 1 ? 'ztráta' : lossStreak < 5 ? 'ztráty' : 'ztrát'} v řadě: další obchod ti v té situaci průměrně dává ${money(streakRow.metrics.avg)} (${streakRow.metrics.trades} obchodů).`);
+  }
+  const nextNumber = Math.min(4, list.length + 1);
+  const numberRow = history.byTradeNumber.find(r => r.key === String(nextNumber));
+  if (list.length > 0 && numberRow && numberRow.metrics.trades >= MIN && numberRow.metrics.avg < 0) {
+    raise('caution');
+    reasons.push(`${numberRow.label} ti průměrně dává ${money(numberRow.metrics.avg)} (${numberRow.metrics.trades} obchodů).`);
+  }
+  const state = net > 0 ? 'up' : net < 0 ? 'down' : 'flat';
+  const stateRow = history.byDayState.find(r => r.key === state);
+  if (list.length > 0 && stateRow && stateRow.metrics.trades >= MIN && stateRow.metrics.avg < 0) {
+    raise('caution');
+    reasons.push(`Když je den ${state === 'up' ? 'v zisku' : state === 'down' ? 've ztrátě' : 'na nule'}, další obchod ti průměrně dává ${money(stateRow.metrics.avg)}.`);
+  }
+  if (limits.dailyLoss && limits.dailyLoss > 0) {
+    if (net <= -limits.dailyLoss) { raise('stop'); reasons.unshift(`Denní limit ztráty ${money(-limits.dailyLoss)} je vyčerpaný.`); }
+    else if (net <= -limits.dailyLoss * 0.7) { raise('caution'); reasons.push(`Do denního limitu ztráty zbývá ${money(limits.dailyLoss + net).replace('+', '')}.`); }
+  }
+  if (limits.dailyTarget && limits.dailyTarget > 0 && net >= limits.dailyTarget) {
+    raise('caution');
+    reasons.push(`Denní cíl ${money(limits.dailyTarget)} je splněný — zisk se chrání nejlépe koncem dne.`);
+  }
+  const headline = level === 'stop' ? 'Podle tvých dat je čas skončit' : level === 'caution' ? 'Pozor, slabší situace' : list.length ? 'V normě' : 'Připraven na první obchod';
+  return { level, net, trades: list.length, lossStreak, headline, reasons };
+}
