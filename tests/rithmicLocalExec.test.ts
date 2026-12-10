@@ -137,6 +137,32 @@ describe('místní služba: opakované přikoupení (víc než dvě části) a p
   }
   const working = (t: Awaited<ReturnType<typeof setup>>, role: string) => t.exec.state().orders.filter((o) => o.role === role && o.status === 'working');
 
+  it('pozice jen se SL ze vstupu (bez TP): přikoupení se stejným SL a bez TP projde; s TP nebo jiným SL ne (10. 12. 2026)', async () => {
+    const t = await setup({ config: { positionSettleMs: 20, reduceConfirmMs: 300, maxQuantity: 10, maxPosition: 10, maxProtectedParts: 6 } });
+    await fillOf(t, await t.run(entry({ limitPrice: 6990, stopPrice: 6980, targetPrice: undefined })), 6990);
+    expect(t.exec.state().positions).toEqual([expect.objectContaining({ netQuantity: 1 })]);
+    expect(working(t, 'stop')).toHaveLength(1);
+    expect(working(t, 'target')).toHaveLength(0);
+    const frames = t.frames();
+    expect(await t.run(protectedAdd())).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/žádný TP/) });
+    expect(await t.run(protectedAdd({ stopPrice: 6975, targetPrice: undefined }))).toMatchObject({ ok: false, sent: false, error: expect.stringMatching(/SL pozice/) });
+    expect(t.frames()).toBe(frames);
+    const added = await t.run(protectedAdd({ targetPrice: undefined }));
+    expect(added).toMatchObject({ ok: true });
+    await fillOf(t, added, 7000);
+    expect(t.exec.state().positions).toEqual([expect.objectContaining({ netQuantity: 2 })]);
+    expect(working(t, 'stop').map((o) => o.quantity).reduce((a, b) => a + b, 0)).toBe(2);
+    expect(working(t, 'target')).toHaveLength(0);
+    // Třetí část jde taky; posun SL pak přepíše všechny nohy.
+    const third = await t.run(protectedAdd({ targetPrice: undefined }));
+    expect(third).toMatchObject({ ok: true });
+    await fillOf(t, third, 7000);
+    const stops = working(t, 'stop');
+    expect(await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) })).toMatchObject({ ok: true });
+    expect(t.exec.state().blocked).toBeNull();
+    t.broker.stop();
+  });
+
   it('výchozí strop jsou dvě části: třetí přikoupení služba odmítne a nic neodešle', async () => {
     const t = await parts(2);
     expect(t.exec.state().maxParts).toBe(2);

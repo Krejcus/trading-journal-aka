@@ -902,8 +902,9 @@ const LiveOrderTicket: React.FC<Props> = ({
   const scaleIn = entryScaleIn && entryScaleIn.free !== true && draft && draft.side === entryScaleIn.side ? entryScaleIn : null;
   const freeAdd = entryScaleIn?.free === true && draft != null && draft.side === entryScaleIn.side ? entryScaleIn : null;
   useEffect(() => {
-    // Buď pozice SL i TP má (přikoupení je převezme), nebo nemá nic (přikoupení jde bez nich). Jedna noha = neřeší se tady.
-    if (!scaleIn || !draft || (scaleIn.stopLoss == null) !== (scaleIn.targetPrice == null)) return;
+    // Pozice má SL i TP, jen SL ze vstupu (10. 12. 2026), nebo nic — přikoupení převezme přesně to, co pozice má.
+    // Jen TP bez SL se tu neřeší.
+    if (!scaleIn || !draft || (scaleIn.stopLoss == null && scaleIn.targetPrice != null)) return;
     if (draft.stopLoss !== scaleIn.stopLoss || draft.takeProfit !== scaleIn.targetPrice) {
       onDraft({ ...draft, stopLoss: scaleIn.stopLoss, takeProfit: scaleIn.targetPrice });
     }
@@ -1020,7 +1021,7 @@ const LiveOrderTicket: React.FC<Props> = ({
     : scaleIn && soloLabel && draft.type !== 'market' ? 'Přikoupit lze Marketem. Čekající příkaz by po zavření pozice mohl otevřít nový obchod.'
     : scaleIn && scaleIn.pendingAdd ? 'Předchozí přikoupení ještě čeká — nejdřív ať se vyplní, nebo ho zruš.'
     : scaleIn && scaleIn.growStop === true && draft.type !== 'market' ? 'Do pozice se samostatným SL jde přikoupit jen Marketem (SL se pak zvětší na celou pozici).'
-    : scaleIn && (draft.stopLoss !== scaleIn.stopLoss || draft.takeProfit !== scaleIn.targetPrice) ? (scaleIn.growStop === true ? 'Pozici hlídá samostatný SL — přikup Marketem bez SL/TP; SL se pak sám zvětší na celou pozici.' : scaleIn.stopLoss == null && scaleIn.targetPrice == null ? 'Pozice nemá SL/TP — přikoupit jde jen bez nich; ochranu pak přidej na celou pozici.' : 'Přikoupení musí mít SL a TP pozice — nic se neodešle, dokud nesedí.')
+    : scaleIn && (draft.stopLoss !== scaleIn.stopLoss || draft.takeProfit !== scaleIn.targetPrice) ? (scaleIn.growStop === true ? 'Pozici hlídá samostatný SL — přikup Marketem bez SL/TP; SL se pak sám zvětší na celou pozici.' : scaleIn.stopLoss == null && scaleIn.targetPrice == null ? 'Pozice nemá SL/TP — přikoupit jde jen bez nich; ochranu pak přidej na celou pozici.' : (scaleIn.targetPrice == null ? 'Přikoupení musí mít SL pozice a žádný TP — nic se neodešle, dokud nesedí.' : 'Přikoupení musí mít SL a TP pozice — nic se neodešle, dokud nesedí.'))
     : scaleIn && draft.type !== 'market' && m && m.quantity > 1 ? 'Čekající přikoupení (Limit/Stop) jde zatím jen po 1 kontraktu — větší množství Marketem.'
     : quantityLimits && draft && m && ((scaleIn ?? freeAdd)?.quantity ?? 0) + m.quantity > quantityLimits[draft.side] ? `Pozice by přesáhla limit ${quantityLimits[draft.side]} kontraktů pro ${draft.side === 'buy' ? 'long' : 'short'}.`
     : !quantityLimits && scaleIn && m && scaleIn.quantity + m.quantity > entryMaxContracts ? `Pozice by měla ${scaleIn.quantity + m.quantity} kontraktů — strop účtu je ${entryMaxContracts}.`
@@ -1541,7 +1542,7 @@ const LiveOrderTicket: React.FC<Props> = ({
       <h3 className={`m-0 flex-1 truncate text-[12.5px] font-black ${tone.ink}`}>
         {headerTitle}<small className={`ml-1.5 font-bold ${tone.muted}`}>{instrument.symbol}</small>
         {fromBox && <span className="ml-1.5 rounded border border-blue-500/45 px-1 align-[1px] text-[8.5px] font-black uppercase tracking-[0.06em] text-blue-500">z position boxu</span>}
-        {scaleIn && <span className="ml-1.5 rounded border border-emerald-500/45 px-1 align-[1px] text-[8.5px] font-black uppercase tracking-[0.06em] text-emerald-500">{scaleIn.stopLoss == null && scaleIn.targetPrice == null ? 'přikoupení · bez SL/TP' : 'přikoupení · SL/TP pozice'}</span>}
+        {scaleIn && <span className="ml-1.5 rounded border border-emerald-500/45 px-1 align-[1px] text-[8.5px] font-black uppercase tracking-[0.06em] text-emerald-500">{scaleIn.stopLoss == null && scaleIn.targetPrice == null ? 'přikoupení · bez SL/TP' : scaleIn.targetPrice == null ? 'přikoupení · SL pozice' : 'přikoupení · SL/TP pozice'}</span>}
       </h3>
       <button type="button" onClick={onClose} title="Skrýt panel" aria-label="Skrýt panel objednávky" className={`flex h-7 w-7 items-center justify-center rounded-lg ${isDark ? 'text-slate-400 hover:bg-white/[0.08] hover:text-white' : 'text-slate-500 hover:bg-white/70 hover:text-slate-900'}`}><X size={14} /></button>
     </div>
