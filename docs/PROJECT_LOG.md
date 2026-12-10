@@ -81,6 +81,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-11 — Claude: noční přepracování (edge analytika, ⌘K) — draft PR #99, NESLOUČENO
+- Filip dal na noc volnou ruku; mantinel: samostatná větev, nic do `main`, LIVE / kopírka / příkazy / SL-TP / limity / služba Rithmic beze změny. Inspirace: TradeZella (Insights, reporty), Edgewonk (tiltmeter), TraderSync.
+- `lib/edgeInsights.ts` (čistě zobrazovací, testy `tests/edgeInsights.test.ts`): skóre tradera 0–100, automatické postřehy (revenge ≤5 min, navýšení po ztrátě, overtrading proti průměru 60 dnů, tilt po 3 ztrátách, green-to-red, nadměrná ztráta), „kdy přestat“, rozpad výkonu, heatmapy, podvodní křivka, rozložení R, strážce session.
+- Proč po účtech: kopie jednoho obchodu na víc účtech by jinak vypadaly jako série (falešný tilt). Postřehy a „kdy přestat“ běží po účtech a slučují se; skóre/rozpad/heatmapa/rozložení slučují kopie do jednoho rozhodnutí (`collapseCopies`, peníze se sečtou).
+- 9 widgetů se nabízí bannerem (nic se nepřidá samo, banner jen při neprázdném rozložení, pamatuje se po módu dashboardu). Paleta ⌘K jen navigace, mimo textová pole.
+- Strážce session je jen ukazatel a do LIVE NENÍ zapojený (ukázka `mockups/night/live-mock.html` na simulovaných datech). Zapojení do LIVE = zásah do obrazovky s penězi, až po Filipově ano a přes INV-UI.
+- Ověření: tsc, build, 4 903 testů (3 známé linuxové pády služby Rithmic). S reálnými daty v přihlášené appce NEOVĚŘENO.
+
 ### 2026-12-08 — Claude: USD při prvním natažení SL/TP z pozice
 
 - Holá pozice (Market bez SL/TP): tah nové nohy z čáry pozice ukazoval jen „SL 28980.50“ bez USD; až čára
