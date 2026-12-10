@@ -37,6 +37,7 @@ import { lookupBacktestTradeIdentities } from './services/backtestTradeIdentityL
 import { getBacktestRunOwnerId } from './services/backtestRunService';
 import { safeSetItem } from './utils/safeStorage';
 import { isSidebarToggleShortcut, readSidebarHidden, writeSidebarHidden } from './lib/sidebarMode';
+import CommandPalette, { isPaletteShortcut, type PaletteAction, type PalettePage } from './components/CommandPalette';
 import { readRestoredNavigation, saveNavigation } from './lib/navigationRestore';
 import { businessDataFingerprint, mergePayoutImages, stripPayoutImagesForCache } from './utils/businessPayoutSync';
 import { clearAppStorage } from './utils/appStorage';
@@ -1545,6 +1546,18 @@ const App: React.FC = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [inNativeShell, toggleSidebarHidden]);
+  // Paleta příkazů (⌘K / Ctrl+K): stránky, akce a hledání obchodů. Jen navigace.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    if (inNativeShell) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isPaletteShortcut(event)) return;
+      event.preventDefault();
+      setPaletteOpen(open => !open);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inNativeShell]);
   useEffect(() => {
     if (inNativeShell) reportNativeShellReview(review != null);
   }, [inNativeShell, review]);
@@ -4077,6 +4090,35 @@ const App: React.FC = () => {
             }}
           />
         </React.Suspense>
+      )}
+
+      {!inNativeShell && (
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          pages={([
+            { id: 'dashboard', label: 'Dashboard', keywords: 'prehled statistiky widgety' },
+            { id: 'history', label: 'Historie obchodů', keywords: 'trades obchody seznam' },
+            { id: 'journal', label: 'Deník', keywords: 'journal den priprava review' },
+            { id: 'lab', label: 'Lab', keywords: 'analyza leaky experimenty' },
+            { id: 'ai', label: 'AI Coach', keywords: 'kouc mentor chat' },
+            { id: 'business', label: 'Byznys', keywords: 'payout vyplaty naklady business' },
+            { id: 'live', label: 'LIVE', keywords: 'graf obchodovani rithmic' },
+            { id: 'network', label: 'Síť', keywords: 'network pratele sdileni' },
+            { id: 'accounts', label: 'Účty', keywords: 'portfolio accounts prop' },
+            { id: 'settings', label: 'Nastavení', keywords: 'settings preference' },
+          ] satisfies PalettePage[]).filter(page => canAccess(page.id, currentUser.role) && !(dashboardMode === 'backtesting' && (page.id === 'business' || page.id === 'network' || page.id === 'live')))}
+          actions={([
+            { id: 'review', label: 'Projít obchody k doplnění', keywords: 'review inbox doplnit', run: () => openReview() },
+            { id: 'sidebar', label: sidebarHidden ? 'Ukázat boční menu' : 'Skrýt boční menu', keywords: 'sidebar menu', shortcut: '⌘B', run: toggleSidebarHidden },
+            { id: 'theme', label: theme === 'light' ? 'Přepnout na tmavý motiv' : 'Přepnout na světlý motiv', keywords: 'theme dark light motiv barva', run: () => changeTheme(theme === 'light' ? 'dark' : 'light') },
+            { id: 'backtest', label: dashboardMode === 'backtesting' ? 'Přepnout na živé obchody' : 'Přepnout na backtest', keywords: 'backtest live svet rezim', run: toggleBacktestMode },
+            { id: 'profile', label: 'Můj profil', keywords: 'profil uzivatel avatar', run: () => setIsProfileOpen(true) },
+          ] satisfies PaletteAction[])}
+          trades={trades}
+          onNavigate={(page) => { if (page === 'live') prepareLiveNavigation(); navigateTo(page); }}
+          onOpenTrade={(trade) => setAiChatTrade(trade)}
+        />
       )}
 
       {/* Sidebar — pouze desktop */}

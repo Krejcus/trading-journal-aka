@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import '../../index.css';
 import Dashboard from '../../components/Dashboard';
+import CommandPalette from '../../components/CommandPalette';
 import { calculateStats } from '../../services/analysis';
 import { DEMO_ACCOUNT, buildDemoTrades, buildDemoPreps, buildDemoReviews } from './mockJournal';
 import type { DashboardLayouts, DashboardWidgetConfig } from '../../types';
@@ -27,8 +28,12 @@ function App() {
   const stats = useMemo(() => calculateStats(trades, DEMO_ACCOUNT.initialBalance), [trades]);
   const initial = params.get('view') === 'banner' ? BASE_LG : [...BASE_LG, ...EDGE_LG];
   const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: initial });
+  const [palette, setPalette] = useState(params.get('view') === 'palette');
   return (
     <div className="min-h-screen text-slate-100 p-4 md:p-6" data-theme="dark">
+      <CommandPalette open={palette} onClose={() => setPalette(false)} trades={trades} onNavigate={() => {}} onOpenTrade={() => {}}
+        pages={[{ id: 'dashboard', label: 'Dashboard' }, { id: 'history', label: 'Historie obchodů' }, { id: 'journal', label: 'Deník' }, { id: 'lab', label: 'Lab' }, { id: 'ai', label: 'AI Coach' }, { id: 'live', label: 'LIVE' }, { id: 'settings', label: 'Nastavení' }]}
+        actions={[{ id: 'review', label: 'Projít obchody k doplnění', run: () => {} }, { id: 'sidebar', label: 'Skrýt boční menu', shortcut: '⌘B', run: () => {} }, { id: 'theme', label: 'Přepnout na světlý motiv', run: () => {} }]} />
       <Dashboard
         stats={stats} theme={(params.get('theme') as 'dark' | 'light') || 'dark'} preps={buildDemoPreps(trades)} reviews={buildDemoReviews(trades)}
         layouts={layouts} sessions={[]} ironRules={[]} onUpdateLayouts={setLayouts} isEditing={false} accounts={[DEMO_ACCOUNT]} emotions={[]}
