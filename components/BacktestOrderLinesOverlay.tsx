@@ -5,6 +5,7 @@ import { orderLineLabelParts, type BacktestChartOrderLine, type BacktestChartOrd
 import type { ChartOrderLineLabels } from '../services/chartSettings';
 import { liveManageConfirmStep, type LiveManageConfirm } from '../hooks/useLiveManageRunner';
 import { LIVE_ACTION_CHANGE_SWALLOW_MS, liveRepeatClick, type LiveClickState } from '../lib/liveClickGate';
+import { nextOrderLineDragSource, publishOrderLineDrag, subscribeOrderLineDrag } from '../lib/orderLineDragShare';
 
 interface Props {
   api: ChartViewApi;
@@ -316,6 +317,10 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
   // znamenala překreslení všech panelů na každý pohyb myši.
   const [liveDrag, setDragOverride] = useState<{ lineId: string; top: number; price: number } | null>(null);
   linesRef.current = lines;
+  // Tah téže čáry v jiném grafu stránky (`orderLineDragShare`): jen zobrazení, tento graf nic neodesílá.
+  const [dragSource] = useState(nextOrderLineDragSource);
+  const [remoteDrag, setRemoteDrag] = useState<{ lineId: string; price: number } | null>(null);
+  const remoteDragRef = useRef<{ lineId: string; price: number } | null>(null);
   // Puštěná čára čeká na potvrzení: drží novou cenu, dokud se cena čáry nezmění, čára nezmizí, nebo nevyprší lhůta.
   // Po potvrzení (cena čáry = puštěná cena) drží ještě do chvíle, než se přepočítá poloha — jinak by na jeden
   // snímek probliknula stará souřadnice.
@@ -352,7 +357,11 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
   const heldPending = heldActive && !heldConfirmed;
   // Přímý zápis polohy při posunu grafu nesmí držené čáře vrátit starou cenu.
   heldRef.current = heldActive ? { lineId: heldMove!.lineId, price: heldMove!.price } : null;
-  const dragOverride = liveDrag ?? (heldActive && heldTop !== null && Number.isFinite(heldTop) ? { lineId: heldMove!.lineId, top: Math.round(heldTop * 2) / 2, price: heldMove!.price } : null);
+  const remoteTop = !liveDrag && remoteDrag ? api.controller.getSeries().priceToCoordinate(remoteDrag.price) : null;
+  const remoteOverride = remoteDrag && remoteTop !== null && Number.isFinite(remoteTop)
+    ? { lineId: remoteDrag.lineId, top: Math.round(remoteTop * 2) / 2, price: remoteDrag.price }
+    : null;
+  const dragOverride = liveDrag ?? remoteOverride ?? (heldActive && heldTop !== null && Number.isFinite(heldTop) ? { lineId: heldMove!.lineId, top: Math.round(heldTop * 2) / 2, price: heldMove!.price } : null);
   /**
    * Animace čip ↔ čára (jen zobrazení, nic nerozhoduje ani neposílá). Tah: čip se roztáhne do štítku a
    * čáry. Po puštění ghost drží místo, dokud nepřijde skutečná noha. Zrušení: noha se složí zpět do čipu.
@@ -419,7 +428,8 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
         if (dragRef.current && !dragRef.current.bracketKind && dragRef.current.id === line.id) return;
         const element = lineElementsRef.current.get(line.id);
         if (!element) return;
-        const coordinate = series.priceToCoordinate(heldRef.current?.lineId === line.id ? heldRef.current.price : livePriceRef.current(line));
+        const remote = remoteDragRef.current?.lineId === line.id ? remoteDragRef.current : null;
+        const coordinate = series.priceToCoordinate(remote ? remote.price : heldRef.current?.lineId === line.id ? heldRef.current.price : livePriceRef.current(line));
         if (coordinate !== null) element.style.top = `${Math.round(coordinate * 2) / 2}px`;
       });
     };
@@ -469,6 +479,9 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       const snapped = Math.round(raw / 0.25) * 0.25;
       const top = api.controller.getSeries().priceToCoordinate(snapped);
       dragging.moved = true;
+      if (dragging.lastPrice !== snapped) {
+        publishOrderLineDrag({ type: 'drag', source: dragSource, lineId: line.id, price: snapped, bracketKind: dragging.bracketKind });
+      }
       dragging.lastPrice = snapped;
       const previewKind = dragging.bracketKind ?? (line.kind === 'entry' ? undefined : line.kind);
       if (previewKind && top !== null) {
@@ -485,20 +498,33 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       dragRef.current = null;
       setBracketDragPreview(null);
       setDragOverride(null);
-      if (!dragging || !commit || !dragging.moved || dragging.lastPrice === undefined) return;
+      if (!dragging || !commit || !dragging.moved || dragging.lastPrice === undefined) {
+        if (dragging?.moved) publishOrderLineDrag({ type: 'end', source: dragSource, lineId: dragging.id });
+        return;
+      }
       const line = linesRef.current.find(item => item.id === dragging.id);
-      if (!line) return;
+      if (!line) {
+        publishOrderLineDrag({ type: 'end', source: dragSource, lineId: dragging.id });
+        return;
+      }
       if (dragging.bracketKind) {
         suppressBracketClickRef.current = dragging.bracketKind;
         // Ghost drží místo do příchodu skutečné nohy; odmítnutá se složí zpět do čipu.
-        setLanding({
-          anchorLineId: line.id, ownerId: line.ownerId, kind: dragging.bracketKind, price: dragging.lastPrice,
+        const landing = {
+          kind: dragging.bracketKind, price: dragging.lastPrice,
           label: line.bracketLabelAt?.(dragging.bracketKind, dragging.lastPrice) ?? `${dragging.bracketKind === 'stopLoss' ? 'SL' : 'TP'}  ${dragging.lastPrice.toFixed(2)}`,
           color: dragging.bracketKind === 'stopLoss' ? '#ef4444' : '#0f9f8f', until: Date.now() + 1_500,
-        });
+        };
+        setLanding({ anchorLineId: line.id, ownerId: line.ownerId, ...landing });
+        publishOrderLineDrag({ type: 'end', source: dragSource, lineId: line.id, landing });
         onAddBracket?.(line, dragging.bracketKind, dragging.lastPrice, dragging.startLine);
       } else {
-        if (holdMoveMs > 0 && dragging.lastPrice !== line.price) setHeldMove({ lineId: line.id, price: dragging.lastPrice, from: line.price, until: Date.now() + holdMoveMs });
+        const held = holdMoveMs > 0 && dragging.lastPrice !== line.price
+          ? { price: dragging.lastPrice, from: line.price, until: Date.now() + holdMoveMs }
+          : undefined;
+        if (held) setHeldMove({ lineId: line.id, ...held });
+        // Ostatní grafy pustí náhled a drží novou cenu stejně jako tento (bez blikání zpět na starou).
+        publishOrderLineDrag({ type: 'end', source: dragSource, lineId: line.id, held });
         onChange(line, line.kind, dragging.lastPrice, dragging.startLine);
       }
     };
@@ -512,7 +538,46 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       window.removeEventListener('pointerup', stop, true);
       window.removeEventListener('pointercancel', cancel, true);
     };
-  }, [api, onAddBracket, onChange, selectToDrag, holdMoveMs]);
+  }, [api, onAddBracket, onChange, selectToDrag, holdMoveMs, dragSource]);
+
+  // Graf zmizel uprostřed tahu: ostatním grafům náhled uvolní.
+  useEffect(() => () => {
+    const dragging = dragRef.current;
+    if (dragging?.moved) publishOrderLineDrag({ type: 'end', source: dragSource, lineId: dragging.id });
+  }, [dragSource]);
+
+  // Tah z jiného grafu: čára (a zóna k vstupu / ghost nového SL/TP) jde s ním živě. Nic neodesílá.
+  useEffect(() => subscribeOrderLineDrag(event => {
+    if (event.source === dragSource) return;
+    const series = api.controller.getSeries();
+    if (event.type === 'end') {
+      const hadRemote = remoteDragRef.current !== null;
+      remoteDragRef.current = null;
+      setRemoteDrag(null);
+      if (!dragRef.current) setBracketDragPreview(null);
+      if (hadRemote && event.held && linesRef.current.some(item => item.id === event.lineId)) {
+        setHeldMove({ lineId: event.lineId, ...event.held });
+      }
+      const anchor = event.landing ? linesRef.current.find(item => item.id === event.lineId) : undefined;
+      if (event.landing && anchor) setLanding({ anchorLineId: anchor.id, ownerId: anchor.ownerId, ...event.landing });
+      return;
+    }
+    if (dragRef.current) return;
+    const line = linesRef.current.find(item => item.id === event.lineId);
+    if (!line) return;
+    const top = series.priceToCoordinate(event.price);
+    if (event.bracketKind) {
+      if (top !== null) setBracketDragPreview({ anchorLineId: line.id, kind: event.bracketKind, top, price: event.price });
+      return;
+    }
+    remoteDragRef.current = { lineId: line.id, price: event.price };
+    setRemoteDrag({ lineId: line.id, price: event.price });
+    if (line.kind !== 'entry' && top !== null) {
+      const anchor = linesRef.current.find(item =>
+        item.ownerId === line.ownerId && item.ownerType === line.ownerType && item.kind === 'entry');
+      if (anchor) setBracketDragPreview({ anchorLineId: anchor.id, kind: line.kind, top });
+    }
+  }), [api, dragSource]);
 
   const draggedEntry = dragOverride ? lines.find(item => item.id === dragOverride.lineId && item.kind === 'entry') : undefined;
   const entryDragLegs = draggedEntry

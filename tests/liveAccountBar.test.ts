@@ -116,3 +116,18 @@ describe('Rithmic: všechny účty přihlášení v liště (§26/§27)', () => 
     expect(rithmicAccountsBarData({ accounts: [{ name: 'LFE050', closedPnl: null, problem: null }], system: 'x', viewAccount: null })?.tradedAccountId).toBe('Vyber účet');
   });
 });
+
+describe('otevřený P&L účtu z vlastní pozice (10. 12. 2026: kopírka ve správě, followeři ukazovali jen −6 $)', () => {
+  it('účet s vlastním otevřeným P&L ho ukáže i bez zapnuté skupiny', async () => {
+    const own: LiveAccountBarData = { ...data, groups: [], accounts: data.accounts.map((item) => (item.id === 'B' ? { ...item, realizedToday: -6, openPnl: 651.5 } : item)) };
+    expect(liveBarOpenPnl(own, 'B', 588)).toBe(651.5);
+    expect(liveBarAccountDay(own, 'B', 588)).toBe(645.5);
+    expect(liveBarOpenPnl(own, 'C', 588)).toBe(0);
+  });
+  it('výpočet z pozice: short 10 MNQ, průměr 26625,075, cena 26592,5 → +651,50 $; chybí cena = neznámý', async () => {
+    const { rithmicPositionOpenPnl } = await import('../components/useRithmicAccountBar');
+    expect(rithmicPositionOpenPnl({ netQuantity: -10, averagePrice: 26625.075 }, 26592.5, 2)).toBe(651.5);
+    expect(rithmicPositionOpenPnl({ netQuantity: -10, averagePrice: 26625.075 }, null, 2)).toBeNull();
+    expect(rithmicPositionOpenPnl(undefined, 26592.5, 2)).toBeNull();
+  });
+});

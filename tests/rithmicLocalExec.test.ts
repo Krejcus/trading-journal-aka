@@ -1450,6 +1450,11 @@ describe('místní služba: druhá noha k pozici = svázaný pár SL+TP (OCO)', 
     const frames = t.frames();
     const added = await t.run(protect({ kind: 'target', price: 7010 }));
     expect(added).toMatchObject({ ok: true, result: { paired: true } });
+    // Kopírka páruje OBĚ nové nohy (10. 12. 2026: bez `stopOrderId` se posun nového SL followerům neposílal).
+    const ids = (added as { result: { orderId: string; stopOrderId?: string; targetOrderId?: string } }).result;
+    expect(ids.targetOrderId).toBe(ids.orderId);
+    expect(ids.stopOrderId).toBeTruthy();
+    expect(ids.stopOrderId).not.toBe(ids.orderId);
     expect(t.frames()).toBe(frames + 1); // právě jeden nový zápis (328)
     expect(t.server.orders.get(stopId)!.status).toBe('cancelled');
     await sleep(60);
@@ -3238,9 +3243,24 @@ describe('místní služba: druhá noha k ochraně ZE VSTUPU (vstup jen se SL ne
     t.broker.stop();
   });
 
-  it('vstup po částech se SL na různých cenách: TP se nepřidá a nic se neruší', async () => {
+  it('vstup po částech s nohami o tick vedle (skluz vyplnění, 10. 12. 2026): druhá noha jde přidat jako pár na celou pozici', async () => {
     const t = await filledSplit(false);
     expect(t.exec.state().orders.map((o) => o.role)).toEqual(['stop', 'stop']);
+    expect(await t.run(protect())).toMatchObject({ ok: true, result: { paired: true, quantity: 2 } });
+    await sleep(400);
+    const now = open(t);
+    expect(now).toHaveLength(2);
+    expect(now.every((o) => o.userTag.startsWith('uiprot-') && o.quantity === 2)).toBe(true);
+    expect(t.exec.state().blocked).toBeNull();
+    t.broker.stop();
+  });
+
+  it('vstup po částech s nohami dál od sebe, než dovoluje mez: druhá noha se nepřidá a nic se neruší', async () => {
+    const t = await setup({ config: { protectiveGraceMs: 40, positionSettleMs: 20, moveConfirmMs: 200, maxQuantity: 2, maxPosition: 2, splitLegSpreadTicks: 0 } });
+    const placed = await t.run(entry({ targetPrice: undefined, quantity: 2 }));
+    await flush();
+    t.server.fillSplit((placed as { result: { orderId: string } }).result.orderId, 6990, [1, 1], { samePrice: false });
+    await sleep(150);
     const frames = t.frames();
     expect(await t.run(protect())).toMatchObject({ ok: false, sent: false });
     expect(t.frames()).toBe(frames);

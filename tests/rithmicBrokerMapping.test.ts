@@ -46,7 +46,7 @@ describe('RithmicOrderBook', () => {
     expect(b.apply(update({ notifyType: 'STATUS' })).order).toMatchObject({ status: 'working', orderType: 'Limit', limitPrice: 25000, tag: 'tag-1', accountId: ACCOUNT });
     const partial = b.apply(update({ notifyType: 'FILL', fillId: 'F1', fillSize: 1, fillPrice: 24999.75, totalFillSize: 1, totalUnfilledSize: 1 }));
     expect(partial.order).toMatchObject({ status: 'working', filledQuantity: 1 });
-    expect(partial.fill).toMatchObject({ fillId: `rithmic:${ACCOUNT}:F1`, quantity: 1, price: 24999.75, side: 'Buy', brokerOrderId: 'B1' });
+    expect(partial.fill).toMatchObject({ fillId: `rithmic:${ACCOUNT}:B1:F1`, quantity: 1, price: 24999.75, side: 'Buy', brokerOrderId: 'B1' });
     const done = b.apply(update({ notifyType: 'FILL', fillId: 'F2', fillSize: 1, fillPrice: 25000, totalFillSize: 2, totalUnfilledSize: 0 }));
     expect(done.order).toMatchObject({ status: 'filled', filledQuantity: 2 });
     expect(done.fill?.quantity).toBe(1);
@@ -60,6 +60,17 @@ describe('RithmicOrderBook', () => {
     const again = b.apply({ ...fill, raw: { sequence_number: 'x' } });
     expect(again.fill).toBeUndefined();
     expect(b.get(ACCOUNT, 'B1')?.filledQuantity).toBe(2);
+  });
+
+  it('stejné ID exekuce u JINÉHO příkazu téhož účtu je nové vyplnění (Lucid 10. 12. 2026: 1386435 dvakrát)', () => {
+    const b = book();
+    b.apply(update({ notifyType: 'STATUS' }));
+    expect(b.apply(update({ notifyType: 'FILL', fillId: '1386435', fillSize: 2, fillPrice: 25000, totalFillSize: 2 })).fill).toBeDefined();
+    b.apply(update({ basketId: 'B2', notifyType: 'STATUS' }));
+    const second = b.apply(update({ basketId: 'B2', notifyType: 'FILL', fillId: '1386435', fillSize: 2, fillPrice: 24990, totalFillSize: 2 }));
+    expect(second.duplicateFill).toBeUndefined();
+    expect(second.fill).toMatchObject({ fillId: `rithmic:${ACCOUNT}:B2:1386435`, quantity: 2, brokerOrderId: 'B2' });
+    expect(b.fillGap(ACCOUNT, 'B2')).toBe(0);
   });
 
   it('FILL bez ID exekuce nevytvoří fill a vyžádá si pozornost', () => {

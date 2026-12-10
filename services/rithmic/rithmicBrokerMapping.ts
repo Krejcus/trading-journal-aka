@@ -133,6 +133,11 @@ export function rithmicSnapshotStatus(row: RithmicOrderUpdate, quantity: number,
     // důvod dokončení. Za odmítnutý se bere JEN když snímek výslovně říká, že se nevyplnilo nic a nevyplněné je vše —
     // jinak stav dál nejde určit (a adaptér nenastartuje).
     if (report === 'failure' && filledQuantity === 0 && row.totalFillSize === 0 && quantity > 0 && row.totalUnfilledSize === quantity) return 'rejected';
+    // Lucid 10. 12. 2026: zrušená noha páru (živě „complete“ + důvod „C“) přišla ve snímku jako „complete“ BEZ důvodu
+    // i typu hlášení — služba po restartu nenastartovala. Dokončený příkaz, ze kterého se podle snímku nevyplnilo nic,
+    // nepracuje a nic neotevřel: bere se jako zrušený — jen když snímek výslovně říká, že vyplněno je 0 a nevyplněné je
+    // celé množství (stejný doklad jako u „failure“ výše). Jinak stav dál nejde určit.
+    if (filledQuantity === 0 && row.totalFillSize === 0 && quantity > 0 && row.totalUnfilledSize === quantity) return 'canceled';
     return null;
   }
   return null;
@@ -287,14 +292,17 @@ export class RithmicOrderBook {
       if (update.notifyType === 'FILL') {
         const size = update.fillSize ?? 0;
         if (update.fillId && size > 0 && update.fillPrice !== null) {
-          const fillKey = `${accountId}:${update.fillId}`;
+          // Lucid/Rithmic `fill_id` NENÍ jedinečné na účtu: 10. 12. 2026 přišlo totéž 1386435 u dvou různých příkazů
+          // TEST016 (07:52 a 08:08) a druhé vyplnění se zahodilo jako duplicita → `fill-missing`, odpojení, vypnutá
+          // kopírka. Jedinečné je až s příkazem.
+          const fillKey = `${accountId}:${update.basketId}:${update.fillId}`;
           if (!this.fillIds.has(fillKey)) {
             this.fillIds.add(fillKey);
             this.accounted.set(key, (this.accounted.get(key) ?? 0) + size);
             next.filledQuantity = Math.max(next.filledQuantity, (previous?.filledQuantity ?? 0) + (update.totalFillSize === null ? size : 0));
             delta.fill = {
-              // Jádro deduplikuje filly jen podle fillId napříč účty — proto s účtem.
-              fillId: `rithmic:${accountId}:${update.fillId}`,
+              // Jádro deduplikuje filly jen podle fillId napříč účty a příkazy — proto s účtem i příkazem.
+              fillId: `rithmic:${accountId}:${update.basketId}:${update.fillId}`,
               tag: next.tag,
               brokerOrderId: next.brokerOrderId,
               accountId,
@@ -408,7 +416,7 @@ export class RithmicOrderBook {
     }
     const status = rithmicSnapshotStatus(row, next.quantity, next.filledQuantity);
     if (status === null) {
-      throw new Error(`Rithmic: stav příkazu ${row.basketId} ve snímku nejde určit (status "${row.status}", důvod "${row.completionReason}")`);
+      throw new Error(`Rithmic: stav příkazu ${row.basketId} ve snímku nejde určit (status "${row.status}", důvod "${row.completionReason}", hlášení "${row.reportType}", vyplněno ${row.totalFillSize ?? '?'}, nevyplněno ${row.totalUnfilledSize ?? '?'} z ${next.quantity})`);
     }
     next.status = status;
     if (status === 'rejected' && row.text) next.rejectReason = row.text.slice(0, 300);
