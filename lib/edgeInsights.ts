@@ -948,3 +948,67 @@ export function periodComparison(trades: readonly Trade[], days: number, now = D
   };
   return { current: build(curFrom, today), previous: build(prevFrom, prevTo) };
 }
+
+// ── Pravidla z tvých dat ─────────────────────────────────────────────────────
+
+export type DataRuleTone = 'stop' | 'avoid' | 'focus' | 'watch';
+
+export interface DataRule { id: string; tone: DataRuleTone; text: string; evidence: string }
+
+export const DATA_RULE_MIN_TRADES = 8;
+
+const pfText = (pf: number | null) => pf === null ? '–' : pf === Infinity ? '∞' : pf.toFixed(2).replace('.', ',');
+
+/**
+ * Osobní pravidla odvozená z deníku: kdy skončit, čemu se vyhnout, na co se soustředit
+ * a co hlídat. Jen návrhy k zobrazení; nic se nevynucuje ani neodesílá.
+ */
+export function personalRules(trades: readonly Trade[]): DataRule[] {
+  const MIN = DATA_RULE_MIN_TRADES;
+  const rules: DataRule[] = [];
+  const evidence = (m: GroupMetrics) => `${m.trades} obchodů · Ø ${money(m.avg)} · PF ${pfText(m.profitFactor)}`;
+
+  const stop = stopRuleAnalysis(trades);
+  const badStreak = stop.byLossStreak.find(r => r.key !== '0' && r.metrics.trades >= MIN && r.metrics.avg < 0);
+  if (badStreak) {
+    const n = Number(badStreak.key);
+    rules.push({ id: 'stop-streak', tone: 'stop', text: `Po ${n === 1 ? 'první ztrátě' : `${n}${n >= 3 ? '+' : ''} ztrátách v řadě`} dnes konec.`, evidence: `${badStreak.label}: ${evidence(badStreak.metrics)}` });
+  }
+  const badNumber = stop.byTradeNumber.find(r => r.key !== '1' && r.metrics.trades >= MIN && r.metrics.avg < 0);
+  if (badNumber) {
+    const n = Number(badNumber.key) - 1;
+    rules.push({ id: 'stop-count', tone: 'stop', text: `Nejvýš ${n} ${n === 1 ? 'obchod' : 'obchody'} denně.`, evidence: `${badNumber.label}: ${evidence(badNumber.metrics)}` });
+  }
+  const up = stop.byDayState.find(r => r.key === 'up');
+  if (up && up.metrics.trades >= MIN && up.metrics.avg < 0)
+    rules.push({ id: 'protect-green', tone: 'stop', text: 'Když je den v zisku, chraň ho: další obchod jen A+ setup, nebo konec.', evidence: `Obchody v zeleném dni: ${evidence(up.metrics)}` });
+
+  const pick = (dim: BreakdownDimension) => breakdown(trades, dim).filter(r => r.trades >= MIN);
+  const worstOf = (rows: BreakdownRow[]) => rows.filter(r => r.avg < 0).sort((a, b) => a.avg - b.avg)[0];
+  const bestOf = (rows: BreakdownRow[]) => rows.filter(r => r.avg > 0).sort((a, b) => b.avg - a.avg)[0];
+
+  const hours = pick('hour');
+  const worstHour = worstOf(hours);
+  if (worstHour) {
+    const h = Number(worstHour.key.slice(0, 2));
+    rules.push({ id: 'avoid-hour', tone: 'avoid', text: `Mezi ${h}:00 a ${h + 1}:00 neobchoduj (nebo jen s polovičním rizikem).`, evidence: evidence(worstHour) });
+  }
+  const worstDay = worstOf(pick('weekday'));
+  if (worstDay) rules.push({ id: 'avoid-weekday', tone: 'avoid', text: `${worstDay.key}: tvůj nejslabší den, zvaž menší riziko.`, evidence: evidence(worstDay) });
+  const setups = pick('setup');
+  const worstSetup = setups.length > 1 ? worstOf(setups) : undefined;
+  if (worstSetup) rules.push({ id: 'avoid-setup', tone: 'avoid', text: `Setup „${worstSetup.key}“ zatím prodělává. Pozastav ho, nebo ho uprav.`, evidence: evidence(worstSetup) });
+
+  const bestSetup = bestOf(setups);
+  if (bestSetup) rules.push({ id: 'focus-setup', tone: 'focus', text: `Tvoje nejlepší hra: „${bestSetup.key}“.`, evidence: evidence(bestSetup) });
+  const bestHour = bestOf(hours);
+  if (bestHour) {
+    const h = Number(bestHour.key.slice(0, 2));
+    rules.push({ id: 'focus-hour', tone: 'focus', text: `Nejlepší okno: ${h}:00–${h + 1}:00. Tady buď nejvíc soustředěný.`, evidence: evidence(bestHour) });
+  }
+
+  const costly = summarizeInsights(detectInsights(trades)).filter(s => s.impact < 0).sort((a, b) => a.impact - b.impact)[0];
+  if (costly) rules.push({ id: 'watch-pattern', tone: 'watch', text: `Hlídej si: ${costly.title.toLowerCase()}.`, evidence: `${costly.count}× · dohromady ${money(costly.impact)}` });
+
+  return rules;
+}

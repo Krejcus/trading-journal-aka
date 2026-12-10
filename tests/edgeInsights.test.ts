@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, resultDistribution,
+  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -339,5 +339,22 @@ describe('periodComparison', () => {
     expect(c.previous.metrics.net).toBe(320);
     expect(c.current.worstDay).toBe(-50);
     expect(c.current.tradesPerDay).toBe(1);
+  });
+});
+
+describe('personalRules', () => {
+  it('navrhne konec po ztrátě, nejlepší a nejslabší setup jen se vzorkem ≥ 8', () => {
+    const t: Trade[] = [];
+    for (let i = 0; i < 10; i++) {
+      const day = `2026-10-${String(i + 1).padStart(2, '0')}`;
+      t.push(trade(day, 10, 0, -100, { signal: 'Slabý' }));          // 1. obchod: ztráta
+      t.push(trade(day, 11, 0, -50, { signal: 'Slabý' }));           // po 1 ztrátě: ztráta
+      t.push(trade(day, 12, 0, 200, { signal: 'Silný' }));
+    }
+    const ids = personalRules(t).map(r => r.id);
+    expect(ids).toContain('stop-streak');
+    expect(ids).toContain('avoid-setup');
+    expect(ids).toContain('focus-setup');
+    expect(personalRules(t.slice(0, 6))).toEqual([]);
   });
 });

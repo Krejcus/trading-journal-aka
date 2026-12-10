@@ -4,10 +4,10 @@
  * Čistě zobrazovací; kalkulačka jen počítá, nic neodesílá.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { OctagonX, CalendarRange, Calculator, Lightbulb, Crosshair, ArrowLeftRight } from 'lucide-react';
+import { OctagonX, CalendarRange, Calculator, Lightbulb, Crosshair, ArrowLeftRight, ListChecks, Ban, Target, Eye } from 'lucide-react';
 import { ResponsiveContainer, ScatterChart, Scatter, XAxis, YAxis, Tooltip, ReferenceLine, Cell } from 'recharts';
 import type { Trade } from '../../types';
-import { EXCURSION_MIN_SAMPLE, excursionAnalysis, periodComparison, type PeriodStats, stopRuleAnalysis, yearGrid, type ExcursionPoint, type StopRuleRow } from '../../lib/edgeInsights';
+import { DATA_RULE_MIN_TRADES, EXCURSION_MIN_SAMPLE, excursionAnalysis, periodComparison, personalRules, type DataRuleTone, type PeriodStats, stopRuleAnalysis, yearGrid, type ExcursionPoint, type StopRuleRow } from '../../lib/edgeInsights';
 import { pointValueUsd } from '../../services/futuresContractSpecs';
 import { InfoHint, fmtMoney } from './EdgeWidgets';
 
@@ -331,6 +331,40 @@ export const PeriodCompareWidget: React.FC<{ trades: Trade[]; theme: Theme }> = 
             {shortDay(c.previous.from)} – {shortDay(c.previous.to)} ({c.previous.metrics.trades} obch.) proti {shortDay(c.current.from)} – {shortDay(c.current.to)} ({c.current.metrics.trades} obch.)
           </p>
         </div>
+      )}
+    </Shell>
+  );
+};
+
+// ── Pravidla z tvých dat ─────────────────────────────────────────────────────
+
+const RULE_STYLE: Record<DataRuleTone, { icon: React.ReactNode; label: string; cls: string }> = {
+  stop: { icon: <OctagonX size={14} />, label: 'Kdy skončit', cls: 'text-rose-400 bg-rose-500/10 border-rose-500/25' },
+  avoid: { icon: <Ban size={14} />, label: 'Vyhni se', cls: 'text-amber-400 bg-amber-500/10 border-amber-500/25' },
+  focus: { icon: <Target size={14} />, label: 'Soustřeď se', cls: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25' },
+  watch: { icon: <Eye size={14} />, label: 'Hlídej', cls: 'text-sky-400 bg-sky-500/10 border-sky-500/25' },
+};
+
+export const DataRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+  const rules = useMemo(() => personalRules(trades), [trades]);
+  return (
+    <Shell title="Pravidla z tvých dat" icon={<ListChecks size={16} className="text-emerald-400" />}
+      info={`Návrhy osobních pravidel spočítané z deníku: kdy skončit, čemu se vyhnout, na co se soustředit a co hlídat. Každé pravidlo má důkaz (počet obchodů, průměr, PF); skupina musí mít aspoň ${DATA_RULE_MIN_TRADES} obchodů. Jen doporučení, nic se nevynucuje.`}>
+      {!rules.length ? <EmptyNote text={`Zatím žádný jasný vzorec. Pravidla se objeví, až bude ve skupinách aspoň ${DATA_RULE_MIN_TRADES} obchodů.`} /> : (
+        <ul className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5">
+          {rules.map(r => {
+            const st = RULE_STYLE[r.tone];
+            return (
+              <li key={r.id} className="flex items-start gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-white/[0.02] px-3 py-2">
+                <span className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${st.cls}`} title={st.label}>{st.icon}</span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[12px] font-bold leading-snug text-[var(--text-primary)]">{r.text}</span>
+                  <span className="block text-[10.5px] tabular-nums text-[var(--text-secondary)]">{r.evidence}</span>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </Shell>
   );
