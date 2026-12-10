@@ -279,7 +279,7 @@ const COMPARE_ROWS: CompareRow[] = [
   { label: 'Profit factor', hint: 'Hrubý zisk / hrubá ztráta.', pick: p => p.metrics.profitFactor === Infinity ? null : p.metrics.profitFactor, fmt: v => v.toFixed(2).replace('.', ','), better: 1 },
   { label: 'Ø R na obchod', hint: 'Průměrný násobek rizika tam, kde je riziko známé.', pick: p => p.metrics.avgR, fmt: v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}R`, better: 1 },
   { label: 'Obchodů za den', hint: 'Průměr na obchodní den.', pick: p => p.tradesPerDay, fmt: v => v.toFixed(1).replace('.', ','), better: 0 },
-  { label: 'Rizikové vzorce', hint: 'Revenge, tilt, navýšení po ztrátě, overtrading… (automatické postřehy).', pick: p => p.metrics.trades ? p.riskPatterns : null, fmt: v => String(v), better: -1 },
+  { label: 'Rizikové vzorce / 10 obch.', hint: 'Revenge, tilt, navýšení po ztrátě, overtrading… (automatické postřehy) přepočtené na 10 obchodů, aby šla porovnat různě aktivní období.', pick: p => p.metrics.trades ? (p.riskPatterns / p.metrics.trades) * 10 : null, fmt: v => v.toFixed(1).replace('.', ','), better: -1 },
   { label: 'Nejhorší den', hint: 'Nejnižší denní výsledek v období.', pick: p => p.worstDay, fmt: fmtMoney, better: 1 },
 ];
 
