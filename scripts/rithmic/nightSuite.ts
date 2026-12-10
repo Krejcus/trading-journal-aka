@@ -301,6 +301,27 @@ const brief = (s: State) => `pozice ${s.positions.map((p) => `${p.netQuantity}@$
       need(await until(flat, 10_000), 'po zavření něco zbylo');
       return '3 → 2 → 1 → 0';
     }],
+    ['S17', 'Market jen se SL (bez TP) → přikoupení Marketem se stejným SL → posun SL obou → zavření (10. 12. 2026)', async () => {
+      const p = px();
+      const sl = grid(p - 40);
+      ok(await entry({ orderType: 'Market', referencePrice: p, stopPrice: sl }), 'Market jen se SL');
+      need(await until(() => net() === 1 && working('stop').length >= 1 && working('target').length === 0), `pozice se SL nevznikla: ${brief(cur())}`);
+      await wait(1_300);
+      // S TP do pozice bez TP nesmí projít a nic nesmí odejít.
+      const refused = await send({ op: 'entry', clientId: cid(), symbol: sym, side: 'Buy', quantity: 1, orderType: 'Market', referencePrice: px(), stopPrice: sl, targetPrice: grid(px() + 40) }, 'přikoupení s TP');
+      need(refused.ok === false && refused.sent === false, `přikoupení s TP mělo být odmítnuto: ${JSON.stringify(refused)}`);
+      ok(await entry({ orderType: 'Market', referencePrice: px(), stopPrice: sl }), 'přikoupení se SL pozice');
+      need(await until(() => net() === 2 && working('stop').reduce((sum, o) => sum + o.quantity - o.filledQuantity, 0) === 2 && working('target').length === 0), `po přikoupení: ${brief(cur())}`);
+      need(working('stop').every((o) => o.price === sl), `SL nohy nejsou na stejné ceně: ${brief(cur())}`);
+      await wait(1_300);
+      const stops = working('stop');
+      ok(await send({ op: 'move-legs', symbol: sym, role: 'stop', price: grid(sl + 4), expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) }, 'posun SL obou'), 'posun SL');
+      need(await until(() => working('stop').every((o) => o.price === grid(sl + 4))), `posun SL: ${brief(cur())}`);
+      need(!cur().blocked, `blok: ${cur().blocked}`);
+      ok(await send({ op: 'flatten', clientId: cid(), symbol: sym }, 'zavření'), 'zavření');
+      need(await until(flat, 10_000), 'po zavření něco zbylo');
+      return '1 ks se SL → 2 ks, jeden SL na ceně → posun → 0';
+    }],
   ];
 
   // Sada sama nic cizího neuklízí: nečistý účet na začátku = konec (pozice nebo příkaz mohou být ruční).
