@@ -63,7 +63,7 @@ export function buildDemoTrades(seed = 7, endDate = new Date(Date.UTC(2026, 11, 
         trades.push({
           id: `demo-${id++}`, accountId: DEMO_ACCOUNT.id, instrument, symbol: instrument, signal: setup, pnl,
           riskAmount, runUp: mfe, drawdown: mae, date, time: `${pad(Math.floor(minute / 60) + 1)}:${pad(minute % 60)}`,
-          direction, outcome: pnl > 20 ? 'Win' : pnl < -20 ? 'Loss' : 'BE', timestamp: ts, entryTime: ts, entryDate: date, exitDate: date,
+          direction, outcome: pnl > 20 ? 'Win' : pnl < -20 ? 'Loss' : 'BE', timestamp: ts + durationMinutes * 60000, entryTime: ts, entryDate: date, exitDate: date,
           duration: `${durationMinutes}m`, durationMinutes, entryPrice: entry, exitPrice: entry + sign * pts,
           stopLoss: entry - sign * riskPts, takeProfit: entry + sign * riskPts * 2, positionSize: contracts,
           emotions: [offPlan || lossesInRow >= 2 ? EMO_BAD[Math.floor(r() * EMO_BAD.length)] : EMO_GOOD[Math.floor(r() * EMO_GOOD.length)]],
