@@ -1226,8 +1226,12 @@ export class LocalExec {
     // Strop částí (každá s vlastní ochranou): posun SL/TP znamená tolik zápisů po sobě, kolik je částí.
     const maxParts = this.maxParts();
     if (legs.brackets.length >= maxParts) return `pozice už má ${legs.brackets.length} ${legs.brackets.length === 1 ? 'část' : legs.brackets.length < 5 ? 'části' : 'částí'} — další přikoupení služba nepustí (strop ${maxParts})`;
+    // Pozice jen se SL ze vstupu (bez TP — Filip tak obchoduje, 9.–10. 12. 2026): přikoupit jde se stejným SL a bez TP.
+    // Všechny části musí být stejného druhu (buď SL+TP, nebo jen SL) — smíšené by posun SL/TP nesrovnal.
+    const stopOnly = legs.brackets.every((bracket) => bracket.stopTicks !== undefined && bracket.targetTicks === undefined);
     for (const bracket of legs.brackets) {
-      if (bracket.stopTicks === undefined || bracket.targetTicks === undefined) return 'pozice nemá SL i TP — přikoupit jde jen do pozice se SL i TP';
+      if (bracket.stopTicks === undefined) return 'pozice nemá SL ze vstupu — přikoupit jde jen do pozice se SL';
+      if (!stopOnly && bracket.targetTicks === undefined) return 'části pozice mají různou ochranu (některé bez TP) — přikoupení nejde';
       const state = this.broker.bracketState(accountId, bracket.entryId).state;
       if (state !== 'protected') return state === 'entry-working' ? 'čeká jiný vstup — přikoupení teď nejde' : 'ochrana pozice není úplná — přikoupení nejde';
     }
@@ -1247,14 +1251,14 @@ export class LocalExec {
         .filter((order): order is BrokerOrder => order !== undefined && !TERMINAL.has(order.status));
       const stops = working('stop');
       const targets = working('target');
-      if (stops.length === 0 || targets.length === 0) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
-      if (stops.reduce((sum, order) => sum + remaining(order), 0) !== targets.reduce((sum, order) => sum + remaining(order), 0)) return 'SL a TP části pozice nekryjí stejné množství — přikoupení nejde';
+      if (stops.length === 0 || (stopOnly ? targets.length !== 0 : targets.length === 0)) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
+      if (!stopOnly && stops.reduce((sum, order) => sum + remaining(order), 0) !== targets.reduce((sum, order) => sum + remaining(order), 0)) return 'SL a TP části pozice nekryjí stejné množství — přikoupení nejde';
       counted += stops.length + targets.length;
     }
     // Všechny nohy na kontraktu patří některé z těchto ochran (nic navíc).
     if (counted !== legs.stops.length + legs.targets.length) return 'ochrana pozice není v očekávaném tvaru — přikoupení nejde';
     const open = (list: BrokerOrder[]) => list.reduce((sum, order) => sum + (order.quantity - order.filledQuantity), 0);
-    if (open(legs.stops) !== Math.abs(net) || open(legs.targets) !== Math.abs(net)) return 'SL/TP nekryjí celou pozici — přikoupení nejde';
+    if (open(legs.stops) !== Math.abs(net) || (stopOnly ? legs.targets.length !== 0 : open(legs.targets) !== Math.abs(net))) return 'SL/TP nekryjí celou pozici — přikoupení nejde';
     const stopAt = new Set(legs.stops.map((order) => order.stopPrice));
     const targetAt = new Set(legs.targets.map((order) => order.limitPrice));
     // Ochrana části se u burzy počítá od ceny VYPLNĚNÍ, takže přikoupení Marketem skončí o skluz vedle (změřeno).
@@ -1264,6 +1268,12 @@ export class LocalExec {
       const values = [...set].filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
       return values.length === set.size && values.length > 0 && Math.max(...values) - Math.min(...values) <= tolerance;
     };
+    if (stopOnly) {
+      if (!tight(stopAt)) return 'SL částí pozice se liší víc, než dovoluje skluz — nejdřív je srovnej posunem';
+      if (targetPrice !== undefined) return 'pozice má jen SL — přikoupení musí mít stejný SL a žádný TP (TP pak přidej na celou pozici)';
+      if (stopPrice === undefined || !stopAt.has(stopPrice)) return `přikoupení musí mít SL pozice (SL ${[...stopAt].join(' / ')})`;
+      return null;
+    }
     if (!tight(stopAt) || !tight(targetAt)) return 'SL nebo TP částí pozice se liší víc, než dovoluje skluz — nejdřív je srovnej posunem';
     if (stopPrice === undefined || targetPrice === undefined || !stopAt.has(stopPrice) || !targetAt.has(targetPrice)) {
       return `přikoupení musí mít SL a TP pozice (SL ${[...stopAt].join(' / ')}, TP ${[...targetAt].join(' / ')})`;

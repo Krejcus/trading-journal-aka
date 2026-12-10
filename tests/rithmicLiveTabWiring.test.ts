@@ -572,3 +572,14 @@ describe('události obchodu po přepnutí účtu pohledu (8. 12. 2026)', () => {
     expect(block).toMatch(/seen\.current = null;/);
   });
 });
+
+describe('přikoupení do pozice jen se SL (10. 12. 2026)', () => {
+  it('lístek nabídne přikoupení i bez TP pozice a převezme jen SL', () => {
+    const hook = readFileSync(new URL('../hooks/useRithmicLocalTrading.ts', import.meta.url), 'utf8');
+    const ticket = readFileSync(new URL('../components/LiveOrderTicket.tsx', import.meta.url), 'utf8');
+    expect(hook).toContain('const stopOnly = !targetOrder && legView.targets.length === 0;');
+    expect(hook).toContain('targetPrice: targetOrder?.price ?? null');
+    expect(ticket).toContain('(scaleIn.stopLoss == null && scaleIn.targetPrice != null)) return;');
+  });
+});
+

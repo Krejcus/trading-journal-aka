@@ -655,7 +655,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   entryReadyRef.current = entryReady && !!limits && !!hello?.account && !hello.closeOnly && !uncertain.some(item => !item.confirmed);
   const maxContracts = limits ? Math.min(limits.order, Math.max(limits.buy, limits.sell)) : 0;
   const IN_POSITION = state?.multiEntry === true ? 'Vstup proti otevřené pozici nejde — pozici zavři (nebo z pozice bez SL/TP odeber lištou).'
-    : 'V pozici jde jen přikoupit Marketem do pozice se SL i TP (stejné SL/TP).';
+    : 'V pozici jde jen přikoupit Marketem se SL (a TP) pozice.';
   const NOT_READY = 'Spojení s Rithmicem není připravené — nic se neodeslalo.';
   const inPosition = Boolean(state?.positions.some((item) => item.symbol === hello?.symbol));
   // Zastavení / blokace stálého obchodu: jen zobrazení důvodu — vstup odmítne služba sama.
@@ -847,7 +847,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
       const reason = quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.' : null;
       return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: null, targetPrice: null, canAdd: reason === null, reason, pendingAdd: null };
     }
-    if (!own(legView.stops) || !own(legView.targets) || !stopOrder || !targetOrder) return null;
+    // Pozice jen se SL ze vstupu (bez TP, 10. 12. 2026): přikoupení převezme SL pozice a TP nemá.
+    const stopOnly = !targetOrder && legView.targets.length === 0;
+    if (!own(legView.stops) || !stopOrder || (!stopOnly && (!own(legView.targets) || !targetOrder))) return null;
     // Čekající přikoupení (Limit do otevřené pozice): vlastní čára s ×; po zavření pozice ho služba sama zruší.
     const waitingAdd = orders.find((order) => order.role === 'entry' && order.status === 'working' && order.tag?.startsWith('ui-add-') && order.price !== undefined);
     const parts = new Set(legView.stops.map((order) => order.entryId ?? order.orderId)).size;
@@ -855,8 +857,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
       // Části = vstupy s ochranou; vstup vyplněný po částech má víc sad SL/TP, ale je to pořád jedna část (8. 12. 2026).
       : parts >= maxParts ? `Pozice už má ${parts} částí — další přikoupení služba nepustí.`
       : quantity >= (net.netQuantity > 0 ? limits?.buy ?? 0 : limits?.sell ?? 0) ? 'Pozice dosáhla limitu.'
-      : open(legView.stops) !== quantity || open(legView.targets) !== quantity ? 'SL/TP nekryjí celou pozici — přikoupení nejde.' : null;
-    return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: stopOrder.price ?? null, targetPrice: targetOrder.price ?? null, canAdd: reason === null, reason,
+      : open(legView.stops) !== quantity || (!stopOnly && open(legView.targets) !== quantity) ? 'SL/TP nekryjí celou pozici — přikoupení nejde.' : null;
+    return { side: net.netQuantity > 0 ? 'buy' : 'sell', quantity, stopLoss: stopOrder.price ?? null, targetPrice: targetOrder?.price ?? null, canAdd: reason === null, reason,
       pendingAdd: waitingAdd ? { price: waitingAdd.price ?? null, quantity: waitingAdd.quantity, orderType: 'Limit' } : null };
   }, [state?.bareAdd, maxParts, orders.some((order) => order.status === 'working'), waitingEntriesKey, limits, net?.netQuantity, legView.note, legView.stops.map((order) => order.entryId ?? order.orderId).join('|'), legView.stops.length, legView.targets.length, stopOrder?.price, targetOrder?.price, stopOrder?.tag, targetOrder?.tag]); // eslint-disable-line react-hooks/exhaustive-deps
   // Pozice hlídaná jen samostatným SL na celé množství (a nic jiného na kontraktu): přikoupení holým Marketem, služba
