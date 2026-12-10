@@ -104,6 +104,16 @@ describe('záložka Kopírka dostane peníze všech účtů (jen zobrazení)', (
     expect(view.accounts.L).toMatchObject({ realizedToday: -110, feesToday: 10, balance: 48649, dailyLossLimit: 1200, drawdownLeft: 649 });
     expect(view.accounts.F).toMatchObject({ realizedToday: 48, feesToday: 2, balance: 50053.5, dailyLossLimit: 1200, drawdownLeft: 2048 });
     expect(view.accounts.X).toMatchObject({ realizedToday: null, balance: null, dailyLossLimit: null, drawdownLeft: null });
+    // Appka se dívá na F (9. 12. 2026: pohled TEST015, účet grafu TEST014): P&L z tepu patří F, ne účtu grafu L.
+    const viewed = rithmicCopierViewFromStatus(status, {
+      system: 'LucidTrading', symbol: 'MNQZ6', price: null, pointValue: 2, chartClosedPnl: -834, chartFees: 0, viewAccount: 'F',
+      serviceAccounts: [
+        { name: 'L', closedPnl: 40, fees: 0, cash: 48759, minBalance: 48000, lossLimit: 1200 },
+        { name: 'F', closedPnl: -800, fees: 0, cash: 50005.5, minBalance: 48005.5, lossLimit: 1200 },
+      ],
+    });
+    expect(viewed.accounts.L.realizedToday).toBe(40);
+    expect(viewed.accounts.F.realizedToday).toBe(-834);
   });
 });
 
