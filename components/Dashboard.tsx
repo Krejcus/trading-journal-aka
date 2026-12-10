@@ -55,6 +55,9 @@ import {
   Sparkles,
   Droplets,
   Undo2,
+  Gauge,
+  Grid3x3,
+  Waves,
 } from 'lucide-react';
 import { fmtUsd as labFmtUsd, type LeakFinding } from '../services/labAnalytics';
 import DailyFocusWidget from './DailyFocusWidget';
@@ -119,6 +122,7 @@ import { Responsive as ResponsiveGridLayout, useContainerWidth, verticalCompacto
 import type { Compactor } from 'react-grid-layout/core';
 import type { Layout, LayoutItem } from 'react-grid-layout';
 import { perfMarkOnce } from '../lib/perfTrace';
+import { TraderScoreWidget, InsightsFeedWidget, BreakdownWidget, TimeHeatmapWidget, UnderwaterWidget, DistributionWidget } from './insights/EdgeWidgets';
 
 // react-grid-layout configuration
 const GRID_BREAKPOINTS = { xxl: 1920, lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 };
@@ -813,6 +817,12 @@ const MASTER_WIDGET_LIST = [
   { id: 'calendar', label: 'Obchodní Kalendář', category: 'Analýza', icon: <CalendarIcon size={18} />, description: 'Denní zisky v kalendáři.', preview: <div className={`${COLORS.textProfit} font-black text-xs`}>Green Month</div>, defaultRowSpan: 3 },
   { id: 'daily_focus', label: 'Dnes Hlídat', category: 'Chování', icon: <Target size={18} />, description: 'Aktivní Iron Rules a checklisty z AI Coache — připomínka co dnes hlídat.', preview: <div className="text-blue-500 font-black text-xs">📋 3 pravidla</div>, defaultRowSpan: 2 },
   { id: 'lab_top_leak', label: 'Největší Leak (Lab)', category: 'Chování', icon: <Droplets size={18} />, description: 'Top nález deterministických Lab detektorů — co tě teď stojí nejvíc peněz.', preview: <div className="text-rose-500 font-black text-xs">Revenge −$420</div>, defaultRowSpan: 1 },
+  { id: 'trader_score', label: 'Skóre tradera', category: 'Analýza', icon: <Gauge size={18} />, description: 'Jedno číslo 0–100 ze šesti os výkonu a disciplíny, s trendem.', preview: <div className="text-violet-400 font-black text-lg">78</div>, defaultRowSpan: 2 },
+  { id: 'auto_insights', label: 'Automatické postřehy', category: 'Chování', icon: <Sparkles size={18} />, description: 'Revenge, tilt, overtrading, ze zisku do ztráty — i s tím, kolik to stálo.', preview: <div className="text-amber-400 font-black text-xs">Tilt −$420</div>, defaultRowSpan: 2 },
+  { id: 'breakdown_explorer', label: 'Rozpad výkonu', category: 'Analýza', icon: <LayoutGrid size={18} />, description: 'Výsledky podle setupu, instrumentu, dne, hodiny, emocí, chyb a dalších.', preview: <div className="text-sky-400 font-black text-xs">Setup · Den · Hodina</div>, defaultRowSpan: 2 },
+  { id: 'time_heatmap', label: 'Heatmapa den × hodina', category: 'Analýza', icon: <Grid3x3 size={18} />, description: 'Kdy v týdnu a v jakou hodinu vyděláváš a kdy proděláváš.', preview: <div className="grid grid-cols-4 gap-0.5 w-16">{[0.8,0.3,-0.5,0.6,-0.2,0.9,0.1,-0.7].map((v,i)=><div key={i} className="h-2 rounded-sm" style={{background: v>0?`rgba(16,185,129,${v})`:`rgba(244,63,94,${-v})`}} />)}</div>, defaultRowSpan: 2 },
+  { id: 'underwater', label: 'Podvodní křivka', category: 'Analýza', icon: <Waves size={18} />, description: 'Hloubka a délka propadů pod vrcholem účtu a doba zotavení.', preview: <div className="text-cyan-400 font-black text-xs">−$1 240 · 9 dní</div>, defaultRowSpan: 2 },
+  { id: 'result_distribution', label: 'Rozložení výsledků', category: 'Analýza', icon: <BarChart3 size={18} />, description: 'Histogram výsledků v R nebo v dolarech, medián a závislost na top obchodech.', preview: <div className="text-indigo-400 font-black text-xs">−1R … +3R</div>, defaultRowSpan: 2 },
   { id: 'bt_avg_r', label: 'Avg R / Expectancy', category: 'Backtest', icon: <Target size={18} />, description: 'Průměrný R-multiple a expectancy na obchod.', preview: <div className="text-violet-500 font-black text-xl">+1.38R</div>, defaultRowSpan: 1 },
   { id: 'bt_confluence_wr', label: 'WR dle confluencí', category: 'Backtest', icon: <Layers size={18} />, description: 'Win rate podle počtu confluencí — testuje „víc confluencí = vyšší WR".', preview: <div className="text-violet-500 font-black text-xs">0→4+ conf.</div>, defaultRowSpan: 2 },
   { id: 'bt_sample_size', label: 'Sample-size', category: 'Backtest', icon: <BarChart3 size={18} />, description: 'Statistická důvěra tvého vzorku obchodů.', preview: <div className="text-violet-500 font-black text-xs">solidní vzorek</div>, defaultRowSpan: 1 },
@@ -826,6 +836,7 @@ const BACKTEST_WIDGET_IDS = new Set<string>([
   'streak', 'discipline_streak',
   'equity', 'winners_losers', 'monthly_performance', 'session_performance', 'hourly_edge', 'daily_edge', 'calendar',
   'lab_top_leak',
+  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution',
   'bt_avg_r', 'bt_confluence_wr', 'bt_sample_size', 'bt_monte_carlo',
 ]);
 
@@ -2319,6 +2330,12 @@ const Dashboard: React.FC<DashboardProps> = ({
         />
       );
       case 'calendar': return <div className="h-full flex flex-col"><DashboardCalendar trades={stats.trades} preps={preps} reviews={reviews} theme={theme} accounts={accounts} emotions={emotions} pnlFormat={pnlDisplayMode} initialBalance={stats.initialBalance} user={user!} exchangeRates={exchangeRates} onAnalyzeWithAI={onAnalyzeWithAI} onOpenTrade={trade => setSelectedTradeId(trade.id)} /></div>;
+      case 'trader_score': return <TraderScoreWidget trades={stats.trades} theme={theme} />;
+      case 'auto_insights': return <InsightsFeedWidget trades={stats.trades} theme={theme} onOpenTrade={id => setSelectedTradeId(id)} />;
+      case 'breakdown_explorer': return <BreakdownWidget trades={stats.trades} theme={theme} />;
+      case 'time_heatmap': return <TimeHeatmapWidget trades={stats.trades} theme={theme} />;
+      case 'underwater': return <UnderwaterWidget trades={stats.trades} theme={theme} initialBalance={stats.initialBalance} />;
+      case 'result_distribution': return <DistributionWidget trades={stats.trades} theme={theme} />;
       case 'daily_focus': return <DailyFocusWidget ironRules={ironRules} theme={theme} onManage={onNavigateToSettings} />;
       case 'bt_avg_r': {
         const valid = stats.trades.filter(t => t.executionStatus !== 'Missed');

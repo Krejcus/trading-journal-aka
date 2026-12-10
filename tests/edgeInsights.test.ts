@@ -1,0 +1,181 @@
+import { describe, expect, it } from 'vitest';
+import type { Trade } from '../types';
+import {
+  breakdown, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
+  summarizeInsights, timeHeatmap, underwater, TRADER_SCORE_MIN_SAMPLE,
+} from '../lib/edgeInsights';
+
+let seq = 0;
+/** Obchod se vstupem v místním čase daného dne (h:m), délkou v minutách. */
+const trade = (day: string, h: number, m: number, pnl: number, extra: Partial<Trade> = {}): Trade => {
+  const [y, mo, d] = day.split('-').map(Number);
+  const at = new Date(y, mo - 1, d, h, m).getTime();
+  return {
+    id: `t${++seq}`, accountId: 'a', signal: 'Setup A', pnl, runUp: 0, drawdown: 0, date: day, direction: 'Long', timestamp: at, entryTime: at,
+    duration: '5m', durationMinutes: 5, positionSize: 2, riskAmount: 100, ...extra,
+  } as Trade;
+};
+
+describe('groupMetrics', () => {
+  it('počítá WR bez BE, PF, průměry a R', () => {
+    const m = groupMetrics([trade('2026-12-01', 15, 0, 200), trade('2026-12-01', 15, 30, -100), trade('2026-12-01', 16, 0, 0)]);
+    expect(m.trades).toBe(3);
+    expect(m.breakEven).toBe(1);
+    expect(m.winRate).toBe(50);
+    expect(m.profitFactor).toBe(2);
+    expect(m.net).toBe(100);
+    expect(m.avgR).toBeCloseTo(1 / 3);
+    expect(m.rCoverage).toBe(3);
+  });
+  it('PF je Infinity bez ztrát a null bez obchodů', () => {
+    expect(groupMetrics([trade('2026-12-01', 15, 0, 50)]).profitFactor).toBe(Infinity);
+    expect(groupMetrics([]).profitFactor).toBeNull();
+  });
+});
+
+describe('executedTrades', () => {
+  it('vynechá nevzaté obchody a řadí podle vstupu', () => {
+    const late = trade('2026-12-02', 10, 0, 10);
+    const early = trade('2026-12-01', 10, 0, 10);
+    const missed = trade('2026-12-01', 9, 0, 500, { executionStatus: 'Missed' });
+    expect(executedTrades([late, missed, early]).map(t => t.id)).toEqual([early.id, late.id]);
+  });
+});
+
+describe('detectInsights', () => {
+  it('najde revenge vstup a navýšení po ztrátě', () => {
+    const loss = trade('2026-12-01', 15, 0, -200, { durationMinutes: 5 });
+    const revenge = trade('2026-12-01', 15, 7, -300, { positionSize: 4 });
+    const insights = detectInsights([loss, revenge]);
+    const kinds = insights.map(i => i.kind).sort();
+    expect(kinds).toEqual(['revenge', 'size_up_after_loss']);
+    expect(insights.find(i => i.kind === 'revenge')!.impact).toBe(-300);
+  });
+  it('vstup dlouho po ztrátě není revenge', () => {
+    const insights = detectInsights([trade('2026-12-01', 15, 0, -200), trade('2026-12-01', 16, 0, 100)]);
+    expect(insights.some(i => i.kind === 'revenge')).toBe(false);
+  });
+  it('najde tilt (3 ztráty a obchoduje dál) a green-to-red', () => {
+    const day = [
+      trade('2026-12-03', 15, 0, 400),
+      trade('2026-12-03', 15, 30, -150), trade('2026-12-03', 16, 0, -150), trade('2026-12-03', 16, 30, -150),
+      trade('2026-12-03', 17, 0, -100),
+    ];
+    const insights = detectInsights(day);
+    const tilt = insights.find(i => i.kind === 'tilt_session')!;
+    expect(tilt.tradeIds).toEqual([day[4].id]);
+    expect(tilt.impact).toBe(-100);
+    const g2r = insights.find(i => i.kind === 'green_to_red')!;
+    expect(g2r.impact).toBe(-(400 - -150));
+  });
+  it('overtrading proti průměru předchozích dnů', () => {
+    const trades: Trade[] = [];
+    for (let d = 1; d <= 6; d++) trades.push(trade(`2026-11-0${d}`, 15, 0, 50), trade(`2026-11-0${d}`, 16, 0, 50));
+    for (let k = 0; k < 6; k++) trades.push(trade('2026-11-09', 14 + k, 0, -20));
+    const o = detectInsights(trades).filter(i => i.kind === 'overtrading_day');
+    expect(o).toHaveLength(1);
+    expect(o[0].day).toBe('2026-11-09');
+  });
+  it('souhrn řadí podle dopadu', () => {
+    const s = summarizeInsights([
+      { id: 'a', kind: 'revenge', severity: 'high', day: 'x', tradeIds: [], title: '', detail: '', impact: -50 },
+      { id: 'b', kind: 'tilt_session', severity: 'high', day: 'x', tradeIds: [], title: '', detail: '', impact: -500 },
+      { id: 'c', kind: 'revenge', severity: 'high', day: 'x', tradeIds: [], title: '', detail: '', impact: -60 },
+    ]);
+    expect(s.map(x => x.kind)).toEqual(['tilt_session', 'revenge']);
+    expect(s[1].count).toBe(2);
+    expect(s[1].impact).toBe(-110);
+  });
+});
+
+describe('computeTraderScore', () => {
+  it('pod minimálním vzorkem vrací total null', () => {
+    const s = computeTraderScore([trade('2026-12-01', 15, 0, 100)]);
+    expect(s.total).toBeNull();
+    expect(s.axes).toHaveLength(6);
+  });
+  it('lepší obchodník má vyšší skóre', () => {
+    const good: Trade[] = [];
+    const bad: Trade[] = [];
+    for (let i = 0; i < 30; i++) {
+      const day = `2026-10-${String(1 + i).padStart(2, '0')}`;
+      good.push(trade(day, 15, 0, i % 3 === 0 ? -100 : 220, { planAdherence: 'Yes' }));
+      bad.push(trade(day, 15, 0, i % 3 === 0 ? 120 : -100, { planAdherence: i % 2 ? 'No' : 'Yes' }));
+    }
+    expect(good.length).toBeGreaterThanOrEqual(TRADER_SCORE_MIN_SAMPLE);
+    const g = computeTraderScore(good).total!;
+    const b = computeTraderScore(bad).total!;
+    expect(g).toBeGreaterThan(70);
+    expect(b).toBeLessThan(30);
+    for (const axis of computeTraderScore(good).axes) {
+      expect(axis.score).toBeGreaterThanOrEqual(0);
+      expect(axis.score).toBeLessThanOrEqual(100);
+    }
+  });
+});
+
+describe('breakdown', () => {
+  it('rozpadne podle setupu a řadí podle výsledku', () => {
+    const rows = breakdown([
+      trade('2026-12-01', 15, 0, 100, { signal: 'A' }), trade('2026-12-01', 16, 0, -300, { signal: 'B' }), trade('2026-12-02', 15, 0, 50, { signal: 'A' }),
+    ], 'setup');
+    expect(rows.map(r => r.key)).toEqual(['A', 'B']);
+    expect(rows[0].net).toBe(150);
+  });
+  it('emoce: obchod s víc emocemi patří do každé', () => {
+    const rows = breakdown([trade('2026-12-01', 15, 0, 100, { emotions: ['Klid', 'FOMO'] })], 'emotion');
+    expect(rows.map(r => r.key).sort()).toEqual(['FOMO', 'Klid']);
+  });
+  it('den v týdnu začíná pondělím', () => {
+    const rows = breakdown([trade('2026-12-06', 15, 0, 1), trade('2026-12-07', 15, 0, 1)], 'weekday'); // ne, po
+    expect(rows.map(r => r.key)).toEqual(['Pondělí', 'Neděle']);
+  });
+});
+
+describe('timeHeatmap', () => {
+  it('seskupí podle dne a hodiny', () => {
+    const h = timeHeatmap([trade('2026-12-07', 15, 10, 100), trade('2026-12-07', 15, 40, -40), trade('2026-12-08', 16, 0, -10)]);
+    expect(h.hours).toEqual([15, 16]);
+    const monday15 = h.cells.find(c => c.weekday === 0 && c.hour === 15)!;
+    expect(monday15.net).toBe(60);
+    expect(monday15.trades).toBe(2);
+    expect(h.maxAbs).toBe(60);
+  });
+});
+
+describe('underwater', () => {
+  it('max propad, aktuální propad a doba pod vrcholem', () => {
+    const u = underwater([
+      trade('2026-12-01', 15, 0, 500), trade('2026-12-02', 15, 0, -300), trade('2026-12-04', 15, 0, -100), trade('2026-12-07', 15, 0, 600),
+      trade('2026-12-08', 15, 0, -50),
+    ], 10_000);
+    expect(u.maxDrawdown).toBe(-400);
+    expect(u.maxDrawdownPct).toBeCloseTo((-400 / 10_500) * 100);
+    expect(u.currentDrawdown).toBe(-50);
+    expect(u.longestDays).toBe(3);
+    expect(u.avgRecoveryDays).toBe(6);
+    expect(u.currentDays).toBe(1);
+  });
+});
+
+describe('resultDistribution', () => {
+  it('používá R, když ho má většina obchodů', () => {
+    const d = resultDistribution([trade('2026-12-01', 15, 0, 200), trade('2026-12-01', 16, 0, -100), trade('2026-12-02', 15, 0, 50)]);
+    expect(d.unit).toBe('R');
+    expect(d.sample).toBe(3);
+    expect(d.buckets.reduce((a, b) => a + b.count, 0)).toBe(3);
+  });
+  it('bez rizika spadne na dolary', () => {
+    const d = resultDistribution([trade('2026-12-01', 15, 0, 200, { riskAmount: undefined }), trade('2026-12-01', 16, 0, -100, { riskAmount: undefined })]);
+    expect(d.unit).toBe('USD');
+    expect(d.buckets.reduce((a, b) => a + b.count, 0)).toBe(2);
+  });
+});
+
+describe('dailySeries', () => {
+  it('sečte den', () => {
+    expect(dailySeries([trade('2026-12-01', 15, 0, 100), trade('2026-12-01', 16, 0, -30)])).toEqual([
+      expect.objectContaining({ day: '2026-12-01', net: 70 }),
+    ]);
+  });
+});

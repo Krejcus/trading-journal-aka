@@ -1,0 +1,603 @@
+import type { Trade } from '../types';
+import { getTradeEntryDate } from '../services/tradeTime';
+import { tradeRMultiple } from '../utils/tradeRisk';
+
+/**
+ * Edge Insights — čistě zobrazovací analytika deníku (skóre tradera, automatické
+ * postřehy, rozpad výkonu, heatmapa, podvodní křivka, rozložení výsledků).
+ * Nic tu nečte brokera ani neřídí obchodování: vstupem jsou jen obchody deníku.
+ * Nevzaté obchody (`executionStatus: 'Missed'`) se nikde nepočítají.
+ */
+
+// ── Základ ───────────────────────────────────────────────────────────────────
+
+export const isBreakEvenTrade = (t: Trade) => t.isBE === true || t.outcome === 'BE' || (t.pnl || 0) === 0;
+export const isWinTrade = (t: Trade) => !isBreakEvenTrade(t) && (t.pnl || 0) > 0;
+export const isLossTrade = (t: Trade) => !isBreakEvenTrade(t) && (t.pnl || 0) < 0;
+
+/** Vzaté obchody seřazené podle vstupu (nevzaté se vynechají). */
+export function executedTrades(trades: readonly Trade[]): Trade[] {
+  return trades
+    .filter(t => t.executionStatus !== 'Missed' && Number.isFinite(t.pnl))
+    .map(t => ({ t, at: entryMs(t) }))
+    .filter(x => Number.isFinite(x.at))
+    .sort((a, b) => a.at - b.at)
+    .map(x => x.t);
+}
+
+export function entryMs(t: Trade): number {
+  return getTradeEntryDate(t).getTime();
+}
+
+/** Odhad výstupu: vstup + délka držení (minuty). Bez délky = vstup. */
+export function exitMs(t: Trade): number {
+  const minutes = Number.isFinite(t.durationMinutes) && t.durationMinutes > 0 ? t.durationMinutes : 0;
+  return entryMs(t) + minutes * 60_000;
+}
+
+/** Obchodní den obchodu (YYYY-MM-DD) — `date` z deníku, jinak den vstupu v místním čase. */
+export function tradeDay(t: Trade): string {
+  if (typeof t.date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(t.date)) return t.date.slice(0, 10);
+  const d = getTradeEntryDate(t);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+const sum = (values: readonly number[]) => values.reduce((a, b) => a + b, 0);
+const mean = (values: readonly number[]) => values.length ? sum(values) / values.length : 0;
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+/** Lineární převod hodnoty na 0–100 mezi `bad` a `good`. */
+const scale = (v: number, bad: number, good: number) => clamp(((v - bad) / (good - bad)) * 100, 0, 100);
+
+function groupBy<K>(trades: readonly Trade[], key: (t: Trade) => K): Map<K, Trade[]> {
+  const map = new Map<K, Trade[]>();
+  for (const t of trades) {
+    const k = key(t);
+    const list = map.get(k);
+    if (list) list.push(t); else map.set(k, [t]);
+  }
+  return map;
+}
+
+// ── Souhrnné metriky skupiny ─────────────────────────────────────────────────
+
+export interface GroupMetrics {
+  trades: number;
+  wins: number;
+  losses: number;
+  breakEven: number;
+  /** Win rate bez BE obchodů, 0–100; null bez rozhodnutých obchodů. */
+  winRate: number | null;
+  net: number;
+  avg: number;
+  avgWin: number;
+  avgLoss: number;
+  /** Hrubý zisk / hrubá ztráta; Infinity bez ztrát, null bez obchodů. */
+  profitFactor: number | null;
+  /** Průměrné R tam, kde je známé riziko; null když R chybí. */
+  avgR: number | null;
+  /** Kolik obchodů má známé R. */
+  rCoverage: number;
+  avgDurationMin: number | null;
+}
+
+export function groupMetrics(trades: readonly Trade[]): GroupMetrics {
+  const wins = trades.filter(isWinTrade);
+  const losses = trades.filter(isLossTrade);
+  const breakEven = trades.length - wins.length - losses.length;
+  const gp = sum(wins.map(t => t.pnl));
+  const gl = Math.abs(sum(losses.map(t => t.pnl)));
+  const decided = wins.length + losses.length;
+  const rs = trades.map(t => tradeRMultiple(t)).filter((v): v is number => v !== null);
+  const durations = trades.map(t => t.durationMinutes).filter(v => Number.isFinite(v) && v > 0);
+  const net = sum(trades.map(t => t.pnl || 0));
+  return {
+    trades: trades.length,
+    wins: wins.length,
+    losses: losses.length,
+    breakEven,
+    winRate: decided ? (wins.length / decided) * 100 : null,
+    net,
+    avg: trades.length ? net / trades.length : 0,
+    avgWin: wins.length ? gp / wins.length : 0,
+    avgLoss: losses.length ? -gl / losses.length : 0,
+    profitFactor: !trades.length ? null : gl > 0 ? gp / gl : gp > 0 ? Infinity : null,
+    avgR: rs.length ? mean(rs) : null,
+    rCoverage: rs.length,
+    avgDurationMin: durations.length ? mean(durations) : null,
+  };
+}
+
+// ── Denní řada ───────────────────────────────────────────────────────────────
+
+export interface DaySummary { day: string; net: number; trades: Trade[] }
+
+export function dailySeries(trades: readonly Trade[]): DaySummary[] {
+  const byDay = groupBy(executedTrades(trades), tradeDay);
+  return [...byDay.entries()]
+    .map(([day, list]) => ({ day, net: sum(list.map(t => t.pnl || 0)), trades: list }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+}
+
+// ── Skóre tradera ────────────────────────────────────────────────────────────
+
+export type ScoreAxisId = 'winRate' | 'profitFactor' | 'payoff' | 'recovery' | 'consistency' | 'discipline';
+
+export interface ScoreAxis {
+  id: ScoreAxisId;
+  label: string;
+  /** 0–100 */
+  score: number;
+  /** Lidsky čitelná hodnota (např. „1,62“, „54 %“). */
+  value: string;
+  hint: string;
+}
+
+export interface TraderScore {
+  /** Celkové skóre 0–100, null pod minimálním vzorkem. */
+  total: number | null;
+  axes: ScoreAxis[];
+  sample: number;
+  minSample: number;
+  /** Rozdíl proti předchozímu stejně dlouhému období (posledních N vs. předchozích N obchodů). */
+  delta: number | null;
+}
+
+export const TRADER_SCORE_MIN_SAMPLE = 10;
+
+const SCORE_WEIGHTS: Record<ScoreAxisId, number> = {
+  winRate: 0.15, profitFactor: 0.25, payoff: 0.15, recovery: 0.15, consistency: 0.15, discipline: 0.15,
+};
+
+const fmtNum = (v: number, digits = 2) => v.toLocaleString('cs-CZ', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+
+function maxDrawdownOf(trades: readonly Trade[]): number {
+  let equity = 0, peak = 0, maxDd = 0;
+  for (const t of trades) {
+    equity += t.pnl || 0;
+    peak = Math.max(peak, equity);
+    maxDd = Math.max(maxDd, peak - equity);
+  }
+  return maxDd;
+}
+
+function scoreAxes(trades: readonly Trade[]): ScoreAxis[] {
+  const m = groupMetrics(trades);
+  const wr = m.winRate ?? 0;
+  const pf = m.profitFactor === null ? 0 : m.profitFactor === Infinity ? 3 : m.profitFactor;
+  const payoff = m.avgLoss < 0 ? m.avgWin / Math.abs(m.avgLoss) : m.avgWin > 0 ? 3 : 0;
+  const maxDd = maxDrawdownOf(trades);
+  const recovery = maxDd > 0 ? m.net / maxDd : m.net > 0 ? 5 : 0;
+  const days = dailySeries(trades);
+  const greenDays = days.filter(d => d.net > 0);
+  const greenShare = days.length ? greenDays.length / days.length : 0;
+  const totalGreen = sum(greenDays.map(d => d.net));
+  // Konzistence po vzoru prop firem: nejlepší den by neměl tvořit většinu zisku.
+  const bestDayShare = totalGreen > 0 ? Math.max(...greenDays.map(d => d.net)) / totalGreen : 1;
+  const consistency = 0.5 * scale(greenShare, 0.3, 0.7) + 0.5 * scale(1 - bestDayShare, 0.5, 0.85);
+  const judged = trades.filter(t => t.planAdherence || t.executionStatus === 'Valid' || t.executionStatus === 'Invalid' || typeof t.isValid === 'boolean');
+  const onPlan = judged.filter(t => t.planAdherence === 'Yes' || (t.planAdherence == null && t.executionStatus !== 'Invalid' && t.isValid !== false));
+  const partial = judged.filter(t => t.planAdherence === 'Partial').length;
+  const disciplineRatio = judged.length ? (onPlan.length + partial * 0.5) / judged.length : null;
+  return [
+    { id: 'winRate', label: 'Win rate', score: scale(wr, 30, 65), value: `${fmtNum(wr, 0)} %`, hint: 'Podíl výher bez BE. 30 % = 0 bodů, 65 % = 100 bodů.' },
+    { id: 'profitFactor', label: 'Profit factor', score: scale(pf, 0.8, 2.5), value: m.profitFactor === Infinity ? '∞' : fmtNum(pf), hint: 'Hrubý zisk / hrubá ztráta. 0,8 = 0 bodů, 2,5 = 100 bodů.' },
+    { id: 'payoff', label: 'Výhra / ztráta', score: scale(payoff, 0.6, 2.5), value: fmtNum(payoff), hint: 'Průměrná výhra / průměrná ztráta. 0,6 = 0 bodů, 2,5 = 100 bodů.' },
+    { id: 'recovery', label: 'Zotavení', score: scale(recovery, 0, 4), value: fmtNum(recovery), hint: 'Čistý zisk / největší propad. Jak rychle vyděláš zpět svůj nejhorší propad. 4 a víc = 100 bodů.' },
+    { id: 'consistency', label: 'Konzistence', score: consistency, value: `${fmtNum(greenShare * 100, 0)} % dnů`, hint: 'Podíl ziskových dnů a jak moc stojí výsledek na jednom dni (pravidlo konzistence prop firem).' },
+    { id: 'discipline', label: 'Disciplína', score: disciplineRatio === null ? 50 : scale(disciplineRatio, 0.6, 0.98), value: disciplineRatio === null ? 'bez hodnocení' : `${fmtNum(disciplineRatio * 100, 0)} %`, hint: 'Podíl obchodů podle plánu (validní / dodržený plán). Bez hodnocení = neutrálních 50 bodů.' },
+  ];
+}
+
+const weighted = (axes: ScoreAxis[]) => Math.round(sum(axes.map(a => a.score * SCORE_WEIGHTS[a.id])));
+
+export function computeTraderScore(trades: readonly Trade[], window = 50): TraderScore {
+  const list = executedTrades(trades);
+  const axes = scoreAxes(list);
+  if (list.length < TRADER_SCORE_MIN_SAMPLE) return { total: null, axes, sample: list.length, minSample: TRADER_SCORE_MIN_SAMPLE, delta: null };
+  let delta: number | null = null;
+  if (list.length >= window * 2) {
+    const recent = weighted(scoreAxes(list.slice(-window)));
+    const previous = weighted(scoreAxes(list.slice(-window * 2, -window)));
+    delta = recent - previous;
+  }
+  return { total: weighted(axes), axes, sample: list.length, minSample: TRADER_SCORE_MIN_SAMPLE, delta };
+}
+
+// ── Automatické postřehy ─────────────────────────────────────────────────────
+
+export type InsightKind = 'revenge' | 'size_up_after_loss' | 'overtrading_day' | 'tilt_session' | 'green_to_red' | 'outsized_loss';
+
+export interface Insight {
+  id: string;
+  kind: InsightKind;
+  severity: 'high' | 'medium' | 'low';
+  day: string;
+  /** Obchody, ze kterých je spočtený dopad (ty, které „za to můžou“). */
+  tradeIds: Array<string | number>;
+  /** Souvislost bez dopadu (např. ztráta, po které přišel revenge vstup). */
+  contextTradeIds?: Array<string | number>;
+  title: string;
+  detail: string;
+  /** P&L dotčených obchodů (u green-to-red: co se z vrcholu dne vrátilo, záporně). */
+  impact: number;
+}
+
+export interface InsightOptions {
+  /** Vstup do tolika minut po ztrátovém výstupu = revenge. */
+  revengeGapMin: number;
+  /** Velikost ≥ tolikanásobek předchozí ztrátové pozice = navýšení po ztrátě. */
+  sizeUpFactor: number;
+  /** Den s víc obchody než tolikanásobek průměru = overtrading. */
+  overtradingFactor: number;
+  overtradingMinTrades: number;
+  /** Kolik ztrát v řadě = tilt, pokud obchoduješ dál. */
+  tiltLosses: number;
+  /** Vrchol dne alespoň takový (v $), aby šlo o green-to-red. */
+  greenToRedMinPeak: number;
+  /** Ztráta větší než tolikanásobek průměrné ztráty. */
+  outsizedLossFactor: number;
+}
+
+export const DEFAULT_INSIGHT_OPTIONS: InsightOptions = {
+  revengeGapMin: 5,
+  sizeUpFactor: 1.5,
+  overtradingFactor: 1.6,
+  overtradingMinTrades: 5,
+  tiltLosses: 3,
+  greenToRedMinPeak: 150,
+  outsizedLossFactor: 2,
+};
+
+const KIND_TITLES: Record<InsightKind, string> = {
+  revenge: 'Revenge vstup',
+  size_up_after_loss: 'Navýšení po ztrátě',
+  overtrading_day: 'Overtrading',
+  tilt_session: 'Tilt',
+  green_to_red: 'Ze zisku do ztráty',
+  outsized_loss: 'Nadměrná ztráta',
+};
+
+export const insightKindTitle = (kind: InsightKind) => KIND_TITLES[kind];
+
+const money = (n: number) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
+
+export function detectInsights(trades: readonly Trade[], options: Partial<InsightOptions> = {}): Insight[] {
+  const o = { ...DEFAULT_INSIGHT_OPTIONS, ...options };
+  const list = executedTrades(trades);
+  const out: Insight[] = [];
+  const losses = list.filter(isLossTrade);
+  const avgLoss = losses.length ? Math.abs(mean(losses.map(t => t.pnl))) : 0;
+  const days = dailySeries(list);
+
+  days.forEach((d, dayIndex) => {
+    const dayTrades = d.trades;
+    // Revenge a navýšení po ztrátě: vstup krátce po ztrátovém výstupu téhož dne.
+    for (let i = 1; i < dayTrades.length; i++) {
+      const prev = dayTrades[i - 1];
+      const cur = dayTrades[i];
+      if (!isLossTrade(prev)) continue;
+      const gapMin = (entryMs(cur) - exitMs(prev)) / 60_000;
+      if (gapMin >= 0 && gapMin <= o.revengeGapMin) {
+        out.push({
+          id: `revenge:${cur.id}`, kind: 'revenge', severity: cur.pnl < 0 ? 'high' : 'low', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
+          title: KIND_TITLES.revenge,
+          detail: `Vstup ${Math.max(0, Math.round(gapMin))} min po ztrátě ${money(prev.pnl)}. Výsledek ${money(cur.pnl)}.`,
+          impact: cur.pnl,
+        });
+      }
+      const prevSize = prev.positionSize ?? 0, curSize = cur.positionSize ?? 0;
+      if (prevSize > 0 && curSize >= prevSize * o.sizeUpFactor) {
+        out.push({
+          id: `sizeup:${cur.id}`, kind: 'size_up_after_loss', severity: cur.pnl < 0 ? 'high' : 'medium', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
+          title: KIND_TITLES.size_up_after_loss,
+          detail: `Po ztrátě ${money(prev.pnl)} velikost ${prevSize} → ${curSize} kontraktů. Výsledek ${money(cur.pnl)}.`,
+          impact: cur.pnl,
+        });
+      }
+    }
+
+    // Overtrading: víc obchodů než obvykle (průměr předchozích až 60 obchodních dnů).
+    const history = days.slice(Math.max(0, dayIndex - 60), dayIndex);
+    if (history.length >= 5) {
+      const usual = mean(history.map(h => h.trades.length));
+      const limit = Math.max(o.overtradingMinTrades, Math.ceil(usual * o.overtradingFactor));
+      if (dayTrades.length >= limit) {
+        const extra = dayTrades.slice(Math.ceil(usual));
+        out.push({
+          id: `overtrading:${d.day}`, kind: 'overtrading_day', severity: d.net < 0 ? 'high' : 'low', day: d.day, tradeIds: extra.map(t => t.id), contextTradeIds: dayTrades.slice(0, Math.ceil(usual)).map(t => t.id),
+          title: KIND_TITLES.overtrading_day,
+          detail: `${dayTrades.length} obchodů, obvykle ${fmtNum(usual, 1)}. Obchody nad průměr daly ${money(sum(extra.map(t => t.pnl)))}.`,
+          impact: sum(extra.map(t => t.pnl)),
+        });
+      }
+    }
+
+    // Tilt: N ztrát v řadě a obchodování pokračuje.
+    let streak = 0;
+    for (let i = 0; i < dayTrades.length; i++) {
+      streak = isLossTrade(dayTrades[i]) ? streak + 1 : 0;
+      if (streak === o.tiltLosses && i < dayTrades.length - 1) {
+        const after = dayTrades.slice(i + 1);
+        out.push({
+          id: `tilt:${d.day}`, kind: 'tilt_session', severity: sum(after.map(t => t.pnl)) < 0 ? 'high' : 'medium', day: d.day, tradeIds: after.map(t => t.id),
+          title: KIND_TITLES.tilt_session,
+          detail: `Po ${o.tiltLosses} ztrátách v řadě ještě ${after.length} ${after.length === 1 ? 'obchod' : after.length < 5 ? 'obchody' : 'obchodů'} za ${money(sum(after.map(t => t.pnl)))}.`,
+          impact: sum(after.map(t => t.pnl)),
+        });
+        break;
+      }
+    }
+
+    // Green-to-red: den byl v zisku a skončil ve ztrátě.
+    let equity = 0, peak = 0, peakIndex = -1;
+    dayTrades.forEach((t, i) => { equity += t.pnl || 0; if (equity > peak) { peak = equity; peakIndex = i; } });
+    if (peak >= o.greenToRedMinPeak && d.net < 0) {
+      out.push({
+        id: `g2r:${d.day}`, kind: 'green_to_red', severity: 'high', day: d.day, tradeIds: dayTrades.slice(peakIndex + 1).map(t => t.id), contextTradeIds: dayTrades.slice(0, peakIndex + 1).map(t => t.id),
+        title: KIND_TITLES.green_to_red,
+        detail: `Den byl na ${money(peak)}, skončil na ${money(d.net)}. Vrátil jsi ${money(-(peak - d.net)).replace('−', '')}.`,
+        impact: -(peak - d.net),
+      });
+    }
+
+    // Nadměrná ztráta.
+    if (avgLoss > 0 && losses.length >= 5) {
+      for (const t of dayTrades) {
+        if (isLossTrade(t) && Math.abs(t.pnl) >= avgLoss * o.outsizedLossFactor) {
+          out.push({
+            id: `outsized:${t.id}`, kind: 'outsized_loss', severity: 'medium', day: d.day, tradeIds: [t.id],
+            title: KIND_TITLES.outsized_loss,
+            detail: `Ztráta ${money(t.pnl)} je ${fmtNum(Math.abs(t.pnl) / avgLoss, 1)}× tvoje průměrná ztráta.`,
+            impact: t.pnl,
+          });
+        }
+      }
+    }
+  });
+
+  return out.sort((a, b) => b.day.localeCompare(a.day) || severityRank(a.severity) - severityRank(b.severity));
+}
+
+const severityRank = (s: Insight['severity']) => (s === 'high' ? 0 : s === 'medium' ? 1 : 2);
+
+export interface InsightSummary { kind: InsightKind; title: string; count: number; impact: number }
+
+/** Souhrn podle druhu: kolik výskytů a kolik stály (součet P&L dotčených obchodů). */
+export function summarizeInsights(insights: readonly Insight[]): InsightSummary[] {
+  const byKind = new Map<InsightKind, InsightSummary>();
+  for (const i of insights) {
+    const s = byKind.get(i.kind) ?? { kind: i.kind, title: KIND_TITLES[i.kind], count: 0, impact: 0 };
+    s.count += 1;
+    s.impact += i.impact;
+    byKind.set(i.kind, s);
+  }
+  return [...byKind.values()].sort((a, b) => a.impact - b.impact);
+}
+
+/**
+ * Kolik stálo rizikové chování celkem: součet P&L unikátních obchodů, které
+ * postřehy označily (bez dvojího počítání, když jeden obchod spadá pod víc
+ * vzorců). Green-to-red se počítá přes své obchody po vrcholu dne.
+ * Kladné obchody se započítají také — výsledek je čistý dopad, ne jen ztráty.
+ */
+export function behaviorImpact(insights: readonly Insight[], trades: readonly Trade[]): { net: number; trades: number } {
+  const ids = new Set<string | number>();
+  for (const i of insights) for (const id of i.tradeIds) ids.add(id);
+  let net = 0;
+  for (const t of trades) if (ids.has(t.id) && t.executionStatus !== 'Missed') net += t.pnl || 0;
+  return { net, trades: ids.size };
+}
+
+// ── Rozpad výkonu ────────────────────────────────────────────────────────────
+
+export type BreakdownDimension = 'instrument' | 'setup' | 'weekday' | 'hour' | 'direction' | 'duration' | 'size' | 'emotion' | 'mistake' | 'plan';
+
+export const BREAKDOWN_DIMENSIONS: Array<{ id: BreakdownDimension; label: string }> = [
+  { id: 'setup', label: 'Setup' },
+  { id: 'instrument', label: 'Instrument' },
+  { id: 'weekday', label: 'Den v týdnu' },
+  { id: 'hour', label: 'Hodina vstupu' },
+  { id: 'direction', label: 'Směr' },
+  { id: 'duration', label: 'Délka držení' },
+  { id: 'size', label: 'Velikost pozice' },
+  { id: 'emotion', label: 'Emoce' },
+  { id: 'mistake', label: 'Chyba' },
+  { id: 'plan', label: 'Podle plánu' },
+];
+
+const WEEKDAYS = ['Neděle', 'Pondělí', 'Úterý', 'Středa', 'Čtvrtek', 'Pátek', 'Sobota'];
+
+const DURATION_BUCKETS: Array<{ max: number; label: string }> = [
+  { max: 2, label: 'do 2 min' }, { max: 5, label: '2–5 min' }, { max: 15, label: '5–15 min' }, { max: 60, label: '15–60 min' }, { max: Infinity, label: 'nad 1 h' },
+];
+
+function dimensionKeys(t: Trade, dim: BreakdownDimension): Array<{ key: string; order: number }> {
+  switch (dim) {
+    case 'instrument': return [{ key: (t.instrument || t.symbol || 'Neznámý').toUpperCase(), order: 0 }];
+    case 'setup': return [{ key: t.signal?.trim() || 'Bez setupu', order: 0 }];
+    case 'weekday': { const d = getTradeEntryDate(t).getDay(); return [{ key: WEEKDAYS[d], order: (d + 6) % 7 }]; }
+    case 'hour': { const h = getTradeEntryDate(t).getHours(); return [{ key: `${String(h).padStart(2, '0')}:00`, order: h }]; }
+    case 'direction': return [{ key: t.direction === 'Short' ? 'Short' : 'Long', order: t.direction === 'Short' ? 1 : 0 }];
+    case 'duration': {
+      const m = t.durationMinutes;
+      if (!Number.isFinite(m) || m <= 0) return [{ key: 'Neznámá', order: 99 }];
+      const i = DURATION_BUCKETS.findIndex(b => m <= b.max);
+      return [{ key: DURATION_BUCKETS[i].label, order: i }];
+    }
+    case 'size': { const s = t.positionSize; return s && s > 0 ? [{ key: `${s} ks`, order: s }] : [{ key: 'Neznámá', order: 9999 }]; }
+    case 'emotion': return t.emotions?.length ? t.emotions.map(e => ({ key: e, order: 0 })) : [{ key: 'Bez emoce', order: 999 }];
+    case 'mistake': return t.mistakes?.length ? t.mistakes.map(e => ({ key: e, order: 0 })) : [{ key: 'Bez chyby', order: 999 }];
+    case 'plan': {
+      const p = t.planAdherence ?? (t.executionStatus === 'Invalid' || t.isValid === false ? 'No' : t.executionStatus === 'Valid' || t.isValid === true ? 'Yes' : undefined);
+      return [{ key: p === 'Yes' ? 'Podle plánu' : p === 'Partial' ? 'Částečně' : p === 'No' ? 'Mimo plán' : 'Nehodnoceno', order: p === 'Yes' ? 0 : p === 'Partial' ? 1 : p === 'No' ? 2 : 3 }];
+    }
+  }
+}
+
+export interface BreakdownRow extends GroupMetrics { key: string; order: number; tradeIds: Array<string | number> }
+
+export function breakdown(trades: readonly Trade[], dim: BreakdownDimension): BreakdownRow[] {
+  const groups = new Map<string, { order: number; list: Trade[] }>();
+  for (const t of executedTrades(trades)) {
+    for (const { key, order } of dimensionKeys(t, dim)) {
+      const g = groups.get(key) ?? { order, list: [] };
+      g.list.push(t);
+      groups.set(key, g);
+    }
+  }
+  const rows = [...groups.entries()].map(([key, g]) => ({ key, order: g.order, tradeIds: g.list.map(t => t.id), ...groupMetrics(g.list) }));
+  const ordered = dim === 'weekday' || dim === 'hour' || dim === 'duration' || dim === 'size' || dim === 'plan' || dim === 'direction';
+  return rows.sort((a, b) => ordered ? a.order - b.order || a.key.localeCompare(b.key) : b.net - a.net);
+}
+
+// ── Heatmapa den × hodina ────────────────────────────────────────────────────
+
+export interface HeatCell { weekday: number; hour: number; net: number; trades: number; winRate: number | null }
+
+/** Buňky pro Po–Pá (0 = pondělí) × hodiny, kde se obchodovalo. */
+export function timeHeatmap(trades: readonly Trade[]): { cells: HeatCell[]; hours: number[]; maxAbs: number } {
+  const map = new Map<string, Trade[]>();
+  const hourSet = new Set<number>();
+  for (const t of executedTrades(trades)) {
+    const d = getTradeEntryDate(t);
+    const weekday = (d.getDay() + 6) % 7;
+    const hour = d.getHours();
+    hourSet.add(hour);
+    const k = `${weekday}:${hour}`;
+    const list = map.get(k);
+    if (list) list.push(t); else map.set(k, [t]);
+  }
+  const cells: HeatCell[] = [...map.entries()].map(([k, list]) => {
+    const [weekday, hour] = k.split(':').map(Number);
+    const m = groupMetrics(list);
+    return { weekday, hour, net: m.net, trades: m.trades, winRate: m.winRate };
+  });
+  const hours = [...hourSet].sort((a, b) => a - b);
+  return { cells, hours, maxAbs: Math.max(0, ...cells.map(c => Math.abs(c.net))) };
+}
+
+// ── Podvodní křivka ──────────────────────────────────────────────────────────
+
+export interface UnderwaterPoint { at: number; label: string; equity: number; drawdown: number; drawdownPct: number | null }
+
+export interface UnderwaterSummary {
+  points: UnderwaterPoint[];
+  maxDrawdown: number;
+  maxDrawdownPct: number | null;
+  currentDrawdown: number;
+  /** Nejdelší období pod vrcholem ve dnech (kalendářních). */
+  longestDays: number;
+  /** Jak dlouho jsi aktuálně pod vrcholem (dny), 0 = na vrcholu. */
+  currentDays: number;
+  /** Průměrná doba zotavení z dokončených propadů (dny), null bez nich. */
+  avgRecoveryDays: number | null;
+}
+
+const DAY_MS = 86_400_000;
+
+export function underwater(trades: readonly Trade[], initialBalance = 0): UnderwaterSummary {
+  const days = dailySeries(trades);
+  let equity = 0, peak = 0, peakAt = 0, maxDd = 0, maxDdPct: number | null = null, longest = 0;
+  const recoveries: number[] = [];
+  let inDrawdown = false;
+  const points: UnderwaterPoint[] = [];
+  for (const d of days) {
+    const at = Date.parse(`${d.day}T12:00:00Z`);
+    if (!points.length) peakAt = at;
+    equity += d.net;
+    if (equity >= peak) {
+      if (inDrawdown) recoveries.push(Math.round((at - peakAt) / DAY_MS));
+      inDrawdown = false;
+      peak = equity;
+      peakAt = at;
+    } else {
+      inDrawdown = true;
+      longest = Math.max(longest, Math.round((at - peakAt) / DAY_MS));
+    }
+    const dd = equity - peak;
+    const base = initialBalance + peak;
+    const pct = initialBalance > 0 && base > 0 ? (dd / base) * 100 : null;
+    maxDd = Math.min(maxDd, dd);
+    if (pct !== null) maxDdPct = Math.min(maxDdPct ?? 0, pct);
+    points.push({ at, label: d.day, equity, drawdown: dd, drawdownPct: pct });
+  }
+  const last = points[points.length - 1];
+  const currentDays = last && last.drawdown < 0 ? Math.round((last.at - peakAt) / DAY_MS) : 0;
+  return {
+    points,
+    maxDrawdown: maxDd,
+    maxDrawdownPct: maxDdPct,
+    currentDrawdown: last?.drawdown ?? 0,
+    longestDays: longest,
+    currentDays,
+    avgRecoveryDays: recoveries.length ? mean(recoveries) : null,
+  };
+}
+
+// ── Rozložení výsledků ───────────────────────────────────────────────────────
+
+export interface DistributionBucket { from: number; to: number; label: string; count: number; positive: boolean }
+
+export interface Distribution {
+  unit: 'R' | 'USD';
+  buckets: DistributionBucket[];
+  mean: number;
+  median: number;
+  sample: number;
+  /** Obchodů v R vs. celkem — R se použije, když má R aspoň 70 % obchodů. */
+  coverage: number;
+  /** Součet nejlepších 10 % obchodů jako podíl čistého výsledku (závislost na pár obchodech). */
+  topDecileShare: number | null;
+}
+
+export function resultDistribution(trades: readonly Trade[], prefer: 'auto' | 'R' | 'USD' = 'auto'): Distribution {
+  const list = executedTrades(trades);
+  const rs = list.map(t => tradeRMultiple(t)).filter((v): v is number => v !== null);
+  const useR = prefer === 'R' ? rs.length > 0 : prefer === 'USD' ? false : list.length > 0 && rs.length / list.length >= 0.7;
+  const values = useR ? rs : list.map(t => t.pnl || 0);
+  const sorted = [...values].sort((a, b) => a - b);
+  const median = sorted.length ? (sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : (sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2) : 0;
+  let buckets: DistributionBucket[] = [];
+  if (values.length) {
+    if (useR) {
+      const edges = [-Infinity, -2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3, 4, Infinity];
+      buckets = edges.slice(0, -1).map((from, i) => {
+        const to = edges[i + 1];
+        const n = (v: number) => `${v < 0 ? '−' : v > 0 ? '+' : ''}${String(Math.abs(v)).replace('.', ',')}`;
+        const label = from === -Infinity ? `< ${n(to)}R` : to === Infinity ? `> ${n(from)}R` : `${n(from)}…${n(to)}R`;
+        return { from, to, label, count: values.filter(v => v >= from && v < to).length, positive: from >= 0 };
+      });
+    } else {
+      const maxAbs = Math.max(...values.map(Math.abs)) || 1;
+      const step = niceStep(maxAbs / 5);
+      const lo = Math.floor(sorted[0] / step) * step;
+      const hi = Math.ceil((sorted[sorted.length - 1] + 1e-9) / step) * step;
+      for (let from = lo; from < hi; from += step) {
+        const to = from + step;
+        buckets.push({ from, to, label: `${Math.round(from)}`, count: values.filter(v => v >= from && v < to).length, positive: from >= 0 });
+      }
+    }
+    // Ořízni prázdné okraje.
+    while (buckets.length && buckets[0].count === 0) buckets.shift();
+    while (buckets.length && buckets[buckets.length - 1].count === 0) buckets.pop();
+  }
+  const pnls = list.map(t => t.pnl || 0).sort((a, b) => b - a);
+  const net = sum(pnls);
+  const top = pnls.slice(0, Math.max(1, Math.round(pnls.length / 10)));
+  return {
+    unit: useR ? 'R' : 'USD',
+    buckets,
+    mean: mean(values),
+    median,
+    sample: values.length,
+    coverage: list.length ? rs.length / list.length : 0,
+    topDecileShare: net > 0 && pnls.length >= 10 ? sum(top) / net : null,
+  };
+}
+
+function niceStep(raw: number): number {
+  if (!(raw > 0)) return 1;
+  const pow = 10 ** Math.floor(Math.log10(raw));
+  const n = raw / pow;
+  return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
+}
