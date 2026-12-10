@@ -630,3 +630,90 @@ function niceStep(raw: number): number {
   const n = raw / pow;
   return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * pow;
 }
+
+// ── Kdy přestat: výsledek podle pořadí obchodu a stavu dne ───────────────────
+
+export interface StopRuleRow { key: string; label: string; metrics: GroupMetrics }
+
+export interface StopRuleAnalysis {
+  /** 1., 2., 3. a 4.+ obchod dne (na účtu). */
+  byTradeNumber: StopRuleRow[];
+  /** Obchod po 0, 1, 2 a 3+ ztrátách v řadě téhož dne. */
+  byLossStreak: StopRuleRow[];
+  /** Obchod otevřený, když byl den v zisku / na nule / ve ztrátě. */
+  byDayState: StopRuleRow[];
+  /** Návrh pravidla z dat, nebo null bez jasného signálu. */
+  suggestion: string | null;
+}
+
+/**
+ * Pro každý obchod zjistí jeho pořadí v dni, kolik ztrát mu předcházelo v řadě
+ * a v jakém stavu byl den. Počítá se zvlášť na každém účtu (kopie nejsou série).
+ */
+export function stopRuleAnalysis(trades: readonly Trade[]): StopRuleAnalysis {
+  const byNumber = new Map<string, Trade[]>();
+  const byStreak = new Map<string, Trade[]>();
+  const byState = new Map<string, Trade[]>();
+  const push = (map: Map<string, Trade[]>, key: string, t: Trade) => { const l = map.get(key); if (l) l.push(t); else map.set(key, [t]); };
+  for (const accountTrades of groupBy(executedTrades(trades), t => t.accountId ?? '').values()) {
+    for (const day of dailySeries(accountTrades)) {
+      let streak = 0, dayPnl = 0;
+      day.trades.forEach((t, i) => {
+        push(byNumber, i >= 3 ? '4' : String(i + 1), t);
+        push(byStreak, streak >= 3 ? '3' : String(streak), t);
+        push(byState, i === 0 ? 'start' : dayPnl > 0 ? 'up' : dayPnl < 0 ? 'down' : 'flat', t);
+        streak = isLossTrade(t) ? streak + 1 : isWinTrade(t) ? 0 : streak;
+        dayPnl += t.pnl || 0;
+      });
+    }
+  }
+  const rows = (map: Map<string, Trade[]>, defs: Array<[string, string]>) => defs
+    .filter(([key]) => map.has(key))
+    .map(([key, label]) => ({ key, label, metrics: groupMetrics(map.get(key)!) }));
+  const byTradeNumber = rows(byNumber, [['1', '1. obchod dne'], ['2', '2. obchod'], ['3', '3. obchod'], ['4', '4. a další']]);
+  const byLossStreak = rows(byStreak, [['0', 'Bez ztráty před'], ['1', 'Po 1 ztrátě'], ['2', 'Po 2 ztrátách v řadě'], ['3', 'Po 3+ ztrátách']]);
+  const byDayState = rows(byState, [['start', 'První obchod'], ['up', 'Den v zisku'], ['flat', 'Den na nule'], ['down', 'Den ve ztrátě']]);
+
+  let suggestion: string | null = null;
+  const MIN = 8;
+  const badStreak = byLossStreak.find(r => r.key !== '0' && r.metrics.trades >= MIN && r.metrics.avg < 0);
+  const badNumber = byTradeNumber.find(r => r.key !== '1' && r.metrics.trades >= MIN && r.metrics.avg < 0);
+  if (badStreak) {
+    const losses = Number(badStreak.key);
+    suggestion = `Po ${losses === 1 ? 'první ztrátě' : `${losses}${losses >= 3 ? '+' : ''} ztrátách v řadě`} končit: další obchod ti průměrně dává ${money(badStreak.metrics.avg)} (${badStreak.metrics.trades} obchodů).`;
+  } else if (badNumber) {
+    const n = Number(badNumber.key);
+    suggestion = `Max ${n - 1} ${n - 1 === 1 ? 'obchod' : 'obchody'} denně: ${badNumber.label.toLowerCase()} ti průměrně dává ${money(badNumber.metrics.avg)} (${badNumber.metrics.trades} obchodů).`;
+  }
+  return { byTradeNumber, byLossStreak, byDayState, suggestion };
+}
+
+// ── Rok v obchodech (heatmapa dnů) ───────────────────────────────────────────
+
+export interface YearCell { day: string; net: number | null; trades: number; weekday: number; week: number }
+
+/**
+ * Mřížka posledních `weeks` týdnů (sloupce = týdny od pondělí, řádky Po–Ne).
+ * Dny bez obchodu mají `net: null`. `endDay` = poslední den (YYYY-MM-DD).
+ */
+export function yearGrid(trades: readonly Trade[], endDay: string, weeks = 53): { cells: YearCell[]; maxAbs: number; months: Array<{ week: number; label: string }> } {
+  const byDay = new Map(dailySeries(trades).map(d => [d.day, d]));
+  const end = new Date(`${endDay}T12:00:00Z`);
+  const endWeekday = (end.getUTCDay() + 6) % 7;
+  const start = new Date(end.getTime() - ((weeks - 1) * 7 + endWeekday) * DAY_MS);
+  const cells: YearCell[] = [];
+  const months: Array<{ week: number; label: string }> = [];
+  const MONTHS = ['led', 'úno', 'bře', 'dub', 'kvě', 'čvn', 'čvc', 'srp', 'zář', 'říj', 'lis', 'pro'];
+  let lastMonth = -1;
+  for (let i = 0; ; i++) {
+    const d = new Date(start.getTime() + i * DAY_MS);
+    if (d > end) break;
+    const key = d.toISOString().slice(0, 10);
+    const week = Math.floor(i / 7);
+    const weekday = i % 7;
+    if (weekday === 0 && d.getUTCMonth() !== lastMonth) { lastMonth = d.getUTCMonth(); months.push({ week, label: MONTHS[lastMonth] }); }
+    const s = byDay.get(key);
+    cells.push({ day: key, net: s ? s.net : null, trades: s ? s.trades.length : 0, weekday, week });
+  }
+  return { cells, maxAbs: Math.max(0, ...cells.map(c => Math.abs(c.net ?? 0))), months };
+}

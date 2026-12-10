@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Sparkles, X, Plus } from 'lucide-react';
 
 /** Nové analytické widgety (noční vydání). Banner je nabídne jednou; nic se nepřidá samo. */
-export const EDGE_WIDGET_IDS = ['trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution'] as const;
+export const EDGE_WIDGET_IDS = ['trader_score', 'auto_insights', 'stop_rules', 'breakdown_explorer', 'time_heatmap', 'year_heatmap', 'underwater', 'result_distribution', 'position_calc'] as const;
 const DISMISS_KEY = 'alphatrade:edge-widgets-banner:v1';
 
 export function edgeBannerDismissed(): boolean {
@@ -20,7 +20,7 @@ export const NewWidgetsBanner: React.FC<{ missing: string[]; onAddAll: () => voi
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-500/20 text-violet-300"><Sparkles size={18} /></span>
         <div className="min-w-0">
           <div className="text-[13.5px] font-bold text-[var(--text-primary)]">Nové: {missing.length} analytických widgetů</div>
-          <div className="text-[12px] text-[var(--text-secondary)] leading-snug">Skóre tradera, automatické postřehy (revenge, tilt, overtrading), rozpad výkonu, heatmapa den × hodina, podvodní křivka a rozložení výsledků v R.</div>
+          <div className="text-[12px] text-[var(--text-secondary)] leading-snug">Skóre tradera, automatické postřehy (revenge, tilt, overtrading), kdy přestat obchodovat, rozpad výkonu, heatmapy, podvodní křivka, rozložení výsledků v R a kalkulačka pozice.</div>
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0 relative">

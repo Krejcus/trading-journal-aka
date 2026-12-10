@@ -1,0 +1,186 @@
+/**
+ * Další edge widgety: „Kdy přestat“ (výsledek podle pořadí obchodu a stavu dne),
+ * „Rok v obchodech“ (heatmapa dnů) a kalkulačka velikosti pozice.
+ * Čistě zobrazovací; kalkulačka jen počítá, nic neodesílá.
+ */
+import React, { useEffect, useMemo, useState } from 'react';
+import { OctagonX, CalendarRange, Calculator, Lightbulb } from 'lucide-react';
+import type { Trade } from '../../types';
+import { stopRuleAnalysis, yearGrid, type StopRuleRow } from '../../lib/edgeInsights';
+import { pointValueUsd } from '../../services/futuresContractSpecs';
+import { InfoHint, fmtMoney } from './EdgeWidgets';
+
+type Theme = 'dark' | 'light' | 'oled';
+
+const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode }> = ({ title, icon, info, right, children }) => (
+  <div className="p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel">
+    <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
+      <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] min-w-0">{icon}<span className="truncate">{title}</span><InfoHint text={info} /></h3>
+      {right}
+    </div>
+    <div className="flex-1 min-h-0 flex flex-col">{children}</div>
+  </div>
+);
+
+// ── Kdy přestat ──────────────────────────────────────────────────────────────
+
+const RowBars: React.FC<{ rows: StopRuleRow[] }> = ({ rows }) => {
+  const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.metrics.avg)));
+  return (
+    <div className="space-y-1.5">
+      {rows.map(r => {
+        const pct = (Math.abs(r.metrics.avg) / maxAbs) * 50;
+        const pos = r.metrics.avg >= 0;
+        return (
+          <div key={r.key} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto] items-center gap-2 text-[11.5px]">
+            <span className="truncate text-[var(--text-secondary)]">{r.label} <span className="opacity-60">· {r.metrics.trades}</span></span>
+            <div className="relative h-2.5 rounded-full bg-white/[0.04]">
+              <div className="absolute top-0 bottom-0 left-1/2 w-px bg-white/15" />
+              <div className="absolute top-0 bottom-0 rounded-full" style={{ left: pos ? '50%' : `${50 - pct}%`, width: `${pct}%`, background: pos ? '#10b981' : '#f43f5e' }} />
+            </div>
+            <span className={`tabular-nums font-bold w-16 text-right ${pos ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(r.metrics.avg)}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
+export const StopRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+  const a = useMemo(() => stopRuleAnalysis(trades), [trades]);
+  const [view, setView] = useState<'number' | 'streak' | 'state'>('number');
+  const rows = view === 'number' ? a.byTradeNumber : view === 'streak' ? a.byLossStreak : a.byDayState;
+  return (
+    <Shell title="Kdy přestat obchodovat" icon={<OctagonX size={16} className="text-rose-400" />}
+      info="Průměrný výsledek obchodu podle toho, kolikátý je v dni, kolik ztrát v řadě mu předcházelo a jestli byl den v zisku nebo ve ztrátě. Z toho vychází návrh denního pravidla. Číslo za popiskem = počet obchodů."
+      right={
+        <div className="flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[11px] font-semibold">
+          {([['number', 'Pořadí'], ['streak', 'Po ztrátách'], ['state', 'Stav dne']] as const).map(([id, label]) => (
+            <button key={id} onClick={() => setView(id)} className={`px-2 py-0.5 ${view === id ? 'bg-white/10 text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>{label}</button>
+          ))}
+        </div>
+      }>
+      {!rows.length ? <div className="flex-1 flex items-center justify-center text-[12px] text-[var(--text-secondary)]">Zatím žádné obchody.</div> : (
+        <>
+          <RowBars rows={rows} />
+          <div className="mt-auto pt-3">
+            {a.suggestion ? (
+              <div className="flex items-start gap-2 rounded-2xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11.5px] leading-snug text-[var(--text-primary)]">
+                <Lightbulb size={14} className="text-amber-400 mt-0.5 shrink-0" /><span>{a.suggestion}</span>
+              </div>
+            ) : (
+              <div className="text-[11px] text-[var(--text-secondary)]">Žádné pořadí ani série ztrát zatím nevychází záporně (min. 8 obchodů na skupinu).</div>
+            )}
+          </div>
+        </>
+      )}
+    </Shell>
+  );
+};
+
+// ── Rok v obchodech ──────────────────────────────────────────────────────────
+
+const todayKey = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+export const YearHeatmapWidget: React.FC<{ trades: Trade[]; theme: Theme; endDay?: string }> = ({ trades, endDay }) => {
+  const g = useMemo(() => yearGrid(trades, endDay ?? todayKey(), 53), [trades, endDay]);
+  const [hover, setHover] = useState<string | null>(null);
+  const cell = hover ? g.cells.find(c => c.day === hover) : undefined;
+  const weeks = Math.max(1, ...g.cells.map(c => c.week + 1));
+  // Futures se o víkendu skoro neobchodují: víkendové řádky jen když tam něco je.
+  const showWeekend = g.cells.some(c => c.weekday >= 5 && c.net !== null);
+  const rowsShown = showWeekend ? 7 : 5;
+  const visible = showWeekend ? g.cells : g.cells.filter(c => c.weekday < 5);
+  const traded = g.cells.filter(c => c.net !== null);
+  const green = traded.filter(c => (c.net ?? 0) > 0).length;
+  return (
+    <Shell title="Rok v obchodech" icon={<CalendarRange size={16} className="text-emerald-400" />}
+      info="Každý čtvereček je jeden den za posledních 12 měsíců. Zelená = ziskový den, červená = ztrátový, síla barvy = velikost výsledku. Najeď myší pro detail."
+      right={<span className="text-[11px] text-[var(--text-secondary)] tabular-nums whitespace-nowrap">{cell ? <>{cell.day.split('-').reverse().join('. ')} · {cell.net === null ? 'bez obchodu' : <b className={cell.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{fmtMoney(cell.net)} ({cell.trades})</b>}</> : <>{traded.length} dní · {green} zelených</>}</span>}>
+      <div className="flex-1 min-h-[90px] overflow-x-auto overflow-y-hidden">
+        <div className="relative grid gap-[3px] pt-4 min-w-[560px] h-full max-h-[150px]" style={{ gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))`, gridTemplateRows: `repeat(${rowsShown}, minmax(0, 1fr))` }}>
+          {g.months.map(m => <span key={`${m.week}-${m.label}`} className="absolute top-0 text-[9.5px] text-[var(--text-secondary)]" style={{ left: `${(m.week / weeks) * 100}%` }}>{m.label}</span>)}
+          {visible.map(c => {
+            const alpha = c.net === null || g.maxAbs === 0 ? 0 : 0.2 + 0.8 * Math.min(1, Math.abs(c.net) / g.maxAbs);
+            const bg = c.net === null ? 'rgba(255,255,255,0.035)' : c.net >= 0 ? `rgba(16,185,129,${alpha})` : `rgba(244,63,94,${alpha})`;
+            return <div key={c.day} onMouseEnter={() => setHover(c.day)} onMouseLeave={() => setHover(null)} className={`rounded-[3px] ${hover === c.day ? 'ring-1 ring-white/60' : ''}`} style={{ background: bg, gridRow: c.weekday + 1, gridColumn: c.week + 1 }} />;
+          })}
+        </div>
+      </div>
+    </Shell>
+  );
+};
+
+// ── Kalkulačka velikosti pozice ──────────────────────────────────────────────
+
+const CALC_KEY = 'alphatrade:position-calc:v1';
+const SYMBOLS = ['MNQ', 'MES', 'NQ', 'ES', 'M2K', 'MGC', 'GC', 'MCL', 'CL'];
+
+interface CalcState { symbol: string; risk: number; stop: number; rr: number }
+
+function readCalc(): CalcState {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CALC_KEY) ?? 'null');
+    if (raw && typeof raw.symbol === 'string') return { symbol: raw.symbol, risk: Number(raw.risk) || 200, stop: Number(raw.stop) || 20, rr: Number(raw.rr) || 2 };
+  } catch { /* poškozený záznam */ }
+  return { symbol: 'MNQ', risk: 200, stop: 20, rr: 2 };
+}
+
+/** Kolik kontraktů pro dané riziko v $ a stop v bodech (dolů zaokrouhleno, nikdy víc než riziko). */
+export function contractsForRisk(riskUsd: number, stopPoints: number, pointValue: number): number {
+  if (!(riskUsd > 0) || !(stopPoints > 0) || !(pointValue > 0)) return 0;
+  return Math.floor(riskUsd / (stopPoints * pointValue) + 1e-9);
+}
+
+export const PositionCalcWidget: React.FC<{ theme: Theme }> = () => {
+  const [s, setS] = useState<CalcState>(readCalc);
+  useEffect(() => { try { localStorage.setItem(CALC_KEY, JSON.stringify(s)); } catch { /* soukromý režim */ } }, [s]);
+  const pv = pointValueUsd(s.symbol) ?? 0;
+  const qty = contractsForRisk(s.risk, s.stop, pv);
+  const realRisk = qty * s.stop * pv;
+  const target = realRisk * s.rr;
+  const input = (label: string, value: number, onChange: (v: number) => void, step: number, suffix: string) => (
+    <label className="flex flex-col gap-1 min-w-0">
+      <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">{label}</span>
+      <div className="flex items-center rounded-xl border border-[var(--border-subtle)] bg-white/[0.03] px-2.5 focus-within:border-violet-500/50">
+        <input type="number" inputMode="decimal" min={0} step={step} value={Number.isFinite(value) ? value : ''} onChange={e => onChange(parseFloat(e.target.value))}
+          className="w-full bg-transparent py-1.5 text-[13px] font-bold tabular-nums text-[var(--text-primary)] outline-none" />
+        <span className="text-[11px] text-[var(--text-secondary)]">{suffix}</span>
+      </div>
+    </label>
+  );
+  return (
+    <Shell title="Kalkulačka pozice" icon={<Calculator size={16} className="text-violet-400" />}
+      info="Kolik kontraktů můžeš vzít, aby ztráta na stopu nepřesáhla zvolené riziko. Jen výpočet — nic se neodesílá a nemění se žádné nastavení obchodování.">
+      <div className="grid grid-cols-2 gap-2.5">
+        <label className="flex flex-col gap-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">Kontrakt</span>
+          <select value={s.symbol} onChange={e => setS({ ...s, symbol: e.target.value })} className="rounded-xl border border-[var(--border-subtle)] bg-white/[0.03] px-2.5 py-1.5 text-[13px] font-bold text-[var(--text-primary)] outline-none">
+            {SYMBOLS.map(sym => <option key={sym} value={sym} className="bg-slate-900">{sym} · ${pointValueUsd(sym)}/bod</option>)}
+          </select>
+        </label>
+        {input('Riziko', s.risk, v => setS({ ...s, risk: v }), 25, '$')}
+        {input('Stop', s.stop, v => setS({ ...s, stop: v }), 0.25, 'bodů')}
+        {input('Cíl', s.rr, v => setS({ ...s, rr: v }), 0.5, 'R')}
+      </div>
+      <div className="mt-auto pt-3 grid grid-cols-3 gap-2">
+        <div className="rounded-2xl bg-violet-500/10 border border-violet-500/25 px-3 py-2">
+          <div className="text-[9.5px] font-bold uppercase tracking-wider text-violet-300/80">Kontraktů</div>
+          <div className="text-2xl font-black tabular-nums text-[var(--text-primary)]" data-testid="calc-qty">{qty}</div>
+        </div>
+        <div className="rounded-2xl bg-white/[0.03] border border-[var(--border-subtle)] px-3 py-2">
+          <div className="text-[9.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">Skutečné riziko</div>
+          <div className="text-[15px] font-black tabular-nums text-rose-400">{qty ? `−$${Math.round(realRisk).toLocaleString('en-US')}` : '–'}</div>
+        </div>
+        <div className="rounded-2xl bg-white/[0.03] border border-[var(--border-subtle)] px-3 py-2">
+          <div className="text-[9.5px] font-bold uppercase tracking-wider text-[var(--text-secondary)]">Cíl {s.rr}R</div>
+          <div className="text-[15px] font-black tabular-nums text-emerald-400">{qty ? `+$${Math.round(target).toLocaleString('en-US')}` : '–'}</div>
+        </div>
+      </div>
+      {qty === 0 && pv > 0 && s.stop > 0 && s.risk > 0 && <p className="mt-2 text-[11px] text-amber-400">Riziko nestačí ani na 1 kontrakt (1 ks = ${Math.round(s.stop * pv)}).</p>}
+    </Shell>
+  );
+};

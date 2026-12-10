@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
   behaviorImpact, breakdown, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
-  summarizeInsights, timeHeatmap, underwater, TRADER_SCORE_MIN_SAMPLE,
+  stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
 let seq = 0;
@@ -189,5 +189,42 @@ describe('dailySeries', () => {
     expect(dailySeries([trade('2026-12-01', 15, 0, 100), trade('2026-12-01', 16, 0, -30)])).toEqual([
       expect.objectContaining({ day: '2026-12-01', net: 70 }),
     ]);
+  });
+});
+
+describe('stopRuleAnalysis', () => {
+  it('pořadí obchodu, ztráty v řadě a stav dne', () => {
+    const day = [trade('2026-12-01', 15, 0, -100), trade('2026-12-01', 15, 30, -100), trade('2026-12-01', 16, 0, 300), trade('2026-12-01', 16, 30, 50)];
+    const a = stopRuleAnalysis(day);
+    expect(a.byTradeNumber.map(r => [r.key, r.metrics.net])).toEqual([['1', -100], ['2', -100], ['3', 300], ['4', 50]]);
+    expect(a.byLossStreak.map(r => [r.key, r.metrics.trades])).toEqual([['0', 2], ['1', 1], ['2', 1]]);
+    expect(a.byDayState.map(r => [r.key, r.metrics.net])).toEqual([['start', -100], ['up', 50], ['down', -100 + 300]]);
+  });
+  it('navrhne pravidlo, když obchody po ztrátách prodělávají', () => {
+    const trades: Trade[] = [];
+    for (let d = 1; d <= 9; d++) {
+      const day = `2026-10-${String(d).padStart(2, '0')}`;
+      trades.push(trade(day, 15, 0, -100), trade(day, 15, 30, -80), trade(day, 16, 0, 200));
+    }
+    const a = stopRuleAnalysis(trades);
+    expect(a.suggestion).toContain('Po první ztrátě končit');
+  });
+  it('kopie na dvou účtech nejsou série', () => {
+    const a = stopRuleAnalysis([trade('2026-12-01', 15, 0, -100, { accountId: 'A' }), trade('2026-12-01', 15, 0, -100, { accountId: 'B' })]);
+    expect(a.byTradeNumber).toHaveLength(1);
+    expect(a.byTradeNumber[0].metrics.trades).toBe(2);
+  });
+});
+
+describe('yearGrid', () => {
+  it('mřížka končí zadaným dnem, týdny od pondělí', () => {
+    const g = yearGrid([trade('2026-12-08', 15, 0, 120), trade('2026-12-08', 16, 0, -20)], '2026-12-10', 2);
+    const last = g.cells[g.cells.length - 1];
+    expect(last.day).toBe('2026-12-10');
+    expect(g.cells[0].weekday).toBe(0);
+    expect(g.cells[0].day).toBe('2026-11-30');
+    expect(g.cells.find(c => c.day === '2026-12-08')).toMatchObject({ net: 100, trades: 2 });
+    expect(g.cells.find(c => c.day === '2026-12-09')!.net).toBeNull();
+    expect(g.maxAbs).toBe(100);
   });
 });
