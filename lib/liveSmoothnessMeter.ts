@@ -8,7 +8,7 @@
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 /** Označení buildu pro porovnání před/po — při každé změně výkonu grafu se zvýší. */
-export const LIVE_PERF_BUILD = 'klid-20261206';
+export const LIVE_PERF_BUILD = 'htf-20261210';
 
 const STORAGE_KEY = 'at:live:mereni:v1';
 const MAX_ROWS = 1500;
@@ -44,9 +44,14 @@ type Window = {
   longTaskMs: number;
   tickPaint: number[];
   chartUpdates: number;
+  /** Výsledky živé svíčky podle timeframe panelu (`5m:drawn`, `5m:gap`, …) — jen měření. */
+  panels: Record<string, number>;
+  /** Nejstarší „poslední bar grafu“ vůči živé ceně za minutu, v sekundách, podle timeframe. */
+  panelLag: Record<string, number>;
+  panelError: string | null;
 };
 
-const emptyWindow = (now: number): Window => ({ startedAt: now, visibleMs: 0, frames: 0, jank50: 0, jank100: 0, worst: 0, longTasks: 0, longTaskMs: 0, tickPaint: [], chartUpdates: 0 });
+const emptyWindow = (now: number): Window => ({ startedAt: now, visibleMs: 0, frames: 0, jank50: 0, jank100: 0, worst: 0, longTasks: 0, longTaskMs: 0, tickPaint: [], chartUpdates: 0, panels: {}, panelLag: {}, panelError: null });
 
 let current: Window | null = null;
 let users = 0;
@@ -56,6 +61,18 @@ const contexts = new Set<() => Record<string, number | string | boolean>>();
 /** Živá aktualizace svíčky v grafu (počítá zátěž trhu). Volá se jen při skutečné změně baru. */
 export function noteLiveChartUpdate(): void {
   if (current) current.chartUpdates += 1;
+}
+
+/**
+ * Výsledek živé svíčky v jednom panelu (jen měření): `drawn`, `same`, `nolive`, důvod plánu (`gap`, `jump`, …)
+ * nebo `error` se zprávou. `lagSec` = o kolik je živá cena dál než poslední bar grafu.
+ */
+export function noteLivePanel(timeframe: string, outcome: string, lagSec?: number, error?: string): void {
+  if (!current) return;
+  const key = `${timeframe}:${outcome}`;
+  current.panels[key] = (current.panels[key] ?? 0) + 1;
+  if (lagSec != null && Number.isFinite(lagSec)) current.panelLag[timeframe] = Math.max(current.panelLag[timeframe] ?? -Infinity, Math.round(lagSec));
+  if (error && !current.panelError) current.panelError = error.slice(0, 160);
 }
 
 /** Doba od příchodu ceny po vykreslení svíčky (vzorek nejvýš 2× za sekundu). */
@@ -115,6 +132,9 @@ function flush(now: number): void {
   if (window.visibleMs < 20_000 || window.frames === 0) return;
   let context: Record<string, number | string | boolean> = {};
   for (const read of contexts) { try { context = { ...context, ...read() }; } catch { /* jen měření */ } }
+  for (const [key, count] of Object.entries(window.panels)) context[`p:${key}`] = count;
+  for (const [timeframe, lag] of Object.entries(window.panelLag)) context[`lag:${timeframe}`] = lag;
+  if (window.panelError) context.panelError = window.panelError;
   const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
   store({
     at: new Date(Date.now() - (now - window.startedAt)).toISOString(),

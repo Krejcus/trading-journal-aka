@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { noteLiveChartUpdate, noteTickToPaint } from '../lib/liveSmoothnessMeter';
+import { noteLiveChartUpdate, noteLivePanel, noteTickToPaint } from '../lib/liveSmoothnessMeter';
 import type { Bar } from '@getcandlekit/charts';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { LIVE_CANDLE_MAX_GAP_SEC, planLiveCandleUpdate, type LiveCandleFeed } from '../lib/liveCandleFeed';
@@ -87,6 +87,7 @@ export function applyLiveCandle(
     const drawn = drawnByController.get(controller);
     const live = feed.current(target.root);
     if (!live) {
+      noteLivePanel(target.timeframe, 'nolive');
       if (drawn && (drawn.root == null || drawn.root === target.root) && now - drawn.lastLiveAt < revertGraceMs) return false;
       if (drawn) {
         drawnByController.delete(controller);
@@ -99,14 +100,18 @@ export function applyLiveCandle(
     const lastDataTime = target.rawCandles.at(-1)?.time;
     if (lastDataTime != null && live.time - lastDataTime > 60) feed.requestData?.();
     const lastBar = controller.getBars().at(-1);
-    const bar = planLiveCandleUpdate({ lastBar, live, timeframe: target.timeframe, rawCandles: target.rawCandles, widenJump: feed.contractMatchesData?.() === true });
+    const lagSec = lastBar ? live.time - lastBar.ts / 1_000 : undefined;
+    const bar = planLiveCandleUpdate({
+      lastBar, live, timeframe: target.timeframe, rawCandles: target.rawCandles, widenJump: feed.contractMatchesData?.() === true,
+      onSkip: reason => noteLivePanel(target.timeframe, reason, lagSec),
+    });
     if (!bar || !lastBar) return false;
     // Beze změny baru nic nepřekreslovat (emit storu jen s čítači, heartbeat).
     const signature = `${bar.time}:${bar.open}:${bar.high}:${bar.low}:${bar.close}:${bar.volume}`;
     const state = drawn ?? emptyDrawn(now);
     state.lastLiveAt = now;
     state.root = target.root;
-    if (state.last === signature) return false;
+    if (state.last === signature) { noteLivePanel(target.timeframe, 'same', lagSec); return false; }
     const ts = bar.time * 1_000;
     let written: Bar = { ts, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume };
     if (lastBar.ts === ts) {
@@ -128,9 +133,11 @@ export function applyLiveCandle(
     state.bars.set(ts, written);
     state.last = signature;
     drawnByController.set(controller, state);
+    noteLivePanel(target.timeframe, 'drawn', lagSec);
     return true;
-  } catch {
+  } catch (error) {
     // Graf se právě přestavuje (jiný timeframe, nová data).
+    noteLivePanel(target.timeframe, 'error', undefined, error instanceof Error ? error.message : String(error));
     return false;
   }
 }
