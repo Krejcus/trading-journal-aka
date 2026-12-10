@@ -510,12 +510,13 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       if (dragging.bracketKind) {
         suppressBracketClickRef.current = dragging.bracketKind;
         // Ghost drží místo do příchodu skutečné nohy; odmítnutá se složí zpět do čipu.
-        setLanding({
-          anchorLineId: line.id, ownerId: line.ownerId, kind: dragging.bracketKind, price: dragging.lastPrice,
+        const landing = {
+          kind: dragging.bracketKind, price: dragging.lastPrice,
           label: line.bracketLabelAt?.(dragging.bracketKind, dragging.lastPrice) ?? `${dragging.bracketKind === 'stopLoss' ? 'SL' : 'TP'}  ${dragging.lastPrice.toFixed(2)}`,
           color: dragging.bracketKind === 'stopLoss' ? '#ef4444' : '#0f9f8f', until: Date.now() + 1_500,
-        });
-        publishOrderLineDrag({ type: 'end', source: dragSource, lineId: line.id });
+        };
+        setLanding({ anchorLineId: line.id, ownerId: line.ownerId, ...landing });
+        publishOrderLineDrag({ type: 'end', source: dragSource, lineId: line.id, landing });
         onAddBracket?.(line, dragging.bracketKind, dragging.lastPrice, dragging.startLine);
       } else {
         const held = holdMoveMs > 0 && dragging.lastPrice !== line.price
@@ -557,6 +558,8 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
       if (hadRemote && event.held && linesRef.current.some(item => item.id === event.lineId)) {
         setHeldMove({ lineId: event.lineId, ...event.held });
       }
+      const anchor = event.landing ? linesRef.current.find(item => item.id === event.lineId) : undefined;
+      if (event.landing && anchor) setLanding({ anchorLineId: anchor.id, ownerId: anchor.ownerId, ...event.landing });
       return;
     }
     if (dragRef.current) return;

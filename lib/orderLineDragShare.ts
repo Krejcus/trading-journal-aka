@@ -23,6 +23,8 @@ export type OrderLineDragShareEvent =
     lineId: string;
     /** Puštěný posun čekající na potvrzení — příjemce drží čáru na nové ceně stejně jako zdroj. */
     held?: { price: number; from: number; until: number };
+    /** Puštěný nový SL/TP z čipu: ghost drží místo do příchodu skutečné nohy, jako ve zdroji. */
+    landing?: { kind: Exclude<BacktestChartOrderLineKind, 'entry'>; price: number; label: string; color: string; until: number };
   };
 
 type Listener = (event: OrderLineDragShareEvent) => void;
