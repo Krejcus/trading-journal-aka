@@ -81,6 +81,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-10 — Claude: tažení SL/TP živě ve všech grafech layoutu
+
+- **Příznak (Filip):** posun SL/TP se ukazoval jen v grafu pod myší; druhý graf skočil až po puštění a potvrzení brokera.
+- **Oprava:** `lib/orderLineDragShare.ts` (sběrnice v rámci stránky) — `BacktestOrderLinesOverlay` při tahu posílá cenu,
+  ostatní overlaye téže čáry ji kreslí (čára, zóna ke vstupu, ghost nového SL/TP z čipu) a po puštění drží novou cenu
+  stejně jako zdroj (`held`). Jen zobrazení (INV-UI-01): příjemce nic neodesílá, příkaz posílá jen graf, kde tah proběhl,
+  jednou při puštění. Ověřeno harness stránkou v Playwrightu (před opravou druhý graf stál, po ní jde s myší).
+
 ### 2026-12-08 — Claude: USD při prvním natažení SL/TP z pozice
 
 - Holá pozice (Market bez SL/TP): tah nové nohy z čáry pozice ukazoval jen „SL 28980.50“ bez USD; až čára
