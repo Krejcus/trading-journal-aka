@@ -21,7 +21,7 @@ export const NewWidgetsBanner: React.FC<{ scope: string; missing: string[]; onAd
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-500/20 text-violet-300"><Sparkles size={18} /></span>
         <div className="min-w-0">
           <div className="text-[13.5px] font-bold text-[var(--text-primary)]">Nové: {missing.length} widgetů pro analýzu a disciplínu</div>
-          <div className="text-[12px] text-[var(--text-secondary)] leading-snug">Skóre tradera, automatické postřehy (revenge, tilt, overtrading), kdy přestat obchodovat, rozpad výkonu, heatmapy, podvodní křivka, rozložení výsledků v R a kalkulačka pozice.</div>
+          <div className="text-[12px] text-[var(--text-secondary)] leading-snug">Skóre tradera, automatické postřehy (revenge, tilt, overtrading), kdy přestat obchodovat, rozpad výkonu, heatmapy, podvodní křivka, rozložení výsledků v R, výstupy a stop (MFE/MAE), srovnání období a kalkulačka pozice.</div>
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0 relative">
