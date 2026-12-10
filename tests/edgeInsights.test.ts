@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, collapseCopies, computeTraderScore, dailySeries, detectInsights, executedTrades, flaggedTradeKinds, groupMetrics, resultDistribution,
+  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, executedTrades, flaggedTradeKinds, groupMetrics, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -291,5 +291,17 @@ describe('flaggedTradeKinds', () => {
     const flagged = flaggedTradeKinds(detectInsights([loss, revenge]));
     expect(flagged.has(String(loss.id))).toBe(false);
     expect([...(flagged.get(String(revenge.id)) ?? [])].sort()).toEqual(['revenge', 'size_up_after_loss']);
+  });
+});
+
+describe('cleanStreak', () => {
+  it('počítá obchodní dny bez vzorce od posledního dne a rekord', () => {
+    const t = [
+      trade('2026-11-02', 10, 0, 100), trade('2026-11-03', 10, 0, 100),
+      trade('2026-11-04', 15, 0, -200), trade('2026-11-04', 15, 7, -300, { positionSize: 4 }),
+      trade('2026-11-05', 10, 0, 50), trade('2026-11-09', 10, 0, -20),
+    ];
+    const s = cleanStreak(t, detectInsights(t));
+    expect(s).toEqual({ current: 2, best: 2, tradingDays: 5 });
   });
 });

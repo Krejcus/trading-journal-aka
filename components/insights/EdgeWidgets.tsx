@@ -7,10 +7,10 @@ import React, { useMemo, useState } from 'react';
 import {
   ResponsiveContainer, RadarChart, PolarGrid, PolarAngleAxis, Radar, AreaChart, Area, XAxis, YAxis, Tooltip, BarChart, Bar, Cell, CartesianGrid, ReferenceLine,
 } from 'recharts';
-import { Info, Gauge, Sparkles, LayoutGrid, Grid3x3, Waves, BarChart3, ChevronRight, TrendingUp, TrendingDown, ArrowUpDown } from 'lucide-react';
+import { Info, Gauge, Sparkles, LayoutGrid, Grid3x3, Waves, BarChart3, ChevronRight, TrendingUp, TrendingDown, ArrowUpDown, ShieldCheck } from 'lucide-react';
 import type { Trade } from '../../types';
 import {
-  BREAKDOWN_DIMENSIONS, behaviorImpact, breakdown, computeTraderScore, detectInsights, resultDistribution, summarizeInsights, timeHeatmap, underwater,
+  BREAKDOWN_DIMENSIONS, behaviorImpact, breakdown, cleanStreak, computeTraderScore, detectInsights, resultDistribution, summarizeInsights, timeHeatmap, underwater,
   type BreakdownDimension, type BreakdownRow, type Insight,
 } from '../../lib/edgeInsights';
 
@@ -111,12 +111,15 @@ const fmtDay = (day: string) => {
   return new Date(y, m - 1, d).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' });
 };
 
+const daysWord = (n: number) => n === 1 ? 'den' : n >= 2 && n <= 4 ? 'dny' : 'dní';
+
 export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade }) => {
   const insights = useMemo(() => detectInsights(trades), [trades]);
   const summary = useMemo(() => summarizeInsights(insights), [insights]);
   const [kind, setKind] = useState<string | null>(null);
   const shown = (kind ? insights.filter(i => i.kind === kind) : insights).slice(0, 40);
   const impact = useMemo(() => behaviorImpact(insights, trades), [insights, trades]);
+  const streak = useMemo(() => cleanStreak(trades, insights), [trades, insights]);
   return (
     <Shell title="Automatické postřehy" icon={<Sparkles size={16} className="text-amber-400" />}
       info="Deník sám hledá vzorce chování: revenge vstup do 5 min po ztrátě, navýšení velikosti po ztrátě, overtrading proti tvému průměru, tilt po 3 ztrátách v řadě, den ze zisku do ztráty a nadměrné ztráty. Částka nahoře = čistý výsledek všech označených obchodů (každý obchod jen jednou). Klik otevře obchod."
@@ -131,6 +134,16 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
               </button>
             ))}
           </div>
+          {streak.tradingDays >= 3 && (
+            <div className="mb-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-[var(--border-subtle)] bg-white/[0.02] px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]"
+              title="Počet obchodních dní v řadě (od posledního), kdy deník nenašel žádný rizikový vzorec. Dny bez obchodu se nepočítají.">
+              <span className="inline-flex items-center gap-1.5">
+                <ShieldCheck size={13} className={streak.current > 0 ? 'text-emerald-400' : 'text-[var(--text-secondary)]'} />
+                Čistá série: <b className={`tabular-nums ${streak.current > 0 ? 'text-emerald-400' : 'text-[var(--text-primary)]'}`}>{streak.current} {daysWord(streak.current)}</b>
+              </span>
+              <span>rekord <b className="tabular-nums text-[var(--text-primary)]">{streak.best}</b></span>
+            </div>
+          )}
           <ul className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-1.5">
             {shown.map(i => (
               <li key={i.id}>

@@ -425,6 +425,21 @@ const severityRank = (s: Insight['severity']) => (s === 'high' ? 0 : s === 'medi
 
 export interface InsightSummary { kind: InsightKind; title: string; count: number; impact: number }
 
+export interface CleanStreak { current: number; best: number; tradingDays: number }
+
+/** Série obchodních dní bez rizikového vzorce (od posledního obchodního dne zpět) a rekord.
+ *  Dny bez obchodu sérii nepřerušují ani neprodlužují. */
+export function cleanStreak(trades: readonly Trade[], insights: readonly Insight[]): CleanStreak {
+  const flagged = new Set(insights.map(i => i.day));
+  const days = [...new Set(executedTrades(trades).map(tradeDay))].sort();
+  let run = 0, best = 0;
+  for (const day of days) {
+    run = flagged.has(day) ? 0 : run + 1;
+    if (run > best) best = run;
+  }
+  return { current: run, best, tradingDays: days.length };
+}
+
 /** Obchody, kterých se týká nějaký postřeh (dopad), s druhy postřehů. Jen pro zobrazení a filtr. */
 export function flaggedTradeKinds(insights: readonly Insight[]): Map<string, InsightKind[]> {
   const out = new Map<string, InsightKind[]>();
