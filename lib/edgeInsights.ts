@@ -847,3 +847,59 @@ export function sessionGuard(todayTrades: readonly Trade[], history: StopRuleAna
   const headline = level === 'stop' ? 'Podle tvých dat je čas skončit' : level === 'caution' ? 'Pozor, slabší situace' : list.length ? 'V normě' : 'Připraven na první obchod';
   return { level, net, trades: list.length, lossStreak, headline, reasons };
 }
+
+// ── Výstupy a stop (MFE / MAE) ───────────────────────────────────────────────
+
+export interface ExcursionPoint { id: Trade['id']; mfeR: number; maeR: number; r: number; win: boolean }
+
+export interface ExcursionAnalysis {
+  points: ExcursionPoint[];
+  /** Podíl provedených obchodů (po sloučení kopií), které mají MFE/MAE. */
+  coverage: number;
+  /** Medián podílu z maximálního pohybu, který si výherní obchody odnesly (0–1). */
+  captureRatio: number | null;
+  /** Průměr R, které výherní obchody nechaly na stole (MFE − výsledek). */
+  leftOnTableR: number | null;
+  /** Ztráty, které byly předtím aspoň 1R v zisku. */
+  losersUp1R: { count: number; share: number | null };
+  /** 80 % výherních obchodů nešlo proti pozici víc než tolik R. */
+  winnersMaeP80: number | null;
+  winners: number;
+  losers: number;
+}
+
+export const EXCURSION_MIN_SAMPLE = 10;
+
+const quantile = (sorted: readonly number[], q: number): number | null => {
+  if (!sorted.length) return null;
+  const pos = (sorted.length - 1) * q;
+  const lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+};
+
+/** MFE/MAE z grafu (AlphaBridge) proti skutečnému výsledku v R. Jen zobrazení. */
+export function excursionAnalysis(trades: readonly Trade[]): ExcursionAnalysis {
+  const list = collapseCopies(trades);
+  const points: ExcursionPoint[] = [];
+  for (const t of list) {
+    if (t.excursionAvailable === false) continue;
+    const r = tradeRMultiple(t);
+    if (r === null || !Number.isFinite(t.mfeR) || !Number.isFinite(t.maeR)) continue;
+    points.push({ id: t.id, mfeR: Math.max(0, t.mfeR as number), maeR: Math.abs(t.maeR as number), r, win: isWinTrade(t) });
+  }
+  const winners = points.filter(p => p.win);
+  const losers = points.filter(p => !p.win && p.r < 0);
+  const captures = winners.filter(p => p.mfeR > 0).map(p => Math.min(1, Math.max(0, p.r / p.mfeR))).sort((a, b) => a - b);
+  const left = winners.map(p => Math.max(0, p.mfeR - p.r));
+  const up1 = losers.filter(p => p.mfeR >= 1).length;
+  return {
+    points,
+    coverage: list.length ? points.length / list.length : 0,
+    captureRatio: quantile(captures, 0.5),
+    leftOnTableR: left.length ? sum(left) / left.length : null,
+    losersUp1R: { count: up1, share: losers.length ? up1 / losers.length : null },
+    winnersMaeP80: quantile(winners.map(p => p.maeR).sort((a, b) => a - b), 0.8),
+    winners: winners.length,
+    losers: losers.length,
+  };
+}

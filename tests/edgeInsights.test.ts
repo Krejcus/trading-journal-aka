@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, executedTrades, flaggedTradeKinds, groupMetrics, resultDistribution,
+  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -303,5 +303,24 @@ describe('cleanStreak', () => {
     ];
     const s = cleanStreak(t, detectInsights(t));
     expect(s).toEqual({ current: 2, best: 2, tradingDays: 5 });
+  });
+});
+
+describe('excursionAnalysis', () => {
+  it('spočítá zachycení pohybu, ztráty z +1R a MAE výher; bez dat obchod vynechá', () => {
+    const t = [
+      trade('2026-11-02', 10, 0, 200, { mfeR: 4, maeR: -0.2 }),  // 2R z 4R = 50 %
+      trade('2026-11-02', 11, 0, 100, { mfeR: 1, maeR: -0.4 }),  // 1R z 1R = 100 %
+      trade('2026-11-03', 10, 0, -100, { mfeR: 1.2, maeR: -1 }), // ztráta, předtím +1,2R
+      trade('2026-11-03', 11, 0, -100, { mfeR: 0.3, maeR: -1 }),
+      trade('2026-11-04', 10, 0, 50, { excursionAvailable: false, mfeR: 0, maeR: 0 }),
+    ];
+    const a = excursionAnalysis(t);
+    expect(a.points).toHaveLength(4);
+    expect(a.coverage).toBeCloseTo(0.8);
+    expect(a.captureRatio).toBeCloseTo(0.75);
+    expect(a.leftOnTableR).toBeCloseTo(1);
+    expect(a.losersUp1R).toEqual({ count: 1, share: 0.5 });
+    expect(a.winnersMaeP80).toBeCloseTo(0.36);
   });
 });

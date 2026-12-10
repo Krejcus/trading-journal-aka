@@ -4,9 +4,10 @@
  * Čistě zobrazovací; kalkulačka jen počítá, nic neodesílá.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { OctagonX, CalendarRange, Calculator, Lightbulb } from 'lucide-react';
+import { OctagonX, CalendarRange, Calculator, Lightbulb, Crosshair } from 'lucide-react';
+import { ResponsiveContainer, ScatterChart, Scatter, XAxis, YAxis, Tooltip, ReferenceLine, Cell } from 'recharts';
 import type { Trade } from '../../types';
-import { stopRuleAnalysis, yearGrid, type StopRuleRow } from '../../lib/edgeInsights';
+import { EXCURSION_MIN_SAMPLE, excursionAnalysis, stopRuleAnalysis, yearGrid, type ExcursionPoint, type StopRuleRow } from '../../lib/edgeInsights';
 import { pointValueUsd } from '../../services/futuresContractSpecs';
 import { InfoHint, fmtMoney } from './EdgeWidgets';
 
@@ -184,3 +185,76 @@ export const PositionCalcWidget: React.FC<{ theme: Theme }> = () => {
     </Shell>
   );
 };
+
+// ── Výstupy a stop (MFE / MAE) ───────────────────────────────────────────────
+
+const fmtR = (v: number | null, digits = 1) => v === null ? '–' : `${v.toFixed(digits).replace('.', ',')}R`;
+
+export const ExcursionWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
+  const a = useMemo(() => excursionAnalysis(trades), [trades]);
+  const stat = (label: string, value: string, hint: string, cls = 'text-[var(--text-primary)]') => (
+    <div className="rounded-2xl bg-white/[0.02] border border-[var(--border-subtle)] px-3 py-1.5 min-w-0" title={hint}>
+      <div className="text-[9.5px] uppercase tracking-wider text-[var(--text-secondary)] font-bold truncate">{label}</div>
+      <div className={`text-[13px] font-black tabular-nums truncate ${cls}`}>{value}</div>
+    </div>
+  );
+  const tips: string[] = [];
+  if (a.captureRatio !== null && a.captureRatio < 0.5 && a.winners >= 5)
+    tips.push(`Výherní obchody si berou jen ${Math.round(a.captureRatio * 100)} % pohybu. Zkus část pozice nechat běžet nebo posouvat stop za strukturu.`);
+  if (a.losersUp1R.share !== null && a.losersUp1R.share >= 0.25 && a.losersUp1R.count >= 3)
+    tips.push(`${a.losersUp1R.count} ztrát bylo předtím aspoň 1R v zisku. Pravidlo „po +1R stop na BE nebo částečný výběr“ by je zmírnilo.`);
+  if (a.winnersMaeP80 !== null && a.winnersMaeP80 < 0.5 && a.winners >= 8)
+    tips.push(`80 % výher nešlo proti tobě víc než ${fmtR(a.winnersMaeP80)}. Stop možná zbytečně široký; ověř na víc datech.`);
+  return (
+    <Shell title="Výstupy a stop (MFE/MAE)" icon={<Crosshair size={16} className="text-fuchsia-400" />}
+      info="Z grafu víme, kam až cena během obchodu došla ve tvůj prospěch (MFE) a proti tobě (MAE), v R. Bod = obchod: vodorovně jak hluboko šel proti tobě, svisle jak daleko šel do zisku. Zelená výhra, červená ztráta. Klik otevře obchod."
+      right={<span className="text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">{a.points.length} obchodů · {Math.round(a.coverage * 100)} % s daty</span>}>
+      {a.points.length < EXCURSION_MIN_SAMPLE ? <EmptyNote text={`Zatím málo obchodů s MFE/MAE z grafu (${a.points.length}/${EXCURSION_MIN_SAMPLE}). Doplní se u obchodů z AlphaBridge.`} /> : (
+        <>
+          <div className="grid grid-cols-2 @md:grid-cols-4 gap-1.5 shrink-0 mb-2">
+            {stat('Zachyceno z pohybu', a.captureRatio === null ? '–' : `${Math.round(a.captureRatio * 100)} %`, 'Medián: kolik z maximálního pohybu ve tvůj prospěch si výherní obchod odnesl.', a.captureRatio !== null && a.captureRatio < 0.5 ? 'text-amber-400' : 'text-emerald-400')}
+            {stat('Na stole (výhry)', fmtR(a.leftOnTableR), 'Průměr R, které výherní obchody nechaly ležet (MFE − výsledek).')}
+            {stat('Ztráty z +1R', a.losersUp1R.share === null ? '–' : a.losersUp1R.count === 0 ? '0' : `${a.losersUp1R.count} · ${Math.round(a.losersUp1R.share * 100)} %`, 'Ztrátové obchody, které byly předtím aspoň 1R v zisku.', a.losersUp1R.count > 0 ? 'text-rose-400' : 'text-[var(--text-primary)]')}
+            {stat('MAE výher P80', fmtR(a.winnersMaeP80), '80 % výherních obchodů nešlo proti pozici víc než tolik R.')}
+          </div>
+          <div className="flex-1 min-h-[110px]">
+            <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
+              <ScatterChart margin={{ top: 6, right: 8, left: -18, bottom: 0 }}>
+                <XAxis type="number" dataKey="maeR" name="MAE" tick={{ fontSize: 10, fill: 'var(--text-secondary)' }} tickFormatter={v => `${+Number(v).toFixed(1)}R`} axisLine={false} tickLine={false} domain={[0, (max: number) => Math.max(1, Math.ceil(max))]} allowDecimals={false} />
+                <YAxis type="number" dataKey="mfeR" name="MFE" tick={{ fontSize: 10, fill: 'var(--text-secondary)' }} tickFormatter={v => `${+Number(v).toFixed(1)}R`} axisLine={false} tickLine={false} domain={[0, (max: number) => Math.max(1, Math.ceil(max))]} allowDecimals={false} />
+                <ReferenceLine y={1} stroke="rgba(148,163,184,0.35)" strokeDasharray="4 4" />
+                <ReferenceLine x={1} stroke="rgba(148,163,184,0.35)" strokeDasharray="4 4" />
+                <Tooltip cursor={false} content={({ payload }) => {
+                  const p = payload?.[0]?.payload as ExcursionPoint | undefined;
+                  if (!p) return null;
+                  return (
+                    <div className="rounded-xl border border-[var(--border-subtle)] px-2.5 py-1.5 text-[11px] shadow-xl" style={{ background: 'color-mix(in srgb, var(--bg-page) 92%, transparent)' }}>
+                      <div className={`font-bold ${p.win ? 'text-emerald-400' : p.r < 0 ? 'text-rose-400' : 'text-amber-400'}`}>Výsledek {fmtR(p.r, 2)}</div>
+                      <div className="text-[var(--text-secondary)]">MFE {fmtR(p.mfeR, 2)} · MAE −{fmtR(p.maeR, 2)}</div>
+                    </div>
+                  );
+                }} />
+                <Scatter data={a.points} isAnimationActive={false} onClick={(d: { payload?: ExcursionPoint }) => d?.payload && onOpenTrade?.(d.payload.id)} style={{ cursor: onOpenTrade ? 'pointer' : 'default' }}>
+                  {a.points.map(p => <Cell key={String(p.id)} fill={p.win ? '#10b981' : p.r < 0 ? '#f43f5e' : '#f59e0b'} fillOpacity={0.75} />)}
+                </Scatter>
+              </ScatterChart>
+            </ResponsiveContainer>
+          </div>
+          {tips.length > 0 && (
+            <div className="mt-2 shrink-0 space-y-1">
+              {tips.slice(0, 2).map(t => (
+                <div key={t} className="flex items-start gap-1.5 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-2.5 py-1.5 text-[11px] leading-snug text-[var(--text-primary)]">
+                  <Lightbulb size={12} className="mt-0.5 shrink-0 text-amber-400" />{t}
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </Shell>
+  );
+};
+
+const EmptyNote: React.FC<{ text: string }> = ({ text }) => (
+  <div className="flex-1 flex items-center justify-center text-center text-[12px] text-[var(--text-secondary)] px-4">{text}</div>
+);
