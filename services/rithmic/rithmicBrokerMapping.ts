@@ -133,6 +133,11 @@ export function rithmicSnapshotStatus(row: RithmicOrderUpdate, quantity: number,
     // důvod dokončení. Za odmítnutý se bere JEN když snímek výslovně říká, že se nevyplnilo nic a nevyplněné je vše —
     // jinak stav dál nejde určit (a adaptér nenastartuje).
     if (report === 'failure' && filledQuantity === 0 && row.totalFillSize === 0 && quantity > 0 && row.totalUnfilledSize === quantity) return 'rejected';
+    // Lucid 10. 12. 2026: zrušená noha páru (živě „complete“ + důvod „C“) přišla ve snímku jako „complete“ BEZ důvodu
+    // i typu hlášení — služba po restartu nenastartovala. Dokončený příkaz, ze kterého se podle snímku nevyplnilo nic,
+    // nepracuje a nic neotevřel: bere se jako zrušený — jen když snímek výslovně říká, že vyplněno je 0 a nevyplněné je
+    // celé množství (stejný doklad jako u „failure“ výše). Jinak stav dál nejde určit.
+    if (filledQuantity === 0 && row.totalFillSize === 0 && quantity > 0 && row.totalUnfilledSize === quantity) return 'canceled';
     return null;
   }
   return null;
@@ -411,7 +416,7 @@ export class RithmicOrderBook {
     }
     const status = rithmicSnapshotStatus(row, next.quantity, next.filledQuantity);
     if (status === null) {
-      throw new Error(`Rithmic: stav příkazu ${row.basketId} ve snímku nejde určit (status "${row.status}", důvod "${row.completionReason}")`);
+      throw new Error(`Rithmic: stav příkazu ${row.basketId} ve snímku nejde určit (status "${row.status}", důvod "${row.completionReason}", hlášení "${row.reportType}", vyplněno ${row.totalFillSize ?? '?'}, nevyplněno ${row.totalUnfilledSize ?? '?'} z ${next.quantity})`);
     }
     next.status = status;
     if (status === 'rejected' && row.text) next.rejectReason = row.text.slice(0, 300);

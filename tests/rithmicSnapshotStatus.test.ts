@@ -18,10 +18,20 @@ describe('stav příkazu ze snímku: příkaz, který k burze nedošel', () => {
     expect(rithmicSnapshotStatus(row({ totalUnfilledSize: null }), 1, 0)).toBeNull();
     expect(rithmicSnapshotStatus(row({ totalUnfilledSize: 0 }), 1, 0)).toBeNull();
     expect(rithmicSnapshotStatus(row({ totalFillSize: 1, totalUnfilledSize: 1 }), 2, 1)).toBeNull();
-    expect(rithmicSnapshotStatus(row({ reportType: '' }), 1, 0)).toBeNull();
   });
 
   it('plně vyplněný příkaz zůstává vyplněný, i kdyby poslední hlášení bylo failure', () => {
     expect(rithmicSnapshotStatus(row({ totalFillSize: 1, totalUnfilledSize: 0 }), 1, 1)).toBe('filled');
+  });
+});
+
+describe('stav příkazu ze snímku: dokončený bez důvodu (Lucid 10. 12. 2026, zrušená noha páru 317261881)', () => {
+  it('complete bez důvodu i hlášení + nic vyplněno + vše nevyplněno = zrušený (služba nastartuje)', () => {
+    expect(rithmicSnapshotStatus(row({ reportType: '', notifyType: 'GENERIC', totalFillSize: 0, totalUnfilledSize: 9 }), 9, 0)).toBe('canceled');
+  });
+  it('bez výslovného dokladu o nulovém vyplnění dál nejde určit', () => {
+    expect(rithmicSnapshotStatus(row({ reportType: '', totalFillSize: null, totalUnfilledSize: 9 }), 9, 0)).toBeNull();
+    expect(rithmicSnapshotStatus(row({ reportType: '', totalFillSize: 0, totalUnfilledSize: null }), 9, 0)).toBeNull();
+    expect(rithmicSnapshotStatus(row({ reportType: '', totalFillSize: 3, totalUnfilledSize: 6 }), 9, 3)).toBeNull();
   });
 });
