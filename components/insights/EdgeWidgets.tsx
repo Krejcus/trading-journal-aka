@@ -34,13 +34,13 @@ export const InfoHint: React.FC<{ text: string }> = ({ text }) => (
 
 const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, icon, info, right, children, className }) => (
   <div className={`p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel ${className ?? ''}`}>
-    <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
+    <div className="flex items-center justify-between gap-x-3 gap-y-2 mb-4 shrink-0 flex-wrap">
       <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] min-w-0">
         {icon}<span className="truncate">{title}</span><InfoHint text={info} />
       </h3>
       {right}
     </div>
-    <div className="flex-1 min-h-0 flex flex-col">{children}</div>
+    <div className="flex-1 min-h-0 flex flex-col @container">{children}</div>
   </div>
 );
 
@@ -62,7 +62,7 @@ export const TraderScoreWidget: React.FC<WidgetProps> = ({ trades }) => {
   return (
     <Shell title="Skóre tradera" icon={<Gauge size={16} className="text-violet-400" />} info="Jedno číslo 0–100 ze šesti os: win rate, profit factor, poměr výhra/ztráta, zotavení z propadu, konzistence dnů a disciplína. Šipka = posledních 50 obchodů proti předchozím 50.">
       {score.total === null ? <Empty text={`Skóre se ukáže od ${score.minSample} obchodů (zatím ${score.sample}).`} /> : (
-        <div className="flex-1 min-h-0 grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] gap-3 items-center">
+        <div className="flex-1 min-h-0 grid grid-cols-1 @sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] gap-3 items-center">
           <div className="flex flex-col items-center justify-center gap-1">
             <div className="relative w-28 h-28">
               <svg viewBox="0 0 100 100" className="w-full h-full -rotate-90">
@@ -124,9 +124,9 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
       {!insights.length ? <Empty text="Žádné rizikové vzorce. Takhle dál." /> : (
         <>
           <div className="flex gap-1.5 overflow-x-auto pb-2 shrink-0 no-scrollbar">
-            <button onClick={() => setKind(null)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === null ? 'bg-white/10 border-white/20 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>Vše {insights.length}</button>
+            <button onClick={() => setKind(null)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === null ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>Vše {insights.length}</button>
             {summary.map(s => (
-              <button key={s.kind} onClick={() => setKind(kind === s.kind ? null : s.kind)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === s.kind ? 'bg-white/10 border-white/20 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
+              <button key={s.kind} onClick={() => setKind(kind === s.kind ? null : s.kind)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === s.kind ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
                 {s.title} {s.count} <span className={s.impact < 0 ? 'text-rose-400' : 'text-emerald-400'}>{fmtMoney(s.impact)}</span>
               </button>
             ))}
@@ -172,7 +172,7 @@ export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
   const best = rows.length > 1 ? [...rows].filter(r => r.trades >= 5).sort((a, b) => b.avg - a.avg)[0] : undefined;
   const worst = rows.length > 1 ? [...rows].filter(r => r.trades >= 5).sort((a, b) => a.avg - b.avg)[0] : undefined;
   const th = (key: SortKey, label: string, align = 'text-right') => (
-    <th className={`py-1.5 px-2 font-semibold ${align}`}>
+    <th className={`py-1.5 px-2 font-semibold whitespace-nowrap ${align}`}>
       <button className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]" onClick={() => setSort(s => s?.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === 'key' ? 1 : -1 })}>
         {label}{sort?.key === key && <ArrowUpDown size={10} />}
       </button>
@@ -206,16 +206,16 @@ export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
           <div className="flex-1 min-h-0 overflow-auto">
             <table className="w-full text-[11.5px] tabular-nums">
               <thead className="sticky top-0 bg-[var(--bg-card,#0b0f17)]/90 backdrop-blur text-[var(--text-secondary)] text-[10.5px] uppercase tracking-wide">
-                <tr>{th('key', 'Skupina', 'text-left')}{th('trades', 'Obch.')}{th('winRate', 'Win %')}{th('profitFactor', 'PF')}{th('avg', 'Ø')}{th('net', 'Celkem')}</tr>
+                <tr>{th('key', 'Skupina', 'text-left')}{th('trades', 'Obch.')}{th('winRate', 'Win %')}{th('profitFactor', 'PF', 'text-right hidden @sm:table-cell')}{th('avg', 'Ø', 'text-right hidden @md:table-cell')}{th('net', 'Celkem')}</tr>
               </thead>
               <tbody>
                 {sorted.map(r => (
                   <tr key={r.key} className="border-t border-[var(--border-subtle)]">
                     <td className="py-1.5 px-2 text-left font-semibold text-[var(--text-primary)] max-w-[160px] truncate">{r.key}</td>
                     <td className="py-1.5 px-2 text-right text-[var(--text-secondary)]">{r.trades}</td>
-                    <td className="py-1.5 px-2 text-right">{fmtPct(r.winRate)}</td>
-                    <td className="py-1.5 px-2 text-right">{fmtPf(r.profitFactor)}</td>
-                    <td className={`py-1.5 px-2 text-right ${r.avg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(r.avg)}</td>
+                    <td className="py-1.5 px-2 text-right whitespace-nowrap">{fmtPct(r.winRate)}</td>
+                    <td className="py-1.5 px-2 text-right hidden @sm:table-cell">{fmtPf(r.profitFactor)}</td>
+                    <td className={`py-1.5 px-2 text-right hidden @md:table-cell ${r.avg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(r.avg)}</td>
                     <td className="py-1.5 px-2 text-right">
                       <div className="flex items-center justify-end gap-2">
                         <div className="hidden sm:block w-16 h-1.5 rounded-full bg-white/[0.04] overflow-hidden">
@@ -294,7 +294,7 @@ export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number 
       info="Jak hluboko a jak dlouho jsi pod svým posledním vrcholem účtu (po dnech). Ukazuje, kolik času stojí propady a jak rychle se z nich dostáváš.">
       {u.points.length < 2 ? <Empty text="Potřebuju aspoň dva obchodní dny." /> : (
         <>
-          <div className="grid grid-cols-4 gap-2 mb-3 shrink-0">
+          <div className="grid grid-cols-2 @md:grid-cols-4 gap-2 mb-3 shrink-0">
             {stat('Max propad', `${fmtMoney(u.maxDrawdown)}${u.maxDrawdownPct !== null ? ` (${u.maxDrawdownPct.toFixed(1).replace('.', ',')} %)` : ''}`, 'text-rose-400')}
             {stat('Teď', u.currentDrawdown < 0 ? fmtMoney(u.currentDrawdown) : 'na vrcholu', u.currentDrawdown < 0 ? 'text-rose-400' : 'text-emerald-400')}
             {stat('Nejdéle pod', `${u.longestDays} dní`)}
@@ -337,7 +337,7 @@ export const DistributionWidget: React.FC<WidgetProps> = ({ trades }) => {
       right={
         <div className="flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[11px] font-semibold">
           {(['auto', 'R', 'USD'] as const).map(u => (
-            <button key={u} onClick={() => setUnit(u)} className={`px-2 py-0.5 ${unit === u ? 'bg-white/10 text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>{u === 'auto' ? 'Auto' : u === 'USD' ? '$' : 'R'}</button>
+            <button key={u} onClick={() => setUnit(u)} className={`px-2 py-0.5 ${unit === u ? 'bg-slate-500/20 text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>{u === 'auto' ? 'Auto' : u === 'USD' ? '$' : 'R'}</button>
           ))}
         </div>
       }>
@@ -353,7 +353,7 @@ export const DistributionWidget: React.FC<WidgetProps> = ({ trades }) => {
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
               <BarChart data={d.buckets} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border-subtle)" />
-                <XAxis dataKey="label" tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} interval={0} angle={d.buckets.length > 9 ? -30 : 0} textAnchor={d.buckets.length > 9 ? 'end' : 'middle'} height={d.buckets.length > 9 ? 36 : 20} />
+                <XAxis dataKey="label" tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={6} />
                 <YAxis tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip cursor={{ fill: 'rgba(255,255,255,0.04)' }} content={({ payload }) => {
                   const p = payload?.[0]?.payload as { label: string; count: number } | undefined;

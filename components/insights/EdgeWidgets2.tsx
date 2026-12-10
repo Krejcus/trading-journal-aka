@@ -14,11 +14,11 @@ type Theme = 'dark' | 'light' | 'oled';
 
 const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode }> = ({ title, icon, info, right, children }) => (
   <div className="p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel">
-    <div className="flex items-center justify-between gap-3 mb-4 shrink-0">
+    <div className="flex items-center justify-between gap-x-3 gap-y-2 mb-4 shrink-0 flex-wrap">
       <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] min-w-0">{icon}<span className="truncate">{title}</span><InfoHint text={info} /></h3>
       {right}
     </div>
-    <div className="flex-1 min-h-0 flex flex-col">{children}</div>
+    <div className="flex-1 min-h-0 flex flex-col @container">{children}</div>
   </div>
 );
 
@@ -56,7 +56,7 @@ export const StopRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
       right={
         <div className="flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[11px] font-semibold">
           {([['number', 'Pořadí'], ['streak', 'Po ztrátách'], ['state', 'Stav dne']] as const).map(([id, label]) => (
-            <button key={id} onClick={() => setView(id)} className={`px-2 py-0.5 ${view === id ? 'bg-white/10 text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>{label}</button>
+            <button key={id} onClick={() => setView(id)} className={`px-2 py-0.5 ${view === id ? 'bg-slate-500/20 text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>{label}</button>
           ))}
         </div>
       }>

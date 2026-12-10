@@ -12,6 +12,7 @@ const W = (id: string, x: number, y: number, w: number, h: number, extra: Partia
   ({ id, label: id, visible: true, x, y, w, h, minW: 2, minH: 2, maxW: 12, maxH: 10, ...extra });
 
 const params = new URLSearchParams(location.search);
+if (params.get('theme') === 'light') { document.documentElement.classList.add('light-theme'); document.body.style.background = '#f1f5f9'; }
 const BASE_LG: DashboardWidgetConfig[] = [
   W('kpi_pnl', 0, 0, 2, 2), W('kpi_winrate', 2, 0, 2, 2), W('kpi_profit_factor', 4, 0, 2, 2), W('kpi_day_winrate', 6, 0, 2, 2), W('avg_win_loss', 8, 0, 4, 2),
   W('equity', 0, 2, 6, 4), W('calendar', 6, 2, 6, 6),
@@ -31,7 +32,7 @@ function App() {
   const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: initial });
   const [palette, setPalette] = useState(params.get('view') === 'palette');
   return (
-    <div className="min-h-screen text-slate-100 p-4 md:p-6" data-theme="dark">
+    <div className={`min-h-screen p-4 md:p-6 ${params.get('theme') === 'light' ? 'text-slate-900' : 'text-slate-100'}`}>
       <CommandPalette open={palette} onClose={() => setPalette(false)} trades={trades} onNavigate={() => {}} onOpenTrade={() => {}}
         pages={[{ id: 'dashboard', label: 'Dashboard' }, { id: 'history', label: 'Historie obchodů' }, { id: 'journal', label: 'Deník' }, { id: 'lab', label: 'Lab' }, { id: 'ai', label: 'AI Coach' }, { id: 'live', label: 'LIVE' }, { id: 'settings', label: 'Nastavení' }]}
         actions={[{ id: 'review', label: 'Projít obchody k doplnění', run: () => {} }, { id: 'sidebar', label: 'Skrýt boční menu', shortcut: '⌘B', run: () => {} }, { id: 'theme', label: 'Přepnout na světlý motiv', run: () => {} }]} />
