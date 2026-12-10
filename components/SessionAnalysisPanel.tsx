@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { Check, ChevronDown, ChevronUp, Eye, EyeOff, Loader2, Mic, Square, X } from 'lucide-react';
+import { ArrowRightLeft, Check, ChevronDown, ChevronUp, Eye, EyeOff, Loader2, Mic, Square, X } from 'lucide-react';
 import { useDictation } from '../hooks/useDictation';
 import type { MarketCandle } from '../services/marketDataCalculations';
 import { drawingLayerReady } from '../services/chartDrawingLayer';
 import {
   AUTO_HIDE_OPTIONS, BIAS_LABEL, analysisId, analysisLevels, analysisTagOf, autoSaveAtStart, biasAt, emptyAnalysis, isAnalysisShown, phaseAt, sessionFacts, sessionWindow,
-  type AnalysisBias, type AnalysisEvaluation, type SessionAnalysisRecord,
+  type AnalysisAddendum, type AnalysisBias, type AnalysisEvaluation, type SessionAnalysisRecord,
 } from '../lib/sessionAnalysis';
 import {
-  setAnalysisAutoHide, setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
+  analysisHasContent, moveSessionAnalysis, setAnalysisAutoHide, setAnalysisEditor, upsertSessionAnalysis, useAnalysisAutoHide, useAnalysisDrawings, useAnalysisEditor, useSessionAnalyses, useTradingSessions,
 } from '../lib/sessionAnalysisStore';
 
 /** Aktuální čas v unix sekundách, obnovený každých 15 s (stačí pro start/konec session). */
@@ -119,6 +119,7 @@ function VoiceTextarea({ value, onChange, dictate, colour, sheet, rows, classNam
   maxHeight?: number;
 } & Omit<React.TextareaHTMLAttributes<HTMLTextAreaElement>, 'value' | 'onChange' | 'rows' | 'className'>) {
   const [live, setLive] = useState<string | null>(null);
+  const reduceMotion = useReducedMotion();
   const ref = React.useRef<HTMLTextAreaElement>(null);
   const liveRef = React.useRef<HTMLDivElement>(null);
   const fieldHeight = React.useRef<number | undefined>(undefined);
@@ -155,7 +156,7 @@ function VoiceTextarea({ value, onChange, dictate, colour, sheet, rows, classNam
             <motion.span
               key={`${index}:${word}`}
               className="inline-block"
-              initial={{ opacity: 0, y: 4, filter: 'blur(4px)' }}
+              initial={reduceMotion ? false : { opacity: 0, y: 4, filter: 'blur(4px)' }}
               animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
               transition={{ duration: 0.35, ease: 'easeOut' }}
             >
@@ -176,6 +177,67 @@ function VoiceTextarea({ value, onChange, dictate, colour, sheet, rows, classNam
       )}
       {dictate && <DictateButton colour={colour} sheet={sheet} onLive={onLive} onText={text => onChange(appendText(value, text))} />}
     </div>
+  );
+}
+
+/**
+ * Poznámky s časovou osou: co si během dne píšeš ke grafu („teď koukám na
+ * shorty, protože…“). Každá poznámka má čas, takže je zpětně vidět, kdy jsi
+ * co napsal a co se pak stalo. Nic se nepřepisuje, jen přidává.
+ */
+function NotesTimeline({ record, now, colour, sheet, muted, isDark, fieldClass, chipClass, onAdd }: {
+  record: SessionAnalysisRecord;
+  now: number;
+  colour: string;
+  sheet: boolean;
+  muted: string;
+  isDark: boolean;
+  fieldClass: string;
+  chipClass: string;
+  onAdd: (addendum: AnalysisAddendum) => void;
+}) {
+  const [draft, setDraft] = useState('');
+  const items = [...(record.addenda ?? [])].sort((a, b) => a.at - b.at);
+  const legacy = record.noTrade.trim();
+  const add = () => {
+    if (!draft.trim()) return;
+    onAdd({ at: now, field: 'note', text: draft.trim() });
+    setDraft('');
+  };
+  return (
+    <>
+      {(items.length > 0 || legacy) && (
+        <ol className="relative m-0 mb-1.5 list-none border-l-2 py-0.5 pl-3 text-[12px]" style={{ borderColor: alpha(colour, 0.4) }}>
+          {legacy && (
+            <li className="relative py-1">
+              <span className="absolute -left-[17px] top-2 h-2.5 w-2.5 rounded-full border-2" style={{ borderColor: colour, background: isDark ? '#0b1018' : '#fff' }} />
+              <span className={`text-[10.5px] font-bold ${muted}`}>Kdy nevstupovat</span>
+              <div className="whitespace-pre-wrap break-words">{legacy}</div>
+            </li>
+          )}
+          <AnimatePresence initial={false}>
+            {items.map(item => (
+              <motion.li key={`${item.at}:${item.text.slice(0, 12)}`} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="relative py-1">
+                <span className="absolute -left-[17px] top-2 h-2.5 w-2.5 rounded-full" style={{ background: colour }} />
+                <span className="rounded-full px-1.5 text-[10px] font-bold tabular-nums" style={{ background: alpha(colour, 0.15), color: colour }}>{clock(item.at)}</span>
+                <div className="mt-0.5 whitespace-pre-wrap break-words">{item.text}</div>
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ol>
+      )}
+      <VoiceTextarea rows={1} className={fieldClass} value={draft} onChange={setDraft} placeholder="Např. teď koukám na shorty, protože…" aria-label="Nová poznámka"
+        onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); add(); } }}
+        dictate colour={colour} sheet={sheet} />
+      <AnimatePresence>
+        {draft.trim() && (
+          <motion.button initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} exit={{ opacity: 0, height: 0 }} type="button"
+            className={`${chipClass} mt-1 w-full`} style={{ background: colour, color: '#fff' }} onClick={add}>
+            Přidat poznámku {clock(now)}
+          </motion.button>
+        )}
+      </AnimatePresence>
+    </>
   );
 }
 
@@ -262,9 +324,16 @@ export default function SessionAnalysisPanel({ day, isDark, candles, variant = '
       .sort((a, b) => a.win.start - b.win.start);
     return (upcoming[0] ?? { session: sessions[sessions.length - 1] }).session?.id ?? null;
   }, [day, now, sessions]);
+  // Nový den nebo nově otevřený panel = session, která právě běží / přijde
+  // (dřív zůstala vybraná včerejší, třeba NY, a ranní analýza šla do ní).
+  const wasOpen = React.useRef(false);
   useEffect(() => {
-    if (editor.open && (editor.day !== day || !editor.sessionId || !sessions.some(s => s.id === editor.sessionId))) {
-      setAnalysisEditor({ day, sessionId: editor.sessionId && sessions.some(s => s.id === editor.sessionId) ? editor.sessionId : defaultSession });
+    const justOpened = editor.open && !wasOpen.current;
+    wasOpen.current = editor.open;
+    if (!editor.open) return;
+    const valid = editor.sessionId && sessions.some(s => s.id === editor.sessionId);
+    if (justOpened || editor.day !== day || !valid) {
+      if (editor.day !== day || editor.sessionId !== defaultSession || !valid) setAnalysisEditor({ day, sessionId: justOpened || editor.day !== day || !valid ? defaultSession : editor.sessionId });
     }
   }, [day, defaultSession, editor.day, editor.open, editor.sessionId, sessions]);
   useEffect(() => { setPendingBias(null); setWhy(''); }, [editor.sessionId]);
@@ -368,7 +437,7 @@ function PanelBody({
         {sheet && <button type="button" aria-label={collapsed ? 'Rozbalit analýzu' : 'Stáhnout analýzu'} onClick={onToggleCollapsed} className="absolute left-1/2 top-1 h-4 w-14 -translate-x-1/2"><span className={`mx-auto block h-1 w-9 rounded-full ${isDark ? 'bg-white/25' : 'bg-black/20'}`} /></button>}
         <div className="flex items-center gap-1.5">
           <div className={`min-w-0 flex-1 truncate font-extrabold tracking-tight ${sheet ? 'text-[13.5px]' : 'text-[12.5px]'}`}>
-            Analýza <span className={`font-semibold ${muted}`}>· {new Date(`${day}T12:00:00`).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' })}</span>
+            Analýza na <span style={{ color: colour }}>{sessionName(session.name)}</span> <span className={`font-semibold ${muted}`}>· {new Date(`${day}T12:00:00`).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric' })}</span>
           </div>
           {<button type="button" className={`grid ${sheet ? 'h-9 w-9' : 'h-7 w-7'} place-items-center rounded-lg ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`} onClick={onToggleCollapsed} aria-label={collapsed ? 'Rozbalit analýzu' : 'Stáhnout analýzu'}>{(sheet ? collapsed : !collapsed) ? <ChevronUp size={sheet ? 18 : 15} /> : <ChevronDown size={sheet ? 18 : 15} />}</button>}
           <button type="button" className={`grid ${sheet ? 'h-9 w-9' : 'h-7 w-7'} place-items-center rounded-md ${isDark ? 'hover:bg-white/10' : 'hover:bg-black/5'}`} onClick={() => setAnalysisEditor({ open: false })} aria-label="Zavřít analýzu"><X size={sheet ? 18 : 15} /></button>
@@ -395,6 +464,9 @@ function PanelBody({
             <motion.div className="absolute inset-y-0 left-0 rounded-full" style={{ background: colour }} initial={false} animate={{ width: `${Math.round(progress * 100)}%` }} transition={{ duration: 0.6 }} />
           </div>
           <span className={muted}>{clock(win.end)}</span>
+          <span className="rounded-full px-1.5 py-[1px] text-[10px] font-bold" style={{ background: alpha(colour, phase === 'during' ? 0.9 : 0.15), color: phase === 'during' ? '#fff' : colour }}>
+            {phase === 'pre' ? 'před session' : phase === 'during' ? 'běží' : 'skončila'}
+          </span>
         </div>
       </div>
 
@@ -478,10 +550,10 @@ function PanelBody({
           </div>
         )}
 
-        <label className={heading} htmlFor="sa-notrade">{dot}Kdy nevstupovat</label>
-        <VoiceTextarea id="sa-notrade" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.noTrade} placeholder="Např. prvních 15 min po otevření, před zprávami" onChange={text => save({ noTrade: text })} dictate={phase === 'pre'} colour={colour} sheet={sheet} />
-        <label className={heading} htmlFor="sa-note">{dot}Poznámka</label>
+        <label className={heading} htmlFor="sa-note">{dot}Plán</label>
         <VoiceTextarea id="sa-note" rows={sheet ? 2 : 1} className={field} readOnly={phase !== 'pre'} value={record.note} placeholder="Scénář, co čekám" onChange={text => save({ note: text })} dictate={phase === 'pre'} colour={colour} sheet={sheet} />
+        <div className={heading}>{dot}Poznámky</div>
+        <NotesTimeline record={record} now={now} colour={colour} sheet={sheet} muted={muted} isDark={isDark} fieldClass={field} chipClass={chip(true)} onAdd={addendum => save({ addenda: [...(record.addenda ?? []), addendum] })} />
 
         {phase === 'after' && (
           <motion.div {...item}>
@@ -502,8 +574,10 @@ function PanelBody({
             ) : <p className={`m-0 mb-2 text-[11.5px] ${muted}`}>Svíčky session v grafu nejsou, fakta nejde spočítat.</p>}
             <p className={`m-0 mb-1 text-[11px] ${muted}`}>Plán vyšel?</p>
             {segment('plan', [['yes', 'Ano', '#10b981'], ['partial', 'Částečně', '#f59e0b'], ['no', 'Ne', '#f43f5e']])}
-            <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>„Kdy nevstupovat“ jsem</p>
-            {segment('rule', [['kept', 'dodržel', '#10b981'], ['broken', 'porušil', '#f43f5e']])}
+            {record.noTrade.trim() && <>
+              <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>„Kdy nevstupovat“ jsem</p>
+              {segment('rule', [['kept', 'dodržel', '#10b981'], ['broken', 'porušil', '#f43f5e']])}
+            </>}
             {drawings.some(drawing => analysisTagOf(drawing)?.addedAt !== undefined) && <>
               <p className={`m-0 mb-1 mt-2 text-[11px] ${muted}`}>Na co jsem během session čekal, jsem</p>
               {segment('waited', [['kept', 'dodržel', '#10b981'], ['broken', 'nedodržel', '#f43f5e']])}
@@ -530,6 +604,25 @@ function PanelBody({
             </button>
           )}
         </div>
+        {/* Analýza napsaná do jiné session, než se myslela: přesun i s kresbami. */}
+        {analysisHasContent(record, drawings.length) && (() => {
+          // I do session, která už skončila (analýza napsaná omylem jinam se zjistí pozdě).
+          const targets = sessions.filter(tab => tab.id !== session.id
+            && !analysisHasContent(records[analysisId(day, tab.id)], drawingsById.get(analysisId(day, tab.id))?.length ?? 0));
+          if (targets.length === 0) return null;
+          return (
+            <div className={`${sheet ? 'mt-3' : 'mt-2.5'} flex flex-wrap items-center gap-1 text-[11px]`}>
+              <span className={`inline-flex items-center gap-1 font-bold ${muted}`}><ArrowRightLeft size={12} /> Patří jinam? Přesunout do</span>
+              {targets.map(tab => (
+                <motion.button key={tab.id} type="button" whileTap={reduceMotion ? undefined : { scale: 0.94 }}
+                  className="rounded-full px-2 py-0.5 font-bold text-white" style={{ background: tab.color }}
+                  onClick={() => moveSessionAnalysis(day, session.id, tab.id)}>
+                  {sessionName(tab.name)}
+                </motion.button>
+              ))}
+            </div>
+          );
+        })()}
         {/* Schování po konci session — segmentový přepínač ve stylu nastavení appky. */}
         <div className={`${sheet ? 'mt-4' : 'mt-3'} text-[11px] font-bold ${muted}`}>Schovat po konci session</div>
         <div role="radiogroup" aria-label="Schovat po konci session" className={`mt-1.5 grid grid-cols-6 gap-0.5 rounded-lg border p-0.5 ${isDark ? 'border-white/10 bg-white/[0.04]' : 'border-slate-200 bg-slate-50'}`}>

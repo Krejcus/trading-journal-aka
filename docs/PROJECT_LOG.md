@@ -81,6 +81,40 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-08 — Claude: USD při prvním natažení SL/TP z pozice
+
+- Holá pozice (Market bez SL/TP): tah nové nohy z čáry pozice ukazoval jen „SL 28980.50“ bez USD; až čára
+  připravené / skutečné nohy měla `labelAt`. Čára pozice v `livePositionChartLines` teď nese `bracketLabelAt`
+  se stejným štítkem jako SL/TP (kusy, USD, body). Jen text (INV-UI). Telefon má vlastní tah, beze změny.
+
+### 2026-12-08 — Claude: automatický position box k pozici (Market, limit, přetažený SL/TP)
+
+- **Proč protahování nefungovalo:** box, ze kterého šla objednávka (⚡), appka po přijetí smaže
+  (`removePositionBoxAfterOrder`, výchozí zapnuto), takže protahování nemělo co najít. Market bez boxu box neměl nikdy.
+- **Nově (Filip 8. 12.):** pozice bez nakresleného boxu dostane box sama (`createAutoBox` v `lib/livePositionBox.ts`),
+  jakmile má SL nebo TP. Začíná vstupem (čas poslední události `entry`/`flip`, jinak teď), protahuje se a SL/TP
+  jde za čarami pozice (jen box `style.liveAuto`; nakreslený box se cenově nemění). Rozhodnutí Filipa (karta):
+  bez TP zelená = nejlepší cena od vstupu (jen svíčky celé po vstupu + cena trhu), bez SL červená = nejhorší.
+  SL v zisku (BE+) box neumí → drží dřívější SL. Neověřené příkazy / víc cen = drží dřívější cenu, nikdy „bez SL“.
+  Id `livebox-<směr>-<minuta vstupu>-<vstup v tickách>` je stejné na PC i telefonu (sdílená vrstva kreseb).
+  Smazaný automatický box se pro stejnou pozici znovu nezaloží (`dismissed` ve vazbě). Jen kresba, nic neodesílá
+  a z neověřeného stavu se nezakládá (INV-UI-01). Neověřeno na živé pozici v grafu.
+
+### 2026-12-08 — Claude: TP k pozici, jejíž SL ze vstupu se vyplnil po částech
+
+- Živě (TEST014→TEST013, kopírka zapnutá): Long 4 MNQ se SL-only bracketem se vyplnil 1 + 3 → dva SL @ 26607
+  k jednomu vstupu. Přidání TP (výměna nohy vstupu za svázaný pár SL+TP) chtělo právě jednu nohu → odmítnuto
+  (v appce i ve službě). Teď: všechny pracující příkazy kontraktu = nohy jediného vstupu, stejné role a ceny,
+  součet = pozice → `releaseBracketLeg` je zruší po jedné (sestru, kterou Rithmic zrušil sám, přeskočí; pozdní
+  CANCELLATION_FAILED u takové nohy není chyba), pak jeden pár na celou pozici. Volající předává ověřenou sadu ID.
+  Různé ceny noh = odmítnutí. Chování Rithmicu při rušení noh různých částí jednoho vstupu NEOVĚŘENO naostro
+  (fake modeluje kaskádu i bez kaskády, i pozdní kaskádu).
+- Dotčená pravidla: INV-OUTBOX-01, INV-OUTBOX-03, INV-TRAD-02, INV-DEFAULT-02/03, INV-DIVERGENCE-01,
+  INV-BRAKE-01/02, INV-RECON-01, INV-FRESH-01, INV-UI-01/02. `copier-design-critic`: OPRAVIT PŘED COMMITEM →
+  opraveno (P1 pozdní kaskáda, P2 souběžné `canceledUnfilled`, sada ID pro adaptér, testy: 3 nohy, pozdní
+  kaskáda, vyplnění druhé nohy během uvolňování). Zbývá: hlídač `releasing` (tolerance 10 s) u ≥ 6 noh hlásí
+  planý incident; follower s jinými cenami noh = `follower-mismatch`.
+
 ### 2026-12-08 — Claude: šipky vstupu a výstupu v PC LIVE grafu i z deníku
 
 - **Hlavní příčina (zjištěno z Filipova PC při otevřeném LONG):** šipka se kreslila, ale ujetá doprava mimo

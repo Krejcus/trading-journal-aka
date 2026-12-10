@@ -45,6 +45,9 @@ export interface AnalysisLevel {
 
 export interface BiasChange { at: number; bias: AnalysisBias; why: string }
 
+/** Doplnění poznámky během session (s časem); původní text zůstává. */
+export interface AnalysisAddendum { at: number; field: 'noTrade' | 'note'; text: string }
+
 export interface AnalysisEvaluation {
   plan?: 'yes' | 'partial' | 'no';
   rule?: 'kept' | 'broken';
@@ -60,6 +63,7 @@ export interface SessionAnalysisRecord {
   noTrade: string;
   note: string;
   biasChanges: BiasChange[];
+  addenda?: AnalysisAddendum[];
   createdAt: number;
   /** Uložení původního plánu (ručně, nebo samo při startu session). */
   savedAt: number | null;
@@ -138,7 +142,7 @@ export function analysisLevels(drawings: readonly StoredDrawingLike[]): Analysis
 /** Při startu session se rozpracovaná analýza uloží jako původní plán. */
 export function autoSaveAtStart(record: SessionAnalysisRecord, window: SessionWindow, now: number, hasDrawings = false): SessionAnalysisRecord {
   if (record.savedAt != null || now < window.start) return record;
-  const hasContent = hasDrawings || record.bias != null || record.noTrade.trim() !== '' || record.note.trim() !== '';
+  const hasContent = hasDrawings || record.bias != null || record.noTrade.trim() !== '' || record.note.trim() !== '' || (record.addenda?.length ?? 0) > 0;
   if (!hasContent) return record;
   return { ...record, savedAt: window.start, savedAutomatically: true };
 }

@@ -397,6 +397,16 @@ export class RithmicProtection {
     return true;
   }
 
+  /**
+   * Prodloužení běžícího uvolnění před každou další nohou (vstup vyplněný po částech má nohou víc; sekvenční rušení
+   * by jinak mohlo přesáhnout toleranci a hlídač by ohlásil planou chybějící nohu — Codex P2 k PR 77). Jen v paměti:
+   * po restartu platí uložený čas a rozhodne kniha.
+   */
+  touchRelease(accountId: number, entryId: string): void {
+    const intent = this.bracketByEntry(accountId, entryId);
+    if (intent?.releasing) intent.releasing = { at: this.now() };
+  }
+
   /** Za kolik ms skončí tolerance běžícího uvolnění nohy (null = žádné neběží). Pro naplánování kontroly po ní. */
   releaseEndsIn(accountId: number, entryId: string): number | null {
     const at = this.bracketByEntry(accountId, entryId)?.releasing?.at;

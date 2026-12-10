@@ -161,6 +161,8 @@ export interface RithmicCopierOptions {
   closeConfirmMs?: number;
   log?: (line: string) => void;
   onChange?: () => void;
+  /** Zapnutá kopírka se právě vypnula (jakýkoli důvod). Jen oznámení — nesmí nic shodit ani zdržet. */
+  onDisarm?: (reason: string) => void;
 }
 
 export type CopierMode = 'off' | 'armed' | 'manage' | 'kill';
@@ -228,6 +230,8 @@ const GROUP_ID = /^[A-Za-z0-9_-]{1,40}$/;
 /** Jak dlouho po vlastním zavření se Market bez značky PROTI pozici bere jako vlastní zavírací příkaz
  *  (RequestExitPosition nese jen účet a kontrakt, ne značku — stejné okno jako `LocalExec.exitReasonOf`). */
 const OWN_EXIT_WINDOW_MS = 15_000;
+/** Lhůta pro vlastní zavírací Market, který na už flat účtu ještě pracuje a nic z něj zatím nehlásí vyplnění. */
+const EXIT_FLAT_GRACE_MS = 1_000;
 /**
  * Serverová noha bracketu bez vazby na vstup (`bracketLegUnlinked`): Rithmic ji po (dílčím) vyplnění vlastního vstupu
  * ohlásí nejdřív bez `originalBasketId`, vazba přijde další zprávou (2. 12. 2026: 74 noh, nejvýš 28 ms; falešný
@@ -300,6 +304,8 @@ export class RithmicCopier {
   private readonly lastSendAt = new Map<string, number>();
   /** Poslední vlastní zavření účtu: kdy, kontrakt a zavírací strana/množství (okno pro zavírací Market bez značky). */
   private readonly exitWindow = new Map<string, { at: number; symbol: string; side: 'Buy' | 'Sell'; quantity: number }>();
+  /** Kdy byl vlastní zavírací Market poprvé vidět jako pracující na už flat účtu (`účet:příkaz`). */
+  private readonly exitFlatSeen = new Map<string, number>();
   private leaderDoneSince: number | null = null;
   /** Rozpor nebo „follower venku" pozorovaný od (stabilita před závěrem). */
   private readonly suspectSince = new Map<string, number>();
@@ -515,6 +521,7 @@ export class RithmicCopier {
     this.generation += 1;
     this.lastDisarm = { reason, at: this.now() };
     if (was) this.log(`VYPNUTO: ${reason}`);
+    if (was) { try { this.options.onDisarm?.(reason); } catch { /* jen oznámení */ } }
     // Čekající kopie vstupů followerů se zruší (by se jinak vyplnily bez kopírky, N14) — hlídač je zruší, jakmile je
     // kniha followera ukáže (i kopii, jejíž potvrzení ještě nedorazilo). Pozice a ochrany zůstávají.
     this.wantCancelPendingCopies();
@@ -1368,7 +1375,17 @@ export class RithmicCopier {
     // flat a jen v okně (critic 5).
     const exit = this.exitWindow.get(account);
     if (exit && order.orderType === 'Market' && order.symbol === exit.symbol && now - exit.at < OWN_EXIT_WINDOW_MS
-      && order.side === exit.side && order.quantity <= exit.quantity && netOf(state, exit.symbol) !== 0) return false;
+      && order.side === exit.side && order.quantity <= exit.quantity) {
+      if (netOf(state, exit.symbol) !== 0) return false;
+      // Účet je už flat, ale Rithmic zavírací Market ještě neoznačil za hotový (vyplnění přijde o pár ms dřív než
+      // „complete“). Tlačítko Zavřít tak 8. 12. 2026 založilo falešný `leader-foreign-order` i `follower-foreign`.
+      // Vyplněný Market je ten, který pozici zavřel; nevyplněný dostane krátkou lhůtu na dohnání stavu.
+      if (order.filledQuantity > 0) return false;
+      const key = `${account}:${order.orderId}`;
+      const since = this.exitFlatSeen.get(key) ?? now;
+      this.exitFlatSeen.set(key, since);
+      if (now - since < EXIT_FLAT_GRACE_MS) return false;
+    }
     return true;
   }
 
@@ -1443,6 +1460,7 @@ export class RithmicCopier {
     const net = state ? netOf(state, symbol) : 0;
     // Bez pozice není co zavírat → žádné okno (Market bez značky je pak vždy cizí, R10).
     if (net === 0) { this.exitWindow.delete(account); return; }
+    for (const key of [...this.exitFlatSeen.keys()]) if (key.startsWith(`${account}:`)) this.exitFlatSeen.delete(key);
     this.exitWindow.set(account, { at: this.now(), symbol, side: net > 0 ? 'Sell' : 'Buy', quantity: Math.abs(net) });
   }
 

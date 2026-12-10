@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react';
 import type { DailyPrep, SessionConfig } from '../types';
 import { prepWithAnalyses, recordsFromPreps, type AnalysisRecords } from './sessionAnalysisPrep';
-import { DEFAULT_AUTO_HIDE_MINUTES, analysisTagOf, isAnalysisShown, sessionWindow, type SessionAnalysisRecord } from './sessionAnalysis';
+import { DEFAULT_AUTO_HIDE_MINUTES, analysisId, analysisTagOf, emptyAnalysis, isAnalysisShown, sessionWindow, type SessionAnalysisRecord } from './sessionAnalysis';
 import type { StoredDrawingLike } from '../services/chartAnnotationMigration';
 import {
-  drawingLayerLiveRows, refreshDrawingLayerVisibility, setDrawingLayerHiddenPredicate, subscribeDrawingLayer,
+  drawingLayerLiveRows, refreshDrawingLayerVisibility, restyleLayerDrawings, setDrawingLayerHiddenPredicate, subscribeDrawingLayer,
 } from '../services/chartDrawingLayer';
 
 /**
@@ -293,3 +293,44 @@ const drawingsSnapshot = (): Map<string, StoredDrawingLike[]> => {
 };
 const subscribeDrawings = (listener: () => void) => subscribeDrawingLayer(() => { drawingsCache = null; listener(); });
 export const useAnalysisDrawings = (): Map<string, StoredDrawingLike[]> => useSyncExternalStore(subscribeDrawings, drawingsSnapshot, drawingsSnapshot);
+
+/** Má analýza obsah (plán, bias, poznámky nebo kresby)? */
+export function analysisHasContent(record: SessionAnalysisRecord | undefined, drawingCount = 0): boolean {
+  if (drawingCount > 0) return true;
+  if (!record) return false;
+  return record.bias != null || record.note.trim() !== '' || record.noTrade.trim() !== '' || (record.addenda?.length ?? 0) > 0 || record.biasChanges.length > 0;
+}
+
+/**
+ * Přesune analýzu dne do jiné session (napsaná omylem jinam). Plán, bias,
+ * poznámky i kresby se přenesou; původní session zůstane prázdná. Do
+ * session, která už analýzu má, nic nepřesune (nic se tím nepřepíše).
+ */
+export function moveSessionAnalysis(day: string, fromSessionId: string, toSessionId: string): boolean {
+  if (fromSessionId === toSessionId) return false;
+  const fromId = analysisId(day, fromSessionId);
+  const toId = analysisId(day, toSessionId);
+  const records = snapshot();
+  const drawings = drawingsSnapshot();
+  if (analysisHasContent(records[toId], drawings.get(toId)?.length ?? 0)) return false;
+  const from = records[fromId];
+  const nowMs = Date.now();
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const target = tradingSessions.find(item => item.id === toSessionId);
+  const started = target ? sessionWindow(day, target).start <= nowSeconds : false;
+  if (from) {
+    upsertSessionAnalysis({ ...from, id: toId, sessionId: toSessionId, savedAt: started ? (from.savedAt ?? nowSeconds) : from.savedAt, updatedAt: nowMs });
+    upsertSessionAnalysis({ ...emptyAnalysis(day, fromSessionId, nowSeconds), updatedAt: nowMs });
+  }
+  restyleLayerDrawings(
+    drawing => analysisTagOf(drawing)?.id === fromId,
+    drawing => {
+      const style = (drawing.style ?? {}) as Record<string, unknown>;
+      const tag = analysisTagOf(drawing);
+      return { ...drawing, style: { ...style, analysis: { ...tag, id: toId } } } as StoredDrawingLike;
+    },
+  );
+  drawingsCache = null;
+  setAnalysisEditor({ day, sessionId: toSessionId });
+  return true;
+}

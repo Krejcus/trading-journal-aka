@@ -169,8 +169,9 @@ export function liveBareEntryRecord(entry: LiveBareEntryRecord | null | undefine
  */
 export function livePhoneScaleInDraft(draft: TicketDraft, scaleIn: LiveTicketScaleIn | null | undefined): TicketDraft {
   if (scaleIn?.free && scaleIn.unify) return liveUnifiedAddDraft(draft, scaleIn);
-  if (!scaleIn || scaleIn.free || draft.side !== scaleIn.side || scaleIn.stopLoss == null || scaleIn.targetPrice == null) return draft;
-  return { ...draft, stopLoss: scaleIn.stopLoss, takeProfit: scaleIn.targetPrice };
+  if (!scaleIn || scaleIn.free || draft.side !== scaleIn.side || scaleIn.stopLoss == null) return draft;
+  // Pozice jen se SL (bez TP, 10. 12. 2026): přikoupení převezme SL a TP nemá.
+  return { ...draft, stopLoss: scaleIn.stopLoss, takeProfit: scaleIn.targetPrice ?? null };
 }
 
 /** Důvod, proč přikoupení z listu nejde (strop celé pozice, Limit/Stop jen po 1, čekající přikoupení). */
@@ -187,6 +188,8 @@ export function livePhoneScaleInBlocked(draft: TicketDraft, quantity: number, sc
   if (scaleIn.stopLoss == null && scaleIn.targetPrice == null) {
     if (draft.stopLoss != null || draft.takeProfit != null) return 'Pozice nemá SL/TP — přikoupit jde jen bez nich; ochranu pak přidej na celou pozici.';
     if (draft.type !== 'market') return 'Do pozice bez SL/TP jde přikoupit jen Marketem.';
+  } else if (scaleIn.stopLoss != null && scaleIn.targetPrice == null) {
+    if (tick(draft.stopLoss) !== scaleIn.stopLoss || draft.takeProfit != null) return `Přikoupení musí mít SL pozice (SL ${scaleIn.stopLoss.toFixed(2)}) a žádný TP — vrať je, nic se neodeslalo.`;
   } else if (scaleIn.stopLoss == null || scaleIn.targetPrice == null || tick(draft.stopLoss) !== scaleIn.stopLoss || tick(draft.takeProfit) !== scaleIn.targetPrice) {
     return `Přikoupení musí mít SL a TP pozice (SL ${scaleIn.stopLoss?.toFixed(2) ?? '?'}, TP ${scaleIn.targetPrice?.toFixed(2) ?? '?'}) — vrať je, nic se neodeslalo.`;
   }

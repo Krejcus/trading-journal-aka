@@ -877,6 +877,7 @@ const LiveTradingScreen: React.FC<Props> = ({
     position,
     target: String(targetKey),
     events: shownEvents,
+    instrument: INSTRUMENT,
   });
   // Ekonomické zprávy: jen zobrazení (čáry, odpočet, pruh nad objednávkou) — příkaz nikdy neblokují ani nepovolují.
   const news = useLiveNews();

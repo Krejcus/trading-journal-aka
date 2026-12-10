@@ -56,12 +56,12 @@ const RithmicCopierTab: React.FC<{ open: boolean; narrow: boolean; isDark: boole
     ...(trading.accountClosedFees !== undefined ? { fees: trading.silent ? null : trading.accountClosedFees } : {}),
   }), [trading.accountName, trading.system, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, trading.silent, positionKnown, summary?.side, summary?.quantity, summary?.entry, summary?.stop, summary?.target, trading.price, trading.pointValue, trading.maxContracts]); // eslint-disable-line react-hooks/exhaustive-deps
   const statusView = useMemo(() => (status ? rithmicCopierViewFromStatus(status, {
-    system: trading.system, symbol: trading.symbol || null, price: trading.price, pointValue: trading.pointValue, chartClosedPnl: trading.silent ? null : trading.accountClosedPnl,
+    system: trading.system, symbol: trading.symbol || null, price: trading.price, pointValue: trading.pointValue, chartClosedPnl: trading.silent ? null : trading.accountClosedPnl, viewAccount: trading.accountName ?? null,
     ...(trading.accountClosedFees !== undefined ? { chartFees: trading.silent ? null : trading.accountClosedFees } : {}),
     // Peníze ostatních účtů ze seznamu služby (jen zobrazení); bez odezvy služby se neukazují.
     serviceAccounts: trading.silent ? [] : trading.serviceAccounts,
     aliases,
-  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, aliases]);
+  }) : null), [status, trading.system, trading.symbol, trading.price, trading.pointValue, trading.silent, trading.accountName, trading.accountClosedPnl, trading.accountClosedFees, trading.serviceAccounts, aliases]);
 
   const actions = useMemo<CopierActions>(() => {
     if (!status) return NO_SERVICE_ACTIONS;
@@ -168,8 +168,8 @@ function CopierServiceNote({ status, fresh, problem, onDismiss, onAcknowledge, o
   return (
     <div data-copier-service-note style={{ display: 'grid', gap: 4 }}>
       <span><b>Kopírka ve službě:</b> {mode}{!fresh ? ' · stav není čerstvý (zapnutí a změny počkají)' : ''}{status.dayLockUntil ? ' · den zamčený' : ''}</span>
-      {status.incident && <span style={{ color: '#f87171' }}><b>Incident{status.incidentCount > 1 ? ` (1 z ${status.incidentCount})` : ''}:</b> {status.incident.message} <button type="button" className="cp-btn" style={{ height: 24, fontSize: 11, marginLeft: 6 }} disabled={status.mode === 'armed'} onClick={() => onAcknowledge(status.incident!.id)}>Potvrdit (jen na Macu)</button></span>}
-      {status.accounts.filter((item) => item.blocked && item.role === 'follower').map((item) => <span key={`b-${item.account}`} style={{ color: '#f87171' }}>{item.account}: {item.blocked} <button type="button" className="cp-btn" style={{ height: 24, fontSize: 11, marginLeft: 6 }} onClick={() => onAcknowledgeAccount(item.account, item.blocked!)}>Potvrdit (jen na Macu)</button></span>)}
+      {status.incident && <span style={{ color: '#f87171' }}><b>Incident{status.incidentCount > 1 ? ` (1 z ${status.incidentCount})` : ''}:</b> {status.incident.message} <button type="button" className="cp-btn" style={{ height: 24, fontSize: 11, marginLeft: 6 }} disabled={status.mode === 'armed'} onClick={() => onAcknowledge(status.incident!.id)}>Potvrdit</button></span>}
+      {status.accounts.filter((item) => item.blocked && item.role === 'follower').map((item) => <span key={`b-${item.account}`} style={{ color: '#f87171' }}>{item.account}: {item.blocked} <button type="button" className="cp-btn" style={{ height: 24, fontSize: 11, marginLeft: 6 }} onClick={() => onAcknowledgeAccount(item.account, item.blocked!)}>Potvrdit</button></span>)}
       {out.map((item) => <span key={item.account} style={{ color: '#fbbf24' }}>{item.account}: {item.episode?.foreign ? `cizí aktivita — kopírka ho sama nezavře (${item.episode.foreign})` : `mimo obchod (${item.episode?.sidelined})`}</span>)}
       {last && <span style={{ opacity: 0.75 }}>Poslední kopie: {last.op} · leader {last.leaderMs} ms · {last.results.map((item) => `${item.account} ${item.outcome === 'ok' ? `✓${item.ms !== undefined ? ` ${item.ms} ms` : ''}` : `${item.outcome}${item.detail ? ` (${item.detail})` : ''}`}`).join(' · ') || 'bez followerů'}</span>}
       {status.lastDisarm && status.mode !== 'armed' && <span style={{ opacity: 0.75 }}>Vypnuto: {status.lastDisarm.reason}</span>}

@@ -589,6 +589,21 @@ export const importDrawingsIntoLayer = (drawings: readonly StoredDrawingLike[]):
   return rows.length;
 };
 
+/**
+ * Upraví vybrané kresby ve vrstvě (např. přeřazení kreseb analýzy do jiné
+ * session). Kresba zůstává, mění se jen to, co vrátí `restyle`.
+ */
+export const restyleLayerDrawings = (
+  match: (drawing: StoredDrawingLike) => boolean,
+  restyle: (drawing: StoredDrawingLike) => StoredDrawingLike,
+): number => {
+  if (!userId) return 0;
+  const now = Date.now();
+  const rows = drawingLayerLiveRows().filter(row => match(row.drawing)).map(row => rowForDrawing(restyle(row.drawing), now));
+  applyRows(rows);
+  return rows.length;
+};
+
 const isMissingTable = (error: { code?: string } | null | undefined) => error?.code === '42P01' || error?.code === 'PGRST205';
 /** Chyba v datech (ne v síti) — řádek opakovaně neprojde. */
 // Jen chyby dat (22 = neplatná hodnota, 23 = porušené omezení) — ne oprávnění

@@ -110,14 +110,15 @@ export function applyLiveCandle(
     const ts = bar.time * 1_000;
     let written: Bar = { ts, open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume };
     if (lastBar.ts === ts) {
-      if (!state.originals.has(ts) && !state.appended.has(ts)) {
-        state.originals.set(ts, { ...lastBar });
-        // Vyšší timeframe: bar dat už obsahuje dokončené minuty, které
-        // `rawCandles` cíle ještě nemusí znát (cíle jdou ve workspace o
-        // commit později) — rozsah z dat se nesmí ztratit.
-        if (timeframeMinutes(target.timeframe) !== 1) {
-          written = { ...written, open: lastBar.open, high: Math.max(written.high, lastBar.high), low: Math.min(written.low, lastBar.low) };
-        }
+      if (!state.originals.has(ts) && !state.appended.has(ts)) state.originals.set(ts, { ...lastBar });
+      // Vyšší timeframe: bar dat už obsahuje dokončené minuty, které
+      // `rawCandles` cíle ještě nemusí znát (cíle jdou ve workspace o
+      // commit později) — rozsah z dat se nesmí ztratit. U KAŽDÉHO ticku,
+      // ne jen u prvního: jinak druhý tick knot baru zkrátil a svíčka
+      // poskakovala mezi daty a živou cenou (9. 12. 2026, 5m/15m).
+      const original = state.originals.get(ts);
+      if (original && timeframeMinutes(target.timeframe) !== 1) {
+        written = { ...written, open: original.open, high: Math.max(written.high, original.high), low: Math.min(written.low, original.low) };
       }
     } else {
       state.appended.add(ts);

@@ -357,3 +357,32 @@ describe('hlídání upozornění je oddělené od příkazů (INV-UI-01)', () =
     expect(server).toMatch(/IS_TEST_SYSTEM \? null : createRithmicAlertWatch/);
   });
 });
+
+describe('upozornění služby do telefonu (vypnutá kopírka, 9. 12. 2026)', () => {
+  it('podepsaně ohlásí vypnutí kopírky; bez klíče jen log', async () => {
+    const t = setup();
+    expect(t.watch.notifyService('copier-disarmed', 'Kopírka se vypnula: incident')).toBe(false);
+    expect(t.posts).toHaveLength(0);
+    expect(t.logs.at(-1)).toMatch(/chybí klíč/);
+    t.watch.setKey({ userId: USER, key: KEY });
+    expect(t.watch.notifyService('copier-disarmed', 'Kopírka se vypnula: incident')).toBe(true);
+    await t.settle();
+    expect(t.posts).toHaveLength(1);
+    expect(JSON.parse(t.posts[0].payload)).toMatchObject({ action: 'service-alert', kind: 'copier-disarmed', text: 'Kopírka se vypnula: incident' });
+    expect(verifyPriceAlertWatchRequest(t.posts[0].headers['x-alphatrade-alert-auth'], t.posts[0].payload, t.now(), SECRET)).toEqual({ userId: USER });
+  });
+  it('výpadek serveru: opakuje se se stejným eventId (server doručí jednou)', async () => {
+    let fail = true;
+    const t = setup({ reply: () => (fail ? new Error('net') : { status: 200, json: {} }) });
+    t.watch.setKey({ userId: USER, key: KEY });
+    t.watch.notifyService('copier-disarmed', 'x');
+    await t.settle();
+    expect(t.timers).toHaveLength(1);
+    fail = false;
+    t.timers[0].fn();
+    await t.settle();
+    expect(t.posts).toHaveLength(2);
+    expect(JSON.parse(t.posts[1].payload).eventId).toBe(JSON.parse(t.posts[0].payload).eventId);
+    expect(t.logs.at(-1)).toMatch(/odesláno do telefonu/);
+  });
+});

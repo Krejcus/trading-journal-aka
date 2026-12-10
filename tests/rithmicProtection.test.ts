@@ -1259,6 +1259,19 @@ describe('záznam ochrany: záměrné uvolnění jediné nohy (výměna za pár)
     expect(t.protection.beginRelease(ACC, 'neznámý')).toBe(false);
   });
 
+  it('víc noh: každá další noha prodlouží toleranci uvolnění (Codex P2 k PR 77)', () => {
+    const t = build({ status: 'working' });
+    t.protection.beginRelease(ACC, 'E');
+    t.tick(9_000);
+    t.protection.touchRelease(ACC, 'E');
+    t.tick(9_000);
+    expect(t.protection.releaseEndsIn(ACC, 'E')).toBeGreaterThan(0);
+    // Bez běžícího uvolnění nic nezaloží.
+    t.protection.endRelease(ACC, 'E', false);
+    t.protection.touchRelease(ACC, 'E');
+    expect(t.protection.releaseEndsIn(ACC, 'E')).toBeNull();
+  });
+
   it('během tolerance se zrušená noha nehlásí; po ní se záznam uzavře (noha zrušená bez plnění)', () => {
     const t = build({ status: 'working' });
     t.protection.beginRelease(ACC, 'E');

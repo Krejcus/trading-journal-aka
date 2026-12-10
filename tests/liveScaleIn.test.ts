@@ -121,3 +121,16 @@ describe('jednotné SL/TP při přikoupení (volný režim)', () => {
     expect(liveUnifiedAddDraft(base, null)).toBe(base);
   });
 });
+
+describe('přikoupení do pozice jen se SL (bez TP, 10. 12. 2026)', () => {
+  const draft = (patch: Partial<TicketDraft> = {}) => ({ side: 'buy', type: 'market', price: 95, stopLoss: 80, takeProfit: 140, ...patch }) as TicketDraft;
+  const scaleIn = { side: 'buy' as const, quantity: 2, stopLoss: 90, targetPrice: null, canAdd: true, reason: null, pendingAdd: null };
+  it('list převezme SL pozice a TP smaže', () => {
+    expect(livePhoneScaleInDraft(draft(), scaleIn)).toMatchObject({ stopLoss: 90, takeProfit: null });
+  });
+  it('se SL pozice a bez TP projde; s TP nebo jiným SL ne', () => {
+    expect(livePhoneScaleInBlocked(draft({ stopLoss: 90, takeProfit: null }), 1, scaleIn, 10)).toBeNull();
+    expect(livePhoneScaleInBlocked(draft({ stopLoss: 90, takeProfit: 130 }), 1, scaleIn, 10)).toMatch(/žádný TP/);
+    expect(livePhoneScaleInBlocked(draft({ stopLoss: 85, takeProfit: null }), 1, scaleIn, 10)).toMatch(/SL pozice/);
+  });
+});

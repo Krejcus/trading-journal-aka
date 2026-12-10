@@ -242,6 +242,8 @@ function positionLines(summary: LiveChartPositionSummary, controls: LivePosition
         title: be.blocked ?? `SL na BE leadera ${be.price?.toFixed(2)} (bez poplatků)`,
       }],
     } : {}),
+    // Tah nové nohy z čáry pozice ukazuje výsledek v USD hned při prvním natažení (Filip 8. 12.).
+    ...(position ? { bracketLabelAt: (kind: Exclude<BacktestChartOrderLine['kind'], 'entry'>, next: number) => levelLabel(kind === 'stopLoss' ? 'stopLoss' : 'takeProfit', next) } : {}),
     ...(legsLive && (summary.stop == null || summary.target == null || controls.restStop === true) ? {
       addableBrackets: [...(summary.stop == null || controls.restStop === true ? ['stopLoss' as const] : []), ...(summary.target == null && controls.restStop !== true ? ['takeProfit' as const] : [])],
     } : {}),

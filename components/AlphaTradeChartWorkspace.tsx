@@ -1566,8 +1566,12 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   useEffect(() => {
     if (!liveSnapshotRoot || backtestSession || typeof window === 'undefined') return undefined;
     let pressed = false;
-    const down = () => { pressed = true; };
+    // Zásah uživatele během focení (klik, kolečko): pak se jeho záběr nevrací.
+    let touched = false;
+    const down = () => { pressed = true; touched = true; };
     const up = () => { pressed = false; };
+    const wheel = () => { touched = true; };
+    window.addEventListener('wheel', wheel, true);
     window.addEventListener('pointerdown', down, true);
     window.addEventListener('pointerup', up, true);
     window.addEventListener('pointercancel', up, true);
@@ -1582,18 +1586,21 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       const panels = [...panelControlsRef.current.values()];
       if (!shell || panels.length === 0) throw new Error('Grafy ještě nejsou připravené.');
       const restore: Array<() => void> = [];
+      touched = false;
       for (const control of panels) {
-        const timeScale = control.chartApi?.controller.getChart().timeScale();
+        const controller = control.chartApi?.controller;
+        const timeScale = controller?.getChart().timeScale();
         const before = timeScale?.getVisibleLogicalRange();
-        if (!timeScale || !before) continue;
-        const target = logicalRangeForSnapshot(control.getCandles(), focus.fromMs / 1000, focus.toMs / 1000, before.to - before.from);
+        if (!controller || !timeScale || !before) continue;
+        // Logický index grafu = pořadí svíček, které graf OPRAVDU kreslí (LIVE kreslí jen výřez načtených svíček).
+        // Index z celého pole svíček panelu záběr posunul mimo data a graf po výstupu z pozice „zmizel“ (8. 12. 2026).
+        const drawn = controller.getBars().map((bar) => ({ time: bar.ts / 1000 })) as unknown as MarketCandle[];
+        const target = logicalRangeForSnapshot(drawn, focus.fromMs / 1000, focus.toMs / 1000, before.to - before.from);
         if (!target) continue;
         timeScale.setVisibleLogicalRange(target);
-        // Vrátit jen záběr, se kterým mezitím nikdo nehnul.
-        restore.push(() => {
-          const now = timeScale.getVisibleLogicalRange();
-          if (now && Math.abs(now.from - target.from) < 0.01 && Math.abs(now.to - target.to) < 0.01) timeScale.setVisibleLogicalRange({ from: before.from, to: before.to });
-        });
+        // Vrátit záběr vždy, když do grafu mezitím nikdo nesáhl (posun za novou svíčkou podmínku dřív rozbil a záběr
+        // zůstal u snímku).
+        restore.push(() => { if (!touched) timeScale.setVisibleLogicalRange({ from: before.from, to: before.to }); });
       }
       try {
         await frames();
@@ -1607,6 +1614,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       window.removeEventListener('pointerdown', down, true);
       window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', up, true);
+      window.removeEventListener('wheel', wheel, true);
     };
   }, [liveSnapshotRoot, backtestSession]);
   const [workspaceHistory] = useState(() => new ChartWorkspaceHistory());
