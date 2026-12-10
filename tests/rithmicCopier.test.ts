@@ -276,6 +276,17 @@ describe('správa kopie (vazby přes čísla příkazů)', () => {
     ctx.f1.setOrders([{ orderId: 'As', role: 'stop', entryId: 'A1', price: 100, quantity: 2 }, { orderId: 'At', role: 'target', entryId: 'A1', price: 120, quantity: 2 }]);
     return ctx;
   }
+  it('TP k pozici jen se SL (výměna za pár): nový SL leadera je spárovaný a jeho posun dojde k followerovi (10. 12. 2026)', async () => {
+    const { copier, leader, f1 } = await inTrade();
+    // Výměna za pár vrací orderId nohy, kterou obsluha zadala (TP), a k tomu obě nohy páru.
+    leader.handler = (command) => (command.op === 'protect' ? { ok: true, result: { orderId: 'Lt2', stopOrderId: 'Ls2', targetOrderId: 'Lt2', quantity: 1, paired: true } } : leader.ok(command));
+    f1.handler = (command) => (command.op === 'protect' ? { ok: true, result: { orderId: 'At2', stopOrderId: 'As2', targetOrderId: 'At2', quantity: 2, paired: true } } : f1.ok(command));
+    await copier.executeLeader({ op: 'protect', clientId: 'p1', symbol: SYM, kind: 'target', price: 120 } as LocalExecCommand);
+    leader.setOrders([{ orderId: 'Ls2', role: 'stop', price: 100, tag: 'uiprot-p1s' }, { orderId: 'Lt2', role: 'target', price: 120, tag: 'uiprot-p1' }]);
+    f1.setOrders([{ orderId: 'As2', role: 'stop', price: 100, quantity: 2, tag: 'uiprot-xs' }, { orderId: 'At2', role: 'target', price: 120, quantity: 2, tag: 'uiprot-x' }]);
+    await copier.executeLeader({ op: 'move', orderId: 'Ls2', price: 105 });
+    expect(f1.calls.at(-1)).toEqual({ op: 'move', orderId: 'As2', price: 105 });
+  });
   it('posun SL leadera posune nohu followera u spárovaného vstupu', async () => {
     const { copier, f1 } = await inTrade();
     await copier.executeLeader({ op: 'move', orderId: 'Ls', price: 105 });
