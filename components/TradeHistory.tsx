@@ -132,6 +132,9 @@ interface TradeHistoryProps {
   exchangeRates: ExchangeRates;
   /** Inkrementuje se zvenčí (floating tlačítko / „Doplnit teď") pro spuštění průvodce doplněním. */
   enrichSignal?: number;
+  /** true = otevři s filtrem „Rizikové chování“ (z palety ⌘K); po převzetí zavolá onRiskFilterRequestHandled. */
+  riskFilterRequest?: boolean;
+  onRiskFilterRequestHandled?: () => void;
   /** Uživatelské kategorie chyb (Settings → Strategie → Katalog Chyb) — pro bulk-tag importovaných obchodů. */
   userMistakes?: string[];
 }
@@ -139,7 +142,7 @@ interface TradeHistoryProps {
 const TradeHistory: React.FC<TradeHistoryProps> = ({
   trades, accounts, onDelete, onClear, theme, emotions, onUpdateTrade, onAttachScreenshot, onSaveChartNotes, onOpenReview, toolbarStatus, menuItems,
   pnlDisplayMode = 'usd', initialBalance, user, exchangeRates, allTrades = [],
-  viewMode, setViewMode, enrichSignal, userMistakes = [],
+  viewMode, setViewMode, enrichSignal, riskFilterRequest, onRiskFilterRequestHandled, userMistakes = [],
 }) => {
   const isDark = theme !== 'light';
   const targetCurrency = user.currency || 'USD';
@@ -605,6 +608,12 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
   useEffect(() => {
     if (riskFilter && riskCount === 0) setRiskFilter(false);
   }, [riskCount, riskFilter]);
+  useEffect(() => {
+    if (!riskFilterRequest) return;
+    onRiskFilterRequestHandled?.();
+    if (riskCount === 0) return;
+    setRiskFilter(true); setEnrichFilter(false); setCopierReviewFilter(false);
+  }, [riskFilterRequest, onRiskFilterRequestHandled, riskCount]);
 
   // --- PRŮVODCE DOPLNĚNÍM ---
   // Otevři frontu od prvního nedoplněného obchodu.

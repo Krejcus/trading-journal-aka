@@ -833,6 +833,8 @@ const App: React.FC = () => {
 
   // Průvodce doplněním importovaných obchodů — inkrement spustí wizard v TradeHistory.
   const [enrichSignal, setEnrichSignal] = useState(0);
+  // Požadavek z palety ⌘K: otevřít Historii s filtrem „Rizikové chování“ (spotřebuje se jednou).
+  const [historyRiskRequest, setHistoryRiskRequest] = useState(false);
   const copierRowsRef = useRef(trades);
   copierRowsRef.current = trades;
   const [currentUser, setCurrentUser] = useState<User>(DEFAULT_USER);
@@ -4120,6 +4122,7 @@ const App: React.FC = () => {
           ] satisfies PalettePage[]).filter(page => canAccess(page.id, currentUser.role) && !(dashboardMode === 'backtesting' && (page.id === 'business' || page.id === 'network' || page.id === 'live')))}
           actions={([
             { id: 'review', label: 'Projít obchody k doplnění', keywords: 'review inbox doplnit', run: () => openReview() },
+            { id: 'risk', label: 'Ukázat obchody s rizikovým chováním', keywords: 'revenge tilt riziko chovani postrehy overtrading historie', run: () => { setHistoryRiskRequest(true); navigateTo('history'); } },
             { id: 'sidebar', label: sidebarHidden ? 'Ukázat boční menu' : 'Skrýt boční menu', keywords: 'sidebar menu', shortcut: '⌘B', run: toggleSidebarHidden },
             { id: 'theme', label: theme === 'light' ? 'Přepnout na tmavý motiv' : 'Přepnout na světlý motiv', keywords: 'theme dark light motiv barva', run: () => changeTheme(theme === 'light' ? 'dark' : 'light') },
             { id: 'backtest', label: dashboardMode === 'backtesting' ? 'Přepnout na živé obchody' : 'Přepnout na backtest', keywords: 'backtest live svet rezim', run: toggleBacktestMode },
@@ -4636,6 +4639,8 @@ const App: React.FC = () => {
                         viewMode={historyLayoutMode}
                         setViewMode={setHistoryLayoutMode}
                         enrichSignal={enrichSignal}
+                        riskFilterRequest={historyRiskRequest}
+                        onRiskFilterRequestHandled={() => setHistoryRiskRequest(false)}
                         userMistakes={userMistakes}
 
 
