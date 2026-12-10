@@ -4,10 +4,10 @@
  * Čistě zobrazovací; kalkulačka jen počítá, nic neodesílá.
  */
 import React, { useEffect, useMemo, useState } from 'react';
-import { OctagonX, CalendarRange, Calculator, Lightbulb, Crosshair } from 'lucide-react';
+import { OctagonX, CalendarRange, Calculator, Lightbulb, Crosshair, ArrowLeftRight } from 'lucide-react';
 import { ResponsiveContainer, ScatterChart, Scatter, XAxis, YAxis, Tooltip, ReferenceLine, Cell } from 'recharts';
 import type { Trade } from '../../types';
-import { EXCURSION_MIN_SAMPLE, excursionAnalysis, stopRuleAnalysis, yearGrid, type ExcursionPoint, type StopRuleRow } from '../../lib/edgeInsights';
+import { EXCURSION_MIN_SAMPLE, excursionAnalysis, periodComparison, type PeriodStats, stopRuleAnalysis, yearGrid, type ExcursionPoint, type StopRuleRow } from '../../lib/edgeInsights';
 import { pointValueUsd } from '../../services/futuresContractSpecs';
 import { InfoHint, fmtMoney } from './EdgeWidgets';
 
@@ -212,7 +212,7 @@ export const ExcursionWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTr
       {a.points.length < EXCURSION_MIN_SAMPLE ? <EmptyNote text={`Zatím málo obchodů s MFE/MAE z grafu (${a.points.length}/${EXCURSION_MIN_SAMPLE}). Doplní se u obchodů z AlphaBridge.`} /> : (
         <>
           <div className="grid grid-cols-2 @md:grid-cols-4 gap-1.5 shrink-0 mb-2">
-            {stat('Zachyceno z pohybu', a.captureRatio === null ? '–' : `${Math.round(a.captureRatio * 100)} %`, 'Medián: kolik z maximálního pohybu ve tvůj prospěch si výherní obchod odnesl.', a.captureRatio !== null && a.captureRatio < 0.5 ? 'text-amber-400' : 'text-emerald-400')}
+            {stat('Zachyceno', a.captureRatio === null ? '–' : `${Math.round(a.captureRatio * 100)} %`, 'Medián: kolik z maximálního pohybu ve tvůj prospěch si výherní obchod odnesl.', a.captureRatio !== null && a.captureRatio < 0.5 ? 'text-amber-400' : 'text-emerald-400')}
             {stat('Na stole (výhry)', fmtR(a.leftOnTableR), 'Průměr R, které výherní obchody nechaly ležet (MFE − výsledek).')}
             {stat('Ztráty z +1R', a.losersUp1R.share === null ? '–' : a.losersUp1R.count === 0 ? '0' : `${a.losersUp1R.count} · ${Math.round(a.losersUp1R.share * 100)} %`, 'Ztrátové obchody, které byly předtím aspoň 1R v zisku.', a.losersUp1R.count > 0 ? 'text-rose-400' : 'text-[var(--text-primary)]')}
             {stat('MAE výher P80', fmtR(a.winnersMaeP80), '80 % výherních obchodů nešlo proti pozici víc než tolik R.')}
@@ -258,3 +258,78 @@ export const ExcursionWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTr
 const EmptyNote: React.FC<{ text: string }> = ({ text }) => (
   <div className="flex-1 flex items-center justify-center text-center text-[12px] text-[var(--text-secondary)] px-4">{text}</div>
 );
+
+// ── Srovnání období ──────────────────────────────────────────────────────────
+
+const PERIODS = [7, 30, 90] as const;
+const shortDay = (d: string) => { const [, m, day] = d.split('-'); return `${Number(day)}. ${Number(m)}.`; };
+
+interface CompareRow {
+  label: string;
+  hint: string;
+  pick: (p: PeriodStats) => number | null;
+  fmt: (v: number) => string;
+  /** 1 = vyšší je lepší, −1 = nižší je lepší, 0 = neutrální. */
+  better: 1 | -1 | 0;
+}
+
+const COMPARE_ROWS: CompareRow[] = [
+  { label: 'Čistý P&L', hint: 'Součet výsledků (kopie na více účtech jako jeden obchod).', pick: p => p.metrics.trades ? p.metrics.net : null, fmt: fmtMoney, better: 1 },
+  { label: 'Win rate', hint: 'Bez BE obchodů.', pick: p => p.metrics.winRate, fmt: v => `${Math.round(v)} %`, better: 1 },
+  { label: 'Profit factor', hint: 'Hrubý zisk / hrubá ztráta.', pick: p => p.metrics.profitFactor === Infinity ? null : p.metrics.profitFactor, fmt: v => v.toFixed(2).replace('.', ','), better: 1 },
+  { label: 'Ø R na obchod', hint: 'Průměrný násobek rizika tam, kde je riziko známé.', pick: p => p.metrics.avgR, fmt: v => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}R`, better: 1 },
+  { label: 'Obchodů za den', hint: 'Průměr na obchodní den.', pick: p => p.tradesPerDay, fmt: v => v.toFixed(1).replace('.', ','), better: 0 },
+  { label: 'Rizikové vzorce', hint: 'Revenge, tilt, navýšení po ztrátě, overtrading… (automatické postřehy).', pick: p => p.metrics.trades ? p.riskPatterns : null, fmt: v => String(v), better: -1 },
+  { label: 'Nejhorší den', hint: 'Nejnižší denní výsledek v období.', pick: p => p.worstDay, fmt: fmtMoney, better: 1 },
+];
+
+export const PeriodCompareWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+  const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
+  const c = useMemo(() => periodComparison(trades, days), [trades, days]);
+  return (
+    <Shell title="Srovnání období" icon={<ArrowLeftRight size={16} className="text-teal-400" />}
+      info="Posledních 7, 30 nebo 90 dní proti stejně dlouhému období před nimi. Zelená změna = zlepšení, červená = zhoršení. U počtu obchodů za den barvu neurčuji, záleží na tvém plánu."
+      right={
+        <div className="flex rounded-xl border border-[var(--border-subtle)] p-0.5">
+          {PERIODS.map(p => (
+            <button key={p} onClick={() => setDays(p)} className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-colors ${days === p ? 'bg-slate-500/20 text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>{p} d</button>
+          ))}
+        </div>
+      }>
+      {!c.current.metrics.trades && !c.previous.metrics.trades ? <EmptyNote text="V posledních obdobích nejsou žádné obchody." /> : (
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
+                <th className="py-1 text-left font-bold" />
+                <th className="py-1 px-2 text-right font-bold whitespace-nowrap" title={`${shortDay(c.previous.from)} – ${shortDay(c.previous.to)}`}>Předtím</th>
+                <th className="py-1 px-2 text-right font-bold whitespace-nowrap" title={`${shortDay(c.current.from)} – ${shortDay(c.current.to)}`}>Teď</th>
+                <th className="py-1 pl-2 text-right font-bold">Změna</th>
+              </tr>
+            </thead>
+            <tbody>
+              {COMPARE_ROWS.map(row => {
+                const a = row.pick(c.previous), b = row.pick(c.current);
+                const delta = a !== null && b !== null ? b - a : null;
+                const good = delta === null || row.better === 0 || Math.abs(delta) < 1e-9 ? null : delta * row.better > 0;
+                return (
+                  <tr key={row.label} className="border-t border-[var(--border-subtle)]" title={row.hint}>
+                    <td className="py-1.5 pr-2 text-[var(--text-secondary)] whitespace-nowrap">{row.label}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums text-[var(--text-secondary)]">{a === null ? '–' : row.fmt(a)}</td>
+                    <td className="py-1.5 px-2 text-right tabular-nums font-bold text-[var(--text-primary)]">{b === null ? '–' : row.fmt(b)}</td>
+                    <td className={`py-1.5 pl-2 text-right tabular-nums font-bold whitespace-nowrap ${good === null ? 'text-[var(--text-secondary)]' : good ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {delta === null ? '–' : Math.abs(delta) < 1e-9 ? '=' : `${delta > 0 ? '▲' : '▼'}`}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <p className="mt-2 text-[10.5px] text-[var(--text-secondary)]">
+            {shortDay(c.previous.from)} – {shortDay(c.previous.to)} ({c.previous.metrics.trades} obch.) proti {shortDay(c.current.from)} – {shortDay(c.current.to)} ({c.current.metrics.trades} obch.)
+          </p>
+        </div>
+      )}
+    </Shell>
+  );
+};

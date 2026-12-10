@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, resultDistribution,
+  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -322,5 +322,22 @@ describe('excursionAnalysis', () => {
     expect(a.leftOnTableR).toBeCloseTo(1);
     expect(a.losersUp1R).toEqual({ count: 1, share: 0.5 });
     expect(a.winnersMaeP80).toBeCloseTo(0.36);
+  });
+});
+
+describe('periodComparison', () => {
+  it('rozdělí obchody na posledních N dní a stejně dlouhé období před nimi', () => {
+    const now = new Date(2026, 11, 10, 12).getTime();
+    const t = [
+      trade('2026-12-10', 10, 0, 100), trade('2026-12-04', 10, 0, -50),   // aktuální 7 dní (4.–10. 12.)
+      trade('2026-12-03', 10, 0, 300), trade('2026-11-27', 10, 0, 20),    // předchozích 7 dní (27. 11.–3. 12.)
+      trade('2026-11-26', 10, 0, 999),                                    // mimo obě
+    ];
+    const c = periodComparison(t, 7, now);
+    expect([c.current.from, c.current.to, c.previous.from, c.previous.to]).toEqual(['2026-12-04', '2026-12-10', '2026-11-27', '2026-12-03']);
+    expect(c.current.metrics.net).toBe(50);
+    expect(c.previous.metrics.net).toBe(320);
+    expect(c.current.worstDay).toBe(-50);
+    expect(c.current.tradesPerDay).toBe(1);
   });
 });

@@ -903,3 +903,48 @@ export function excursionAnalysis(trades: readonly Trade[]): ExcursionAnalysis {
     losers: losers.length,
   };
 }
+
+// ── Srovnání období ──────────────────────────────────────────────────────────
+
+export interface PeriodStats {
+  from: string;
+  to: string;
+  metrics: GroupMetrics;
+  tradingDays: number;
+  tradesPerDay: number | null;
+  /** Počet rizikových vzorců (automatické postřehy) ve dnech období. */
+  riskPatterns: number;
+  worstDay: number | null;
+}
+
+export interface PeriodComparison { current: PeriodStats; previous: PeriodStats }
+
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const shiftDay = (day: string, delta: number) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return isoDay(new Date(y, m - 1, d + delta));
+};
+
+/** Posledních `days` kalendářních dní (včetně dneška) proti stejně dlouhému období před nimi.
+ *  Kopie na více účtech se počítají jako jedno rozhodnutí. Jen zobrazení. */
+export function periodComparison(trades: readonly Trade[], days: number, now = Date.now()): PeriodComparison {
+  const today = isoDay(new Date(now));
+  const curFrom = shiftDay(today, -(days - 1));
+  const prevTo = shiftDay(curFrom, -1);
+  const prevFrom = shiftDay(prevTo, -(days - 1));
+  const collapsed = collapseCopies(trades);
+  const insightDays = detectInsights(trades).map(i => i.day);
+  const build = (from: string, to: string): PeriodStats => {
+    const list = collapsed.filter(t => { const d = tradeDay(t); return d >= from && d <= to; });
+    const series = dailySeries(list);
+    return {
+      from, to,
+      metrics: groupMetrics(list),
+      tradingDays: series.length,
+      tradesPerDay: series.length ? list.length / series.length : null,
+      riskPatterns: insightDays.filter(d => d >= from && d <= to).length,
+      worstDay: series.length ? Math.min(...series.map(s => s.net)) : null,
+    };
+  };
+  return { current: build(curFrom, today), previous: build(prevFrom, prevTo) };
+}

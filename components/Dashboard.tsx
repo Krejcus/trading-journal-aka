@@ -62,6 +62,7 @@ import {
   CalendarRange,
   Calculator,
   Crosshair,
+  ArrowLeftRight,
 } from 'lucide-react';
 import { fmtUsd as labFmtUsd, type LeakFinding } from '../services/labAnalytics';
 import DailyFocusWidget from './DailyFocusWidget';
@@ -127,7 +128,7 @@ import type { Compactor } from 'react-grid-layout/core';
 import type { Layout, LayoutItem } from 'react-grid-layout';
 import { perfMarkOnce } from '../lib/perfTrace';
 import { NewWidgetsBanner, EDGE_WIDGET_IDS } from './insights/NewWidgetsBanner';
-import { StopRulesWidget, YearHeatmapWidget, PositionCalcWidget, ExcursionWidget } from './insights/EdgeWidgets2';
+import { StopRulesWidget, YearHeatmapWidget, PositionCalcWidget, ExcursionWidget, PeriodCompareWidget } from './insights/EdgeWidgets2';
 import { TraderScoreWidget, InsightsFeedWidget, BreakdownWidget, TimeHeatmapWidget, UnderwaterWidget, DistributionWidget } from './insights/EdgeWidgets';
 
 // react-grid-layout configuration
@@ -831,6 +832,7 @@ const MASTER_WIDGET_LIST = [
   { id: 'result_distribution', label: 'Rozložení výsledků', category: 'Analýza', icon: <BarChart3 size={18} />, description: 'Histogram výsledků v R nebo v dolarech, medián a závislost na top obchodech.', preview: <div className="text-indigo-400 font-black text-xs">−1R … +3R</div>, defaultRowSpan: 2 },
   { id: 'stop_rules', label: 'Kdy přestat obchodovat', category: 'Chování', icon: <OctagonX size={18} />, description: 'Výsledek podle pořadí obchodu, ztrát v řadě a stavu dne — s návrhem denního pravidla.', preview: <div className="text-rose-400 font-black text-xs">Po 2 ztrátách −$84</div>, defaultRowSpan: 2 },
   { id: 'year_heatmap', label: 'Rok v obchodech', category: 'Analýza', icon: <CalendarRange size={18} />, description: 'Každý den za 12 měsíců jako barevný čtvereček.', preview: <div className="grid grid-cols-6 gap-0.5 w-16">{[0.8,0,0.3,-0.5,0.6,0,-0.2,0.9,0,0.1,-0.7,0.4].map((v,i)=><div key={i} className="h-2 rounded-[2px]" style={{background: v===0?'rgba(255,255,255,0.06)':v>0?`rgba(16,185,129,${v})`:`rgba(244,63,94,${-v})`}} />)}</div>, defaultRowSpan: 2 },
+  { id: 'period_compare', label: 'Srovnání období', category: 'Analýza', icon: <ArrowLeftRight size={18} />, description: 'Posledních 7/30/90 dní proti předchozímu období: P&L, win rate, PF, R, rizikové vzorce.', preview: <div className="text-teal-400 font-black text-xs">PF 1,4 → 1,9 ▲</div>, defaultRowSpan: 2 },
   { id: 'excursion_analysis', label: 'Výstupy a stop (MFE/MAE)', category: 'Analýza', icon: <Crosshair size={18} />, description: 'Kolik z pohybu si bereš, kolik necháváš na stole a jestli není stop zbytečně široký.', preview: <div className="text-fuchsia-400 font-black text-xs">Zachyceno 46 %</div>, defaultRowSpan: 2 },
   { id: 'position_calc', label: 'Kalkulačka pozice', category: 'KPIs', icon: <Calculator size={18} />, description: 'Kolik kontraktů pro zvolené riziko a stop. Jen výpočet.', preview: <div className="text-violet-400 font-black text-xs">$200 / 20 b. = 5 MNQ</div>, defaultRowSpan: 2 },
   { id: 'bt_avg_r', label: 'Avg R / Expectancy', category: 'Backtest', icon: <Target size={18} />, description: 'Průměrný R-multiple a expectancy na obchod.', preview: <div className="text-violet-500 font-black text-xl">+1.38R</div>, defaultRowSpan: 1 },
@@ -846,7 +848,7 @@ const BACKTEST_WIDGET_IDS = new Set<string>([
   'streak', 'discipline_streak',
   'equity', 'winners_losers', 'monthly_performance', 'session_performance', 'hourly_edge', 'daily_edge', 'calendar',
   'lab_top_leak',
-  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis',
+  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis', 'period_compare',
   'bt_avg_r', 'bt_confluence_wr', 'bt_sample_size', 'bt_monte_carlo',
 ]);
 
@@ -2384,6 +2386,7 @@ const Dashboard: React.FC<DashboardProps> = ({
       case 'stop_rules': return <StopRulesWidget trades={stats.trades} theme={theme} />;
       case 'year_heatmap': return <YearHeatmapWidget trades={stats.trades} theme={theme} />;
       case 'position_calc': return <PositionCalcWidget theme={theme} />;
+      case 'period_compare': return <PeriodCompareWidget trades={stats.trades} theme={theme} />;
       case 'excursion_analysis': return <ExcursionWidget trades={stats.trades} theme={theme} onOpenTrade={id => setSelectedTradeId(id)} />;
       case 'daily_focus': return <DailyFocusWidget ironRules={ironRules} theme={theme} onManage={onNavigateToSettings} />;
       case 'bt_avg_r': {
@@ -2452,7 +2455,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
               streak: 180, avg_win_loss: 140,
-              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420,
+              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 360,
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }
