@@ -20,7 +20,7 @@ function harness(upstreamStatus = 200) {
     ? new Response('0') : new Response(JSON.stringify({ hd: { ts_event: '2026-11-06T21:59:00Z' },
       open: 100, high: 101, low: 99, close: 100, volume: 1, symbol: 'MNQZ6' }), { status: upstreamStatus }));
   class Clock extends Date { static now() { return Date.parse('2026-11-09T20:00:00Z'); } }
-  runInNewContext(source, { Deno: { env: { get: () => 'test-only' }, serve: (handler: typeof handle) => { handle = handler; } },
+  runInNewContext(source, { Deno: { env: { get: (name: string) => (name.endsWith('_KEYS') ? undefined : 'test-only') }, serve: (handler: typeof handle) => { handle = handler; } },
     fetch: provider, Date: Clock, Intl, URLSearchParams, Response, Request, btoa, console: { warn() {}, error() {} }, setTimeout });
   const send = (start: string, end: string, auth = true) => handle(new Request('https://example.test', { method: 'POST',
     headers: { ...(auth ? { Authorization: 'Bearer test-only' } : {}), 'Content-Type': 'application/json' },
