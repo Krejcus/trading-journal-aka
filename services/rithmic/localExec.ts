@@ -98,6 +98,8 @@ export interface LocalExecConfig {
   stopAddConfirmMs?: number;
   /** O kolik ticků se smí lišit SL (a TP) mezi částmi pozice, aby šlo dál přikupovat (výchozí 8) — skluz při vyplnění. */
   scaleInSpreadTicks?: number;
+  /** Nejvýš o kolik ticků se smí lišit ceny nohou vstupu vyplněného po částech, aby šly vyměnit za pár (výchozí 4). */
+  splitLegSpreadTicks?: number;
   /** Celková mez posunu více noh (výchozí 10 s — pod lhůtou odpovědi appky); po ní se zbytek neposílá. */
   moveLegsTotalMs?: number;
   /** Posun více noh: další se pošle jen když předchozí noha stihla tento čas (výchozí 2 s). */
@@ -2210,9 +2212,13 @@ export class LocalExec {
           const bracketLegs = soleBracket.length === 1 ? soleBracket[0].legs : [];
           const legRole = kind === 'stop' ? 'target' : 'stop';
           const legPrice = (order: BrokerOrder) => (legRole === 'stop' ? order.stopPrice : order.limitPrice);
+          // Ceny nohy se smí lišit o skluz vyplnění: Rithmic počítá nohu od ceny KAŽDÉHO dílčího vyplnění (10. 12. 2026:
+          // Market 2 ks vyplněný 26633,25 + 26633,5 → TP 26674,25 a 26674,5; SL pak nešel přidat a pozice zůstala bez SL).
+          // Pár se zadá na cenu první nohy.
+          const legSpread = (this.config.splitLegSpreadTicks ?? 4) * spec.tickSize + 1e-9;
           const entryLegSet = working.length > 0 && working.every((order) => bracketLegs.some((leg) => leg.orderId === order.brokerOrderId && leg.role === legRole))
             && working.every((order) => order.status === 'working' && order.side === exitSide && order.filledQuantity === 0
-              && legPrice(order) !== undefined && legPrice(order) === legPrice(working[0]))
+              && legPrice(order) !== undefined && legPrice(working[0]) !== undefined && Math.abs((legPrice(order) as number) - (legPrice(working[0]) as number)) <= legSpread)
             && working.reduce((sum, order) => sum + order.quantity, 0) === quantity
             && bracketLegs.filter((leg) => { const order = this.orders.get(leg.orderId); return order !== undefined && !TERMINAL.has(order.status); }).length === working.length;
           const swapEntryId = entryLegSet
