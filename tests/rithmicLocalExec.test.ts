@@ -1450,6 +1450,11 @@ describe('místní služba: druhá noha k pozici = svázaný pár SL+TP (OCO)', 
     const frames = t.frames();
     const added = await t.run(protect({ kind: 'target', price: 7010 }));
     expect(added).toMatchObject({ ok: true, result: { paired: true } });
+    // Kopírka páruje OBĚ nové nohy (10. 12. 2026: bez `stopOrderId` se posun nového SL followerům neposílal).
+    const ids = (added as { result: { orderId: string; stopOrderId?: string; targetOrderId?: string } }).result;
+    expect(ids.targetOrderId).toBe(ids.orderId);
+    expect(ids.stopOrderId).toBeTruthy();
+    expect(ids.stopOrderId).not.toBe(ids.orderId);
     expect(t.frames()).toBe(frames + 1); // právě jeden nový zápis (328)
     expect(t.server.orders.get(stopId)!.status).toBe('cancelled');
     await sleep(60);
