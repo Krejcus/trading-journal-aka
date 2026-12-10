@@ -353,7 +353,7 @@ describe('hook místního procesu', () => {
     expect(quote).toMatch(/const wait = 100 - \(receivedAt - flushedAt\);/);
   });
 
-  it('telefon: spárování s Macem — klíč zařízení první zprávou, incident z telefonu potvrdit nejde, odmítnuté zařízení nabídne nové spárování', () => {
+  it('telefon: spárování s Macem — klíč zařízení první zprávou, incident z telefonu jen s ověřeným flat stavem, odmítnuté zařízení nabídne nové spárování', () => {
     const phone = readFileSync(new URL('../components/RithmicPhoneChart.tsx', import.meta.url), 'utf8');
     const link = readFileSync(new URL('../lib/rithmicLocalLink.ts', import.meta.url), 'utf8');
     const server = readFileSync(new URL('../scripts/rithmic/devTradeServer.ts', import.meta.url), 'utf8');
@@ -361,9 +361,10 @@ describe('hook místního procesu', () => {
     expect(link).toMatch(/return readRithmicDeviceLink\(\)\?\.endpoint \?\? null;/);
     expect(link).toMatch(/return readRithmicDeviceLink\(\) \? \(\) => readRithmicDeviceKey\(\) : null;/);
     expect(readFileSync('components/RithmicPhoneSession.tsx', 'utf8')).toMatch(/const deviceAuth = useMemo\(\(\) => \(simulationUrl \? null : rithmicLocalAuth\(\)\)/);
-    // Potvrzení incidentu se ze spárovaného zařízení neposílá a služba ho odmítá.
-    expect(phone).toMatch(/if \(deviceAuth\) \{ setAckNote\(/);
-    expect(server).toMatch(/if \(rawCommand\.op === 'ack' && !access\.local\) throw new Error\(/);
+    // Potvrzení incidentu ze spárovaného zařízení: telefon ho pošle, služba ho přijme jen s ověřeným flat stavem
+    // všech účtů (Filip 9. 12. 2026) a jinak vrátí důvod do karty.
+    expect(phone).not.toMatch(/if \(deviceAuth\) \{ setAckNote\(/);
+    expect(server).toMatch(/if \(rawCommand\.op === 'ack' && !access\.local\) \{ const problem = phoneAckProblem\(\); if \(problem\) throw new Error\(/);
     // Správa zařízení jen z Macu; rozsah zařízení je první síto před službou.
     expect(server).toMatch(/if \(!access\.local\) throw new Error\('správa zařízení jde jen z Macu, kde služba běží'\);/);
     expect(server).toMatch(/const denied = scopeProblem\(access\.scope, rawCommand\.op\);/);

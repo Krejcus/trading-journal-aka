@@ -48,6 +48,7 @@ import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, 
 import { historyToOrderFlow, nextGapWindow, verifiedMinutes } from '../../services/rithmic/orderFlowGapFill';
 import { historyPauseDeadline } from '../../services/rithmic/cmeBreak';
 import { TradeRecorder } from '../../services/rithmic/tradeRecorder';
+import { copierDisarmNeedsAlert, isNoiseIncident } from '../../services/rithmic/incidentNoise';
 import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, writeFileDurable, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
 import { classifyStartFailure, haltedAdapterAction, holdState, parseCostly, previousRunCrashed, recordCostly, successorBudgetOk } from '../../services/rithmic/serviceRecovery';
 
@@ -776,6 +777,12 @@ async function main(): Promise<void> {
     // start by incident `flatten-interrupted` už nedostal (oponentura 28. 11., P2-5; INV-RECON-02).
     protectionStore: ((store: ProtectionStore): ProtectionStore => (READ_ONLY ? { load: store.load, save: async () => undefined } : store))(fileProtectionStore(protectionFile)),
     onIncident: (incident) => {
+      // Šum (hotový příkaz, pomalé čtení, opožděný řádek snímku): jen log a deník, appka ho neukáže.
+      if (isNoiseIncident(incident)) {
+        console.log(`[info] ${incident.kind}: ${incident.message}`);
+        orderJournal.write('incident', { ...incident, noise: true });
+        return;
+      }
       console.log(`[incident] ${incident.kind}${incident.accountId !== undefined ? ` (účet ${broker.accountName(incident.accountId) ?? incident.accountId})` : ''}: ${incident.message}`);
       orderJournal.write('incident', incident);
       // Incident jednoho účtu jen jeho instanci; incident celého přihlášení (bez účtu) všem (oponentura N2).
@@ -1699,6 +1706,26 @@ async function main(): Promise<void> {
   // Nepřipnutý účet grafu (Rithmic Test bez --account) = první účet přihlášení (critic 3. kolo, P2-B).
   const execFor = (name: string | null | undefined): LocalExec | null => (!name ? null : name === chartAccountName || (!exec!.pinned() && name === defaultName()) ? exec : followerExecs.get(name) ?? null);
   /**
+   * Potvrzení incidentu ze spárovaného telefonu (Filip 9. 12. 2026). Smí jen tehdy, když služba SAMA ověří čerstvý
+   * stav: spojení k účtům a každý účet, který přihlášení vidí, je připojený, flat a nic na něm nepracuje. Tím je
+   * „zkontroluj účet u brokera“ hotové bez Macu. S otevřenou pozicí nebo příkazem dál jen na Macu (z telefonu jde
+   * pozici zavřít a pak potvrdit). Účty, které přihlášení už nevidí (spálené), se nepočítají — nejde na nich nic otevřít.
+   */
+  const phoneAckProblem = (): string | null => {
+    if (!broker.isConnected()) return 'služba teď nemá spojení k účtům';
+    const visible = new Set(accountNames());
+    const items: Array<[string, LocalExec]> = [[chartAccountName ?? defaultName() ?? 'účet grafu', exec!], ...followerExecs];
+    for (const [name, item] of items) {
+      if (item !== exec && !visible.has(name)) continue;
+      const state = item.state();
+      if (!state.connected) return `${name}: účet není připojený`;
+      if (state.positions.some((position) => position.netQuantity !== 0)) return `${name}: má otevřenou pozici`;
+      if (state.orders.some((order) => order.status !== 'filled' && order.status !== 'canceled' && order.status !== 'rejected')) return `${name}: má pracující příkaz`;
+    }
+    return null;
+  };
+  const phoneAckRefusal = (problem: string): string => `z telefonu jde incident potvrdit, jen když jsou všechny účty flat bez příkazů (${problem}) — zavři pozici, nebo potvrď na Macu`;
+  /**
    * Blokující incidenty adaptéru bez čísla účtu od startu: zdědí je instance, která vznikne později (§27 bod 1, P2-11).
    */
   const globalIncidents: RithmicIncident[] = [];
@@ -2033,6 +2060,12 @@ async function main(): Promise<void> {
     try {
     copier = new RithmicCopier({
       store: fileCopierStore(copierFile),
+      // Vypnutí, které obsluha sama nezvolila (incident, spojení, souhlas, zastavení), do telefonu: 9. 12. 2026 se
+      // kopírka vypnula incidentem, nikdo si toho nevšiml a další obchod šel jen na leadera.
+      onDisarm: (reason) => {
+        if (!copierDisarmNeedsAlert(reason)) return;
+        alertWatch?.notifyService('copier-disarmed', `Kopírka se vypnula: ${reason}. Další obchody se nekopírují — zkontroluj účty a zapni ji znovu.`);
+      },
       port: (name) => portFor(name),
       chartAccount: chartName,
       accountNames: () => (ALL_ACCOUNTS ? accountNames().filter((name) => execFor(name) !== null) : [...ports.keys()]),
@@ -2223,16 +2256,18 @@ async function main(): Promise<void> {
         return active.status();
       }
       case 'copier-ack': {
-        // Potvrzení incidentu jen na Macu (jako potvrzení incidentu účtu) — z telefonu jde kopírku jen vypnout a zavírat.
-        if (!access.local) throw new Error('incident kopírky jde potvrdit jen na Macu, kde služba běží');
+        // Potvrzení incidentu na Macu; z telefonu jen s ověřeným flat stavem všech účtů (Filip 9. 12. 2026). Kopírku
+        // potvrzení nezapne — zapnutí má vlastní kontroly.
+        if (!access.local) { full(); const problem = phoneAckProblem(); if (problem) throw new Error(phoneAckRefusal(problem)); }
         const done = active.acknowledge(typeof command.incidentId === 'string' ? command.incidentId : null);
         if (!done.ok) throw new Error(done.error);
+        console.log(`[kopírka] incident potvrzen (${who})`);
         // Nejistota zápisu kopie u followera končí, když ji kopírka po potvrzení už neeviduje (critic 4. kolo, P3).
         for (const name of [...uncertainAccounts]) if (name !== '?' && name !== defaultName() && active.managedAccount(name) === null) uncertainAccounts.delete(name);
         return active.status();
       }
       case 'copier-ack-account': {
-        if (!access.local) throw new Error('incident účtu jde potvrdit jen na Macu, kde služba běží');
+        if (!access.local) { full(); const problem = phoneAckProblem(); if (problem) throw new Error(phoneAckRefusal(problem)); }
         const item = typeof command.account === 'string' ? (ALL_ACCOUNTS ? execFor(command.account) : followerExecs.get(command.account)) : undefined;
         if (!item) throw new Error('follower není ve službě');
         // Potvrzuje se TEN incident, který obsluha viděla (Codex).
@@ -2605,8 +2640,9 @@ async function main(): Promise<void> {
           }
           const denied = scopeProblem(access.scope, rawCommand.op);
           if (denied) throw new Error(denied);
-          // Potvrzení incidentu uvolňuje blokaci, rezervace i nejistotu noh najednou → jen u Macu, ne z telefonu.
-          if (rawCommand.op === 'ack' && !access.local) throw new Error('incident jde potvrdit jen na Macu, kde služba běží — z telefonu jde pozici zavřít');
+          // Potvrzení incidentu uvolňuje blokaci, rezervace i nejistotu noh najednou → z telefonu jen tehdy, když služba
+          // sama ověří, že jsou všechny účty flat bez příkazů (pak není co rezervovat ani nejisté noze hlídat).
+          if (rawCommand.op === 'ack' && !access.local) { const problem = phoneAckProblem(); if (problem) throw new Error(phoneAckRefusal(problem)); }
           if (READ_ONLY) throw new Error('účet je připojený jen pro čtení — příkazy jsou vypnuté');
           if (draining) throw new Error('Probíhá potvrzený restart služby.');
           // Brzdy (zavřít, zrušit) projdou i během načítání (critic 3. kolo, P3-1) — kontrola před novým přihlášením je chytí.
@@ -2655,7 +2691,7 @@ async function main(): Promise<void> {
                   result = { ok: false, sent: false, error: `potvrzení incidentu nejde uložit (${(error as Error).message}) — nové vstupy dál stojí` };
                 }
                 if (saved) {
-                  console.log(`[běh] incident potvrzen na Macu: ${incident.message}`);
+                  console.log(`[běh] incident potvrzen (${access.local ? 'tento Mac' : access.label ?? 'zařízení'}): ${incident.message}`);
                   targetExec.holdBlock(null);
                   // Ostatním účtům uvolnit i zobrazenou kartu téže blokace (jedno potvrzení na Macu = celý běh; critic 2. kolo, 1).
                   // Nejdřív pokus o zrušení čekajících vstupů (mohl ještě neproběhnout), pak uvolnit (3. kolo, C).
@@ -2734,6 +2770,60 @@ async function main(): Promise<void> {
       })();
     });
   };
+
+  // ── Samočinné uzavření incidentů, které už nic nechrání (Filip 9. 12. 2026) ──────────────────────────────────
+  // Incident „zkontroluj účet (pozice a příkazy) a potvrď“ má smysl, dokud je na účtech něco otevřené. Když služba
+  // SAMA ověří, že všechny účty jsou připojené, flat a nic na nich nepracuje (`phoneAckProblem`), a tak to drží
+  // `AUTO_CLEAR_STABLE_MS`, kontrola je hotová a incident se uzavře sám (zapíše se do logu). Týká se jen incidentu
+  // z předchozího běhu, incidentů kopírky (za vypnuté kopírky) a blokací účtu, které se vážou k pozici nebo k zavírání.
+  // Neznámý stav adaptéru (`state-undetermined`, `forced-logout`, …) a nejistý zápis vstupu dál čekají na člověka.
+  const AUTO_CLEAR_STABLE_MS = 10_000;
+  const AUTO_CLEAR_KINDS = ['bracket-legs-missing', 'bracket-orphan-legs', 'flatten-orders-remain',
+    'flatten-cancel-unconfirmed', 'flatten-interrupted', 'protective-order-mismatch', 'protection-exceeds-position', 'bracket-lost-after-move'];
+  let flatSince: number | null = null;
+  let autoClearing = false;
+  const autoClearIncidents = async (): Promise<void> => {
+    if (READ_ONLY || draining || autoClearing || activeCommands > 0) return;
+    if (phoneAckProblem() !== null) { flatSince = null; return; }
+    const now = Date.now();
+    flatSince ??= now;
+    if (now - flatSince < AUTO_CLEAR_STABLE_MS) return;
+    autoClearing = true;
+    try {
+      // 1) Incident z předchozího běhu: nejdřív trvalý zápis, teprve pak uvolnit paměť (stejně jako potvrzení na Macu).
+      const open = runRecord?.openIncident ?? null;
+      if (open && runMode !== 'test' && broker.isConnected()) {
+        const cleared = acknowledgeRunIncident(runRecord!, open.id);
+        if (cleared) {
+          try {
+            saveRun(cleared);
+            console.log(`[běh] incident z minulého běhu uzavřen samočinně (všechny účty flat bez příkazů): ${open.message}`);
+            for (const item of [exec!, ...followerExecs.values()]) { item.checkConsent(); item.releaseHold(); }
+          } catch (error) { console.log(`[běh] samočinné uzavření incidentu nejde uložit (${(error as Error).message}) — čeká na potvrzení`); }
+        }
+      }
+      // 2) Blokace účtu vázaná na pozici nebo zavírání (účet je flat bez příkazů → není co hlídat).
+      for (const item of [exec!, ...followerExecs.values()]) {
+        const blocked = item.state().blocked;
+        if (!blocked || !AUTO_CLEAR_KINDS.some((kind) => blocked.startsWith(`${kind}:`))) continue;
+        if (phoneAckProblem() !== null) break;
+        const result = await item.execute({ op: 'ack' } as LocalExecCommand);
+        if (result.ok) console.log(`[incident] uzavřen samočinně (účty flat bez příkazů): ${blocked}`);
+      }
+      // 3) Kopírka: za vypnuté kopírky incident jen brání zapnutí — a zapnutí stejně chce flat účty.
+      if (copier && copier.mode() !== 'armed') {
+        for (let guard = 0; guard < 10; guard++) {
+          const incident = copier.status().incident;
+          if (!incident || phoneAckProblem() !== null) break;
+          const done = copier.acknowledge(incident.id);
+          if (!done.ok) break;
+          console.log(`[kopírka] incident uzavřen samočinně (účty flat bez příkazů): ${incident.message}`);
+        }
+      }
+    } finally { autoClearing = false; }
+  };
+  if (!READ_ONLY) setInterval(() => { void autoClearIncidents().catch((error: unknown) => console.log(`[incident] samočinné uzavření selhalo: ${(error as Error).message}`)); }, 2_000).unref();
+
   // Skutečný systém: zapisovat smí jen appka (produkce a vývojová :3000). QA stránka (4185), náhled designu (5273)
   // a další povolené původy jen čtou — na skutečném účtu by „měření“ bylo skutečným obchodem (Codex/oponentura 29. 11.).
   const TRADE_ORIGINS = new Set(['http://localhost:3000', 'http://127.0.0.1:3000', 'https://alphatrade-mentor-15.vercel.app']);

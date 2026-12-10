@@ -189,15 +189,14 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
   const ackRunning = useRef(false);
   const confirmIncident = useCallback(async () => {
     if (ackRunning.current) return;
-    // Ze spárovaného zařízení služba potvrzení incidentu nepřijímá (uvolňuje blokaci i nejistotu najednou) —
-    // zbytečně se neposílá; zavřít pozici jde z telefonu vždy.
-    if (deviceAuth) { setAckNote({ at: Date.now(), text: 'Incident jde potvrdit jen na Macu, kde služba běží. Pozici můžeš zavřít odsud.' }); return; }
+    // Ze spárovaného zařízení služba potvrzení přijme, jen když sama ověří, že jsou všechny účty flat bez příkazů
+    // (Filip 9. 12. 2026); jinak vrátí důvod a ten se ukáže v kartě. Zavřít pozici jde z telefonu vždy.
     ackRunning.current = true;
     try {
       const reply = await ack();
       setAckNote(reply.ok ? null : { at: Date.now(), text: reply.error ?? 'Potvrzení se nepovedlo.' });
     } finally { ackRunning.current = false; }
-  }, [ack, deviceAuth]);
+  }, [ack]);
 
   // Karta jen pro odmítnutí, které přišlo za tohoto spojení — starší z historie služby se neohlašují znovu.
   const rejectionBaseline = useRef<number | null>(null);
