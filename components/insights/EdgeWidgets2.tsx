@@ -192,6 +192,8 @@ const fmtR = (v: number | null, digits = 1) => v === null ? '–' : `${v.toFixed
 
 export const ExcursionWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
   const a = useMemo(() => excursionAnalysis(trades), [trades]);
+  // Graf kreslí nejvýš posledních 600 obchodů (SVG body); statistiky počítají se všemi.
+  const plotted = useMemo(() => a.points.slice(-600), [a.points]);
   const stat = (label: string, value: string, hint: string, cls = 'text-[var(--text-primary)]') => (
     <div className="rounded-2xl bg-white/[0.02] border border-[var(--border-subtle)] px-3 py-1.5 min-w-0" title={hint}>
       <div className="text-[9.5px] uppercase tracking-wider text-[var(--text-secondary)] font-bold truncate">{label}</div>
@@ -234,8 +236,8 @@ export const ExcursionWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTr
                     </div>
                   );
                 }} />
-                <Scatter data={a.points} isAnimationActive={false} onClick={(d: { payload?: ExcursionPoint }) => d?.payload && onOpenTrade?.(d.payload.id)} style={{ cursor: onOpenTrade ? 'pointer' : 'default' }}>
-                  {a.points.map(p => <Cell key={String(p.id)} fill={p.win ? '#10b981' : p.r < 0 ? '#f43f5e' : '#f59e0b'} fillOpacity={0.75} />)}
+                <Scatter data={plotted} isAnimationActive={false} onClick={(d: { payload?: ExcursionPoint }) => d?.payload && onOpenTrade?.(d.payload.id)} style={{ cursor: onOpenTrade ? 'pointer' : 'default' }}>
+                  {plotted.map(p => <Cell key={String(p.id)} fill={p.win ? '#10b981' : p.r < 0 ? '#f43f5e' : '#f59e0b'} fillOpacity={0.75} />)}
                 </Scatter>
               </ScatterChart>
             </ResponsiveContainer>
