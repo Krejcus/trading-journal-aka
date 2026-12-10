@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useMemo } from 'react';
+import { detectInsights } from '../../lib/edgeInsights';
 import { ArrowLeft } from 'lucide-react';
 import type { Trade } from '../../types';
 import { DAY_BIAS_LABEL, pragueClock, type DaySession, type DayVerdict } from '../../lib/dayJournal';
@@ -94,6 +95,8 @@ export function CloseSide({ ctl, session, width }: { ctl: DayController; session
         )}
       </section>
 
+      <DayInsightsCard ctl={ctl} trades={trades} />
+
       <section style={{ borderRadius: 14, border: '1px solid rgba(129,140,248,0.3)', background: 'var(--dj-indigo-bg-soft)', padding: '12px 14px' }}>
         <p style={{ margin: '0 0 8px', fontSize: 12.5, fontWeight: 700, color: 'var(--dj-indigo-strong)' }}>Plán vs. realita</p>
         {!pins.length && <p style={{ margin: 0, fontSize: 12, color: 'var(--dj-muted)' }}>V přípravě jsi nic nepřipíchl do grafu. Příště tam dej, kde čekáš vstup a kde se mýlíš.</p>}
@@ -124,6 +127,43 @@ export function CloseSide({ ctl, session, width }: { ctl: DayController; session
         })}
       </section>
     </aside>
+  );
+}
+
+const INSIGHT_WINDOW_MS = 100 * 86_400_000;
+
+/** Automatické postřehy uzavírané session (revenge, tilt, overtrading…) — jen čtení, nic neukládá. */
+function DayInsightsCard({ ctl, trades }: { ctl: DayController; trades: readonly Trade[] }) {
+  const insights = useMemo(() => {
+    if (!trades.length) return [];
+    const ids = new Set(trades.map(trade => String(trade.id)));
+    const last = Math.max(...trades.map(tradeTimeMs));
+    // Historie kvůli průměru obchodů na den (overtrading); stačí ~100 dní zpět.
+    const history = ctl.historyTrades.filter(trade => { const at = tradeTimeMs(trade); return at > last - INSIGHT_WINDOW_MS && at <= last + 86_400_000; });
+    return detectInsights(history).filter(insight => insight.tradeIds.some(id => ids.has(String(id))));
+  }, [ctl.historyTrades, trades]);
+  if (!insights.length) {
+    return trades.length ? (
+      <section style={{ borderRadius: 14, border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', padding: '10px 14px' }}>
+        <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: '#34d399' }}>Žádný rizikový vzorec — bez revenge, tiltu i overtradingu.</p>
+      </section>
+    ) : null;
+  }
+  const dot = { high: '#f43f5e', medium: '#f59e0b', low: '#38bdf8' } as const;
+  return (
+    <section style={{ borderRadius: 14, border: '1px solid rgba(245,158,11,0.3)', background: 'rgba(245,158,11,0.06)', padding: '12px 14px' }}>
+      <p style={{ margin: '0 0 6px', fontSize: 12.5, fontWeight: 700, color: '#fbbf24' }}>Automatické postřehy</p>
+      {insights.map((insight, i) => (
+        <button key={insight.id} type="button" onClick={() => ctl.setSelected({ kind: 'trade', id: String(insight.tradeIds[insight.tradeIds.length - 1]) })}
+          style={{ display: 'flex', gap: 8, width: '100%', textAlign: 'left', padding: '7px 0', border: 0, borderTop: i ? '1px solid rgba(245,158,11,0.15)' : 0, background: 'transparent', cursor: 'pointer', color: 'inherit', fontFamily: 'inherit', animation: `dj-rise .35s ${i * 0.05}s ease both` }}>
+          <span style={{ marginTop: 5, width: 7, height: 7, borderRadius: 99, flex: 'none', background: dot[insight.severity] }} />
+          <span style={{ minWidth: 0 }}>
+            <span style={{ display: 'block', fontSize: 12, fontWeight: 700, color: 'var(--dj-text)' }}>{insight.title}</span>
+            <span style={{ display: 'block', fontSize: 11.5, color: 'var(--dj-text-2)', lineHeight: 1.35 }}>{insight.detail}</span>
+          </span>
+        </button>
+      ))}
+    </section>
   );
 }
 
