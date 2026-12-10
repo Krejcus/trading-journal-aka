@@ -334,7 +334,10 @@ describe('hook místního procesu', () => {
     const workspace = readFileSync(new URL('../components/AlphaTradeChartWorkspace.tsx', import.meta.url), 'utf8');
     expect(workspace).toMatch(/holdMoveMs=\{liveOrderEntry && orderLineSource === liveOrderEntry \? 2500 : 0\}/);
     expect(overlay).toMatch(/holdMoveMs = 0, marketPrice, subscribeMarket \}\) => \{/);
-    expect(overlay).toMatch(/if \(holdMoveMs > 0 && dragging\.lastPrice !== line\.price\) setHeldMove\(/);
+    expect(overlay).toMatch(/const held = holdMoveMs > 0 && dragging\.lastPrice !== line\.price\n/);
+    expect(overlay).toMatch(/if \(held\) setHeldMove\(\{ lineId: line\.id, \.\.\.held \}\);/);
+    // Ostatní grafy stránky drží tutéž puštěnou cenu (orderLineDragShare) — jen zobrazení, nic neodesílají.
+    expect(overlay).toMatch(/publishOrderLineDrag\(\{ type: 'end', source: dragSource, lineId: line\.id, held \}\);/);
     // Drží jen dokud čára stojí na původní ceně (nebo už na puštěné) — jiná cena od brokera podržení ruší.
     expect(overlay).toMatch(/heldLine\.price === heldMove\.from \|\| heldConfirmed/);
     expect(overlay).toMatch(/Math\.max\(0, heldMove\.until - Date\.now\(\)\)/);
