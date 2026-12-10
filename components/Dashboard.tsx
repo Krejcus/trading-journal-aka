@@ -122,6 +122,7 @@ import { Responsive as ResponsiveGridLayout, useContainerWidth, verticalCompacto
 import type { Compactor } from 'react-grid-layout/core';
 import type { Layout, LayoutItem } from 'react-grid-layout';
 import { perfMarkOnce } from '../lib/perfTrace';
+import { NewWidgetsBanner, EDGE_WIDGET_IDS } from './insights/NewWidgetsBanner';
 import { TraderScoreWidget, InsightsFeedWidget, BreakdownWidget, TimeHeatmapWidget, UnderwaterWidget, DistributionWidget } from './insights/EdgeWidgets';
 
 // react-grid-layout configuration
@@ -2102,6 +2103,36 @@ const Dashboard: React.FC<DashboardProps> = ({
     setEditToast({ text: `${label} přidán`, undo: true });
   };
 
+  /** Přidá víc widgetů naráz na konec plochy (po dvou vedle sebe). Banner nových widgetů. */
+  const addWidgetsAtEnd = (ids: string[]) => {
+    const keys = new Set([...Object.keys(layouts), 'lg', 'xxl']);
+    const result: DashboardLayouts = {};
+    const tall = new Set(['auto_insights', 'breakdown_explorer']);
+    for (const bp of keys) {
+      const bpLayout = layouts[bp] || [];
+      const cols = bp === 'xxl' ? GRID_COLS.xxl : GRID_COLS.lg;
+      const bottom = bpLayout.filter(w => w.visible && Number.isFinite(w.y)).reduce((m, w) => Math.max(m, w.y + w.h), 0);
+      let next = bpLayout.map(w => ids.includes(w.id) ? { ...w, visible: true } : w);
+      let row = bottom;
+      ids.filter(id => !bpLayout.some(w => w.id === id)).forEach((id, index) => {
+        const base = newWidgetConfig(id, bp);
+        if (!base) return;
+        const half = cols / 2;
+        const h = tall.has(id) ? 5 : 4;
+        const x = index % 2 === 0 ? 0 : half;
+        if (index > 0 && index % 2 === 0) row += 5;
+        next = [...next, { ...base, x, y: bp === 'lg' || bp === 'xxl' ? row : Infinity, w: half, h }];
+      });
+      result[bp] = next;
+    }
+    applyLayouts(result);
+    setEditToast({ text: `Přidáno ${ids.length} widgetů dole na dashboardu`, undo: false });
+  };
+  const missingEdgeWidgets = useMemo(
+    () => EDGE_WIDGET_IDS.filter(id => visibleMaster.some(m => m.id === id) && !activeLayout.find(w => w.id === id)?.visible),
+    [visibleMaster, activeLayout],
+  );
+
   const libraryWidgets = useMemo<LibraryWidget[]>(() => visibleMaster
     .filter(master => !activeLayout.find(w => w.id === master.id)?.visible)
     .map(master => {
@@ -2386,6 +2417,10 @@ const Dashboard: React.FC<DashboardProps> = ({
           )}
         </div>
 
+        {!isEditing && !isMobileEditing && missingEdgeWidgets.length === EDGE_WIDGET_IDS.length && (
+          <NewWidgetsBanner missing={[...missingEdgeWidgets]} onAddAll={() => addWidgetsAtEnd([...missingEdgeWidgets])} />
+        )}
+
         {/* Desktop bez vlastního bočního odsazení: widgety lícují s ostatními stránkami (i v režimu bez sidebaru). */}
         <div ref={containerRef} className={`w-full p-2 md:px-0 rounded-[32px] ${isEditing ? 'pt-6' : ''}`}>
           {isEditing && !editableBreakpoint && !isMobile ? (
@@ -2399,6 +2434,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
               streak: 180, avg_win_loss: 140,
+              trader_score: 300, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320,
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }

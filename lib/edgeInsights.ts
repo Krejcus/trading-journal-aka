@@ -261,9 +261,35 @@ export const insightKindTitle = (kind: InsightKind) => KIND_TITLES[kind];
 
 const money = (n: number) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 
+/**
+ * Postřehy se hledají zvlášť na každém účtu (pořadí obchodů dává smysl jen
+ * v rámci jednoho účtu — kopie na víc účtech by jinak vypadaly jako série).
+ * Stejný postřeh na víc účtech (kopírované obchody) se sloučí do jednoho:
+ * dopad se sečte, obchody se spojí.
+ */
 export function detectInsights(trades: readonly Trade[], options: Partial<InsightOptions> = {}): Insight[] {
+  const byAccount = groupBy(executedTrades(trades), t => t.accountId ?? '');
+  const merged = new Map<string, Insight & { accounts: number }>();
+  for (const list of byAccount.values()) {
+    for (const insight of detectAccountInsights(list, options)) {
+      const existing = merged.get(insight.id);
+      if (!existing) { merged.set(insight.id, { ...insight, accounts: 1 }); continue; }
+      existing.accounts += 1;
+      existing.impact += insight.impact;
+      existing.tradeIds = [...existing.tradeIds, ...insight.tradeIds];
+      existing.contextTradeIds = [...(existing.contextTradeIds ?? []), ...(insight.contextTradeIds ?? [])];
+      if (severityRank(insight.severity) < severityRank(existing.severity)) existing.severity = insight.severity;
+    }
+  }
+  const out: Insight[] = [...merged.values()].map(({ accounts, ...insight }) => accounts > 1
+    ? { ...insight, detail: `${insight.detail} Na ${accounts} účtech, dohromady ${money(insight.impact)}.` }
+    : insight);
+  return out.sort((a, b) => b.day.localeCompare(a.day) || severityRank(a.severity) - severityRank(b.severity));
+}
+
+function detectAccountInsights(accountTrades: readonly Trade[], options: Partial<InsightOptions>): Insight[] {
   const o = { ...DEFAULT_INSIGHT_OPTIONS, ...options };
-  const list = executedTrades(trades);
+  const list = executedTrades(accountTrades);
   const out: Insight[] = [];
   const losses = list.filter(isLossTrade);
   const avgLoss = losses.length ? Math.abs(mean(losses.map(t => t.pnl))) : 0;
@@ -279,7 +305,7 @@ export function detectInsights(trades: readonly Trade[], options: Partial<Insigh
       const gapMin = (entryMs(cur) - exitMs(prev)) / 60_000;
       if (gapMin >= 0 && gapMin <= o.revengeGapMin) {
         out.push({
-          id: `revenge:${cur.id}`, kind: 'revenge', severity: cur.pnl < 0 ? 'high' : 'low', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
+          id: `revenge:${minuteKey(cur)}`, kind: 'revenge', severity: cur.pnl < 0 ? 'high' : 'low', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
           title: KIND_TITLES.revenge,
           detail: `Vstup ${Math.max(0, Math.round(gapMin))} min po ztrátě ${money(prev.pnl)}. Výsledek ${money(cur.pnl)}.`,
           impact: cur.pnl,
@@ -288,7 +314,7 @@ export function detectInsights(trades: readonly Trade[], options: Partial<Insigh
       const prevSize = prev.positionSize ?? 0, curSize = cur.positionSize ?? 0;
       if (prevSize > 0 && curSize >= prevSize * o.sizeUpFactor) {
         out.push({
-          id: `sizeup:${cur.id}`, kind: 'size_up_after_loss', severity: cur.pnl < 0 ? 'high' : 'medium', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
+          id: `sizeup:${minuteKey(cur)}`, kind: 'size_up_after_loss', severity: cur.pnl < 0 ? 'high' : 'medium', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
           title: KIND_TITLES.size_up_after_loss,
           detail: `Po ztrátě ${money(prev.pnl)} velikost ${prevSize} → ${curSize} kontraktů. Výsledek ${money(cur.pnl)}.`,
           impact: cur.pnl,
@@ -345,7 +371,7 @@ export function detectInsights(trades: readonly Trade[], options: Partial<Insigh
       for (const t of dayTrades) {
         if (isLossTrade(t) && Math.abs(t.pnl) >= avgLoss * o.outsizedLossFactor) {
           out.push({
-            id: `outsized:${t.id}`, kind: 'outsized_loss', severity: 'medium', day: d.day, tradeIds: [t.id],
+            id: `outsized:${minuteKey(t)}`, kind: 'outsized_loss', severity: 'medium', day: d.day, tradeIds: [t.id],
             title: KIND_TITLES.outsized_loss,
             detail: `Ztráta ${money(t.pnl)} je ${fmtNum(Math.abs(t.pnl) / avgLoss, 1)}× tvoje průměrná ztráta.`,
             impact: t.pnl,
@@ -355,8 +381,11 @@ export function detectInsights(trades: readonly Trade[], options: Partial<Insigh
     }
   });
 
-  return out.sort((a, b) => b.day.localeCompare(a.day) || severityRank(a.severity) - severityRank(b.severity));
+  return out;
 }
+
+/** Klíč obchodu nezávislý na účtu (minuta vstupu + směr + instrument) — kopie mají stejný. */
+const minuteKey = (t: Trade) => `${Math.floor(entryMs(t) / 60_000)}:${t.direction}:${(t.instrument || t.symbol || '').toUpperCase()}`;
 
 const severityRank = (s: Insight['severity']) => (s === 'high' ? 0 : s === 'medium' ? 1 : 2);
 

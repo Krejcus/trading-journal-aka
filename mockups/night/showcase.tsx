@@ -11,10 +11,12 @@ const W = (id: string, x: number, y: number, w: number, h: number, extra: Partia
   ({ id, label: id, visible: true, x, y, w, h, minW: 2, minH: 2, maxW: 12, maxH: 10, ...extra });
 
 const params = new URLSearchParams(location.search);
-const LAYOUT_LG: DashboardWidgetConfig[] = [
+const BASE_LG: DashboardWidgetConfig[] = [
   W('kpi_pnl', 0, 0, 2, 2), W('kpi_winrate', 2, 0, 2, 2), W('kpi_profit_factor', 4, 0, 2, 2), W('kpi_day_winrate', 6, 0, 2, 2), W('avg_win_loss', 8, 0, 4, 2),
   W('equity', 0, 2, 6, 4), W('calendar', 6, 2, 6, 6),
   W('hourly_edge', 0, 6, 6, 4),
+];
+const EDGE_LG: DashboardWidgetConfig[] = [
   W('trader_score', 0, 10, 5, 4), W('auto_insights', 5, 10, 7, 5),
   W('breakdown_explorer', 0, 14, 5, 5), W('time_heatmap', 5, 15, 7, 4),
   W('underwater', 0, 19, 6, 4), W('result_distribution', 6, 19, 6, 4),
@@ -23,7 +25,8 @@ const LAYOUT_LG: DashboardWidgetConfig[] = [
 function App() {
   const trades = useMemo(() => buildDemoTrades(), []);
   const stats = useMemo(() => calculateStats(trades, DEMO_ACCOUNT.initialBalance), [trades]);
-  const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: LAYOUT_LG, xxl: LAYOUT_LG });
+  const initial = params.get('view') === 'banner' ? BASE_LG : [...BASE_LG, ...EDGE_LG];
+  const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: initial });
   return (
     <div className="min-h-screen text-slate-100 p-4 md:p-6" data-theme="dark">
       <Dashboard

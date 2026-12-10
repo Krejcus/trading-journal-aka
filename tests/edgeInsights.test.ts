@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  breakdown, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
+  behaviorImpact, breakdown, computeTraderScore, dailySeries, detectInsights, executedTrades, groupMetrics, resultDistribution,
   summarizeInsights, timeHeatmap, underwater, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -75,6 +75,18 @@ describe('detectInsights', () => {
     const o = detectInsights(trades).filter(i => i.kind === 'overtrading_day');
     expect(o).toHaveLength(1);
     expect(o[0].day).toBe('2026-11-09');
+  });
+  it('kopie na dvou účtech nejsou série: tilt se nehledá napříč účty a stejný postřeh se sloučí', () => {
+    const a = [trade('2026-12-04', 15, 0, -100, { accountId: 'A' }), trade('2026-12-04', 15, 7, -120, { accountId: 'A', positionSize: 2 })];
+    const b = [trade('2026-12-04', 15, 0, -200, { accountId: 'B' }), trade('2026-12-04', 15, 7, -240, { accountId: 'B', positionSize: 2 })];
+    const insights = detectInsights([...a, ...b]);
+    expect(insights.some(i => i.kind === 'tilt_session')).toBe(false);
+    const revenge = insights.filter(i => i.kind === 'revenge');
+    expect(revenge).toHaveLength(1);
+    expect(revenge[0].impact).toBe(-360);
+    expect(revenge[0].tradeIds).toEqual([a[1].id, b[1].id]);
+    expect(revenge[0].detail).toContain('Na 2 účtech');
+    expect(behaviorImpact(insights, [...a, ...b])).toEqual({ net: -360, trades: 2 });
   });
   it('souhrn řadí podle dopadu', () => {
     const s = summarizeInsights([
