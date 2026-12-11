@@ -239,7 +239,8 @@ describe(`noční analytiky — okrajová data (TZ ${TZ})`, () => {
     const r = runAll(SETS.dirtyTags()) as Record<string, any>;
     const mistakeRows = r.breakdowns[BREAKDOWN_DIMENSIONS.findIndex(d => d.id === 'mistake')];
     expect(mistakeRows.map((x: any) => [x.key, x.trades])).toEqual([['FOMO', 10]]);
-    expect(r.recap.setups.map((x: any) => x.key)).toEqual(['ORB']);
+    // Setup je všude jen `signal` (štítky nejsou setup) — recap i scorecard se shodnou.
+    expect(r.recap.setups.map((x: any) => x.key)).toEqual(['Bez setupu']);
     expect(r.scorecard.map((x: any) => x.setup)).toEqual(['Bez setupu']);
   });
 

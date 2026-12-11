@@ -19,7 +19,10 @@ describe('tradeMistakeTags', () => {
     expect(tradeMistakeTags(trade(9, 0, 0, { executionStatus: 'Invalid' }))).toEqual([OFF_PLAN_TAG]);
     expect(tradeMistakeTags(trade(9, 0, 0, { planAdherence: 'No' }))).toEqual([OFF_PLAN_TAG]);
     expect(tradeMistakeTags(trade(9, 0, 0, { planAdherence: 'No', mistakes: ['Velká pozice'] }))).toEqual(['Velká pozice']);
-    expect(tradeMistakeTags(trade(9, 0, 0, { planAdherence: 'Partial' }))).toEqual([]);
+    // Sdílená definice isOffPlan: částečně dodržený plán i isValid === false = mimo plán.
+    expect(tradeMistakeTags(trade(9, 0, 0, { planAdherence: 'Partial' }))).toEqual([OFF_PLAN_TAG]);
+    expect(tradeMistakeTags(trade(9, 0, 0, { isValid: false }))).toEqual([OFF_PLAN_TAG]);
+    expect(tradeMistakeTags(trade(9, 0, 0, { planAdherence: 'Yes', executionStatus: 'Invalid' }))).toEqual([]);
   });
 });
 

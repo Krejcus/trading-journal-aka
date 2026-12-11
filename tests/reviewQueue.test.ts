@@ -46,6 +46,16 @@ describe('buildReviewQueue', () => {
     expect(byId.get(off.id)?.reasons[0].detail).toContain('FOMO');
   });
 
+  it('mimo plán podle sdílené definice: isValid false i Invalid se značkou Yes neplatí', () => {
+    const invalid = trade('2026-12-10', 15, 0, 80, { planAdherence: undefined, isValid: false });
+    const yes = trade('2026-12-10', 16, 0, 80, { planAdherence: 'Yes', executionStatus: 'Invalid' });
+    const partial = trade('2026-12-10', 17, 0, 80, { planAdherence: 'Partial' });
+    const byId = new Map(buildReviewQueue([invalid, yes, partial], { now: NOW }).items.map(i => [i.id, i]));
+    expect(byId.get(invalid.id)?.reasons[0]).toMatchObject({ reason: 'off_plan', label: 'Mimo plán' });
+    expect(byId.has(yes.id)).toBe(false);
+    expect(byId.get(partial.id)?.reasons[0]).toMatchObject({ reason: 'off_plan', label: 'Částečně podle plánu' });
+  });
+
   it('ztráta, po které přišel revenge vstup, i samotný revenge obchod', () => {
     const loss = trade('2026-12-08', 15, 0, -80, { durationMinutes: 5 });
     const revenge = trade('2026-12-08', 15, 7, -60);

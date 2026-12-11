@@ -23,9 +23,9 @@ describe('weekStart / shiftWeek', () => {
 });
 
 describe('setupKeys', () => {
-  it('signal, jinak štítky, jinak Bez setupu', () => {
+  it('jen signal, jinak Bez setupu (štítky nejsou setup — stejně jako Rozpad výkonu a Scorecard)', () => {
     expect(setupKeys(trade('2026-12-07', 10, 0, 1, { signal: ' ORB ' }))).toEqual(['ORB']);
-    expect(setupKeys(trade('2026-12-07', 10, 0, 1, { signal: '', tags: ['VWAP', 'VWAP', 'FVG'] }))).toEqual(['VWAP', 'FVG']);
+    expect(setupKeys(trade('2026-12-07', 10, 0, 1, { signal: '', tags: ['VWAP', 'VWAP', 'FVG'] }))).toEqual(['Bez setupu']);
     expect(setupKeys(trade('2026-12-07', 10, 0, 1, { signal: '' }))).toEqual(['Bez setupu']);
   });
 });
@@ -39,6 +39,15 @@ describe('continuationsAfterLosses', () => {
     ];
     // 3. obchod (po 2 ztrátách) a 4. (po 3 ztrátách); úterý sérii nemá
     expect(continuationsAfterLosses(list)).toEqual({ count: 2, net: -10 });
+  });
+  it('BE sérii nepřeruší (stejně jako Kdy přestat), výhra ano', () => {
+    const list = [
+      trade('2026-12-08', 10, 0, -50), trade('2026-12-08', 10, 10, 0), trade('2026-12-08', 10, 20, -50),
+      trade('2026-12-08', 10, 30, -20),
+      trade('2026-12-09', 10, 0, -50), trade('2026-12-09', 10, 10, -50), trade('2026-12-09', 10, 20, 40), trade('2026-12-09', 10, 30, -5),
+    ];
+    // po BE zůstávají 2 ztráty v řadě → −20 se počítá; výhra 9. 12. sérii vynuluje (−5 ne)
+    expect(continuationsAfterLosses(list)).toEqual({ count: 2, net: 40 - 20 });
   });
 });
 

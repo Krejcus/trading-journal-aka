@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, checkDayAgainstRules, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution, riskDaysMap,
+  behaviorImpact, breakdown, checkDayAgainstRules, isOffPlan, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution, riskDaysMap,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -209,10 +209,40 @@ describe('stopRuleAnalysis', () => {
     const a = stopRuleAnalysis(trades);
     expect(a.suggestion).toContain('Po první ztrátě končit');
   });
-  it('kopie na dvou účtech nejsou série', () => {
+  it('kopie na dvou účtech nejsou série a počítají se jednou', () => {
     const a = stopRuleAnalysis([trade('2026-12-01', 15, 0, -100, { accountId: 'A' }), trade('2026-12-01', 15, 0, -100, { accountId: 'B' })]);
     expect(a.byTradeNumber).toHaveLength(1);
-    expect(a.byTradeNumber[0].metrics.trades).toBe(2);
+    expect(a.byTradeNumber[0].metrics.trades).toBe(1);
+    expect(a.byTradeNumber[0].metrics.net).toBe(-200);
+  });
+  it('kopie na 3 účtech nenafouknou vzorek: pravidlo vznikne až z 8 rozhodnutí, ne z 8 / 3 dnů', () => {
+    const build = (days: number) => {
+      const out: Trade[] = [];
+      for (let d = 1; d <= days; d++) {
+        const day = `2026-10-${String(d).padStart(2, '0')}`;
+        for (const acc of ['A', 'B', 'C']) out.push(trade(day, 15, 0, -100, { accountId: acc }), trade(day, 15, 30, -80, { accountId: acc }));
+      }
+      return out;
+    };
+    const three = stopRuleAnalysis(build(3));
+    expect(three.byLossStreak.find(r => r.key === '1')!.metrics.trades).toBe(3);
+    expect(three.suggestion).toBeNull();
+    expect(personalRules(build(3)).map(r => r.id)).not.toContain('stop-streak');
+    expect(stopRuleAnalysis(build(8)).suggestion).toContain('Po první ztrátě končit');
+  });
+  it('po účtech: obchod jen na jednom účtu má pořadí ze svého účtu, kopie jednou', () => {
+    // A: kopie, x · B: kopie, y → kopie 1×, x i y jsou 2. obchod (ne y jako 1. obchod B).
+    const copyA = trade('2026-12-01', 15, 0, -100, { accountId: 'A' });
+    const copyB = trade('2026-12-01', 15, 0, -100, { accountId: 'B' });
+    const x = trade('2026-12-01', 15, 30, 50, { accountId: 'A' });
+    const y = trade('2026-12-01', 16, 0, 70, { accountId: 'B' });
+    const a = stopRuleAnalysis([copyA, copyB, x, y]);
+    expect(a.byTradeNumber.map(r => [r.key, r.metrics.trades, r.metrics.net])).toEqual([['1', 1, -200], ['2', 2, 120]]);
+    expect(a.byLossStreak.map(r => [r.key, r.metrics.trades])).toEqual([['0', 1], ['1', 2]]);
+  });
+  it('BE sérii ztrát nepřeruší', () => {
+    const a = stopRuleAnalysis([trade('2026-12-01', 15, 0, -100), trade('2026-12-01', 15, 30, 0), trade('2026-12-01', 16, 0, -50)]);
+    expect(a.byLossStreak.map(r => [r.key, r.metrics.trades])).toEqual([['0', 1], ['1', 2]]);
   });
 });
 
@@ -268,6 +298,15 @@ describe('collapseCopies', () => {
     expect(out).toHaveLength(2);
     expect(out[0]).toMatchObject({ pnl: 300, riskAmount: 150, positionSize: 6 });
     expect(out[1].pnl).toBe(30);
+  });
+  it('outcome prvního člena zůstane, BE jen když jsou BE všichni', () => {
+    const win = collapseCopies([trade('2026-12-01', 15, 0, 100, { accountId: 'A', outcome: 'Win' } as Partial<Trade>), trade('2026-12-01', 15, 0, 80, { accountId: 'B' })]);
+    expect(win[0].outcome).toBe('Win');
+    expect(win[0].isBE).toBeUndefined();
+    const be = collapseCopies([trade('2026-12-01', 15, 0, 0, { accountId: 'A' }), trade('2026-12-01', 15, 0, 0, { accountId: 'B' })]);
+    expect(be[0].outcome).toBe('BE');
+    const mixed = collapseCopies([trade('2026-12-01', 15, 0, 0, { accountId: 'A', outcome: 'BE' } as Partial<Trade>), trade('2026-12-01', 15, 0, 50, { accountId: 'B' })]);
+    expect(mixed[0].outcome).toBeUndefined();
   });
   it('skóre a rozpad nepočítají kopie jako víc obchodů', () => {
     const rows = breakdown([trade('2026-12-01', 15, 0, 100, { accountId: 'A' }), trade('2026-12-01', 15, 0, 100, { accountId: 'B' })], 'setup');
@@ -375,6 +414,52 @@ describe('checkDayAgainstRules', () => {
       ['stop-count', false, [c.id]],
     ]);
     expect(checkDayAgainstRules([b], rules).every(x => x.kept)).toBe(true);
+  });
+  it('porušení kopiemi na dvou účtech je jedno rozhodnutí; sekvence účtů se neslévají', () => {
+    const rules = [{ id: 'stop-count', tone: 'stop' as const, text: 'Nejvýš 1 obchod denně.', evidence: '', limit: 1 }];
+    // A: x, kopie · B: kopie, y. Kopie je 2. obchod na A (porušení), y 2. na B.
+    const x = trade('2026-12-01', 9, 0, 40, { accountId: 'A' });
+    const copyA = trade('2026-12-01', 10, 0, -30, { accountId: 'A' });
+    const copyB = trade('2026-12-01', 10, 0, -30, { accountId: 'B' });
+    const y = trade('2026-12-01', 11, 0, -20, { accountId: 'B' });
+    const [check] = checkDayAgainstRules([x, copyA, copyB, y], rules);
+    expect(check.kept).toBe(false);
+    expect(check.tradeIds).toEqual([copyA.id, y.id]);
+    expect(check.detail).toContain('Porušeno 2×');
+    // Kopie jako 2. obchod na obou účtech → porušení 1×, P&L sečtené.
+    const z = trade('2026-12-01', 9, 0, 40, { accountId: 'B' });
+    const both = checkDayAgainstRules([x, z, copyA, copyB], rules)[0];
+    expect(both.tradeIds).toEqual([copyA.id]);
+    expect(both.detail).toContain('Porušeno 1×');
+  });
+  it('stop-streak: BE sérii nepřeruší', () => {
+    const rules = [{ id: 'stop-streak', tone: 'stop' as const, text: 'Po 2 ztrátách dnes konec.', evidence: '', limit: 2 }];
+    const l1 = trade('2026-12-02', 9, 0, -40), be = trade('2026-12-02', 9, 30, 0), l2 = trade('2026-12-02', 10, 0, -40), next = trade('2026-12-02', 10, 30, 10);
+    expect(checkDayAgainstRules([l1, be, l2, next], rules)[0].tradeIds).toEqual([next.id]);
+  });
+});
+
+describe('isOffPlan (sdílená definice mimo plán)', () => {
+  it('priorita planAdherence, pak Invalid / isValid false, pak Valid; jinak null', () => {
+    expect(isOffPlan({ planAdherence: 'No' })).toBe(true);
+    expect(isOffPlan({ planAdherence: 'Partial', executionStatus: 'Valid' })).toBe(true);
+    expect(isOffPlan({ planAdherence: 'Yes', executionStatus: 'Invalid', isValid: false })).toBe(false);
+    expect(isOffPlan({ executionStatus: 'Invalid' })).toBe(true);
+    expect(isOffPlan({ executionStatus: 'Valid', isValid: false })).toBe(true);
+    expect(isOffPlan({ executionStatus: 'Valid' })).toBe(false);
+    expect(isOffPlan({ isValid: true })).toBeNull();
+    expect(isOffPlan({})).toBeNull();
+  });
+  it('rozpad „Podle plánu“ a disciplína ve skóre používají stejnou definici', () => {
+    const list = [
+      trade('2026-12-01', 9, 0, 10, { planAdherence: 'Yes' }),
+      trade('2026-12-01', 10, 0, 10, { planAdherence: 'Partial' }),
+      trade('2026-12-01', 11, 0, 10, { isValid: false }),
+      trade('2026-12-01', 12, 0, 10, { executionStatus: 'Valid' }),
+      trade('2026-12-01', 13, 0, 10, { isValid: true }),
+    ];
+    expect(breakdown(list, 'plan').map(r => [r.key, r.trades])).toEqual([['Podle plánu', 2], ['Mimo plán', 2], ['Nehodnoceno', 1]]);
+    expect(computeTraderScore(list).axes.find(a => a.id === 'discipline')!.value).toBe('50 %');
   });
 });
 

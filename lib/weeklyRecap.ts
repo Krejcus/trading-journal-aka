@@ -1,6 +1,6 @@
 import type { Trade } from '../types';
 import {
-  collapseCopies, dailySeries, detectInsights, entryMs, groupMetrics, isLossTrade, summarizeInsights, tradeDay,
+  collapseCopies, dailySeries, detectInsights, entryMs, groupMetrics, isLossTrade, isWinTrade, summarizeInsights, tradeDay,
   type GroupMetrics, type InsightSummary,
 } from './edgeInsights';
 
@@ -29,13 +29,10 @@ export function weekStart(day: string): string {
 
 export const shiftWeek = (monday: string, weeks: number) => shiftDay(monday, weeks * 7);
 
-/** Klíč setupu: `signal`, jinak štítky (`tags`), jinak „Bez setupu“. */
+/** Klíč setupu: jen `signal`, jinak „Bez setupu“ — stejně jako Rozpad výkonu a Scorecard setupů. */
 export function setupKeys(t: Trade): string[] {
   const signal = typeof t.signal === 'string' ? t.signal.trim() : '';
-  if (signal) return [signal];
-  // Štítky z DB mohou obsahovat null / ne-řetězce — ty se přeskočí.
-  const tags = (Array.isArray(t.tags) ? t.tags : []).map(s => (typeof s === 'string' ? s.trim() : '')).filter(Boolean);
-  return tags.length ? [...new Set(tags)] : [NO_SETUP];
+  return [signal || NO_SETUP];
 }
 export const NO_SETUP = 'Bez setupu';
 
@@ -82,7 +79,8 @@ function snapshot(collapsed: readonly Trade[], monday: string): WeekSnapshot & {
   return { monday, sunday: shiftDay(monday, 6), metrics: groupMetrics(list), tradingDays: new Set(list.map(tradeDay)).size, list };
 }
 
-/** Pokračování po 2+ ztrátách v řadě v rámci jednoho dne (rozhodnutí, ne kopie). */
+/** Pokračování po 2+ ztrátách v řadě v rámci jednoho dne (rozhodnutí, ne kopie).
+ *  BE sérii nepřeruší (stejně jako „Kdy přestat“ a kontrola pravidel dne), výhra ji vynuluje. */
 export function continuationsAfterLosses(list: readonly Trade[], streak = 2): { count: number; net: number } {
   let count = 0, net = 0;
   const byDay = new Map<string, Trade[]>();
@@ -92,7 +90,7 @@ export function continuationsAfterLosses(list: readonly Trade[], streak = 2): { 
     let losses = 0;
     for (const t of ordered) {
       if (losses >= streak) { count += 1; net += t.pnl || 0; }
-      losses = isLossTrade(t) ? losses + 1 : 0;
+      losses = isLossTrade(t) ? losses + 1 : isWinTrade(t) ? 0 : losses;
     }
   }
   return { count, net };

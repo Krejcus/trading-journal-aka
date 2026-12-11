@@ -15,6 +15,20 @@ export const isBreakEvenTrade = (t: Trade) => t.isBE === true || t.outcome === '
 export const isWinTrade = (t: Trade) => !isBreakEvenTrade(t) && (t.pnl || 0) > 0;
 export const isLossTrade = (t: Trade) => !isBreakEvenTrade(t) && (t.pnl || 0) < 0;
 
+/**
+ * Jediná definice „mimo plán“ pro celou analytiku (Cena chyb, Fronta review, Rozpad výkonu,
+ * Disciplína ve skóre, Cíle měsíce). true = mimo plán, false = podle plánu, null = nehodnoceno.
+ * Priorita: `planAdherence` (No i Partial = mimo, Yes = podle plánu), pak `executionStatus`
+ * 'Invalid' nebo `isValid === false` = mimo, `executionStatus` 'Valid' = podle plánu.
+ */
+export function isOffPlan(t: Pick<Trade, 'planAdherence' | 'executionStatus' | 'isValid'>): boolean | null {
+  if (t.planAdherence === 'No' || t.planAdherence === 'Partial') return true;
+  if (t.planAdherence === 'Yes') return false;
+  if (t.executionStatus === 'Invalid' || t.isValid === false) return true;
+  if (t.executionStatus === 'Valid') return false;
+  return null;
+}
+
 /** Vzaté obchody seřazené podle vstupu (nevzaté se vynechají). */
 export function executedTrades(trades: readonly Trade[]): Trade[] {
   return sortedExecuted(trades).slice();
@@ -55,9 +69,13 @@ export function collapseCopies(trades: readonly Trade[]): Trade[] {
   return collapseCopiesCached(trades).slice();
 }
 
-const collapseCopiesCached = memoByArray(collapseCopiesRaw);
+interface CopyGroup { trade: Trade; members: Trade[] }
 
-function collapseCopiesRaw(trades: readonly Trade[]): Trade[] {
+const copyGroupsCached = memoByArray(copyGroupsRaw);
+const collapseCopiesCached = memoByArray(trades => copyGroupsCached(trades).map(g => g.trade));
+
+/** Skupiny kopií: sloučený obchod + jeho členové (původní obchody jednotlivých účtů, seřazené). */
+function copyGroupsRaw(trades: readonly Trade[]): CopyGroup[] {
   const list = sortedExecuted(trades);
   const groups = new Map<string, Array<{ accounts: Set<string>; members: Trade[] }>>();
   const order: Array<{ accounts: Set<string>; members: Trade[] }> = [];
@@ -73,24 +91,27 @@ function collapseCopiesRaw(trades: readonly Trade[]): Trade[] {
     group.accounts.add(account);
     group.members.push(t);
   }
-  return order.map(({ members }) => {
-    if (members.length === 1) return members[0];
-    const [first] = members;
-    const total = (pick: (t: Trade) => number | undefined) => {
-      const values = members.map(pick);
-      return values.every(v => Number.isFinite(v)) ? sum(values as number[]) : undefined;
-    };
-    const isBE = members.every(isBreakEvenTrade);
-    return {
-      ...first,
-      pnl: sum(members.map(t => t.pnl || 0)),
-      riskAmount: total(t => t.riskAmount),
-      positionSize: total(t => t.positionSize),
-      isBE: isBE || undefined,
-      outcome: isBE ? 'BE' : undefined,
-      combinedTradeIds: members.map(t => t.id),
-    } as Trade;
-  });
+  return order.map(({ members }) => ({ trade: mergeCopies(members), members }));
+}
+
+function mergeCopies(members: Trade[]): Trade {
+  if (members.length === 1) return members[0];
+  const [first] = members;
+  const total = (pick: (t: Trade) => number | undefined) => {
+    const values = members.map(pick);
+    return values.every(v => Number.isFinite(v)) ? sum(values as number[]) : undefined;
+  };
+  const isBE = members.every(isBreakEvenTrade);
+  return {
+    ...first,
+    pnl: sum(members.map(t => t.pnl || 0)),
+    riskAmount: total(t => t.riskAmount),
+    positionSize: total(t => t.positionSize),
+    isBE: isBE || undefined,
+    // BE jen když jsou BE všichni členové; jinak zůstává outcome prvního člena.
+    outcome: isBE ? 'BE' : first.outcome === 'BE' ? undefined : first.outcome,
+    combinedTradeIds: members.map(t => t.id),
+  } as Trade;
 }
 
 /** Má obchod známý čas vstupu (`entryTime` / `entryDate` / `timestamp`)? Bez něj by
@@ -257,17 +278,15 @@ function scoreAxes(trades: readonly Trade[]): ScoreAxis[] {
   // Konzistence po vzoru prop firem: nejlepší den by neměl tvořit většinu zisku.
   const bestDayShare = totalGreen > 0 ? Math.max(...greenDays.map(d => d.net)) / totalGreen : 1;
   const consistency = 0.5 * scale(greenShare, 0.3, 0.7) + 0.5 * scale(1 - bestDayShare, 0.5, 0.85);
-  const judged = trades.filter(t => t.planAdherence || t.executionStatus === 'Valid' || t.executionStatus === 'Invalid' || typeof t.isValid === 'boolean');
-  const onPlan = judged.filter(t => t.planAdherence === 'Yes' || (t.planAdherence == null && t.executionStatus !== 'Invalid' && t.isValid !== false));
-  const partial = judged.filter(t => t.planAdherence === 'Partial').length;
-  const disciplineRatio = judged.length ? (onPlan.length + partial * 0.5) / judged.length : null;
+  const plan = trades.map(isOffPlan).filter((v): v is boolean => v !== null);
+  const disciplineRatio = plan.length ? plan.filter(off => !off).length / plan.length : null;
   return [
     { id: 'winRate', label: 'Win rate', score: scale(wr, 30, 65), value: `${fmtNum(wr, 0)} %`, hint: 'Podíl výher bez BE. 30 % = 0 bodů, 65 % = 100 bodů.' },
     { id: 'profitFactor', label: 'Profit factor', score: scale(pf, 0.8, 2.5), value: m.profitFactor === Infinity ? '∞' : fmtNum(pf), hint: 'Hrubý zisk / hrubá ztráta. 0,8 = 0 bodů, 2,5 = 100 bodů.' },
     { id: 'payoff', label: 'Výhra / ztráta', score: scale(payoff, 0.6, 2.5), value: fmtNum(payoff), hint: 'Průměrná výhra / průměrná ztráta. 0,6 = 0 bodů, 2,5 = 100 bodů.' },
     { id: 'recovery', label: 'Zotavení', score: scale(recovery, 0, 4), value: fmtNum(recovery), hint: 'Čistý zisk / největší propad. Jak rychle vyděláš zpět svůj nejhorší propad. 4 a víc = 100 bodů.' },
     { id: 'consistency', label: 'Konzistence', score: consistency, value: `${fmtNum(greenShare * 100, 0)} % dnů`, hint: 'Podíl ziskových dnů a jak moc stojí výsledek na jednom dni (pravidlo konzistence prop firem).' },
-    { id: 'discipline', label: 'Disciplína', score: disciplineRatio === null ? 50 : scale(disciplineRatio, 0.6, 0.98), value: disciplineRatio === null ? 'bez hodnocení' : `${fmtNum(disciplineRatio * 100, 0)} %`, hint: 'Podíl obchodů podle plánu (validní / dodržený plán). Bez hodnocení = neutrálních 50 bodů.' },
+    { id: 'discipline', label: 'Disciplína', score: disciplineRatio === null ? 50 : scale(disciplineRatio, 0.6, 0.98), value: disciplineRatio === null ? 'bez hodnocení' : `${fmtNum(disciplineRatio * 100, 0)} %`, hint: 'Podíl obchodů podle plánu (validní / dodržený plán; částečně dodržený se počítá jako mimo plán). Bez hodnocení = neutrálních 50 bodů.' },
   ];
 }
 
@@ -620,8 +639,8 @@ function dimensionKeys(t: Trade, dim: BreakdownDimension): Array<{ key: string; 
     case 'emotion': { const keys = labelList(t.emotions); return keys.length ? keys.map(key => ({ key, order: 0 })) : [{ key: 'Bez emoce', order: 999 }]; }
     case 'mistake': { const keys = labelList(t.mistakes); return keys.length ? keys.map(key => ({ key, order: 0 })) : [{ key: 'Bez chyby', order: 999 }]; }
     case 'plan': {
-      const p = t.planAdherence ?? (t.executionStatus === 'Invalid' || t.isValid === false ? 'No' : t.executionStatus === 'Valid' || t.isValid === true ? 'Yes' : undefined);
-      return [{ key: p === 'Yes' ? 'Podle plánu' : p === 'Partial' ? 'Částečně' : p === 'No' ? 'Mimo plán' : 'Nehodnoceno', order: p === 'Yes' ? 0 : p === 'Partial' ? 1 : p === 'No' ? 2 : 3 }];
+      const off = isOffPlan(t);
+      return [off === false ? { key: 'Podle plánu', order: 0 } : off ? { key: 'Mimo plán', order: 1 } : { key: 'Nehodnoceno', order: 2 }];
     }
   }
 }
@@ -811,26 +830,52 @@ export interface StopRuleAnalysis {
   suggestion: string | null;
 }
 
+interface SequenceContext { index: number; streak: number; dayPnl: number }
+
 /**
- * Pro každý obchod zjistí jeho pořadí v dni, kolik ztrát mu předcházelo v řadě
- * a v jakém stavu byl den. Počítá se zvlášť na každém účtu (kopie nejsou série).
+ * Kontext každého obchodu v jeho dni NA JEHO ÚČTU: pořadí, počet ztrát v řadě před ním
+ * (BE sérii nepřeruší) a P&L dne před vstupem. Klíč = původní obchod (člen skupiny kopií).
  */
-export function stopRuleAnalysis(trades: readonly Trade[]): StopRuleAnalysis {
-  const byNumber = new Map<string, Trade[]>();
-  const byStreak = new Map<string, Trade[]>();
-  const byState = new Map<string, Trade[]>();
-  const push = (map: Map<string, Trade[]>, key: string, t: Trade) => { const l = map.get(key); if (l) l.push(t); else map.set(key, [t]); };
+function accountSequenceContext(trades: readonly Trade[]): Map<Trade, SequenceContext> {
+  const out = new Map<Trade, SequenceContext>();
   for (const accountTrades of groupBy(executedTrades(trades), t => t.accountId ?? '').values()) {
     for (const day of dailySeries(accountTrades)) {
       let streak = 0, dayPnl = 0;
-      day.trades.forEach((t, i) => {
-        push(byNumber, i >= 3 ? '4' : String(i + 1), t);
-        push(byStreak, streak >= 3 ? '3' : String(streak), t);
-        push(byState, i === 0 ? 'start' : dayPnl > 0 ? 'up' : dayPnl < 0 ? 'down' : 'flat', t);
+      day.trades.forEach((t, index) => {
+        out.set(t, { index, streak, dayPnl });
         streak = isLossTrade(t) ? streak + 1 : isWinTrade(t) ? 0 : streak;
         dayPnl += t.pnl || 0;
       });
     }
+  }
+  return out;
+}
+
+/**
+ * Pro každé rozhodnutí zjistí jeho pořadí v dni, kolik ztrát mu předcházelo v řadě
+ * a v jakém stavu byl den. Sekvence se počítají zvlášť na každém účtu (kopie nejsou série),
+ * ale kopie téhož obchodu na víc účtech se do statistiky počítají jen jednou (`collapseCopies`,
+ * kontext z účtu prvního člena) — jinak by se `n` i prahy MIN nafoukly počtem účtů.
+ */
+export function stopRuleAnalysis(trades: readonly Trade[]): StopRuleAnalysis {
+  return stopRuleAnalysisCached(trades);
+}
+
+const stopRuleAnalysisCached = memoByArray(stopRuleAnalysisRaw);
+
+function stopRuleAnalysisRaw(trades: readonly Trade[]): StopRuleAnalysis {
+  const byNumber = new Map<string, Trade[]>();
+  const byStreak = new Map<string, Trade[]>();
+  const byState = new Map<string, Trade[]>();
+  const push = (map: Map<string, Trade[]>, key: string, t: Trade) => { const l = map.get(key); if (l) l.push(t); else map.set(key, [t]); };
+  const context = accountSequenceContext(trades);
+  for (const { trade: t, members } of copyGroupsCached(trades)) {
+    const ctx = context.get(members[0]);
+    if (!ctx) continue;
+    const { index: i, streak, dayPnl } = ctx;
+    push(byNumber, i >= 3 ? '4' : String(i + 1), t);
+    push(byStreak, streak >= 3 ? '3' : String(streak), t);
+    push(byState, i === 0 ? 'start' : dayPnl > 0 ? 'up' : dayPnl < 0 ? 'down' : 'flat', t);
   }
   const rows = (map: Map<string, Trade[]>, defs: Array<[string, string]>) => defs
     .filter(([key]) => map.has(key))
@@ -1121,18 +1166,18 @@ export interface DayRuleCheck { ruleId: string; text: string; kept: boolean; det
  * Po účtech; kopie na více účtech jako jedno rozhodnutí. Jen zobrazení.
  */
 export function checkDayAgainstRules(dayTrades: readonly Trade[], rules: readonly DataRule[]): DayRuleCheck[] {
-  const byAccount = groupBy(collapseCopies(dayTrades), t => t.accountId ?? '');
+  // Sekvence po účtech (pravidlo platí pro každý účet), porušení se pak hlásí za rozhodnutí:
+  // kopie téhož obchodu na víc účtech = jedno porušení, i když ho porušily všechny kopie.
+  const context = accountSequenceContext(dayTrades);
+  const groups = copyGroupsCached(dayTrades);
   const out: DayRuleCheck[] = [];
   for (const rule of rules) {
     if (rule.limit === undefined || (rule.id !== 'stop-streak' && rule.id !== 'stop-count')) continue;
-    const over: Trade[] = [];
-    for (const list of byAccount.values()) {
-      let streak = 0;
-      list.forEach((t, i) => {
-        if (rule.id === 'stop-streak' ? streak >= rule.limit! : i >= rule.limit!) over.push(t);
-        streak = isLossTrade(t) ? streak + 1 : isWinTrade(t) ? 0 : streak;
-      });
-    }
+    const isOver = (t: Trade) => {
+      const ctx = context.get(t);
+      return ctx !== undefined && (rule.id === 'stop-streak' ? ctx.streak >= rule.limit! : ctx.index >= rule.limit!);
+    };
+    const over = groups.filter(g => g.members.some(isOver)).map(g => g.trade);
     const net = sum(over.map(t => t.pnl || 0));
     out.push({
       ruleId: rule.id, text: rule.text, kept: over.length === 0,

@@ -1,5 +1,6 @@
 import type { Trade } from '../types';
 import { tradeRMultiple } from '../utils/tradeRisk';
+import { detectInsights, type DayRuleCheck, type Insight } from './edgeInsights';
 import { planChoiceOf, tradeTimeMs, type PlanChoice } from './weeklyReview';
 import {
   DAY_SESSIONS, carryForward, notePhase, pragueClock, pragueDayKey, sessionAt,
@@ -215,3 +216,22 @@ export function prepSummary(prep: DayPrep, pins: number): string {
 }
 
 export const closeCarry = (close: DayClose | undefined) => close ? carryForward(close.summary) : '';
+
+/**
+ * Automatické postřehy uzavírané session: počítají se nad CELOU historií (stejné okno jako
+ * Historie, sdílená cache podle identity pole) a vrátí se jen ty, které se týkají obchodů session.
+ */
+export function sessionInsights(history: readonly Trade[], sessionTrades: readonly Trade[]): Insight[] {
+  if (!sessionTrades.length) return [];
+  const ids = new Set(sessionTrades.map(trade => String(trade.id)));
+  return detectInsights(history).filter(insight => insight.tradeIds.some(id => ids.has(String(id))));
+}
+
+/**
+ * Co ukázat, když session nemá rizikový vzorec: zelené „vše OK“ jen tehdy, když není
+ * porušené žádné pravidlo z dat; jinak neutrální poznámka. `none` = nic (bez obchodů / s postřehy).
+ */
+export function sessionPatternNote(tradeCount: number, insightCount: number, ruleChecks: readonly Pick<DayRuleCheck, 'kept'>[]): 'none' | 'clean' | 'neutral' {
+  if (!tradeCount || insightCount > 0) return 'none';
+  return ruleChecks.some(check => !check.kept) ? 'neutral' : 'clean';
+}

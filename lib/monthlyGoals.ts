@@ -5,7 +5,7 @@
  * nevzaté obchody (`executionStatus: 'Missed'`) se nepočítají.
  */
 import type { Trade } from '../types';
-import { collapseCopies, detectInsights, riskDaysMap, tradeDay } from './edgeInsights';
+import { collapseCopies, detectInsights, isOffPlan, riskDaysMap, tradeDay } from './edgeInsights';
 
 export interface MonthlyGoalSettings {
   /** P&L cíl měsíce v $; null = vypnuto. */
@@ -210,13 +210,8 @@ export function computeMonthlyGoals(trades: readonly Trade[], settings: MonthlyG
   return { month, trades: list.length, tradingDays: days.length, net, pnl, process };
 }
 
-/** Obchod podle plánu: `planAdherence` (Yes = ano, No/Partial = ne), jinak `executionStatus` Valid/Invalid. Bez údaje = null. */
+/** Obchod podle plánu podle sdílené definice `isOffPlan` (edgeInsights): true / false, bez údaje null. */
 export function followedPlan(t: Trade): boolean | null {
-  if (t.planAdherence === 'Yes') return true;
-  if (t.planAdherence === 'No' || t.planAdherence === 'Partial') return false;
-  if (t.executionStatus === 'Valid') return true;
-  if (t.executionStatus === 'Invalid') return false;
-  if (t.isValid === true) return true;
-  if (t.isValid === false) return false;
-  return null;
+  const off = isOffPlan(t);
+  return off === null ? null : !off;
 }

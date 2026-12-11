@@ -1,6 +1,6 @@
 import type { Trade } from '../types';
 import { tradeRMultiple } from '../utils/tradeRisk';
-import { collapseCopies, detectInsights, insightKindTitle, isLossTrade, isWinTrade, tradeDay, type InsightKind } from './edgeInsights';
+import { collapseCopies, detectInsights, insightKindTitle, isLossTrade, isOffPlan, isWinTrade, tradeDay, type InsightKind } from './edgeInsights';
 
 /**
  * Fronta „K rozboru“ — obchody s nejvyšší hodnotou pro učení (velké ztráty,
@@ -59,7 +59,6 @@ export function reviewPeriodRange(period: ReviewPeriod, now = Date.now()): { fro
 const fmtR = (v: number) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(1).replace('.', ',')}R`;
 const PATTERN_TRIGGER_KINDS: ReadonlySet<InsightKind> = new Set(['revenge', 'size_up_after_loss']);
 
-const isOffPlan = (t: Trade) => t.planAdherence === 'No' || (t.planAdherence == null && (t.executionStatus === 'Invalid' || t.isValid === false));
 const hasNote = (t: Trade) => Boolean(t.notes?.trim() || t.invalidNote?.trim());
 const hasScreenshot = (t: Trade) => Boolean(t.screenshot || t.screenshots?.some(Boolean) || t.copierSnapshots?.length);
 
@@ -119,10 +118,11 @@ export function buildReviewQueue(trades: readonly Trade[], options: ReviewQueueO
       }
     }
 
-    if (isOffPlan(t)) {
-      hits.push({ reason: 'off_plan', score: isLossTrade(t) ? 40 : 30, label: 'Mimo plán', detail: t.invalidReasons?.length ? `Mimo plán: ${t.invalidReasons.join(', ')}.` : 'Obchod označený jako mimo plán.' });
-    } else if (t.planAdherence === 'Partial') {
+    // Mimo plán podle sdílené definice (`isOffPlan`); částečně dodržený plán je taky mimo plán, jen s nižší váhou.
+    if (t.planAdherence === 'Partial') {
       hits.push({ reason: 'off_plan', score: 15, label: 'Částečně podle plánu', detail: 'Plán dodržený jen částečně.' });
+    } else if (isOffPlan(t)) {
+      hits.push({ reason: 'off_plan', score: isLossTrade(t) ? 40 : 30, label: 'Mimo plán', detail: t.invalidReasons?.length ? `Mimo plán: ${t.invalidReasons.join(', ')}.` : 'Obchod označený jako mimo plán.' });
     }
 
     const note = hasNote(t), shot = hasScreenshot(t);

@@ -1,5 +1,5 @@
 import type { Trade } from '../types';
-import { collapseCopies, isLossTrade, isWinTrade } from './edgeInsights';
+import { collapseCopies, isLossTrade, isOffPlan, isWinTrade } from './edgeInsights';
 import { tradeRMultiple } from '../utils/tradeRisk';
 
 /**
@@ -11,7 +11,7 @@ import { tradeRMultiple } from '../utils/tradeRisk';
  * - Kopie téhož obchodu na víc účtech se sloučí přes `collapseCopies`
  *   (jedno rozhodnutí = jeden obchod, P&L sečtené).
  * - Chyby obchodu = `mistakes` ∪ `invalidReasons`; obchod mimo plán
- *   (`executionStatus: 'Invalid'` / `planAdherence: 'No'`) bez udané chyby
+ *   (sdílené `isOffPlan` z edgeInsights: plán ne/částečně, nevalidní) bez udané chyby
  *   dostane štítek {@link OFF_PLAN_TAG}. Jeden obchod může mít víc chyb,
  *   souhrn „bez chyb“ ale každý obchod počítá jen jednou.
  */
@@ -59,7 +59,8 @@ export interface MistakeCostSummary {
 const clean = (list: readonly string[] | undefined) =>
   [...new Set((list ?? []).map(s => (typeof s === 'string' ? s.trim() : '')).filter(Boolean))];
 
-export const isOffPlanTrade = (t: Trade) => t.executionStatus === 'Invalid' || t.planAdherence === 'No';
+/** Obchod mimo plán podle sdílené definice `isOffPlan` (nehodnocený = ne). */
+export const isOffPlanTrade = (t: Trade) => isOffPlan(t) === true;
 
 /** Štítky chyb obchodu (bez duplicit). */
 export function tradeMistakeTags(t: Trade): string[] {

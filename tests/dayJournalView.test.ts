@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Trade } from '../types';
 import { emptyDayJournal, pragueWallTime, sessionWindows, type DayJournal } from '../lib/dayJournal';
-import { dayChecklist, dayFeed, dayStats, prepSummary, streakState, tradesForDay, tradesInScope, tradingDaysBack } from '../lib/dayJournalView';
+import { dayChecklist, dayFeed, dayStats, prepSummary, sessionInsights, sessionPatternNote, streakState, tradesForDay, tradesInScope, tradingDaysBack } from '../lib/dayJournalView';
 
 vi.mock('../services/supabase', () => ({ supabase: {} }));
 vi.mock('../services/marketData', () => ({
@@ -186,5 +186,26 @@ describe('sameCandleSeries', async () => {
     expect(sameCandleSeries(base, [c(480, 30_990), c(540, 30_995), ...base, c(720, 31_004)])).toBe(true);
     // Jiný kontrakt na stejném čase pořád nová série.
     expect(sameCandleSeries(base, [c(480, 31_290), c(600, 31_310), c(660, 31_312)])).toBe(false);
+  });
+});
+
+describe('sessionInsights / sessionPatternNote (uzavření session)', () => {
+  const t = (id: string, day: string, h: number, m: number, pnl: number): Trade => {
+    const at = new Date(`${day}T${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:00`).getTime();
+    return { id, accountId: 'a', pnl, date: day, direction: 'Long', entryTime: at, timestamp: at, durationMinutes: 5, positionSize: 1, riskAmount: 100 } as Trade;
+  };
+  it('nadměrná ztráta se hodnotí proti celé historii (stejně jako Historie), ne jen 100 dnům', () => {
+    // Dávná historie: 5 malých ztrát. Posledních 100 dní nic. Dnešní −300 je proti průměru nadměrná.
+    const old = [1, 2, 3, 4, 5].map(i => t(`o${i}`, `2026-01-0${i}`, 10, 0, -50));
+    const today = t('today', '2026-12-10', 10, 0, -300);
+    const history = [...old, today];
+    expect(sessionInsights(history, [today]).map(i => i.kind)).toEqual(['outsized_loss']);
+    expect(sessionInsights(history, [])).toEqual([]);
+  });
+  it('zelené „vše OK“ jen bez porušeného pravidla', () => {
+    expect(sessionPatternNote(2, 0, [{ kept: true }])).toBe('clean');
+    expect(sessionPatternNote(2, 0, [{ kept: true }, { kept: false }])).toBe('neutral');
+    expect(sessionPatternNote(2, 1, [{ kept: false }])).toBe('none');
+    expect(sessionPatternNote(0, 0, [])).toBe('none');
   });
 });

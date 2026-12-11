@@ -97,6 +97,9 @@ describe('procesní cíle', () => {
     expect(g.kept).toBe(2);
     expect(g.met).toBe(true);
     expect(followedPlan(trades[3])).toBeNull();
+    // Sdílená definice isOffPlan: isValid === true samo o sobě plán nehodnotí, isValid false je mimo plán.
+    expect(followedPlan({ ...trades[3], isValid: true })).toBeNull();
+    expect(followedPlan({ ...trades[3], executionStatus: 'Valid', isValid: false })).toBe(false);
   });
   it('dny bez rizikového vzorce: revenge den se nepočítá jako čistý', () => {
     const trades = [

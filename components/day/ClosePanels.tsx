@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
-import { checkDayAgainstRules, detectInsights, personalRules } from '../../lib/edgeInsights';
+import { checkDayAgainstRules, personalRules } from '../../lib/edgeInsights';
 import { ArrowLeft } from 'lucide-react';
 import type { Trade } from '../../types';
 import { DAY_BIAS_LABEL, pragueClock, type DaySession, type DayVerdict } from '../../lib/dayJournal';
-import { sessionStage, tradesInScope } from '../../lib/dayJournalView';
+import { sessionInsights, sessionPatternNote, sessionStage, tradesInScope } from '../../lib/dayJournalView';
 import { planChoiceOf, tradeTimeMs } from '../../lib/weeklyReview';
 import { tradeRMultiple } from '../../utils/tradeRisk';
 import { BigSaveButton, ExecutionPicker, MicButton, SESSION_STYLE, SpringSegmented, Waveform, money, priceText, rText, recordingStatus, tone } from './DayPrimitives';
@@ -130,18 +130,10 @@ export function CloseSide({ ctl, session, width }: { ctl: DayController; session
   );
 }
 
-const INSIGHT_WINDOW_MS = 100 * 86_400_000;
-
 /** Automatické postřehy uzavírané session (revenge, tilt, overtrading…) — jen čtení, nic neukládá. */
 function DayInsightsCard({ ctl, trades }: { ctl: DayController; trades: readonly Trade[] }) {
-  const insights = useMemo(() => {
-    if (!trades.length) return [];
-    const ids = new Set(trades.map(trade => String(trade.id)));
-    const last = Math.max(...trades.map(tradeTimeMs));
-    // Historie kvůli průměru obchodů na den (overtrading); stačí ~100 dní zpět.
-    const history = ctl.historyTrades.filter(trade => { const at = tradeTimeMs(trade); return at > last - INSIGHT_WINDOW_MS && at <= last + 86_400_000; });
-    return detectInsights(history).filter(insight => insight.tradeIds.some(id => ids.has(String(id))));
-  }, [ctl.historyTrades, trades]);
+  // Celá historie (stejné okno jako Historie → stejný overtrading i nadměrná ztráta), jen obchody session.
+  const insights = useMemo(() => sessionInsights(ctl.historyTrades, trades), [ctl.historyTrades, trades]);
   // Pravidla „kdy skončit“ spočítaná jen z historie PŘED touto session a kontrola, jestli je den dodržel.
   const ruleChecks = useMemo(() => {
     if (!trades.length) return [];
@@ -165,14 +157,22 @@ function DayInsightsCard({ ctl, trades }: { ctl: DayController; trades: readonly
     </section>
   ) : null;
   if (!insights.length) {
-    return trades.length ? (
+    if (!trades.length) return null;
+    // Porušené pravidlo z dat (✗) nesmí stát vedle zeleného „vše OK“ — pak jen neutrální poznámka.
+    return (
       <>
         {rulesBox}
-        <section style={{ borderRadius: 14, border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', padding: '10px 14px' }}>
-          <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: '#34d399' }}>Žádný rizikový vzorec — bez revenge, tiltu i overtradingu.</p>
-        </section>
+        {sessionPatternNote(trades.length, insights.length, ruleChecks) === 'neutral' ? (
+          <section style={{ borderRadius: 14, border: '1px solid var(--dj-line, rgba(148,163,184,0.25))', padding: '10px 14px' }}>
+            <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: 'var(--dj-text-2)' }}>Bez revenge, tiltu a overtradingu.</p>
+          </section>
+        ) : (
+          <section style={{ borderRadius: 14, border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', padding: '10px 14px' }}>
+            <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: '#34d399' }}>Žádný rizikový vzorec — bez revenge, tiltu i overtradingu.</p>
+          </section>
+        )}
       </>
-    ) : null;
+    );
   }
   const dot = { high: '#f43f5e', medium: '#f59e0b', low: '#38bdf8' } as const;
   return (
