@@ -338,6 +338,7 @@ export const PeriodCompareWidget: React.FC<{ trades: Trade[]; theme: Theme }> = 
 
 // ── Pravidla z tvých dat ─────────────────────────────────────────────────────
 
+// Světlý motiv mění -400 na -600 (Tailwind třídy musí být v textu): text-rose-600 text-amber-600 text-emerald-600 text-sky-600
 const RULE_STYLE: Record<DataRuleTone, { icon: React.ReactNode; label: string; cls: string }> = {
   stop: { icon: <OctagonX size={14} />, label: 'Kdy skončit', cls: 'text-rose-400 bg-rose-500/10 border-rose-500/25' },
   avoid: { icon: <Ban size={14} />, label: 'Vyhni se', cls: 'text-amber-400 bg-amber-500/10 border-amber-500/25' },
