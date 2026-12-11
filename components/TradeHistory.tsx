@@ -1056,10 +1056,10 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
           <button
             onClick={() => { setRiskFilter(value => !value); setEnrichFilter(false); setCopierReviewFilter(false); }}
             aria-pressed={riskFilter}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-bold transition-all active:scale-95 ${riskFilter ? 'bg-rose-600 text-white' : 'border border-rose-500/30 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20'}`}
+            className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-bold transition-all active:scale-95 ${riskFilter ? 'border border-rose-600 bg-rose-600 text-white hover:bg-rose-700' : 'border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-400'}`}
             title="Obchody, u kterých automatické postřehy našly rizikový vzorec (revenge, tilt, navýšení po ztrátě, přetrading…)"
           >
-            <Flame size={14} /> Rizikové chování ({riskCount})
+            <Flame size={14} className="shrink-0" /><span className="sm:hidden">Riziko</span><span className="hidden sm:inline">Rizikové chování</span> <span className="tabular-nums">({riskCount})</span>
           </button>
         )}
 
@@ -1342,7 +1342,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
                   return kinds.length > 0 ? (
                     <div className="absolute bottom-3 right-3 z-20 flex max-w-[70%] flex-wrap justify-end gap-1">
                       {kinds.map(kind => (
-                        <span key={kind} className="rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white shadow-lg shadow-rose-600/30">
+                        <span key={kind} title="Rizikový vzorec z automatických postřehů" className="whitespace-nowrap rounded-full bg-rose-600 px-2 py-0.5 text-[11px] font-semibold text-white shadow-lg shadow-rose-600/30 animate-in fade-in zoom-in-95 duration-200">
                           {insightKindTitle(kind)}
                         </span>
                       ))}
