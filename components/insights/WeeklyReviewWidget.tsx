@@ -35,7 +35,7 @@ const Delta: React.FC<{ cur: number | null; base: number | null; better?: 1 | 0 
   return <span className={`text-[10px] font-bold ${cls}`} title={`${d > 0 ? 'Víc' : 'Míň'} než Ø předchozích týdnů`}>{d > 0 ? '▲' : '▼'}</span>;
 };
 
-export const WeeklyReviewWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+const WeeklyReviewWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
   const weeks = useMemo(() => tradedWeeks(trades), [trades]);
   const [picked, setPicked] = useState<string | null>(null);
   const week = picked ?? weeks[weeks.length - 1] ?? null;
@@ -142,3 +142,6 @@ export const WeeklyReviewWidget: React.FC<{ trades: Trade[]; theme: Theme }> = (
     </Shell>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const WeeklyReviewWidget = React.memo(WeeklyReviewWidgetView);

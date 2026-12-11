@@ -17,13 +17,33 @@ export const isLossTrade = (t: Trade) => !isBreakEvenTrade(t) && (t.pnl || 0) < 
 
 /** Vzaté obchody seřazené podle vstupu (nevzaté se vynechají). */
 export function executedTrades(trades: readonly Trade[]): Trade[] {
-  return trades
+  return sortedExecuted(trades).slice();
+}
+
+/**
+ * Sdílená cache výpočtů nad jedním polem obchodů (klíč = identita pole + délka).
+ * Widgety Dashboardu dostávají stejné `stats.trades`, takže sloučení kopií
+ * a postřehy se spočítají jednou pro všechny. Pole obchodů se v aplikaci
+ * nemění na místě (nový stav = nové pole); kontrola délky je pojistka.
+ * Volající dostávají vlastní kopii výsledného pole, takže ho mohou řadit.
+ */
+function memoByArray<T>(fn: (trades: readonly Trade[]) => T): (trades: readonly Trade[]) => T {
+  const cache = new WeakMap<readonly Trade[], { length: number; value: T }>();
+  return trades => {
+    const hit = cache.get(trades);
+    if (hit && hit.length === trades.length) return hit.value;
+    const value = fn(trades);
+    cache.set(trades, { length: trades.length, value });
+    return value;
+  };
+}
+
+const sortedExecuted = memoByArray(trades => trades
     .filter(t => t.executionStatus !== 'Missed' && Number.isFinite(t.pnl))
     .map(t => ({ t, at: entryMs(t) }))
     .filter(x => Number.isFinite(x.at))
     .sort((a, b) => a.at - b.at)
-    .map(x => x.t);
-}
+    .map(x => x.t));
 
 /**
  * Sloučí kopie téhož obchodu na víc účtech (stejná minuta vstupu i výstupu,
@@ -32,7 +52,13 @@ export function executedTrades(trades: readonly Trade[]): Trade[] {
  * účtu (třeba přikoupení) se nikdy nesloučí. Výsledek je seřazený podle vstupu.
  */
 export function collapseCopies(trades: readonly Trade[]): Trade[] {
-  const list = executedTrades(trades);
+  return collapseCopiesCached(trades).slice();
+}
+
+const collapseCopiesCached = memoByArray(collapseCopiesRaw);
+
+function collapseCopiesRaw(trades: readonly Trade[]): Trade[] {
+  const list = sortedExecuted(trades);
   const groups = new Map<string, Array<{ accounts: Set<string>; members: Trade[] }>>();
   const order: Array<{ accounts: Set<string>; members: Trade[] }> = [];
   for (const t of list) {
@@ -65,6 +91,9 @@ export function collapseCopies(trades: readonly Trade[]): Trade[] {
 }
 
 export function entryMs(t: Trade): number {
+  // Rychlá cesta bez vytváření Date: celé kladné ms v `entryTime` (stejný výsledek jako getTradeEntryDate).
+  const raw = t.entryTime as unknown;
+  if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0 && raw <= 8.64e15) return raw;
   return getTradeEntryDate(t).getTime();
 }
 
@@ -151,7 +180,12 @@ export function groupMetrics(trades: readonly Trade[]): GroupMetrics {
 export interface DaySummary { day: string; net: number; trades: Trade[] }
 
 export function dailySeries(trades: readonly Trade[]): DaySummary[] {
-  const byDay = groupBy(executedTrades(trades), tradeDay);
+  return dailySeriesOfSorted(sortedExecuted(trades));
+}
+
+/** Denní řada z už vybraných a seřazených obchodů (výstup `executedTrades`/`collapseCopies`). */
+function dailySeriesOfSorted(list: readonly Trade[]): DaySummary[] {
+  const byDay = groupBy(list, tradeDay);
   return [...byDay.entries()]
     .map(([day, list]) => ({ day, net: sum(list.map(t => t.pnl || 0)), trades: list }))
     .sort((a, b) => a.day.localeCompare(b.day));
@@ -297,7 +331,15 @@ const money = (n: number) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.round(n)).
  * dopad se sečte, obchody se spojí.
  */
 export function detectInsights(trades: readonly Trade[], options: Partial<InsightOptions> = {}): Insight[] {
-  const byAccount = groupBy(executedTrades(trades), t => t.accountId ?? '');
+  // Výchozí volby (všechny widgety) jdou přes sdílenou cache; vlastní volby se počítají znovu.
+  if (Object.keys(options).length === 0) return detectInsightsCached(trades).slice();
+  return detectInsightsRaw(trades, options);
+}
+
+const detectInsightsCached = memoByArray(trades => detectInsightsRaw(trades, {}));
+
+function detectInsightsRaw(trades: readonly Trade[], options: Partial<InsightOptions>): Insight[] {
+  const byAccount = groupBy(sortedExecuted(trades), t => t.accountId ?? '');
   const merged = new Map<string, Insight & { accounts: number }>();
   for (const [account, list] of byAccount.entries()) {
     const seen = new Map<string, number>();
@@ -323,11 +365,12 @@ export function detectInsights(trades: readonly Trade[], options: Partial<Insigh
 
 function detectAccountInsights(accountTrades: readonly Trade[], options: Partial<InsightOptions>): Insight[] {
   const o = { ...DEFAULT_INSIGHT_OPTIONS, ...options };
-  const list = executedTrades(accountTrades);
+  // Vstup je už vybraný a seřazený (skupina z `sortedExecuted`), znovu se neřadí.
+  const list = accountTrades;
   const out: Insight[] = [];
   const losses = list.filter(isLossTrade);
   const avgLoss = losses.length ? Math.abs(mean(losses.map(t => t.pnl))) : 0;
-  const days = dailySeries(list);
+  const days = dailySeriesOfSorted(list);
 
   days.forEach((d, dayIndex) => {
     const dayTrades = d.trades;

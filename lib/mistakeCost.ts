@@ -105,11 +105,14 @@ function groupBy(trades: readonly Trade[], tagsOf: (t: Trade) => string[]): TagC
 
 export function mistakeCost(trades: readonly Trade[]): MistakeCostSummary {
   const list = collapseCopies(trades);
-  const withMistake = list.filter(t => tradeMistakeTags(t).length > 0);
-  const withoutMistake = list.filter(t => tradeMistakeTags(t).length === 0);
+  // Štítky a emoce každého obchodu se spočítají jednou (dřív 3× / 2× na obchod).
+  const tagsById = new Map<Trade, string[]>(list.map(t => [t, tradeMistakeTags(t)]));
+  const emotionsById = new Map<Trade, string[]>(list.map(t => [t, clean(t.emotions)]));
+  const withMistake = list.filter(t => tagsById.get(t)!.length > 0);
+  const withoutMistake = list.filter(t => tagsById.get(t)!.length === 0);
   const actualNet = list.reduce((s, t) => s + (t.pnl || 0), 0);
   const mistakeNet = withMistake.reduce((s, t) => s + (t.pnl || 0), 0);
-  const emotionsOf = (t: Trade) => clean(t.emotions);
+  const emotionsOf = (t: Trade) => emotionsById.get(t)!;
   return {
     totalTrades: list.length,
     actualNet,
@@ -118,7 +121,7 @@ export function mistakeCost(trades: readonly Trade[]): MistakeCostSummary {
     cleanNet: actualNet - mistakeNet,
     cleanWinRate: winRateOf(withoutMistake),
     mistakeWinRate: winRateOf(withMistake),
-    mistakes: groupBy(list, tradeMistakeTags),
+    mistakes: groupBy(list, t => tagsById.get(t)!),
     emotions: groupBy(list, emotionsOf),
     emotionTrades: list.filter(t => emotionsOf(t).length > 0).length,
     overallWinRate: winRateOf(list),

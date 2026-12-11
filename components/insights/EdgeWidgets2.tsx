@@ -50,7 +50,7 @@ const RowBars: React.FC<{ rows: StopRuleRow[] }> = ({ rows }) => {
   );
 };
 
-export const StopRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+const StopRulesWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
   const a = useMemo(() => stopRuleAnalysis(trades), [trades]);
   const [view, setView] = useState<'number' | 'streak' | 'state'>('number');
   const rows = view === 'number' ? a.byTradeNumber : view === 'streak' ? a.byLossStreak : a.byDayState;
@@ -85,7 +85,7 @@ const todayKey = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
-export const YearHeatmapWidget: React.FC<{ trades: Trade[]; theme: Theme; endDay?: string }> = ({ trades, endDay }) => {
+const YearHeatmapWidgetView: React.FC<{ trades: Trade[]; theme: Theme; endDay?: string }> = ({ trades, endDay }) => {
   const g = useMemo(() => yearGrid(trades, endDay ?? todayKey(), 53), [trades, endDay]);
   const [hover, setHover] = useState<string | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -138,7 +138,7 @@ export function contractsForRisk(riskUsd: number, stopPoints: number, pointValue
   return Math.floor(riskUsd / (stopPoints * pointValue) + 1e-9);
 }
 
-export const PositionCalcWidget: React.FC<{ theme: Theme }> = () => {
+const PositionCalcWidgetView: React.FC<{ theme: Theme }> = () => {
   const [s, setS] = useState<CalcState>(readCalc);
   useEffect(() => { try { localStorage.setItem(CALC_KEY, JSON.stringify(s)); } catch { /* soukromý režim */ } }, [s]);
   const pv = pointValueUsd(s.symbol) ?? 0;
@@ -192,7 +192,7 @@ export const PositionCalcWidget: React.FC<{ theme: Theme }> = () => {
 
 const fmtR = (v: number | null, digits = 1) => v === null ? '–' : `${v.toFixed(digits).replace('.', ',')}R`;
 
-export const ExcursionWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
+const ExcursionWidgetView: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
   const a = useMemo(() => excursionAnalysis(trades), [trades]);
   // Graf kreslí nejvýš posledních 600 obchodů (SVG body); statistiky počítají se všemi.
   const plotted = useMemo(() => a.points.slice(-600), [a.points]);
@@ -297,7 +297,7 @@ const COMPARE_ROWS: CompareRow[] = [
   { label: 'Nejhorší den', hint: 'Nejnižší denní výsledek v období.', pick: p => p.worstDay, fmt: fmtMoney, fmtDelta: fmtMoney, better: 1 },
 ];
 
-export const PeriodCompareWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+const PeriodCompareWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
   const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
   const c = useMemo(() => periodComparison(trades, days), [trades, days]);
   return (
@@ -354,7 +354,7 @@ const RULE_STYLE: Record<DataRuleTone, { icon: React.ReactNode; label: string; c
   watch: { icon: <Eye size={14} />, label: 'Hlídej', cls: 'text-sky-400 bg-sky-500/10 border-sky-500/25' },
 };
 
-export const DataRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades, theme }) => {
+const DataRulesWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades, theme }) => {
   const rules = useMemo(() => personalRules(trades), [trades]);
   return (
     <Shell title="Pravidla z tvých dat" icon={<ListChecks size={16} className="text-emerald-700 dark:text-emerald-400" />}
@@ -378,3 +378,11 @@ export const DataRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
     </Shell>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const StopRulesWidget = React.memo(StopRulesWidgetView);
+export const YearHeatmapWidget = React.memo(YearHeatmapWidgetView);
+export const PositionCalcWidget = React.memo(PositionCalcWidgetView);
+export const ExcursionWidget = React.memo(ExcursionWidgetView);
+export const PeriodCompareWidget = React.memo(PeriodCompareWidgetView);
+export const DataRulesWidget = React.memo(DataRulesWidgetView);

@@ -26,7 +26,7 @@ const CountTick: React.FC<{ x?: number; y?: number; payload?: { value: string };
   </g>
 );
 
-export const HoldTimeWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades, theme }) => {
+const HoldTimeWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades, theme }) => {
   const s = useMemo(() => holdTimeAnalysis(trades), [trades]);
   const hasR = s.buckets.some(b => b.avgR !== null);
   const [metricPref, setMetric] = useState<Metric>('pnl');
@@ -124,5 +124,8 @@ export const HoldTimeWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ tr
     </Shell>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const HoldTimeWidget = React.memo(HoldTimeWidgetView);
 
 export default HoldTimeWidget;

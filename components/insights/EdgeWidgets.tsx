@@ -54,7 +54,7 @@ interface WidgetProps { trades: Trade[]; theme: Theme; onOpenTrade?: (id: string
 
 const scoreTone = (v: number) => v >= 70 ? { text: 'text-emerald-700 dark:text-emerald-400', stroke: PROFIT, label: 'Silné' } : v >= 45 ? { text: 'text-amber-700 dark:text-amber-400', stroke: '#f59e0b', label: 'Průměrné' } : { text: 'text-rose-600 dark:text-rose-400', stroke: LOSS, label: 'Slabé' };
 
-export const TraderScoreWidget: React.FC<WidgetProps> = ({ trades }) => {
+const TraderScoreWidgetView: React.FC<WidgetProps> = ({ trades }) => {
   const score = useMemo(() => computeTraderScore(trades), [trades]);
   const data = score.axes.map(a => ({ axis: a.label, score: Math.round(a.score), value: a.value }));
   const tone = scoreTone(score.total ?? 0);
@@ -113,7 +113,7 @@ const fmtDay = (day: string) => {
 
 const daysWord = (n: number) => n === 1 ? 'den' : n >= 2 && n <= 4 ? 'dny' : 'dní';
 
-export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade }) => {
+const InsightsFeedWidgetView: React.FC<WidgetProps> = ({ trades, onOpenTrade }) => {
   const insights = useMemo(() => detectInsights(trades), [trades]);
   const summary = useMemo(() => summarizeInsights(insights), [insights]);
   const [kind, setKind] = useState<string | null>(null);
@@ -172,7 +172,7 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
 
 type SortKey = 'key' | 'trades' | 'winRate' | 'profitFactor' | 'avg' | 'net';
 
-export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
+const BreakdownWidgetView: React.FC<WidgetProps> = ({ trades }) => {
   const [dim, setDim] = useState<BreakdownDimension>('setup');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const rows = useMemo(() => breakdown(trades, dim), [trades, dim]);
@@ -252,7 +252,7 @@ export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
 
 const WEEKDAY_SHORT = ['Po', 'Út', 'St', 'Čt', 'Pá', 'So', 'Ne'];
 
-export const TimeHeatmapWidget: React.FC<WidgetProps> = ({ trades }) => {
+const TimeHeatmapWidgetView: React.FC<WidgetProps> = ({ trades }) => {
   const { cells, hours, maxAbs } = useMemo(() => timeHeatmap(trades), [trades]);
   const [hover, setHover] = useState<string | null>(null);
   const weekdays = [0, 1, 2, 3, 4, ...(cells.some(c => c.weekday >= 5) ? [5, 6] : [])];
@@ -297,7 +297,7 @@ export const TimeHeatmapWidget: React.FC<WidgetProps> = ({ trades }) => {
 
 // ── Podvodní křivka ──────────────────────────────────────────────────────────
 
-export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number }> = ({ trades, initialBalance = 0 }) => {
+const UnderwaterWidgetView: React.FC<WidgetProps & { initialBalance?: number }> = ({ trades, initialBalance = 0 }) => {
   const u = useMemo(() => underwater(trades, initialBalance), [trades, initialBalance]);
   const stat = (label: string, value: string, cls = 'text-[var(--text-primary)]', sub?: string, hint?: string) => (
     <div className="rounded-2xl bg-white/[0.02] border border-[var(--border-subtle)] px-3 py-1.5 min-w-0 transition-colors hover:border-slate-400/40" title={hint}>
@@ -343,7 +343,7 @@ export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number 
 
 // ── Rozložení výsledků ───────────────────────────────────────────────────────
 
-export const DistributionWidget: React.FC<WidgetProps> = ({ trades }) => {
+const DistributionWidgetView: React.FC<WidgetProps> = ({ trades }) => {
   const [unit, setUnit] = useState<'auto' | 'R' | 'USD'>('auto');
   const d = useMemo(() => resultDistribution(trades, unit), [trades, unit]);
   const fmtV = (v: number) => d.unit === 'R' ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}R` : fmtMoney(v);
@@ -387,3 +387,11 @@ export const DistributionWidget: React.FC<WidgetProps> = ({ trades }) => {
     </Shell>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const TraderScoreWidget = React.memo(TraderScoreWidgetView);
+export const InsightsFeedWidget = React.memo(InsightsFeedWidgetView);
+export const BreakdownWidget = React.memo(BreakdownWidgetView);
+export const TimeHeatmapWidget = React.memo(TimeHeatmapWidgetView);
+export const UnderwaterWidget = React.memo(UnderwaterWidgetView);
+export const DistributionWidget = React.memo(DistributionWidgetView);

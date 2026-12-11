@@ -64,7 +64,7 @@ const EmptyNote: React.FC<{ text: string }> = ({ text }) => (
   </div>
 );
 
-export const MistakeCostWidget: React.FC<{
+const MistakeCostWidgetView: React.FC<{
   trades: Trade[]; theme: Theme; onFilter?: (tag: string, kind: 'mistake' | 'emotion') => void;
 }> = ({ trades, onFilter }) => {
   const s = useMemo(() => mistakeCost(trades), [trades]);
@@ -129,5 +129,8 @@ export const MistakeCostWidget: React.FC<{
     </Shell>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const MistakeCostWidget = React.memo(MistakeCostWidgetView);
 
 export default MistakeCostWidget;

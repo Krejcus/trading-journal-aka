@@ -35,7 +35,7 @@ const fmtWhen = (t: Trade) => {
 };
 const plural = (n: number) => n === 1 ? 'obchod' : n >= 2 && n <= 4 ? 'obchody' : 'obchodů';
 
-export const ReviewQueueWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
+const ReviewQueueWidgetView: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
   const [period, setPeriod] = useState<ReviewPeriod>('week');
   const q = useMemo(() => buildReviewQueue(trades, { period }), [trades, period]);
 
@@ -101,5 +101,8 @@ export const ReviewQueueWidget: React.FC<{ trades: Trade[]; theme: Theme; onOpen
     </Shell>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const ReviewQueueWidget = React.memo(ReviewQueueWidgetView);
 
 export default ReviewQueueWidget;

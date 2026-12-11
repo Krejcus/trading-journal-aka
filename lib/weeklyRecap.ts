@@ -66,7 +66,9 @@ export interface WeeklyRecap extends WeekSnapshot {
 
 /** Pondělky týdnů, ve kterých je aspoň jeden vzatý obchod, vzestupně. */
 export function tradedWeeks(trades: readonly Trade[]): string[] {
-  return [...new Set(collapseCopies(trades).map(t => weekStart(tradeDay(t))))].sort();
+  // Pondělí se počítá jednou za den (ne za každý obchod) — výsledek stejný.
+  const days = new Set(collapseCopies(trades).map(tradeDay));
+  return [...new Set([...days].map(weekStart))].sort();
 }
 
 const inWeek = (monday: string) => {
@@ -83,7 +85,7 @@ function snapshot(collapsed: readonly Trade[], monday: string): WeekSnapshot & {
 export function continuationsAfterLosses(list: readonly Trade[], streak = 2): { count: number; net: number } {
   let count = 0, net = 0;
   const byDay = new Map<string, Trade[]>();
-  for (const t of list) { const d = tradeDay(t); byDay.set(d, [...(byDay.get(d) ?? []), t]); }
+  for (const t of list) { const d = tradeDay(t); const g = byDay.get(d); if (g) g.push(t); else byDay.set(d, [t]); }
   for (const dayTrades of byDay.values()) {
     const ordered = [...dayTrades].sort((a, b) => entryMs(a) - entryMs(b));
     let losses = 0;

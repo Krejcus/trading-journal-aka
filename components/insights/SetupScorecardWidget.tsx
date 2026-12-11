@@ -46,7 +46,7 @@ const trendTitle = (r: SetupScoreRow) => {
   return `Posledních ${t.recentTrades} obchodů ${f(t.recent)} vs. dřívějších ${t.earlierTrades} ${f(t.earlier)} — ${word}.`;
 };
 
-export const SetupScorecardWidget: React.FC<{
+const SetupScorecardWidgetView: React.FC<{
   trades: Trade[]; theme: Theme; onFilter?: (setup: string) => void;
 }> = ({ trades, theme, onFilter }) => {
   const rows = useMemo(() => setupScorecard(trades), [trades]);
@@ -123,5 +123,8 @@ export const SetupScorecardWidget: React.FC<{
     </div>
   );
 };
+
+// React.memo: widget se znovu nevykreslí, když se Dashboard překreslí se stejnými props (stejné `stats.trades`).
+export const SetupScorecardWidget = React.memo(SetupScorecardWidgetView);
 
 export default SetupScorecardWidget;
