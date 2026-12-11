@@ -82,11 +82,11 @@ const WeeklyReviewWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
 
   const nav = week && (
     <div className="flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] p-0.5 text-[11px] font-bold">
-      <button aria-label="Předchozí týden" disabled={!first || week <= first} onClick={() => setPicked(shiftWeek(week, -1))}
-        className="grid h-6 w-6 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] hover:bg-slate-500/10 disabled:opacity-30 disabled:hover:bg-transparent"><ChevronLeft size={14} /></button>
+      <button type="button" aria-label="Předchozí týden" disabled={!first || week <= first} onClick={() => setPicked(shiftWeek(week, -1))}
+        className="grid h-6 w-6 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] hover:bg-slate-500/10 disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50"><ChevronLeft size={14} aria-hidden /></button>
       <span className="px-1 tabular-nums text-[var(--text-primary)] whitespace-nowrap">{shortDay(week)} – {shortDay(r?.sunday ?? week)}</span>
-      <button aria-label="Další týden" disabled={!last || week >= last} onClick={() => setPicked(shiftWeek(week, 1))}
-        className="grid h-6 w-6 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] hover:bg-slate-500/10 disabled:opacity-30 disabled:hover:bg-transparent"><ChevronRight size={14} /></button>
+      <button type="button" aria-label="Další týden" disabled={!last || week >= last} onClick={() => setPicked(shiftWeek(week, 1))}
+        className="grid h-6 w-6 place-items-center rounded-lg text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)] hover:bg-slate-500/10 disabled:opacity-30 disabled:hover:bg-transparent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50"><ChevronRight size={14} aria-hidden /></button>
     </div>
   );
 
@@ -175,14 +175,14 @@ const WeeklyReviewWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
 
             <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2">
               {exportError && <span className={`mr-auto text-[11px] ${NEG}`}>{exportError}</span>}
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] select-none" title="Na obrázku budou jen R a %, bez dolarových částek">
-                <input type="checkbox" checked={hideMoney} onChange={e => setHideMoney(e.target.checked)} className="h-3.5 w-3.5 accent-indigo-500" />
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] select-none transition-colors hover:text-[var(--text-primary)]" title="Na obrázku budou jen R a %, bez dolarových částek">
+                <input type="checkbox" checked={hideMoney} onChange={e => setHideMoney(e.target.checked)} className="h-3.5 w-3.5 accent-violet-600 cursor-pointer" />
                 Skrýt částky v $
               </label>
-              <button type="button" onClick={() => void downloadCard()} disabled={busy}
+              <button type="button" onClick={() => void downloadCard()} disabled={busy} aria-busy={busy}
                 title="Stáhne PNG kartu týdne (1200×630) do počítače, nic se neodesílá"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] transition-colors hover:bg-slate-500/10 disabled:opacity-50">
-                <Download size={13} /> {busy ? 'Připravuji…' : 'Stáhnout obrázek'}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] transition-colors hover:bg-slate-500/10 hover:border-slate-400/50 disabled:opacity-50 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50">
+                <Download size={13} aria-hidden /> {busy ? 'Připravuji…' : 'Stáhnout obrázek'}
               </button>
             </div>
           </div>

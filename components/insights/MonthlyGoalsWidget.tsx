@@ -50,18 +50,19 @@ const NumInput: React.FC<{ value: number | null; disabled: boolean; label: strin
     <input type="number" min={1} step={step} inputMode="numeric" disabled={disabled} value={text} aria-label={label}
       onChange={e => { setText(e.target.value); const n = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(n) && n > 0) onChange(n); }}
       onBlur={() => { const n = Number(text); if (text === '' || !Number.isFinite(n) || n <= 0) setText(value == null ? '' : String(value)); }}
-      className="w-20 rounded-lg border border-[var(--border-subtle)] bg-white/[0.04] px-2 py-1 text-right tabular-nums text-[12px] text-[var(--text-primary)] outline-none focus:border-violet-500/60 disabled:opacity-40" />
+      className="w-20 rounded-lg border border-[var(--border-subtle)] bg-white/[0.04] px-2 py-1 text-right tabular-nums text-[12px] text-[var(--text-primary)] outline-none hover:border-slate-400/50 focus:border-violet-500/60 focus-visible:ring-2 focus-visible:ring-violet-500/30 disabled:opacity-40 disabled:cursor-not-allowed" />
   );
 };
 
 const NumField: React.FC<{ label: string; prefix?: string; suffix?: string; value: number | null; fallback: number; onChange: (v: number | null) => void; step?: number }> = ({ label, prefix, suffix, value, fallback, onChange, step = 1 }) => (
   <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-primary)] min-w-0">
-    <input type="checkbox" checked={value !== null} onChange={e => onChange(e.target.checked ? fallback : null)} className="h-3.5 w-3.5 accent-violet-600 shrink-0" aria-label={`Zapnout: ${label}`} />
+    <input type="checkbox" checked={value !== null} onChange={e => onChange(e.target.checked ? fallback : null)} className="h-3.5 w-3.5 accent-violet-600 shrink-0 cursor-pointer" aria-label={`Zapnout: ${label}`} />
     <span className="flex-1 min-w-0 truncate">{label}</span>
     <span className="flex items-center gap-1 shrink-0">
-      {prefix && <span className="text-[var(--text-secondary)]">{prefix}</span>}
+      {/* Pevné sloty pro $ a % drží všechna pole v jednom sloupci. */}
+      <span aria-hidden className="w-2 text-right text-[var(--text-secondary)]">{prefix}</span>
       <NumInput step={step} disabled={value === null} value={value} label={label} onChange={onChange} />
-      {suffix && <span className="text-[var(--text-secondary)] w-3">{suffix}</span>}
+      <span aria-hidden className="w-3 text-[var(--text-secondary)]">{suffix}</span>
     </span>
   </label>
 );
@@ -82,13 +83,13 @@ const MonthlyGoalsWidgetView: React.FC<{ trades: Trade[]; theme: Theme; scope?: 
 
   const right = draft ? (
     <div className="flex items-center gap-1">
-      <button onClick={save} aria-label="Uložit cíle" className="grid h-7 w-7 place-items-center rounded-lg bg-violet-600 text-white hover:bg-violet-500 transition-colors"><Check size={14} /></button>
-      <button onClick={() => setDraft(null)} aria-label="Zrušit úpravy" className="grid h-7 w-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10 transition-colors"><X size={14} /></button>
+      <button type="button" onClick={save} aria-label="Uložit cíle" title="Uložit cíle" className="grid h-7 w-7 place-items-center rounded-lg bg-violet-600 text-white hover:bg-violet-500 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50"><Check size={14} aria-hidden /></button>
+      <button type="button" onClick={() => setDraft(null)} aria-label="Zrušit úpravy" title="Zrušit úpravy" className="grid h-7 w-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50"><X size={14} aria-hidden /></button>
     </div>
   ) : (
     <div className="flex items-center gap-2">
       <span className="text-[11px] font-bold text-[var(--text-secondary)] capitalize">{monthLabel}</span>
-      <button onClick={() => setDraft(settings)} aria-label="Upravit cíle" title="Upravit cíle" className="grid h-7 w-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10 transition-colors"><Pencil size={13} /></button>
+      <button type="button" onClick={() => setDraft(settings)} aria-label="Upravit cíle" title="Upravit cíle" className="grid h-7 w-7 place-items-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50"><Pencil size={13} aria-hidden /></button>
     </div>
   );
 
@@ -106,13 +107,13 @@ const MonthlyGoalsWidgetView: React.FC<{ trades: Trade[]; theme: Theme; scope?: 
             <NumField label="Max. denní ztráta" prefix="$" value={draft.dailyLossLimit} fallback={GOAL_FALLBACKS.dailyLossLimit} step={50} onChange={v => edit({ dailyLossLimit: v })} />
             <NumField label="Nejvýš obchodů za den" value={draft.maxTradesPerDay} fallback={GOAL_FALLBACKS.maxTradesPerDay} onChange={v => edit({ maxTradesPerDay: v === null ? null : Math.max(1, Math.round(v)) })} />
             <NumField label="Obchody podle plánu" suffix="%" value={draft.planPct} fallback={GOAL_FALLBACKS.planPct} step={5} onChange={v => edit({ planPct: v === null ? null : Math.min(100, v) })} />
-            <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-primary)]">
-              <input type="checkbox" checked={draft.cleanDays} onChange={e => edit({ cleanDays: e.target.checked })} className="h-3.5 w-3.5 accent-violet-600" />
+            <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-primary)] cursor-pointer">
+              <input type="checkbox" checked={draft.cleanDays} onChange={e => edit({ cleanDays: e.target.checked })} className="h-3.5 w-3.5 accent-violet-600 shrink-0 cursor-pointer" />
               Dny bez rizikového vzorce (revenge, tilt, overtrading)
             </label>
             <div className="flex gap-2 pt-1">
-              <button onClick={save} className="rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-[12px] font-bold px-3 py-1.5 transition-colors">Uložit</button>
-              <button onClick={() => setDraft(null)} className="rounded-xl border border-[var(--border-subtle)] hover:bg-slate-500/10 text-[12px] font-semibold text-[var(--text-primary)] px-3 py-1.5 transition-colors">Zrušit</button>
+              <button type="button" onClick={save} className="rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-[12px] font-bold px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50">Uložit</button>
+              <button type="button" onClick={() => setDraft(null)} className="rounded-xl border border-[var(--border-subtle)] hover:bg-slate-500/10 text-[12px] font-semibold text-[var(--text-primary)] px-3 py-1.5 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50">Zrušit</button>
             </div>
           </div>
         ) : (

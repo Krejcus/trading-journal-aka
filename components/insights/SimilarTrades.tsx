@@ -24,7 +24,8 @@ const SimilarTrades: React.FC<{ trade: Trade; allTrades: readonly Trade[]; isDar
   const { metrics, top, matches, lowSample, criteria } = data;
   const muted = isDark ? 'text-slate-400' : 'text-slate-500';
   const strong = isDark ? 'text-slate-100' : 'text-slate-900';
-  const tone = (n: number, eps = 0.5) => (n >= eps ? 'text-emerald-500' : n <= -eps ? 'text-rose-500' : muted);
+  // Světlý motiv: -700/-600 kvůli kontrastu WCAG AA na bílé (-500 nestačí).
+  const tone = (n: number, eps = 0.5) => (n >= eps ? (isDark ? 'text-emerald-400' : 'text-emerald-700') : n <= -eps ? (isDark ? 'text-rose-400' : 'text-rose-600') : muted);
   const criteriaText = criteria.map(c => SIMILAR_CRITERION_LABEL[c]).join(', ');
   return (
     <div className="@container">
@@ -50,13 +51,13 @@ const SimilarTrades: React.FC<{ trade: Trade; allTrades: readonly Trade[]; isDar
           <div key={String(m.trade.id)} className={`px-3 py-1.5 flex items-center gap-2 border-t text-[11px] ${isDark ? 'border-white/[0.06]' : 'border-slate-100'}`}>
             <span className={`tabular-nums shrink-0 ${muted}`} title={fmtWhen(m.trade, true)}>{fmtWhen(m.trade, false)}</span>
             <span className={`truncate min-w-0 hidden @sm:inline ${muted}`}>{m.trade.direction} · {m.trade.signal || '—'}</span>
-            <span className="ml-auto flex items-center gap-2 shrink-0">
+            <span className="ml-auto flex items-center gap-2 min-w-0">
               <span title={`Shoda ${Math.round(m.score * 100)} %: ${m.matched.map(c => SIMILAR_CRITERION_LABEL[c]).join(', ')}`}
-                className={`h-[20px] px-1.5 rounded inline-flex items-center text-[10px] font-semibold border ${m.matched.length === criteria.length ? (isDark ? 'bg-sky-500/10 border-sky-500/25 text-sky-400' : 'bg-sky-50 border-sky-200 text-sky-800') : (isDark ? 'bg-white/[0.03] border-white/10 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600')}`}>
+                className={`h-[20px] leading-[18px] px-1.5 rounded block min-w-0 truncate text-[10px] font-semibold border ${m.matched.length === criteria.length ? (isDark ? 'bg-sky-500/10 border-sky-500/25 text-sky-400' : 'bg-sky-50 border-sky-200 text-sky-800') : (isDark ? 'bg-white/[0.03] border-white/10 text-slate-400' : 'bg-slate-50 border-slate-200 text-slate-600')}`}>
                 {similarMatchLabel(m, criteria)}
               </span>
-              {m.r !== null && <span className={`w-[42px] text-right font-mono font-bold tabular-nums ${tone(m.r, 0.05)}`}>{fmtR(m.r)}</span>}
-              <span className={`w-[52px] text-right font-mono font-bold tabular-nums ${tone(m.trade.pnl || 0)}`}>{fmtMoney(m.trade.pnl || 0)}</span>
+              {m.r !== null && <span className={`min-w-[42px] shrink-0 whitespace-nowrap text-right font-mono font-bold tabular-nums ${tone(m.r, 0.05)}`}>{fmtR(m.r)}</span>}
+              <span className={`min-w-[52px] shrink-0 whitespace-nowrap text-right font-mono font-bold tabular-nums ${tone(m.trade.pnl || 0)}`}>{fmtMoney(m.trade.pnl || 0)}</span>
             </span>
           </div>
         ))}
