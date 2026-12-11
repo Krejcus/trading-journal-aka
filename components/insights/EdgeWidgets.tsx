@@ -12,6 +12,7 @@ import type { Trade } from '../../types';
 import {
   BREAKDOWN_DIMENSIONS, behaviorImpact, breakdown, cleanStreak, computeTraderScore, detectInsights, resultDistribution, summarizeInsights, timeHeatmap, underwater,
   type BreakdownDimension, type BreakdownRow, type Insight, type InsightKind,
+  INSIGHT_KINDS,
 } from '../../lib/edgeInsights';
 import { plural } from '../../lib/czPlural';
 import { usePersistentChoice } from './usePersistentChoice';
@@ -115,7 +116,7 @@ const fmtDay = (day: string) => {
 
 const daysWord = (n: number) => n === 1 ? 'den' : n >= 2 && n <= 4 ? 'dny' : 'dní';
 
-const INSIGHT_FILTERS: readonly (InsightKind | 'all')[] = ['all', 'revenge', 'size_up_after_loss', 'overtrading_day', 'tilt_session', 'green_to_red', 'outsized_loss'];
+const INSIGHT_FILTERS: readonly (InsightKind | 'all')[] = ['all', ...INSIGHT_KINDS];
 
 const InsightsFeedWidgetView: React.FC<WidgetProps> = ({ trades, onOpenTrade }) => {
   const insights = useMemo(() => detectInsights(trades), [trades]);

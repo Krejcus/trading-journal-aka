@@ -367,6 +367,7 @@ const KIND_TITLES: Record<InsightKind, string> = {
 };
 
 export const insightKindTitle = (kind: InsightKind) => KIND_TITLES[kind];
+export const INSIGHT_KINDS = Object.keys(KIND_TITLES) as InsightKind[];
 
 const money = (n: number) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.round(n)).toLocaleString('en-US')}`;
 
