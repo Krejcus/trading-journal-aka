@@ -87,7 +87,7 @@ ne úkoly.
 - Proč po účtech: kopie jednoho obchodu na víc účtech by jinak vypadaly jako série (falešný tilt). Postřehy a „kdy přestat“ běží po účtech a slučují se; skóre/rozpad/heatmapa/rozložení slučují kopie do jednoho rozhodnutí (`collapseCopies`, peníze se sečtou).
 - 9 widgetů se nabízí bannerem (nic se nepřidá samo, banner jen při neprázdném rozložení, pamatuje se po módu dashboardu). Paleta ⌘K jen navigace, mimo textová pole.
 - Strážce session je jen ukazatel a do LIVE NENÍ zapojený (ukázka `mockups/night/live-mock.html` na simulovaných datech). Zapojení do LIVE = zásah do obrazovky s penězi, až po Filipově ano a přes INV-UI.
-- Druhé kolo (noc): Historie má filtr „Rizikové chování“ (+ akce v ⌘K), postřehy ukazují čistou sérii dní bez vzorce, nové widgety „Výstupy a stop (MFE/MAE)“ (z `mfeR`/`maeR`, jen obchody s daty z grafu) a „Srovnání období“ (7/30/90 dní; rizikové vzorce na 10 obchodů) a „Pravidla z tvých dat“ (`personalRules`: kdy skončit / vyhni se / soustřeď se / hlídej, vzorek ≥ 8). Celkem 12 widgetů v banneru.
+- Druhé kolo (noc): Historie má filtr „Rizikové chování“ (+ akce v ⌘K), postřehy ukazují čistou sérii dní bez vzorce, nové widgety „Výstupy a stop (MFE/MAE)“ (z `mfeR`/`maeR`, jen obchody s daty z grafu) a „Srovnání období“ (7/30/90 dní; rizikové vzorce na 10 obchodů) a „Pravidla z tvých dat“ (`personalRules`: kdy skončit / vyhni se / soustřeď se / hlídej, vzorek ≥ 8). Celkem 12 widgetů v banneru. Uzávěrka session kontroluje den proti pravidlům „kdy skončit“ (`checkDayAgainstRules`, pravidla jen z historie před session).
 - Ověření: tsc, build, 4 917 testů (3 známé linuxové pády služby Rithmic). S reálnými daty v přihlášené appce NEOVĚŘENO.
 
 ### 2026-12-10 — Claude: tažení SL/TP živě ve všech grafech layoutu
