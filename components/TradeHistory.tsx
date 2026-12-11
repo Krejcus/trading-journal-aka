@@ -610,10 +610,12 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
   }, [riskCount, riskFilter]);
   useEffect(() => {
     if (!riskFilterRequest) return;
+    // Obchody se ještě načítají: požadavek z palety počká, nezahodí se.
+    if (allTrades.length === 0 && trades.length === 0) return;
     onRiskFilterRequestHandled?.();
     if (riskCount === 0) return;
     setRiskFilter(true); setEnrichFilter(false); setCopierReviewFilter(false);
-  }, [riskFilterRequest, onRiskFilterRequestHandled, riskCount]);
+  }, [riskFilterRequest, onRiskFilterRequestHandled, riskCount, allTrades.length, trades.length]);
 
   // --- PRŮVODCE DOPLNĚNÍM ---
   // Otevři frontu od prvního nedoplněného obchodu.

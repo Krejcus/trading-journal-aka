@@ -2140,6 +2140,9 @@ const Dashboard: React.FC<DashboardProps> = ({
     const tall = new Set(['auto_insights', 'breakdown_explorer']);
     const short = new Set(['year_heatmap']);
     for (const bp of keys) {
+      // Prázdné xxl = plocha bere lg (fallback v rozložení). Nevyrábět xxl jen z nových widgetů,
+      // jinak by na velkém monitoru zmizely všechny stávající.
+      if (bp === 'xxl' && !(layouts.xxl && layouts.xxl.length)) continue;
       const bpLayout = layouts[bp] || [];
       const cols = bp === 'xxl' ? GRID_COLS.xxl : GRID_COLS.lg;
       const bottom = bpLayout.filter(w => w.visible && Number.isFinite(w.y)).reduce((m, w) => Math.max(m, w.y + w.h), 0);
