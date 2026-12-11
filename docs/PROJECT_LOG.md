@@ -81,6 +81,18 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-11 — Claude: SL posunutý za trh = zavřít pozici (appka, NENASAZENO, PR 100)
+
+- **Filip 11. 12. (projektový chat, „Asi ano“ na návrh):** když posune SL (typicky na BE) a cena je už za ním, má se
+  pozice zavřít marketem místo chyby, jako u profi platforem. Platí pro lídra i followery.
+- **Řešení v appce (`hooks/useRithmicLocalTrading.ts`):** po uživatelově posunu SL `stopMoveExitReason` pozná „za trhem“
+  (služba odmítla stranu trhu / přímo na trhu, broker NOT_MODIFIED = `brokerRejected`, nebo část noh se při posunu
+  vyplnila a zbytek ne). Pak appka pošle stejný `flatten` jako tlačítko Zavřít; služba ho u lídra vede přes kopírku,
+  takže se zavřou i followeři. Pojistky (copier-design-critic, 3 kola): nový SL na straně „za trhem“ nejvýš 8 ticků
+  (`STOP_THROUGH_CLOSE_TICKS`, dál = omyl tahu → jen chyba), posouvané nohy kryjí celou pozici před posunem, pohled je
+  po odpovědi pořád na stejném účtu a kontraktu, nejistý výsledek nic nezavírá.
+- Auto break-even (posun SL po X ticích zisku na vstup + odstup) čeká na Filipovu volbu parametrů.
+
 ### 2026-12-11 — Claude: posun noh doloženě odmítnutý brokerem (NOT_MODIFIED) není nejistota (NENASAZENO, PR 100)
 
 - **Druhý případ 16:34Z:** Short 11, SL na break-even přímo na trh 2 s po vstupu. Leader vyletěl, u followerů posun
