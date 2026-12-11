@@ -270,10 +270,10 @@ export class RithmicOrderBook {
     const key = this.key(accountId, update.basketId);
     const previous = this.orders.get(key) ?? null;
     if (update.source === 'exchange' && (update.notifyType === 'NOT_MODIFIED' || update.notifyType === 'NOT_CANCELLED')) {
-      return { attention: `${update.notifyType} u příkazu ${update.basketId}: ${update.text || 'bez důvodu'}` };
+      return { attention: orderRefusalText(update.notifyType, update.basketId, update.text) };
     }
     if (update.source === 'rithmic' && (update.notifyType === 'MODIFICATION_FAILED' || update.notifyType === 'CANCELLATION_FAILED')) {
-      return { attention: `${update.notifyType} u příkazu ${update.basketId}: ${update.text || 'bez důvodu'}` };
+      return { attention: orderRefusalText(update.notifyType, update.basketId, update.text) };
     }
     // Pořadí neurčujeme podle času: 351 a 352 razítkují různé procesy a čas brány se nesmí
     // míchat s místními hodinami. Proti návratu staršího stavu chrání to, že tvar mění jen
@@ -512,4 +512,18 @@ export class RithmicOrderBook {
     this.owed.clear();
     this.proven.clear();
   }
+}
+
+/**
+ * Text incidentu, kterým Rithmic odmítl změnu nebo zrušení příkazu (`NOT_MODIFIED`, `MODIFICATION_FAILED`, …).
+ * `LocalExec` z něj pozná DOLOŽENÉ odmítnutí posunu nohy (`parseModifyRefusal`) — tvar obou musí sedět.
+ */
+export function orderRefusalText(notifyType: string, basketId: string, text: string | null | undefined): string {
+  return `${notifyType} u příkazu ${basketId}: ${text || 'bez důvodu'}`;
+}
+
+/** Odmítnutá ZMĚNA příkazu z textu incidentu (`orderRefusalText`); zrušení a jiné texty = null. */
+export function parseModifyRefusal(message: string): { orderId: string; reason: string } | null {
+  const match = /^(NOT_MODIFIED|MODIFICATION_FAILED) u příkazu (\S+): (.*)$/s.exec(message);
+  return match ? { orderId: match[2], reason: match[3] } : null;
 }

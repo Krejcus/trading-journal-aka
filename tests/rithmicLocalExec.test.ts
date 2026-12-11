@@ -10,6 +10,7 @@ import {
 } from '../services/rithmic/rithmicAccountRegistry';
 import { commandStatus } from '../services/rithmic/rithmicCommandStatus';
 import { createRithmicBroker } from '../services/rithmic/rithmicBroker';
+import { orderRefusalText, parseModifyRefusal } from '../services/rithmic/rithmicBrokerMapping';
 import { LocalExec, type LocalExecCommand, type LocalExecConfig, type ServerPriceUse } from '../services/rithmic/localExec';
 import { memoryProtectionStore, type ProtectionStore } from '../services/rithmic/rithmicProtection';
 import { createFakeRithmicServer, flush } from './_fakeRithmicServer';
@@ -251,6 +252,76 @@ describe('místní služba: opakované přikoupení (víc než dvě části) a p
     expect(moved).toMatchObject({ ok: true, result: { triggered: [stops[1].orderId] } });
     expect(t.exec.state().blocked).toBeNull();
     t.broker.stop();
+  });
+
+  it('broker posun první nohy doloženě odmítne (NOT_MODIFIED, trh za novou cenou) → známé odmítnutí bez blokace (11. 12. 2026)', async () => {
+    const t = await parts(3, { maxProtectedParts: 6, moveConfirmMs: 900 });
+    const stops = working(t, 'stop');
+    let modifies = 0;
+    const original = t.broker.modifyOrder.bind(t.broker);
+    t.broker.modifyOrder = (async (_account: number, orderId: string) => {
+      modifies += 1;
+      setTimeout(() => t.exec.onIncident({ kind: 'attention', at: Date.now(), accountId: t.exec.ownAccountId()!, message: `NOT_MODIFIED u příkazu ${orderId}: sell order stop price must be below trade price` }), 10);
+      return undefined;
+    }) as typeof original;
+    const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) });
+    expect(moved).toMatchObject({ ok: false, sent: false, brokerRejected: true, error: expect.stringMatching(/broker posun odmítl \(sell order stop price must be below trade price\)/) });
+    expect(modifies).toBe(1);
+    expect(t.exec.state().blocked).toBeNull();
+    expect(working(t, 'stop').map((o) => o.price)).toEqual([6980, 6980, 6980]);
+    t.broker.stop();
+  });
+
+  it('odmítnutí bez účtu nebo jiného účtu se nepočítá → posun zůstává nejistý', async () => {
+    for (const accountId of [undefined, 999_999]) {
+      const t = await parts(2, { maxProtectedParts: 6, moveConfirmMs: 900 });
+      const stops = working(t, 'stop');
+      const original = t.broker.modifyOrder.bind(t.broker);
+      t.broker.modifyOrder = (async (_account: number, orderId: string) => {
+        setTimeout(() => t.exec.onIncident({ kind: 'attention', at: Date.now(), ...(accountId !== undefined ? { accountId } : {}), message: `NOT_MODIFIED u příkazu ${orderId}: x` }), 10);
+        return undefined;
+      }) as typeof original;
+      const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) });
+      expect(moved).toMatchObject({ ok: false, sent: 'unknown' });
+      t.broker.stop();
+    }
+  });
+
+  it('odmítnutí, po kterém do lhůty přijde nová cena (opožděné odmítnutí staršího požadavku) → posun ok', async () => {
+    const t = await parts(1, { maxProtectedParts: 6, moveConfirmMs: 1200 });
+    const stops = working(t, 'stop');
+    const original = t.broker.modifyOrder.bind(t.broker);
+    t.broker.modifyOrder = (async (...args: Parameters<typeof original>) => {
+      t.exec.onIncident({ kind: 'attention', at: Date.now(), accountId: t.exec.ownAccountId()!, message: `NOT_MODIFIED u příkazu ${args[1]}: stará změna` });
+      await sleep(80);
+      return original(...args);
+    }) as typeof original;
+    const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) });
+    expect(moved).toMatchObject({ ok: true });
+    t.broker.stop();
+  });
+
+  it('odmítnutí až u druhé nohy (první posunutá) zůstává nejistotou s blokací', async () => {
+    const t = await parts(3, { maxProtectedParts: 6, moveConfirmMs: 900 });
+    const stops = working(t, 'stop');
+    let modifies = 0;
+    const original = t.broker.modifyOrder.bind(t.broker);
+    t.broker.modifyOrder = (async (...args: Parameters<typeof original>) => {
+      modifies += 1;
+      if (modifies === 2) { setTimeout(() => t.exec.onIncident({ kind: 'attention', at: Date.now(), accountId: t.exec.ownAccountId()!, message: `NOT_MODIFIED u příkazu ${args[1]}: sell order stop price must be below trade price` }), 10); return undefined; }
+      return original(...args);
+    }) as typeof original;
+    const moved = await t.run({ op: 'move-legs', symbol: 'ESZ6', role: 'stop', price: 6985, expect: stops.map((o) => ({ orderId: o.orderId, price: o.price })) });
+    expect(moved).toMatchObject({ ok: false, sent: 'unknown' });
+    expect(t.exec.state().blocked).toMatch(/move-legs-uncertain/);
+    t.broker.stop();
+  });
+
+  it('text odmítnutí změny: NOT_MODIFIED a MODIFICATION_FAILED se poznají, zrušení ne', () => {
+    expect(parseModifyRefusal(orderRefusalText('NOT_MODIFIED', '319635605', 'buy order stop price must be above trade price'))).toEqual({ orderId: '319635605', reason: 'buy order stop price must be above trade price' });
+    expect(parseModifyRefusal(orderRefusalText('MODIFICATION_FAILED', '7', null))).toEqual({ orderId: '7', reason: 'bez důvodu' });
+    expect(parseModifyRefusal(orderRefusalText('NOT_CANCELLED', '7', 'x'))).toBeNull();
+    expect(parseModifyRefusal(orderRefusalText('CANCELLATION_FAILED', '7', 'x'))).toBeNull();
   });
 
   it('přikoupení bez SL/TP je ve výchozím stavu vypnuté (skutečný účet): holá pozice zvětšit nejde a nic neodejde', async () => {

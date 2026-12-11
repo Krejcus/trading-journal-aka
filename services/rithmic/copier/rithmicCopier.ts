@@ -1127,7 +1127,7 @@ export class RithmicCopier {
     entry.state = failure(result).sent === false ? 'refused' : 'unknown';
     entry.detail = failure(result).error.slice(0, 200);
     this.persistSafe();
-    return { outcome: entry.state, detail: entry.detail, ledgerId: entry.id };
+    return { outcome: entry.state, detail: entry.detail, ledgerId: entry.id, ...(failure(result).brokerRejected === true ? { brokerRejected: true as const } : {}) };
   }
 
   private finish(op: string, at: number, leaderMs: number, results: CopierFanoutSummary['results']): CopierFanoutSummary {

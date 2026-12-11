@@ -10,6 +10,7 @@
 import { BrokerRequestNotSentError, type BrokerEvent, type BrokerFill, type BrokerOrder, type OrderSide } from '../brokerPort';
 import type { RithmicBrokerPort, RithmicIncident } from './rithmicBroker';
 import type { BracketState } from './rithmicProtection';
+import { parseModifyRefusal } from './rithmicBrokerMapping';
 
 /**
  * K čemu se cena služby čte (2. 12. 2026, oponentura): stáří podle rizika, ne jedna hodnota pro vše.
@@ -106,6 +107,8 @@ export interface LocalExecConfig {
   moveLegsBudgetMs?: number;
   /** Jak dlouho čekat na potvrzení posunu vstupu s ochranou stavem (výchozí 1,5 s). */
   moveConfirmMs?: number;
+  /** Jak dlouho po doloženém odmítnutí změny (NOT_MODIFIED) ještě čekat na novou cenu, než ho vzít za jisté. Výchozí 500 ms. */
+  modifyRefusalGraceMs?: number;
   /** O kolik ticků za trh jde TP při částečném zavření (výchozí 8) a jak dlouho se čeká na zmenšení pozice (výchozí 3 s). */
   reduceThroughTicks?: number;
   reduceConfirmMs?: number;
@@ -301,7 +304,8 @@ export type LocalExecCommand =
   /** `shownBlockedId` = `blockedId` vykreslení, na kterém se kliklo (potvrdí jen výskyt, který karta ukazovala). */
   | { op: 'ack'; shownBlockedId?: string | null };
 
-export type LocalExecResult = { ok: true; result: unknown } | { ok: false; sent: boolean | 'unknown'; error: string };
+/** `brokerRejected`: zápis odešel a broker ho doloženě odmítl (stav beze změny) — jistý výsledek, nikdy důvod k opakování. */
+export type LocalExecResult = { ok: true; result: unknown } | { ok: false; sent: boolean | 'unknown'; error: string; brokerRejected?: true };
 
 /** Co dělat s pozicí bez ochrany po nedokončené výměně: přidání SL čeká na potvrzení incidentu (`legsUncertain`), zavření ne. */
 const NO_PROTECTION_HINT = 'je BEZ ochrany: zavři ji (× u pozice nebo Zavřít), nebo potvrď incident a pak přidej SL';
@@ -431,8 +435,28 @@ export class LocalExec {
     if (this.timer) clearTimeout(this.timer);
   }
 
+  /**
+   * Doložené odmítnutí změny nohy brokerem (NOT_MODIFIED / MODIFICATION_FAILED pro vlastní účet) po `since`, noha dál
+   * pracuje na staré ceně a od odmítnutí uplynula lhůta bez nové ceny (opožděné odmítnutí staršího požadavku vedle
+   * úspěšného nového — copier-design-critic 11. 12.). Vrací důvod, jinak null.
+   */
+  private brokerRefusal(orderId: string, since: number, oldPrice: number | undefined, priceOf: (order: BrokerOrder) => number | undefined): string | null {
+    const refusal = this.modifyRefused.get(orderId);
+    if (!refusal || refusal.at < since) return null;
+    const order = this.orders.get(orderId);
+    if (!order || order.status !== 'working' || oldPrice === undefined || priceOf(order) !== oldPrice) return null;
+    if (this.now() - refusal.at < (this.config.modifyRefusalGraceMs ?? 500)) return null;
+    return refusal.reason.slice(0, 120);
+  }
+
   /** Incidenty adaptéru (předat jako `onIncident` v konfiguraci adaptéru). */
   onIncident = (incident: RithmicIncident): void => {
+    const refused = parseModifyRefusal(incident.message);
+    // Jen odmítnutí doložené pro VLASTNÍ účet (číslo příkazu je jedinečné jen s účtem; bez účtu = nevíme čí).
+    if (refused && incident.accountId !== undefined && incident.accountId === this.own()) {
+      this.modifyRefused.set(refused.orderId, { at: this.now(), reason: refused.reason });
+      if (this.modifyRefused.size > 50) this.modifyRefused.delete(this.modifyRefused.keys().next().value as string);
+    }
     this.incidents.push({ kind: incident.kind, message: incident.message, at: incident.at });
     if (this.incidents.length > 30) this.incidents.shift();
     if (BLOCKING.has(incident.kind)) this.setBlocked(`${incident.kind}: ${incident.message}`.slice(0, 240), '');
@@ -695,6 +719,8 @@ export class LocalExec {
   private readonly legsUncertain = new Set<string>();
   /** Právě běžící posun více noh (jeden na kontrakt). */
   private readonly legsMoving = new Set<string>();
+  /** Doložená odmítnutí změny příkazu brokerem (`NOT_MODIFIED`), číslo příkazu → kdy a proč (posun noh, 11. 12. 2026). */
+  private readonly modifyRefused = new Map<string, { at: number; reason: string }>();
   private readonly lastFillAt = new Map<string, number>();
   /** Rozpracovaný obchod složený z vyplnění (jen pro kartu zavření). `known` = vstupní cena je celá podložená. */
   private readonly trips = new Map<string, { net: number; sign: 1 | -1; inQty: number; inValue: number; outQty: number; outValue: number; known: boolean; seen: Set<string> }>();
@@ -2456,6 +2482,9 @@ export class LocalExec {
               this.legsMoving.add(order.symbol);
               try {
                 this.lastLegWriteAt.set(order.symbol, this.now());
+                const writeAt = this.now();
+                const priceOfLeg = (item: BrokerOrder) => (leg.role === 'stop' ? item.stopPrice : item.limitPrice);
+                const oldPrice = priceOfLeg(order);
                 await this.broker.modifyOrder(accountId, orderId, {
                   quantity: order.quantity, orderType: leg.role === 'stop' ? 'Stop' : 'Limit', ...(leg.role === 'stop' ? { stopPrice: price } : { limitPrice: price }),
                 });
@@ -2463,6 +2492,9 @@ export class LocalExec {
                 for (let round = 0; round < 400; round += 1) {
                   const current = this.orders.get(orderId);
                   if (current && (leg.role === 'stop' ? current.stopPrice : current.limitPrice) === price) return { ok: true, result: { orderId } };
+                  // Doložené odmítnutí brokerem, noha dál na staré ceně: známý výsledek, ne nejistota (11. 12. 2026).
+                  const refusal = this.brokerRefusal(orderId, writeAt, oldPrice, priceOfLeg);
+                  if (refusal !== null) return { ok: false, sent: false, brokerRejected: true, error: `broker posun odmítl (${refusal}) — noha zůstává na původní ceně` };
                   // Noha mezitím skončila (vyplnění, zrušení): cena už nic neznamená, stav ukáže kniha.
                   if (current && TERMINAL.has(current.status)) return { ok: false, sent: 'unknown', error: 'noha během posunu skončila (vyplnila se nebo byla zrušena) — zkontroluj pozici' };
                   if (this.now() >= deadline) break;
@@ -2674,6 +2706,15 @@ export class LocalExec {
                 if (after && priceOf(after) === price) break;
                 const hitDuring = filledLegs();
                 if (hitDuring.length > 0) return triggered(hitDuring);
+                // Broker změnu DOLOŽENĚ odmítl (NOT_MODIFIED, např. „stop price must be above trade price“ — trh je už za
+                // novou cenou) a noha dál pracuje na staré ceně: známý výsledek, ne nejistota. 11. 12. 2026 to u followerů
+                // (SL leadera posunutý na trh) založilo `move-legs-uncertain` a kopírka je po výstupu leadera nezavřela.
+                // Jen když ještě nic jiného posunuto není — jinak zůstává nejistota (zbytek noh je jinde, než čeká obsluha).
+                const refusal = this.brokerRefusal(legId, legStartedAt, priceOf(current), priceOf);
+                if (refusal !== null) {
+                  if (moved.length) return stop('unknown', `noha ${legId}: broker posun odmítl (${refusal})`);
+                  return { ok: false, sent: false, brokerRejected: true, error: `noha ${legId}: broker posun odmítl (${refusal}) — zbytek neodesílám, zkontroluj ceny SL/TP` };
+                }
                 if (this.now() >= deadline) return stop('unknown', `noha ${legId}: posun nebyl potvrzen stavem`);
                 await new Promise((resolve) => setTimeout(resolve, 25));
               }

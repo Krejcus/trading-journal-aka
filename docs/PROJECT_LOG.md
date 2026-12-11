@@ -81,6 +81,21 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-11 — Claude: posun noh doloženě odmítnutý brokerem (NOT_MODIFIED) není nejistota (NENASAZENO, PR 100)
+
+- **Druhý případ 16:34Z:** Short 11, SL na break-even přímo na trh 2 s po vstupu. Leader vyletěl, u followerů posun
+  prošel místní kontrolou, ale Rithmic odpověděl `NOT_MODIFIED … stop price must be above trade price`. `move-legs`
+  čekal na potvrzení stavem → `unknown` → `follower-unknown`, vypnutí a `closeAfterLeader` odmítl zavřít („zápis
+  s neznámým výsledkem“). Followery zavřel Filip ručně.
+- **Oprava:** adaptér posílá odmítnutí změny (NOT_MODIFIED / MODIFICATION_FAILED) s účtem, text skládá
+  `orderRefusalText` a `LocalExec` ho přes `parseModifyRefusal` zapíše jen pro vlastní účet. V potvrzovací smyčce
+  `move-legs` (a posunu jedné z víc noh) platí odmítnutí za jisté (`sent:false`, `brokerRejected`) jen když: přišlo po
+  začátku zápisu nohy, noha dál pracuje na staré ceně, uplynulo 500 ms bez nové ceny (opožděné odmítnutí staršího
+  zápisu — bez korelace požadavku u Rithmicu) a ještě se neposunula žádná jiná noha. Jinak `unknown` jako dřív.
+- Kritik: 1. kolo OPRAVIT (účet, korelace, značka), 2. kolo OK s výhradami (zbytkové teoretické falešné odmítnutí při
+  ACK pozdějším než 500 ms — bez cesty k nechtěnému obchodu: kopírka se vypne, nic neopakuje). Jednonohý `move` vrací
+  ok hned po zápisu (beze změny).
+
 ### 2026-12-11 — Claude: kopírka — zmeškaný výstup followera už není „cizí aktivita“ (NENASAZENO)
 
 - **Incident 11. 12. 16:08 Praha (skupina TEST016 → TEST015, TEST013, Long 5):** Filip posunul SL leadera na
