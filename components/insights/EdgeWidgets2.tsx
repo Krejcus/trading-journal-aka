@@ -345,7 +345,7 @@ const RULE_STYLE: Record<DataRuleTone, { icon: React.ReactNode; label: string; c
   watch: { icon: <Eye size={14} />, label: 'Hlídej', cls: 'text-sky-400 bg-sky-500/10 border-sky-500/25' },
 };
 
-export const DataRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
+export const DataRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades, theme }) => {
   const rules = useMemo(() => personalRules(trades), [trades]);
   return (
     <Shell title="Pravidla z tvých dat" icon={<ListChecks size={16} className="text-emerald-400" />}
@@ -356,7 +356,7 @@ export const DataRulesWidget: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
             const st = RULE_STYLE[r.tone];
             return (
               <li key={r.id} className="flex items-start gap-2.5 rounded-2xl border border-[var(--border-subtle)] bg-white/[0.02] px-3 py-2">
-                <span className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${st.cls}`} title={st.label}>{st.icon}</span>
+                <span className={`mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg border ${theme === 'light' ? st.cls.replace(/-400/g, '-600') : st.cls}`} title={st.label}>{st.icon}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-[12px] font-bold leading-snug text-[var(--text-primary)]">{r.text}</span>
                   <span className="block text-[10.5px] tabular-nums text-[var(--text-secondary)]">{r.evidence}</span>
