@@ -2479,7 +2479,9 @@ const Dashboard: React.FC<DashboardProps> = ({
         </div>
 
         {!isEditing && !isMobileEditing && activeLayout.length > 0 && missingEdgeWidgets.length === EDGE_WIDGET_IDS.length && (
-          <NewWidgetsBanner scope={dashboardMode ?? 'live'} missing={[...missingEdgeWidgets]} onAddAll={() => addWidgetsAtEnd([...missingEdgeWidgets])} />
+          <NewWidgetsBanner scope={dashboardMode ?? 'live'} missing={[...missingEdgeWidgets]} onAddAll={() => addWidgetsAtEnd([...missingEdgeWidgets])}
+            options={missingEdgeWidgets.flatMap(id => MASTER_WIDGET_LIST.filter(m => m.id === id)).map(m => ({ id: m.id, label: m.label, category: m.category, description: m.description, icon: m.icon }))}
+            onAddSelected={ids => addWidgetsAtEnd(ids)} />
         )}
 
         {/* Desktop bez vlastního bočního odsazení: widgety lícují s ostatními stránkami (i v režimu bez sidebaru). */}
