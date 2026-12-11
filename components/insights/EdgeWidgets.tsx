@@ -26,14 +26,29 @@ export const fmtMoney = (n: number) => `${n >= 0 ? '+' : '−'}$${Math.abs(Math.
 const fmtPf = (v: number | null) => v === null ? '–' : v === Infinity ? '∞' : v.toFixed(2).replace('.', ',');
 const fmtPct = (v: number | null) => v === null ? '–' : `${Math.round(v)} %`;
 
-export const InfoHint: React.FC<{ text: string }> = ({ text }) => (
-  <span className="relative group/info inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50" tabIndex={0} role="note" aria-label={text}>
-    <Info size={13} aria-hidden className="text-[var(--text-secondary)] opacity-70 group-hover/info:opacity-100 group-focus-visible/info:opacity-100 transition-opacity cursor-help" />
-    <span role="tooltip" className="pointer-events-none absolute left-1/2 top-5 z-50 w-64 max-w-[70vw] -translate-x-1/2 translate-y-1 rounded-xl border border-white/10 bg-[#0b1220]/95 px-3 py-2 text-[11px] font-medium normal-case tracking-normal leading-snug text-slate-200 opacity-0 shadow-2xl backdrop-blur-md transition-all duration-150 group-hover/info:translate-y-0 group-hover/info:opacity-100 group-focus-visible/info:translate-y-0 group-focus-visible/info:opacity-100">
-      {text}
+export const InfoHint: React.FC<{ text: string }> = ({ text }) => {
+  // Bublina je vycentrovaná pod ikonou; u kraje úzké obrazovky (telefon) by
+  // přetekla mimo displej, proto ji při zobrazení posuneme zpět do okna.
+  const tipRef = React.useRef<HTMLSpanElement>(null);
+  const [shift, setShift] = React.useState(0);
+  const fit = () => {
+    const el = tipRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const r = el.getBoundingClientRect();
+    const W = document.documentElement.clientWidth || window.innerWidth;
+    const pad = 8;
+    const left = r.left - shift, right = r.right - shift;
+    setShift(right > W - pad ? W - pad - right : left < pad ? pad - left : 0);
+  };
+  return (
+    <span className="relative group/info inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50" tabIndex={0} role="note" aria-label={text} onMouseEnter={fit} onFocus={fit} onTouchStart={fit}>
+      <Info size={13} aria-hidden className="text-[var(--text-secondary)] opacity-70 group-hover/info:opacity-100 group-focus-visible/info:opacity-100 transition-opacity cursor-help" />
+      <span ref={tipRef} role="tooltip" style={shift ? { marginLeft: shift } : undefined} className="pointer-events-none absolute left-1/2 top-5 z-50 w-64 max-w-[70vw] -translate-x-1/2 translate-y-1 rounded-xl border border-white/10 bg-[#0b1220]/95 px-3 py-2 text-[11px] font-medium normal-case tracking-normal leading-snug text-slate-200 opacity-0 shadow-2xl backdrop-blur-md transition-all duration-150 group-hover/info:translate-y-0 group-hover/info:opacity-100 group-focus-visible/info:translate-y-0 group-focus-visible/info:opacity-100">
+        {text}
+      </span>
     </span>
-  </span>
-);
+  );
+};
 
 export const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, icon, info, right, children, className }) => (
   <div className={`group/shell p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel edge-shell ${className ?? ''}`}>
