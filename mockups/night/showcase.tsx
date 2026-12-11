@@ -15,6 +15,8 @@ const W = (id: string, x: number, y: number, w: number, h: number, extra: Partia
 const params = new URLSearchParams(location.search);
 /** Ukázková data končí 10. 12. 2026: briefing „teď“ = ten den večer (dnes zatím = 10. 12., včera = 9. 12.). */
 const BRIEFING_NOW = new Date(2026, 11, 10, 22, 0).getTime();
+// Ukázka: vyplněné cíle měsíce (ve skutečné appce si je trader nastaví sám, výchozí jsou vypnuté).
+try { if (!localStorage.getItem('alphatrade:monthly-goals:v1:live')) localStorage.setItem('alphatrade:monthly-goals:v1:live', JSON.stringify({ pnlTarget: 2000, dailyLossLimit: 500, maxTradesPerDay: 5, planPct: 80, cleanDays: true })); } catch { /* ukázka */ }
 if (params.get('theme') === 'light') { document.documentElement.classList.add('light-theme'); document.body.style.background = '#f1f5f9'; }
 const BASE_LG: DashboardWidgetConfig[] = [
   W('kpi_pnl', 0, 0, 2, 2), W('kpi_winrate', 2, 0, 2, 2), W('kpi_profit_factor', 4, 0, 2, 2), W('kpi_day_winrate', 6, 0, 2, 2), W('avg_win_loss', 8, 0, 4, 2),
