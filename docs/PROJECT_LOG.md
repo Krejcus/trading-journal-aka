@@ -81,6 +81,23 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-11 — Claude: kopírka — zmeškaný výstup followera už není „cizí aktivita“ (NENASAZENO)
+
+- **Incident 11. 12. 16:08 Praha (skupina TEST016 → TEST015, TEST013, Long 5):** Filip posunul SL leadera na
+  break-even prakticky na trh. Noha leadera (3 ks) se hned vyplnila, druhou (2 ks) Rithmic odmítl. Posun SL followerům
+  odmítl LocalExec („nová cena ochrany je na špatné straně trhu“) → `follower-mismatch` → vypnutí. Kontrola velikosti
+  pak followerům zapsala `foreign` („pozice 5 je větší než poměr k leaderovi (2 × 1 = 2)“), takže po úplném výstupu
+  leadera `closeAfterLeader` odmítl followery zavřít (`copy-origin-unproven`) a Filip je zavíral ručně.
+- **Oprava (`rithmicCopier.ts`, watchEpisode):** „víc než poměr k leaderovi“ (kusy z kopie, stejná strana) dál zakládá
+  incident `follower-size` a vypíná, ale nezapisuje `foreign`. Zavření po výstupu leadera rozhodne `originProblem`
+  (úplný záznam, všechna vyplnění z příkazů kopírky). „Větší než kopie“ a „proti leaderovi“ zůstávají cizí; vlastní
+  klíč incidentu `over-ratio:`, aby zhoršení na cizí aktivitu založilo nový incident.
+- **Zamítnuto po copier-design-critic:** okamžitý flatten followera při odmítnutém posunu SL přes trh (předpovídá
+  výstup leadera místo pozorovaného, a v incidentu leader vystoupil jen z části — INV-DIVERGENCE-01). Odmítnutý posun
+  dál = incident a vypnutí; follower drží starý SL, dokud leader nevystoupí úplně.
+- Kritik k diffu: OK s výhradami (Zavřít z grafu přes `allowPartial` zavře followera nad poměrem i bez záznamu — výslovná
+  brzda, přijato). Nasadit = restart služby jen flat, s vypnutou kopírkou a s Filipovým ok.
+
 ### 2026-12-10 — Claude: tažení SL/TP živě ve všech grafech layoutu
 
 - **Příznak (Filip):** posun SL/TP se ukazoval jen v grafu pod myší; druhý graf skočil až po puštění a potvrzení brokera.

@@ -1492,19 +1492,25 @@ export class RithmicCopier {
       const linked = new Set([...item.links.map(([, id]) => id), ...(item.known ?? [])]);
       const legs = workingHere.filter((order) => order.entryId && linked.has(order.entryId) && !linked.has(order.orderId));
       if (legs.length > 0) { item.known = [...new Set([...(item.known ?? []), ...legs.map((order) => order.orderId)])].slice(-300); this.persistSafe(); }
-      if (busy || exec === null || exec !== net) { this.suspectSince.delete(`over:${account}`); continue; }
+      if (busy || exec === null || exec !== net) { this.suspectSince.delete(`over:${account}`); this.suspectSince.delete(`over-ratio:${account}`); continue; }
       // Rozpor velikosti (jen ustálený, nic neletí): víc než kopie, víc než poměr k leaderovi, opačná strana (N9).
       const cap = follower ? followerQuantity(Math.abs(leaderNet) + leaderPending, follower) : 0;
       const over = Math.abs(net) > item.sentOpen ? `pozice ${net} je větší než kopie (${item.sentOpen} ks)`
         : leaderKnown && leaderNet !== 0 && net !== 0 && Math.sign(net) !== Math.sign(leaderNet) ? `pozice ${net} je proti leaderovi (${leaderNet})`
           : leaderKnown && !episode.restored && leaderNet !== 0 && net !== 0 && Math.abs(net) > cap ? `pozice ${net} je větší než poměr k leaderovi (${leaderNet}${leaderPending ? ` + čeká ${leaderPending}` : ''} × ${follower?.multiplier ?? '?'} = ${cap})`
             : null;
-      const overKey = `over:${account}`;
+      // Jen „víc než poměr k leaderovi" (kusy z kopie, stejná strana) je typicky ZMEŠKANÝ výstup: leaderovi se vyplnila
+      // noha, jejíž posun follower odmítl (SL posunutý k trhu, 11. 12. 2026). To není cizí aktivita — incident ano,
+      // ale `foreign` ne: zavření po výstupu leadera pak rozhodne důkaz původu vyplnění (`originProblem`), ne tento
+      // odhad. Víc než kopie a opačná strana zůstávají cizí (copier-design-critic 11. 12., bod 3).
+      const ratioOnly = over !== null && Math.abs(net) <= item.sentOpen && !(leaderKnown && leaderNet !== 0 && Math.sign(net) !== Math.sign(leaderNet));
+      // Vlastní klíč pro „jen poměr": když se stav později zhorší na cizí aktivitu, vznikne nový incident s novým textem.
+      const overKey = `${ratioOnly ? 'over-ratio' : 'over'}:${account}`;
       if (over && quiet) {
         const since = this.suspectSince.get(overKey) ?? now;
         this.suspectSince.set(overKey, since);
-        if (now - since >= settle) { if (!item.foreign) { item.foreign = over; this.persistSafe(); } this.raiseOnce(overKey, 'follower-size', `${account}: ${over}`); }
-      } else this.suspectSince.delete(overKey);
+        if (now - since >= settle) { if (!item.foreign && !ratioOnly) { item.foreign = over; this.persistSafe(); } this.raiseOnce(overKey, 'follower-size', `${account}: ${over}`); }
+      } else { this.suspectSince.delete(`over:${account}`); this.suspectSince.delete(`over-ratio:${account}`); }
       // Leader je venku: čekající kopie vstupu zrušit, pozici zavřít jen s důkazem původu.
       // (Konec dne: totéž i s leaderem v obchodu — kopie se zavřou, i ta vyplněná o okamžik později.)
       if ((leaderDone || this.expiryPending) && (net !== 0 || workingHere.length > 0)) {

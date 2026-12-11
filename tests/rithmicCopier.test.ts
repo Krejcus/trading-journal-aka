@@ -494,6 +494,58 @@ describe('hlídač (návrh §6, N6–N9)', () => {
     expect(f1.calls.filter((command) => command.op === 'flatten')).toHaveLength(1);
     expect(copier.status().incident).toBeNull();
   });
+  describe('zmeškaný výstup: SL leadera se vyplnil, posun SL followera neprošel (11. 12. 2026)', () => {
+    async function partial() {
+      const ctx = setup();
+      ctx.copier.arm('g1');
+      await ctx.copier.executeLeader(entry(2)); // L1 2 ks → F1 4 ks (násobek 2)
+      ctx.leader.setPosition(2);
+      ctx.f1.setPosition(4);
+      ctx.f1.setFills([{ orderId: 'A1', quantity: 4 }]);
+      ctx.advance(2_000);
+      // Leaderovi se vyplnila noha SL (1 ks), follower dál drží 4 → víc než poměr (1 × 2 = 2).
+      ctx.leader.setPosition(1);
+      await ctx.tick(10);
+      await ctx.tick(3_100);
+      return ctx;
+    }
+    it('víc než poměr k leaderovi = incident, ale ne cizí aktivita; po výstupu leadera se follower zavře sám', async () => {
+      const { copier, leader, f1, store, tick } = await partial();
+      expect(copier.status().incident?.kind).toBe('follower-size');
+      expect(store.saved?.episode?.accounts.F1?.foreign).toBeUndefined();
+      expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false); // leader je pořád v obchodu
+      leader.setPosition(0);
+      await tick(10); await tick(1_600);
+      expect(f1.calls.filter((command) => command.op === 'flatten')).toHaveLength(1);
+      expect(store.saved?.incidents.some((incident) => incident.kind === 'copy-origin-unproven')).toBe(false);
+    });
+    it('víc než poměr s cizím vyplněním v záznamu → follower se sám nezavře (důkaz původu)', async () => {
+      const { leader, f1, store, tick } = await partial();
+      f1.setFills([{ orderId: 'A1', quantity: 3 }, { orderId: 'CIZI', quantity: 1 }]);
+      leader.setPosition(0);
+      await tick(10); await tick(1_600);
+      expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+      expect(store.saved?.incidents.some((incident) => incident.kind === 'copy-origin-unproven')).toBe(true);
+    });
+    it('neúplný záznam vyplnění u followera nad poměrem → po výstupu leadera se sám nezavře', async () => {
+      const { leader, f1, tick } = await partial();
+      f1.setFills([{ orderId: 'A1', quantity: 4 }], false);
+      leader.setPosition(0);
+      await tick(10); await tick(1_600);
+      expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    });
+    it('víc než kopie (cizí přikoupení) zůstává cizí aktivitou → follower se sám nezavře', async () => {
+      const { leader, f1, store, tick } = await partial();
+      f1.setPosition(5);
+      f1.setFills([{ orderId: 'A1', quantity: 4 }, { orderId: 'A1', quantity: 1 }]);
+      await tick(10); await tick(3_100);
+      expect(store.saved?.episode?.accounts.F1?.foreign).toMatch(/větší než kopie/);
+      expect(store.saved?.incidents.some((incident) => incident.kind === 'follower-size' && /větší než kopie/.test(incident.message))).toBe(true);
+      leader.setPosition(0);
+      await tick(10); await tick(1_600);
+      expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    });
+  });
   it('leader s čekajícím vstupem není venku → follower se nezavře (N6a)', async () => {
     const { leader, f1, tick } = await inTrade();
     leader.setPosition(0);
