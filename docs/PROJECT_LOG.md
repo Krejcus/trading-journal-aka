@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-11 — Claude: noční přepracování (edge analytika, ⌘K) — draft PR #99, NESLOUČENO
+- Filip dal na noc volnou ruku; mantinel: samostatná větev, nic do `main`, LIVE / kopírka / příkazy / SL-TP / limity / služba Rithmic beze změny. Inspirace: TradeZella (Insights, reporty), Edgewonk (tiltmeter), TraderSync.
+- `lib/edgeInsights.ts` (čistě zobrazovací, testy `tests/edgeInsights.test.ts`): skóre tradera 0–100, automatické postřehy (revenge ≤5 min, navýšení po ztrátě, overtrading proti průměru 60 dnů, tilt po 3 ztrátách, green-to-red, nadměrná ztráta), „kdy přestat“, rozpad výkonu, heatmapy, podvodní křivka, rozložení R, strážce session.
+- Proč po účtech: kopie jednoho obchodu na víc účtech by jinak vypadaly jako série (falešný tilt). Postřehy a „kdy přestat“ běží po účtech a slučují se; skóre/rozpad/heatmapa/rozložení slučují kopie do jednoho rozhodnutí (`collapseCopies`, peníze se sečtou).
+- Widgety se nabízí bannerem (nic se nepřidá samo, banner jen při neprázdném rozložení, pamatuje se po módu dashboardu). Paleta ⌘K jen navigace, mimo textová pole.
+- Strážce session je jen ukazatel a do LIVE NENÍ zapojený (ukázka `mockups/night/live-mock.html` na simulovaných datech). Zapojení do LIVE = zásah do obrazovky s penězi, až po Filipově ano a přes INV-UI.
+- Druhé kolo (noc): Historie má filtr „Rizikové chování“ (+ akce v ⌘K), postřehy ukazují čistou sérii dní bez vzorce, nové widgety „Výstupy a stop (MFE/MAE)“ (z `mfeR`/`maeR`, jen obchody s daty z grafu) a „Srovnání období“ (7/30/90 dní; rizikové vzorce na 10 obchodů) a „Pravidla z tvých dat“ (`personalRules`: kdy skončit / vyhni se / soustřeď se / hlídej, vzorek ≥ 8). Celkem 12 widgetů v banneru. Uzávěrka session kontroluje den proti pravidlům „kdy skončit“ (`checkDayAgainstRules`, pravidla jen z historie před session).
+- Ráno (paralelní agenti v git worktree, sloučeno do větve): dalších 7 widgetů → 19 v banneru: Dnešní briefing (`lib/todayBriefing.ts`), Týdenní review + PNG karta týdne (`lib/weeklyRecap.ts`, `weeklyShareCard.ts`; pozor, `lib/weeklyReview.ts` je jiný, starší modul stránky review), K rozboru (`reviewQueue.ts`), Cena chyb (`mistakeCost.ts`), Playbook (`setupScorecard.ts`), Délka obchodu (`holdTime.ts`), Cíle měsíce (`monthlyGoals.ts`, nastavení jen v localStorage). Detail obchodu: Podobné obchody (`similarTrades.ts`). Kalendář: rizikové dny (`riskDaysMap`).
+- Rozhodnutí z revize: kopie se počítají jednou i v sériích (`accountSequenceContext`: pořadí po účtech, rozhodnutí jednou); jedna definice `isOffPlan` (Partial = mimo plán); setup = jen `signal`; BE sérii ztrát nepřeruší; postřehy v detailu a uzávěrce z celé historie (jinak se rozcházely s Historií). Obchod bez času vstupu se nikdy neslučuje jako kopie a nedostane vymyšlenou hodinu.
+- Pozdní ráno: banner otevírá výběr widgetů (6 doporučených předvybraných, `lib/widgetPicker.ts`), okno „Co je nového“ v ⌘K (`lib/whatsNew.ts`; při dalším vydání zvednout verzi), Srovnání účtů (`lib/accountCompare.ts`, slippage na 1 kontrakt v tickách, ukázka `?accounts=3`), jazyková revize (`lib/czPlural.ts`). Cíle měsíce bez výchozích částek (trader je zapne sám), „dnes“ se po půlnoci obnoví (`useDayTick`), briefing a cíle nejsou v backtestu. `isOffPlan`: samotné `isValid: true` = nehodnoceno (appka ho dává skoro všem obchodům, nic neříká o plánu).
+- Výkon: sdílená cache `memoByArray` (WeakMap podle identity pole + délka; spoléhá na to, že se pole obchodů nemutují na místě). 20 000 obchodů: 1 698 → 259 ms. `scripts/bench-edge.ts`.
+- Ověření: tsc, build, 5 431 testů (3 známé linuxové pády služby Rithmic). S reálnými daty v přihlášené appce NEOVĚŘENO.
+
 ### 2026-12-10 — Claude: tažení SL/TP živě ve všech grafech layoutu
 
 - **Příznak (Filip):** posun SL/TP se ukazoval jen v grafu pod myší; druhý graf skočil až po puštění a potvrzení brokera.

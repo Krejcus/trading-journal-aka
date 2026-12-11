@@ -5585,3 +5585,13 @@ html.boot-pre [data-boot] { opacity: 0; }
 }
 @media(min-width:801px) and (max-width:1000px) { [data-bt-view=list] .bt-session-card>.bt-session-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:480px) { [data-bt-enhanced] .bt-session-stats>div { padding:10px 8px; }[data-bt-enhanced] .bt-session-stats dt { font-size:9px; }[data-bt-enhanced] .bt-session-stats dd { font-size:13px; }.bt-resume-stats { gap:9px; } }
+
+/* Nové analytické widgety: klávesnicový fokus musí být vidět (výše se outline uvnitř glass-panel ruší kvůli klikům myší). */
+.edge-shell button:focus-visible,
+.edge-shell select:focus-visible,
+.edge-shell input:focus-visible,
+.edge-shell a:focus-visible,
+.edge-shell [tabindex]:focus-visible {
+  outline: 2px solid rgb(139 92 246 / 0.75) !important;
+  outline-offset: 2px;
+}

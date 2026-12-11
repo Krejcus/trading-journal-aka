@@ -24,6 +24,8 @@ import { ErrorBoundary } from './ErrorBoundary';
 import ImageZoomModal from './ImageZoomModal';
 import ConfirmationModal from './ConfirmationModal';
 import TradeExecutionIntel from './TradeExecutionIntel';
+import TradeInsightChips from './insights/TradeInsightChips';
+import SimilarTrades from './insights/SimilarTrades';
 import TradeConfluence from './TradeConfluence';
 const EMPTY_TRADES: Trade[] = [];
 const defaultLoadJournalDetails = (ids: readonly string[], signal?: AbortSignal) => storageService.getJournalTradeDetails(ids, signal);
@@ -947,6 +949,8 @@ const TradeDetailModal: React.FC<TradeDetailModalProps> = ({
 
                                 <TradeConfluence trade={activeTrade} isDark={isDark} />
                                 <TradeExecutionIntel trade={activeTrade} isDark={isDark} />
+                                <TradeInsightChips trade={activeTrade} allTrades={allTrades} isDark={isDark} labelCls={labelCls} />
+                                <SimilarTrades trade={activeTrade} allTrades={allTrades} isDark={isDark} labelCls={labelCls} />
 
                                 {/* Snímky a graf: náhledy přepnou plochu na snímek, řádek grafu na graf. */}
                                 <div>

@@ -37,6 +37,9 @@ import { lookupBacktestTradeIdentities } from './services/backtestTradeIdentityL
 import { getBacktestRunOwnerId } from './services/backtestRunService';
 import { safeSetItem } from './utils/safeStorage';
 import { isSidebarToggleShortcut, readSidebarHidden, writeSidebarHidden } from './lib/sidebarMode';
+import WhatsNewDialog from './components/WhatsNewDialog';
+import { isWhatsNewSeen } from './lib/whatsNew';
+import CommandPalette, { isEditableTarget, isPaletteShortcut, type PaletteAction, type PalettePage } from './components/CommandPalette';
 import { readRestoredNavigation, saveNavigation } from './lib/navigationRestore';
 import { businessDataFingerprint, mergePayoutImages, stripPayoutImagesForCache } from './utils/businessPayoutSync';
 import { clearAppStorage } from './utils/appStorage';
@@ -244,6 +247,26 @@ const DEFAULT_ACCOUNT: Account = {
 
 // Widget min/max constraints for react-grid-layout (lg = 12 cols)
 const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
+  trader_score: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  auto_insights: { minW: 4, minH: 3, maxW: 12, maxH: 10 },
+  breakdown_explorer: { minW: 4, minH: 4, maxW: 12, maxH: 10 },
+  time_heatmap: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  underwater: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  result_distribution: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  stop_rules: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  year_heatmap: { minW: 4, minH: 2, maxW: 12, maxH: 6 },
+  position_calc: { minW: 3, minH: 3, maxW: 8, maxH: 6 },
+  excursion_analysis: { minW: 4, minH: 4, maxW: 12, maxH: 8 },
+  period_compare: { minW: 3, minH: 4, maxW: 8, maxH: 7 },
+  weekly_review: { minW: 4, minH: 4, maxW: 12, maxH: 8 },
+  data_rules: { minW: 3, minH: 3, maxW: 8, maxH: 8 },
+  mistake_cost: { minW: 3, minH: 4, maxW: 12, maxH: 8 },
+  setup_scorecard: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  hold_time: { minW: 3, minH: 4, maxW: 12, maxH: 8 },
+  account_compare: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
+  monthly_goals: { minW: 3, minH: 4, maxW: 8, maxH: 8 },
+  today_briefing: { minW: 3, minH: 4, maxW: 8, maxH: 8 },
+  review_queue: { minW: 3, minH: 4, maxW: 8, maxH: 8 },
   what_if: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
   avg_win_loss: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
   streak: { minW: 4, minH: 2, maxW: 6, maxH: 4 },
@@ -273,6 +296,26 @@ const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: num
 
 // Widget constraints for xxl breakpoint (24 cols) — doubled widths
 const WIDGET_CONSTRAINTS_XXL: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
+  trader_score: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
+  auto_insights: { minW: 6, minH: 3, maxW: 24, maxH: 10 },
+  breakdown_explorer: { minW: 6, minH: 4, maxW: 24, maxH: 10 },
+  time_heatmap: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
+  underwater: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
+  result_distribution: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
+  stop_rules: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
+  year_heatmap: { minW: 6, minH: 2, maxW: 24, maxH: 6 },
+  position_calc: { minW: 4, minH: 3, maxW: 12, maxH: 6 },
+  excursion_analysis: { minW: 8, minH: 4, maxW: 24, maxH: 8 },
+  period_compare: { minW: 6, minH: 4, maxW: 16, maxH: 7 },
+  weekly_review: { minW: 8, minH: 4, maxW: 24, maxH: 8 },
+  data_rules: { minW: 6, minH: 3, maxW: 16, maxH: 8 },
+  mistake_cost: { minW: 6, minH: 4, maxW: 24, maxH: 8 },
+  setup_scorecard: { minW: 8, minH: 3, maxW: 24, maxH: 8 },
+  hold_time: { minW: 6, minH: 4, maxW: 24, maxH: 8 },
+  account_compare: { minW: 8, minH: 3, maxW: 24, maxH: 8 },
+  monthly_goals: { minW: 6, minH: 4, maxW: 16, maxH: 8 },
+  today_briefing: { minW: 6, minH: 4, maxW: 16, maxH: 8 },
+  review_queue: { minW: 6, minH: 4, maxW: 16, maxH: 8 },
   what_if: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
   avg_win_loss: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
   streak: { minW: 3, minH: 2, maxW: 12, maxH: 4 },
@@ -810,6 +853,8 @@ const App: React.FC = () => {
 
   // Průvodce doplněním importovaných obchodů — inkrement spustí wizard v TradeHistory.
   const [enrichSignal, setEnrichSignal] = useState(0);
+  // Požadavek z palety ⌘K: otevřít Historii s filtrem „Rizikové chování“ (spotřebuje se jednou).
+  const [historyRiskRequest, setHistoryRiskRequest] = useState(false);
   const copierRowsRef = useRef(trades);
   copierRowsRef.current = trades;
   const [currentUser, setCurrentUser] = useState<User>(DEFAULT_USER);
@@ -1533,6 +1578,19 @@ const App: React.FC = () => {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [inNativeShell, toggleSidebarHidden]);
+  // Paleta příkazů (⌘K / Ctrl+K): stránky, akce a hledání obchodů. Jen navigace.
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
+  useEffect(() => {
+    if (inNativeShell) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!isPaletteShortcut(event) || isEditableTarget(event.target)) return;
+      event.preventDefault();
+      setPaletteOpen(open => !open);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inNativeShell]);
   useEffect(() => {
     if (inNativeShell) reportNativeShellReview(review != null);
   }, [inNativeShell, review]);
@@ -4067,6 +4125,39 @@ const App: React.FC = () => {
         </React.Suspense>
       )}
 
+      {!inNativeShell && (
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          pages={([
+            { id: 'dashboard', label: 'Dashboard', keywords: 'prehled statistiky widgety' },
+            { id: 'history', label: 'Historie obchodů', keywords: 'trades obchody seznam' },
+            { id: 'journal', label: 'Deník', keywords: 'journal den priprava review' },
+            { id: 'lab', label: 'Lab', keywords: 'analyza leaky experimenty' },
+            { id: 'ai', label: 'AI Coach', keywords: 'kouc mentor chat' },
+            { id: 'business', label: 'Byznys', keywords: 'payout vyplaty naklady business' },
+            { id: 'live', label: 'LIVE', keywords: 'graf obchodovani rithmic' },
+            { id: 'network', label: 'Síť', keywords: 'network pratele sdileni' },
+            { id: 'accounts', label: 'Účty', keywords: 'portfolio accounts prop' },
+            { id: 'settings', label: 'Nastavení', keywords: 'settings preference' },
+          ] satisfies PalettePage[]).filter(page => canAccess(page.id, currentUser.role) && !(dashboardMode === 'backtesting' && (page.id === 'business' || page.id === 'network' || page.id === 'live')))}
+          actions={([
+            { id: 'review', label: 'Projít obchody k doplnění', keywords: 'review inbox doplnit', run: () => openReview() },
+            { id: 'risk', label: 'Ukázat obchody s rizikovým chováním', keywords: 'revenge tilt riziko chovani postrehy overtrading historie', run: () => { setHistoryRiskRequest(true); navigateTo('history'); } },
+            { id: 'whats-new', label: 'Co je nového', keywords: 'novinky zmeny vydani changelog nove', badge: paletteOpen && !isWhatsNewSeen() ? 'Nové' : undefined, run: () => setWhatsNewOpen(true) },
+            { id: 'sidebar', label: sidebarHidden ? 'Ukázat boční menu' : 'Skrýt boční menu', keywords: 'sidebar menu', shortcut: '⌘B', run: toggleSidebarHidden },
+            { id: 'theme', label: theme === 'light' ? 'Přepnout na tmavý motiv' : 'Přepnout na světlý motiv', keywords: 'theme dark light motiv barva', run: () => changeTheme(theme === 'light' ? 'dark' : 'light') },
+            { id: 'backtest', label: dashboardMode === 'backtesting' ? 'Přepnout na živé obchody' : 'Přepnout na backtest', keywords: 'backtest live svet rezim', run: toggleBacktestMode },
+            { id: 'profile', label: 'Můj profil', keywords: 'profil uzivatel avatar', run: () => setIsProfileOpen(true) },
+          ] satisfies PaletteAction[])}
+          trades={trades}
+          onNavigate={(page) => { if (page === 'live') prepareLiveNavigation(); navigateTo(page); }}
+          onOpenTrade={(trade) => setAiChatTrade(trade)}
+        />
+      )}
+
+      {!inNativeShell && <WhatsNewDialog open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />}
+
       {/* Sidebar — pouze desktop */}
       <div className="hidden lg:block" data-boot="sidebar">
         <Sidebar
@@ -4572,6 +4663,8 @@ const App: React.FC = () => {
                         viewMode={historyLayoutMode}
                         setViewMode={setHistoryLayoutMode}
                         enrichSignal={enrichSignal}
+                        riskFilterRequest={historyRiskRequest}
+                        onRiskFilterRequestHandled={() => setHistoryRiskRequest(false)}
                         userMistakes={userMistakes}
 
 

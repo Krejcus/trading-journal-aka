@@ -316,6 +316,8 @@ export function useDayController({ trades, allTrades, sessions, initialDate, onU
     weekend, week, weekTrades, weekStats, weekMindNotes, weekPlans,
     prepDraft, updatePrepDraft, savePrep, closeDraft, updateCloseDraft, saveClose,
     pinViews,
+    /** Všechny obchody v rozsahu deníku — pro postřehy, které potřebují historii (overtrading). */
+    historyTrades: trades,
   };
 }
 

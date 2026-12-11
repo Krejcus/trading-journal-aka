@@ -51,10 +51,26 @@ import {
   ShieldCheck,
   Terminal,
   Flag,
+  Sunrise,
   Flame,
   Sparkles,
   Droplets,
   Undo2,
+  Gauge,
+  Grid3x3,
+  Waves,
+  OctagonX,
+  CalendarRange,
+  Calculator,
+  Crosshair,
+  ArrowLeftRight,
+  ListChecks,
+  CalendarCheck,
+  BadgeDollarSign,
+  BookOpenCheck,
+  Hourglass,
+  ClipboardList,
+  Users,
 } from 'lucide-react';
 import { fmtUsd as labFmtUsd, type LeakFinding } from '../services/labAnalytics';
 import DailyFocusWidget from './DailyFocusWidget';
@@ -100,6 +116,8 @@ interface DashboardProps {
   onNavigateToSettings?: () => void;
   /** Výchozí rozložení aktuálního světa — tlačítko „Obnovit výchozí“ v úpravách. */
   defaultLayouts?: DashboardLayouts;
+  /** Jen pro ukázku na pevných datech: „teď“ pro Dnešní briefing. Aplikace ho nepředává (platí skutečný čas). */
+  briefingNow?: number;
 }
 
 // ... existing imports ...
@@ -119,6 +137,17 @@ import { Responsive as ResponsiveGridLayout, useContainerWidth, verticalCompacto
 import type { Compactor } from 'react-grid-layout/core';
 import type { Layout, LayoutItem } from 'react-grid-layout';
 import { perfMarkOnce } from '../lib/perfTrace';
+import { NewWidgetsBanner, EDGE_WIDGET_IDS } from './insights/NewWidgetsBanner';
+import { WeeklyReviewWidget } from './insights/WeeklyReviewWidget';
+import { MonthlyGoalsWidget } from './insights/MonthlyGoalsWidget';
+import { TodayBriefingWidget } from './insights/TodayBriefingWidget';
+import { StopRulesWidget, YearHeatmapWidget, PositionCalcWidget, ExcursionWidget, PeriodCompareWidget, DataRulesWidget } from './insights/EdgeWidgets2';
+import { MistakeCostWidget } from './insights/MistakeCostWidget';
+import { SetupScorecardWidget } from './insights/SetupScorecardWidget';
+import { HoldTimeWidget } from './insights/HoldTimeWidget';
+import { AccountCompareWidget } from './insights/AccountCompareWidget';
+import { ReviewQueueWidget } from './insights/ReviewQueueWidget';
+import { TraderScoreWidget, InsightsFeedWidget, BreakdownWidget, TimeHeatmapWidget, UnderwaterWidget, DistributionWidget } from './insights/EdgeWidgets';
 
 // react-grid-layout configuration
 const GRID_BREAKPOINTS = { xxl: 1920, lg: 1200, md: 996, sm: 768, xs: 480, xxs: 0 };
@@ -813,6 +842,26 @@ const MASTER_WIDGET_LIST = [
   { id: 'calendar', label: 'Obchodní Kalendář', category: 'Analýza', icon: <CalendarIcon size={18} />, description: 'Denní zisky v kalendáři.', preview: <div className={`${COLORS.textProfit} font-black text-xs`}>Green Month</div>, defaultRowSpan: 3 },
   { id: 'daily_focus', label: 'Dnes Hlídat', category: 'Chování', icon: <Target size={18} />, description: 'Aktivní Iron Rules a checklisty z AI Coache — připomínka co dnes hlídat.', preview: <div className="text-blue-500 font-black text-xs">📋 3 pravidla</div>, defaultRowSpan: 2 },
   { id: 'lab_top_leak', label: 'Největší Leak (Lab)', category: 'Chování', icon: <Droplets size={18} />, description: 'Top nález deterministických Lab detektorů — co tě teď stojí nejvíc peněz.', preview: <div className="text-rose-500 font-black text-xs">Revenge −$420</div>, defaultRowSpan: 1 },
+  { id: 'trader_score', label: 'Skóre tradera', category: 'Analýza', icon: <Gauge size={18} />, description: 'Jedno číslo 0–100 ze šesti os výkonu a disciplíny, s trendem.', preview: <div className="text-violet-400 font-black text-lg">78</div>, defaultRowSpan: 2 },
+  { id: 'auto_insights', label: 'Automatické postřehy', category: 'Chování', icon: <Sparkles size={18} />, description: 'Revenge, tilt, overtrading, ze zisku do ztráty — i s tím, kolik to stálo.', preview: <div className="text-amber-400 font-black text-xs">Tilt −$420</div>, defaultRowSpan: 2 },
+  { id: 'breakdown_explorer', label: 'Rozpad výkonu', category: 'Analýza', icon: <LayoutGrid size={18} />, description: 'Výsledky podle setupu, instrumentu, dne, hodiny, emocí, chyb a dalších.', preview: <div className="text-sky-400 font-black text-xs">Setup · Den · Hodina</div>, defaultRowSpan: 2 },
+  { id: 'time_heatmap', label: 'Heatmapa den × hodina', category: 'Analýza', icon: <Grid3x3 size={18} />, description: 'Kdy v týdnu a v jakou hodinu vyděláváš a kdy proděláváš.', preview: <div className="grid grid-cols-4 gap-0.5 w-16">{[0.8,0.3,-0.5,0.6,-0.2,0.9,0.1,-0.7].map((v,i)=><div key={i} className="h-2 rounded-sm" style={{background: v>0?`rgba(16,185,129,${v})`:`rgba(244,63,94,${-v})`}} />)}</div>, defaultRowSpan: 2 },
+  { id: 'underwater', label: 'Podvodní křivka', category: 'Analýza', icon: <Waves size={18} />, description: 'Hloubka a délka propadů pod vrcholem účtu a doba zotavení.', preview: <div className="text-cyan-400 font-black text-xs">−$1 240 · 9 dní</div>, defaultRowSpan: 2 },
+  { id: 'result_distribution', label: 'Rozložení výsledků', category: 'Analýza', icon: <BarChart3 size={18} />, description: 'Histogram výsledků v R nebo v dolarech, medián a závislost na top obchodech.', preview: <div className="text-indigo-400 font-black text-xs">−1R … +3R</div>, defaultRowSpan: 2 },
+  { id: 'stop_rules', label: 'Kdy přestat obchodovat', category: 'Chování', icon: <OctagonX size={18} />, description: 'Výsledek podle pořadí obchodu, ztrát v řadě a stavu dne — s návrhem denního pravidla.', preview: <div className="text-rose-400 font-black text-xs">Po 2 ztrátách −$84</div>, defaultRowSpan: 2 },
+  { id: 'year_heatmap', label: 'Rok v obchodech', category: 'Analýza', icon: <CalendarRange size={18} />, description: 'Každý den za 12 měsíců jako barevný čtvereček.', preview: <div className="grid grid-cols-6 gap-0.5 w-16">{[0.8,0,0.3,-0.5,0.6,0,-0.2,0.9,0,0.1,-0.7,0.4].map((v,i)=><div key={i} className="h-2 rounded-[2px]" style={{background: v===0?'rgba(255,255,255,0.06)':v>0?`rgba(16,185,129,${v})`:`rgba(244,63,94,${-v})`}} />)}</div>, defaultRowSpan: 2 },
+  { id: 'data_rules', label: 'Pravidla z tvých dat', category: 'Analýza', icon: <ListChecks size={18} />, description: 'Kdy skončit, čemu se vyhnout a na co se soustředit — spočítáno z tvého deníku, s důkazem.', preview: <div className="text-emerald-400 font-black text-xs">Po 2 ztrátách konec</div>, defaultRowSpan: 2 },
+  { id: 'period_compare', label: 'Srovnání období', category: 'Analýza', icon: <ArrowLeftRight size={18} />, description: 'Posledních 7/30/90 dní proti předchozímu období: P&L, win rate, PF, R, rizikové vzorce.', preview: <div className="text-teal-400 font-black text-xs">PF 1,4 → 1,9 ▲</div>, defaultRowSpan: 2 },
+  { id: 'weekly_review', label: 'Týdenní review', category: 'Analýza', icon: <CalendarCheck size={18} />, description: 'Rekap týdne: P&L, win rate, Ø R, nejlepší/nejhorší den a setup, rizikové vzorce, srovnání s předchozími 4 týdny a body na příští týden.', preview: <div className="text-indigo-400 font-black text-xs">Týden +$1 240 ▲</div>, defaultRowSpan: 2 },
+  { id: 'excursion_analysis', label: 'Výstupy a stop (MFE/MAE)', category: 'Analýza', icon: <Crosshair size={18} />, description: 'Kolik z pohybu si bereš, kolik necháváš na stole a jestli není stop zbytečně široký.', preview: <div className="text-fuchsia-400 font-black text-xs">Zachyceno 46 %</div>, defaultRowSpan: 2 },
+  { id: 'mistake_cost', label: 'Cena chyb', category: 'Psychologie', icon: <BadgeDollarSign size={18} />, description: 'Kolik tě stály chyby a obchody mimo plán a které emoce předcházejí ztrátám.', preview: <div className="text-rose-500 font-black text-xs">Bez chyb +$1 240</div> },
+  { id: 'setup_scorecard', label: 'Playbook: které setupy držet', category: 'Analýza', icon: <BookOpenCheck size={18} />, description: 'Rozhodovací tabulka po setupech: expectancy, vzorek, trend posledních 20 obchodů a verdikt přidat / držet / sledovat / vyřadit.', preview: <div className="text-indigo-400 font-black text-xs">FVG reakce · Držet</div>, defaultRowSpan: 2 },
+  { id: 'hold_time', label: 'Délka obchodu', category: 'Analýza', icon: <Hourglass size={18} />, description: 'Držíš ztráty déle než výhry? Výsledek podle délky obchodu (do 2 min až nad 1 h) s tipy.', preview: <div className="text-sky-400 font-black text-xs">Ztráty 1,8× déle</div>, defaultRowSpan: 2 },
+  { id: 'monthly_goals', label: 'Cíle měsíce', category: 'Psychologie', icon: <Flag size={18} />, description: 'P&L cíl měsíce s tempem a procesní cíle: denní ztráta v limitu, dny bez rizikového vzorce, počet obchodů za den a obchody podle plánu.', preview: <div className="text-violet-500 font-black text-xs">Na tempu · 14/16 dní</div>, defaultRowSpan: 2 },
+  { id: 'today_briefing', label: 'Dnešní briefing', category: 'Psychologie', icon: <Sunrise size={18} />, description: 'Karta na začátek dne: tvoje pravidla z dat, jak dopadl včerejšek, na co si dát pozor podle posledních 10 obchodních dní a jak jsi na tom dnes.', preview: <div className="text-amber-500 font-black text-xs">Připraven na první obchod</div>, defaultRowSpan: 2 },
+  { id: 'review_queue', label: 'K rozboru', category: 'Analýza', icon: <ClipboardList size={18} />, description: 'Obchody, ze kterých se nejvíc naučíš: velké ztráty, rizikové vzorce, výhry s velkým ziskem na stole a obchody mimo plán.', preview: <div className="text-sky-400 font-black text-xs">6 obchodů · ~22{"\u00a0"}min</div>, defaultRowSpan: 2 },
+  { id: 'position_calc', label: 'Kalkulačka pozice', category: 'KPIs', icon: <Calculator size={18} />, description: 'Kolik kontraktů pro zvolené riziko a stop. Jen výpočet.', preview: <div className="text-violet-400 font-black text-xs">$200 / 20 b. = 5 MNQ</div>, defaultRowSpan: 2 },
+  { id: 'account_compare', label: 'Srovnání účtů', category: 'Analýza', icon: <Users size={18} />, description: 'Kopie na více účtech vedle sebe: P&L, win rate, Ø R, propad a nejhorší den po účtech a kde se výsledky kopií rozcházejí.', preview: <div className="text-indigo-400 font-black text-xs">3 účty · 4 rozdíly</div>, defaultRowSpan: 2 },
   { id: 'bt_avg_r', label: 'Avg R / Expectancy', category: 'Backtest', icon: <Target size={18} />, description: 'Průměrný R-multiple a expectancy na obchod.', preview: <div className="text-violet-500 font-black text-xl">+1.38R</div>, defaultRowSpan: 1 },
   { id: 'bt_confluence_wr', label: 'WR dle confluencí', category: 'Backtest', icon: <Layers size={18} />, description: 'Win rate podle počtu confluencí — testuje „víc confluencí = vyšší WR".', preview: <div className="text-violet-500 font-black text-xs">0→4+ conf.</div>, defaultRowSpan: 2 },
   { id: 'bt_sample_size', label: 'Sample-size', category: 'Backtest', icon: <BarChart3 size={18} />, description: 'Statistická důvěra tvého vzorku obchodů.', preview: <div className="text-violet-500 font-black text-xs">solidní vzorek</div>, defaultRowSpan: 1 },
@@ -826,6 +875,7 @@ const BACKTEST_WIDGET_IDS = new Set<string>([
   'streak', 'discipline_streak',
   'equity', 'winners_losers', 'monthly_performance', 'session_performance', 'hourly_edge', 'daily_edge', 'calendar',
   'lab_top_leak',
+  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis', 'period_compare', 'data_rules', 'weekly_review', 'mistake_cost', 'setup_scorecard', 'review_queue', 'hold_time',
   'bt_avg_r', 'bt_confluence_wr', 'bt_sample_size', 'bt_monte_carlo',
 ]);
 
@@ -1694,6 +1744,7 @@ const Dashboard: React.FC<DashboardProps> = ({
   onAnalyzeWithAI,
   onNavigateToSettings,
   defaultLayouts,
+  briefingNow,
 }) => {
   // Pohyb na dashboardu (vynoření karet, dopočty, dojezdy grafů) začne až po
   // prvním těžkém vykreslení — během něj by proběhl v záseku a nebyl vidět.
@@ -2091,6 +2142,44 @@ const Dashboard: React.FC<DashboardProps> = ({
     setEditToast({ text: `${label} přidán`, undo: true });
   };
 
+  /** Přidá víc widgetů naráz na konec plochy (po dvou vedle sebe). Banner nových widgetů. */
+  const addWidgetsAtEnd = (ids: string[]) => {
+    const keys = new Set([...Object.keys(layouts), 'lg', 'xxl']);
+    const result: DashboardLayouts = {};
+    const tall = new Set(['auto_insights', 'breakdown_explorer']);
+    const short = new Set(['year_heatmap']);
+    for (const bp of keys) {
+      // Prázdné xxl = plocha bere lg (fallback v rozložení). Nevyrábět xxl jen z nových widgetů,
+      // jinak by na velkém monitoru zmizely všechny stávající.
+      if (bp === 'xxl' && !(layouts.xxl && layouts.xxl.length)) continue;
+      const bpLayout = layouts[bp] || [];
+      const cols = bp === 'xxl' ? GRID_COLS.xxl : GRID_COLS.lg;
+      const bottom = bpLayout.filter(w => w.visible && Number.isFinite(w.y)).reduce((m, w) => Math.max(m, w.y + w.h), 0);
+      let next = bpLayout.map(w => ids.includes(w.id) ? { ...w, visible: true } : w);
+      let row = bottom;
+      const wide = bp === 'lg' || bp === 'xxl';
+      // Ostatní klíče (telefon, střední šířky) dostanou konečné pořadí na konec — ne Infinity,
+      // které by JSON uložil jako null a widgety by po načtení skočily nahoru.
+      const tail = bpLayout.reduce((m, w) => Number.isFinite(w.y) ? Math.max(m, w.y + (w.h || 1)) : m, 0);
+      ids.filter(id => !bpLayout.some(w => w.id === id)).forEach((id, index) => {
+        const base = newWidgetConfig(id, bp);
+        if (!base) return;
+        const half = cols / 2;
+        const h = tall.has(id) ? 5 : short.has(id) ? 3 : 4;
+        const x = index % 2 === 0 ? 0 : half;
+        if (index > 0 && index % 2 === 0) row += 5;
+        next = [...next, wide ? { ...base, x, y: row, w: half, h } : { ...base, y: tail + index * h }];
+      });
+      result[bp] = next;
+    }
+    applyLayouts(result);
+    setEditToast({ text: `Přidáno ${ids.length} widgetů dole na dashboardu`, undo: false });
+  };
+  const missingEdgeWidgets = useMemo(
+    () => EDGE_WIDGET_IDS.filter(id => visibleMaster.some(m => m.id === id) && !activeLayout.find(w => w.id === id)?.visible),
+    [visibleMaster, activeLayout],
+  );
+
   const libraryWidgets = useMemo<LibraryWidget[]>(() => visibleMaster
     .filter(master => !activeLayout.find(w => w.id === master.id)?.visible)
     .map(master => {
@@ -2319,6 +2408,26 @@ const Dashboard: React.FC<DashboardProps> = ({
         />
       );
       case 'calendar': return <div className="h-full flex flex-col"><DashboardCalendar trades={stats.trades} preps={preps} reviews={reviews} theme={theme} accounts={accounts} emotions={emotions} pnlFormat={pnlDisplayMode} initialBalance={stats.initialBalance} user={user!} exchangeRates={exchangeRates} onAnalyzeWithAI={onAnalyzeWithAI} onOpenTrade={trade => setSelectedTradeId(trade.id)} /></div>;
+      case 'trader_score': return <TraderScoreWidget trades={stats.trades} theme={theme} />;
+      case 'auto_insights': return <InsightsFeedWidget trades={stats.trades} theme={theme} onOpenTrade={id => setSelectedTradeId(id)} />;
+      case 'breakdown_explorer': return <BreakdownWidget trades={stats.trades} theme={theme} />;
+      case 'time_heatmap': return <TimeHeatmapWidget trades={stats.trades} theme={theme} />;
+      case 'underwater': return <UnderwaterWidget trades={stats.trades} theme={theme} initialBalance={stats.initialBalance} />;
+      case 'result_distribution': return <DistributionWidget trades={stats.trades} theme={theme} />;
+      case 'stop_rules': return <StopRulesWidget trades={stats.trades} theme={theme} />;
+      case 'year_heatmap': return <YearHeatmapWidget trades={stats.trades} theme={theme} />;
+      case 'position_calc': return <PositionCalcWidget theme={theme} />;
+      case 'data_rules': return <DataRulesWidget trades={stats.trades} theme={theme} />;
+      case 'mistake_cost': return <MistakeCostWidget trades={stats.trades} theme={theme} />;
+      case 'setup_scorecard': return <SetupScorecardWidget trades={stats.trades} theme={theme} />;
+      case 'hold_time': return <HoldTimeWidget trades={stats.trades} theme={theme} />;
+      case 'account_compare': return <AccountCompareWidget trades={stats.trades} accounts={accounts} theme={theme} />;
+      case 'today_briefing': return <TodayBriefingWidget trades={stats.trades} theme={theme} now={briefingNow} />;
+      case 'monthly_goals': return <MonthlyGoalsWidget trades={stats.trades} theme={theme} scope={dashboardMode ?? 'live'} />;
+      case 'period_compare': return <PeriodCompareWidget trades={stats.trades} theme={theme} />;
+      case 'weekly_review': return <WeeklyReviewWidget trades={stats.trades} theme={theme} />;
+      case 'excursion_analysis': return <ExcursionWidget trades={stats.trades} theme={theme} onOpenTrade={id => setSelectedTradeId(id)} />;
+      case 'review_queue': return <ReviewQueueWidget trades={stats.trades} theme={theme} onOpenTrade={id => setSelectedTradeId(id)} />;
       case 'daily_focus': return <DailyFocusWidget ironRules={ironRules} theme={theme} onManage={onNavigateToSettings} />;
       case 'bt_avg_r': {
         const valid = stats.trades.filter(t => t.executionStatus !== 'Missed');
@@ -2369,6 +2478,12 @@ const Dashboard: React.FC<DashboardProps> = ({
           )}
         </div>
 
+        {!isEditing && !isMobileEditing && activeLayout.length > 0 && missingEdgeWidgets.length === EDGE_WIDGET_IDS.length && (
+          <NewWidgetsBanner scope={dashboardMode ?? 'live'} missing={[...missingEdgeWidgets]} onAddAll={() => addWidgetsAtEnd([...missingEdgeWidgets])}
+            options={missingEdgeWidgets.flatMap(id => MASTER_WIDGET_LIST.filter(m => m.id === id)).map(m => ({ id: m.id, label: m.label, category: m.category, description: m.description, icon: m.icon }))}
+            onAddSelected={ids => addWidgetsAtEnd(ids)} />
+        )}
+
         {/* Desktop bez vlastního bočního odsazení: widgety lícují s ostatními stránkami (i v režimu bez sidebaru). */}
         <div ref={containerRef} className={`w-full p-2 md:px-0 rounded-[32px] ${isEditing ? 'pt-6' : ''}`}>
           {isEditing && !editableBreakpoint && !isMobile ? (
@@ -2382,6 +2497,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
               streak: 180, avg_win_loss: 140,
+              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 380, data_rules: 470, weekly_review: 580, mistake_cost: 440, setup_scorecard: 420, review_queue: 440, hold_time: 400, account_compare: 400, monthly_goals: 420, today_briefing: 530,
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }
