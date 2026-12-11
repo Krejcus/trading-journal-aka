@@ -7,7 +7,32 @@ import CommandPalette from '../../components/CommandPalette';
 import TradeHistory from '../../components/TradeHistory';
 import { calculateStats } from '../../services/analysis';
 import { DEMO_ACCOUNT, buildDemoTrades, buildDemoPreps, buildDemoReviews } from './mockJournal';
-import type { DashboardLayouts, DashboardWidgetConfig } from '../../types';
+import type { Account, DashboardLayouts, DashboardWidgetConfig, Trade } from '../../types';
+
+/** Ukázka více účtů: kopie části obchodů na dalších dvou prop účtech (deterministicky, bez rng).
+ *  Analytika kopie slučuje (collapseCopies), takže ostatní widgety počítají rozhodnutí jednou. */
+const COPY_ACCOUNTS: Account[] = [
+  { ...DEMO_ACCOUNT, id: 'demo-acc-2', name: 'APEX 50K #7' },
+  { ...DEMO_ACCOUNT, id: 'demo-acc-3', name: 'TOPSTEP 25K', initialBalance: 25000 },
+];
+const DEMO_ACCOUNTS: Account[] = [DEMO_ACCOUNT, ...COPY_ACCOUNTS];
+function withCopies(base: Trade[]): Trade[] {
+  const out: Trade[] = [...base];
+  base.forEach((t, i) => {
+    // APEX: stejná velikost, každý 2. obchod, slippage 1 tick MNQ/MES na kontrakt (občas 3 ticky).
+    if (i % 2 === 0) {
+      const slip = (t.positionSize || 1) * (t.instrument === 'MES' ? 1.25 : 0.5) * (i % 14 === 0 ? 3 : 1);
+      out.push({ ...t, id: `${t.id}-apex`, accountId: 'demo-acc-2', pnl: Math.round(t.pnl - slip) });
+    }
+    // TOPSTEP: poloviční velikost, každý 3. obchod, slippage 1 tick na kontrakt.
+    if (i % 3 === 0) {
+      const size = Math.max(1, Math.round((t.positionSize || 2) / 2));
+      const slip = size * (t.instrument === 'MES' ? 1.25 : 0.5);
+      out.push({ ...t, id: `${t.id}-top`, accountId: 'demo-acc-3', positionSize: size, riskAmount: t.riskAmount ? t.riskAmount * 0.5 : t.riskAmount, pnl: Math.round(t.pnl * 0.5 - slip) });
+    }
+  });
+  return out;
+}
 
 const W = (id: string, x: number, y: number, w: number, h: number, extra: Partial<DashboardWidgetConfig> = {}): DashboardWidgetConfig =>
   ({ id, label: id, visible: true, x, y, w, h, minW: 2, minH: 2, maxW: 12, maxH: 10, ...extra });
@@ -34,12 +59,13 @@ const EDGE_LG: DashboardWidgetConfig[] = [
   W('data_rules', 0, 32, 6, 5), W('review_queue', 6, 32, 6, 5),
   W('setup_scorecard', 0, 37, 7, 4), W('mistake_cost', 7, 37, 5, 4),
   W('weekly_review', 0, 41, 4, 6), W('monthly_goals', 4, 41, 4, 6), W('hold_time', 8, 41, 4, 6),
+  W('account_compare', 0, 47, 12, 4),
 ];
 /** xxl (24 sloupců, ≥1920 px): stejné rozvržení, jen dvojnásobné šířky — jinak by vše sedělo v levé polovině. */
 const toXxl = (items: DashboardWidgetConfig[]) => items.map(i => ({ ...i, x: i.x * 2, w: i.w * 2, maxW: 24 }));
 
 function App() {
-  const trades = useMemo(() => buildDemoTrades(), []);
+  const trades = useMemo(() => withCopies(buildDemoTrades()), []);
   const stats = useMemo(() => calculateStats(trades, DEMO_ACCOUNT.initialBalance), [trades]);
   const initial = params.get('view') === 'banner' ? BASE_LG : [...BASE_LG, ...EDGE_LG];
   const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: toXxl(initial) });
@@ -48,7 +74,7 @@ function App() {
   if (params.get('view') === 'history') {
     return (
       <div className={`min-h-screen p-4 md:p-6 ${params.get('theme') === 'light' ? 'text-slate-900' : 'text-slate-100'}`}>
-        <TradeHistory trades={trades} allTrades={trades} accounts={[DEMO_ACCOUNT]} onDelete={() => {}} onClear={() => {}}
+        <TradeHistory trades={trades} allTrades={trades} accounts={DEMO_ACCOUNTS} onDelete={() => {}} onClear={() => {}}
           theme={(params.get('theme') as 'dark' | 'light') || 'dark'} emotions={[]} viewMode="grid" user={demoUser} exchangeRates={null as never} />
       </div>
     );
@@ -60,7 +86,7 @@ function App() {
         actions={[{ id: 'review', label: 'Projít obchody k doplnění', run: () => {} }, { id: 'sidebar', label: 'Skrýt boční menu', shortcut: '⌘B', run: () => {} }, { id: 'theme', label: 'Přepnout na světlý motiv', run: () => {} }]} />
       <Dashboard
         stats={stats} theme={(params.get('theme') as 'dark' | 'light') || 'dark'} preps={buildDemoPreps(trades)} reviews={buildDemoReviews(trades)}
-        layouts={layouts} sessions={[]} ironRules={[]} onUpdateLayouts={setLayouts} isEditing={false} accounts={[DEMO_ACCOUNT]} emotions={[]}
+        layouts={layouts} sessions={[]} ironRules={[]} onUpdateLayouts={setLayouts} isEditing={false} accounts={DEMO_ACCOUNTS} emotions={[]}
         viewMode="individual" exchangeRates={null} briefingNow={BRIEFING_NOW} allTrades={trades} user={{ id: 'demo', email: 'demo@example.com', name: 'Demo', currency: 'USD', language: 'cs' } as never}
       />
     </div>

@@ -70,6 +70,7 @@ import {
   BookOpenCheck,
   Hourglass,
   ClipboardList,
+  Users,
 } from 'lucide-react';
 import { fmtUsd as labFmtUsd, type LeakFinding } from '../services/labAnalytics';
 import DailyFocusWidget from './DailyFocusWidget';
@@ -144,6 +145,7 @@ import { StopRulesWidget, YearHeatmapWidget, PositionCalcWidget, ExcursionWidget
 import { MistakeCostWidget } from './insights/MistakeCostWidget';
 import { SetupScorecardWidget } from './insights/SetupScorecardWidget';
 import { HoldTimeWidget } from './insights/HoldTimeWidget';
+import { AccountCompareWidget } from './insights/AccountCompareWidget';
 import { ReviewQueueWidget } from './insights/ReviewQueueWidget';
 import { TraderScoreWidget, InsightsFeedWidget, BreakdownWidget, TimeHeatmapWidget, UnderwaterWidget, DistributionWidget } from './insights/EdgeWidgets';
 
@@ -859,6 +861,7 @@ const MASTER_WIDGET_LIST = [
   { id: 'today_briefing', label: 'Dnešní briefing', category: 'Psychologie', icon: <Sunrise size={18} />, description: 'Karta na začátek dne: tvoje pravidla z dat, jak dopadl včerejšek, na co si dát pozor podle posledních 10 obchodních dní a jak jsi na tom dnes.', preview: <div className="text-amber-500 font-black text-xs">Připraven na první obchod</div>, defaultRowSpan: 2 },
   { id: 'review_queue', label: 'K rozboru', category: 'Analýza', icon: <ClipboardList size={18} />, description: 'Obchody, ze kterých se nejvíc naučíš: velké ztráty, rizikové vzorce, výhry s ziskem na stole a obchody mimo plán.', preview: <div className="text-sky-400 font-black text-xs">6 obchodů · ~22 min</div>, defaultRowSpan: 2 },
   { id: 'position_calc', label: 'Kalkulačka pozice', category: 'KPIs', icon: <Calculator size={18} />, description: 'Kolik kontraktů pro zvolené riziko a stop. Jen výpočet.', preview: <div className="text-violet-400 font-black text-xs">$200 / 20 b. = 5 MNQ</div>, defaultRowSpan: 2 },
+  { id: 'account_compare', label: 'Srovnání účtů', category: 'Analýza', icon: <Users size={18} />, description: 'Kopie na více účtech vedle sebe: P&L, win rate, Ø R, propad a nejhorší den po účtech a kde se výsledky kopií rozcházejí.', preview: <div className="text-indigo-400 font-black text-xs">3 účty · 4 rozdíly</div>, defaultRowSpan: 2 },
   { id: 'bt_avg_r', label: 'Avg R / Expectancy', category: 'Backtest', icon: <Target size={18} />, description: 'Průměrný R-multiple a expectancy na obchod.', preview: <div className="text-violet-500 font-black text-xl">+1.38R</div>, defaultRowSpan: 1 },
   { id: 'bt_confluence_wr', label: 'WR dle confluencí', category: 'Backtest', icon: <Layers size={18} />, description: 'Win rate podle počtu confluencí — testuje „víc confluencí = vyšší WR".', preview: <div className="text-violet-500 font-black text-xs">0→4+ conf.</div>, defaultRowSpan: 2 },
   { id: 'bt_sample_size', label: 'Sample-size', category: 'Backtest', icon: <BarChart3 size={18} />, description: 'Statistická důvěra tvého vzorku obchodů.', preview: <div className="text-violet-500 font-black text-xs">solidní vzorek</div>, defaultRowSpan: 1 },
@@ -2418,6 +2421,7 @@ const Dashboard: React.FC<DashboardProps> = ({
       case 'mistake_cost': return <MistakeCostWidget trades={stats.trades} theme={theme} />;
       case 'setup_scorecard': return <SetupScorecardWidget trades={stats.trades} theme={theme} />;
       case 'hold_time': return <HoldTimeWidget trades={stats.trades} theme={theme} />;
+      case 'account_compare': return <AccountCompareWidget trades={stats.trades} accounts={accounts} theme={theme} />;
       case 'today_briefing': return <TodayBriefingWidget trades={stats.trades} theme={theme} now={briefingNow} />;
       case 'monthly_goals': return <MonthlyGoalsWidget trades={stats.trades} theme={theme} scope={dashboardMode ?? 'live'} />;
       case 'period_compare': return <PeriodCompareWidget trades={stats.trades} theme={theme} />;
@@ -2491,7 +2495,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
               streak: 180, avg_win_loss: 140,
-              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 380, data_rules: 470, weekly_review: 580, mistake_cost: 440, setup_scorecard: 420, review_queue: 440, hold_time: 400, monthly_goals: 420, today_briefing: 530,
+              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 380, data_rules: 470, weekly_review: 580, mistake_cost: 440, setup_scorecard: 420, review_queue: 440, hold_time: 400, account_compare: 400, monthly_goals: 420, today_briefing: 530,
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }
