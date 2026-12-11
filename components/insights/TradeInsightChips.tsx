@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import type { Trade } from '../../types';
 import { detectInsights, entryMs, stopRuleAnalysis } from '../../lib/edgeInsights';
+import { fmtMoney } from './EdgeWidgets';
 
 const WINDOW_MS = 100 * 86_400_000;
 
@@ -23,21 +24,21 @@ const TradeInsightChips: React.FC<{ trade: Trade; allTrades: readonly Trade[]; i
     return { insights, index, count: sameDay.length, numberRow };
   }, [trade, allTrades]);
   if (!data || (data.index < 0 && !data.insights.length)) return null;
-  const chip = 'h-[26px] px-2 rounded inline-flex items-center text-[11px] font-semibold border';
+  const chip = 'h-[26px] px-2 rounded inline-flex items-center text-[11px] font-semibold border cursor-default transition-colors';
   return (
     <div>
       <p className={`${labelCls} mb-2`}>Postřehy</p>
       <div className="flex flex-wrap gap-1.5">
         {data.index >= 0 && (
           <span className={`${chip} ${isDark ? 'bg-white/[0.03] border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
-            title={data.numberRow ? `${data.numberRow.label}: průměrně ${Math.round(data.numberRow.metrics.avg)} $ (${data.numberRow.metrics.trades} obchodů na účtu)` : undefined}>
+            title={data.numberRow ? `${data.numberRow.label}: průměrně ${fmtMoney(data.numberRow.metrics.avg)} na obchod (${data.numberRow.metrics.trades} obchodů na účtu)` : undefined}>
             {data.index + 1}. obchod dne z {data.count}
           </span>
         )}
         {data.insights.map(i => (
-          <span key={i.id} title={i.detail} className={`${chip} ${i.severity === 'high' ? 'bg-rose-500/10 border-rose-500/25 text-rose-500' : i.severity === 'medium' ? 'bg-amber-500/10 border-amber-500/25 text-amber-500' : 'bg-sky-500/10 border-sky-500/25 text-sky-500'}`}>{i.title}</span>
+          <span key={i.id} title={i.detail} className={`${chip} ${i.severity === 'high' ? (isDark ? 'bg-rose-500/10 border-rose-500/25 text-rose-400' : 'bg-rose-50 border-rose-200 text-rose-700') : i.severity === 'medium' ? (isDark ? 'bg-amber-500/10 border-amber-500/25 text-amber-400' : 'bg-amber-50 border-amber-200 text-amber-800') : (isDark ? 'bg-sky-500/10 border-sky-500/25 text-sky-400' : 'bg-sky-50 border-sky-200 text-sky-800')}`}>{i.title}</span>
         ))}
-        {!data.insights.length && <span className={`${chip} bg-emerald-500/10 border-emerald-500/20 text-emerald-500`}>Bez rizikového vzorce</span>}
+        {!data.insights.length && <span className={`${chip} ${isDark ? 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400' : 'bg-emerald-50 border-emerald-200 text-emerald-800'}`} title="Obchod nespadá do žádného automatického postřehu (revenge, tilt, overtrading…)">Bez rizikového vzorce</span>}
       </div>
     </div>
   );

@@ -18,18 +18,18 @@ export const NewWidgetsBanner: React.FC<{ scope: string; missing: string[]; onAd
     <div className="mx-2 md:mx-0 relative overflow-hidden rounded-[28px] border border-violet-500/25 bg-gradient-to-r from-violet-600/15 via-indigo-600/10 to-sky-500/10 px-5 py-4 flex flex-col md:flex-row md:items-center gap-3">
       <div className="absolute -right-10 -top-10 h-40 w-40 rounded-full bg-violet-500/20 blur-3xl pointer-events-none" />
       <div className="flex items-start gap-3 flex-1 min-w-0">
-        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-500/20 text-violet-300"><Sparkles size={18} /></span>
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-violet-500/20 text-violet-700 dark:text-violet-300"><Sparkles size={18} /></span>
         <div className="min-w-0">
           <div className="text-[13.5px] font-bold text-[var(--text-primary)]">Nové: {missing.length} widgetů pro analýzu a disciplínu</div>
-          <div className="text-[12px] text-[var(--text-secondary)] leading-snug">Skóre tradera, pravidla z tvých dat, automatické postřehy (revenge, tilt, overtrading), kdy přestat obchodovat, rozpad výkonu, heatmapy, podvodní křivka, rozložení výsledků v R, výstupy a stop (MFE/MAE), srovnání období a kalkulačka pozice.</div>
+          <div className="text-[12px] text-[var(--text-secondary)] leading-snug" title="R = výsledek jako násobek rizika · MFE/MAE = jak daleko šla cena během obchodu do zisku / proti tobě">Skóre tradera, pravidla z tvých dat, automatické postřehy (revenge, tilt, overtrading), kdy přestat obchodovat, rozpad výkonu, heatmapy, podvodní křivka, rozložení výsledků v R, výstupy a stop (MFE/MAE), srovnání období a kalkulačka pozice.</div>
         </div>
       </div>
       <div className="flex items-center gap-2 shrink-0 relative">
-        <button onClick={() => { onAddAll(); dismiss(); }} className="inline-flex items-center gap-1.5 rounded-xl bg-violet-500 hover:bg-violet-400 text-white text-[12px] font-bold px-3.5 py-2 transition-colors">
+        <button onClick={() => { onAddAll(); dismiss(); }} className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 active:scale-[0.97] text-white text-[12px] font-bold px-3.5 py-2 shadow-lg shadow-violet-500/20 transition-all">
           <Plus size={14} /> Přidat na dashboard
         </button>
-        {onBrowse && <button onClick={onBrowse} className="rounded-xl border border-white/10 hover:bg-white/5 text-[12px] font-semibold text-[var(--text-primary)] px-3 py-2 transition-colors">Vybrat</button>}
-        <button onClick={dismiss} aria-label="Skrýt" className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-white/5"><X size={15} /></button>
+        {onBrowse && <button onClick={onBrowse} className="rounded-xl border border-[var(--border-subtle)] hover:border-slate-400/40 hover:bg-slate-500/10 text-[12px] font-semibold text-[var(--text-primary)] px-3 py-2 transition-colors">Vybrat</button>}
+        <button onClick={dismiss} aria-label="Skrýt" className="grid h-8 w-8 place-items-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10 transition-colors"><X size={15} /></button>
       </div>
     </div>
   );

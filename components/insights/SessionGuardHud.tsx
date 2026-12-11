@@ -27,9 +27,9 @@ const SessionGuardHud: React.FC<{ todayTrades: Trade[]; historyTrades: Trade[]; 
         <span className={`text-[12.5px] font-bold ${st.text}`}>{g.headline}</span>
       </div>
       <div className="mt-2 grid grid-cols-3 gap-2 text-center">
-        <div><div className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold">Dnes</div><div className={`text-[14px] font-black tabular-nums ${g.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(g.net)}</div></div>
-        <div><div className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold">Obchodů</div><div className="text-[14px] font-black tabular-nums">{g.trades}</div></div>
-        <div><div className="text-[9.5px] uppercase tracking-wider text-slate-500 font-bold">Ztrát v řadě</div><div className={`text-[14px] font-black tabular-nums ${g.lossStreak >= 2 ? 'text-rose-400' : ''}`}>{g.lossStreak}</div></div>
+        <div><div className="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">Dnes</div><div className={`text-[14px] font-black tabular-nums ${g.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(g.net)}</div></div>
+        <div><div className="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">Obchodů</div><div className="text-[14px] font-black tabular-nums">{g.trades}</div></div>
+        <div><div className="text-[9.5px] uppercase tracking-wider text-slate-400 font-bold">Ztrát v řadě</div><div className={`text-[14px] font-black tabular-nums ${g.lossStreak >= 2 ? 'text-rose-400' : ''}`}>{g.lossStreak}</div></div>
       </div>
       {!compact && g.reasons.length > 0 && (
         <ul className="mt-2 space-y-1 border-t border-white/[0.06] pt-2">

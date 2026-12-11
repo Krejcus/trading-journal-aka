@@ -24,19 +24,19 @@ const fmtPf = (v: number | null) => v === null ? '–' : v === Infinity ? '∞' 
 const fmtPct = (v: number | null) => v === null ? '–' : `${Math.round(v)} %`;
 
 export const InfoHint: React.FC<{ text: string }> = ({ text }) => (
-  <span className="relative group/info inline-flex">
-    <Info size={13} className="text-[var(--text-secondary)] opacity-40 group-hover/info:opacity-100 transition-opacity cursor-help" />
-    <span className="pointer-events-none absolute left-1/2 top-5 z-50 w-64 -translate-x-1/2 rounded-xl border border-[var(--border-subtle)] bg-[#0b1220]/95 px-3 py-2 text-[11px] font-medium leading-snug text-slate-300 opacity-0 shadow-2xl backdrop-blur-md transition-opacity group-hover/info:opacity-100">
+  <span className="relative group/info inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50" tabIndex={0} aria-label={text}>
+    <Info size={13} className="text-[var(--text-secondary)] opacity-50 group-hover/info:opacity-100 group-focus-visible/info:opacity-100 transition-opacity cursor-help" />
+    <span role="tooltip" className="pointer-events-none absolute left-1/2 top-5 z-50 w-64 max-w-[70vw] -translate-x-1/2 translate-y-1 rounded-xl border border-white/10 bg-[#0b1220]/95 px-3 py-2 text-[11px] font-medium normal-case tracking-normal leading-snug text-slate-200 opacity-0 shadow-2xl backdrop-blur-md transition-all duration-150 group-hover/info:translate-y-0 group-hover/info:opacity-100 group-focus-visible/info:translate-y-0 group-focus-visible/info:opacity-100">
       {text}
     </span>
   </span>
 );
 
-const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, icon, info, right, children, className }) => (
-  <div className={`p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel ${className ?? ''}`}>
+export const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, icon, info, right, children, className }) => (
+  <div className={`group/shell p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel ${className ?? ''}`}>
     <div className="flex items-center justify-between gap-x-3 gap-y-2 mb-4 shrink-0 flex-wrap">
       <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] min-w-0">
-        {icon}<span className="truncate">{title}</span><InfoHint text={info} />
+        <span className="shrink-0 transition-transform duration-200 group-hover/shell:scale-110">{icon}</span><span className="truncate">{title}</span><InfoHint text={info} />
       </h3>
       {right}
     </div>
@@ -52,7 +52,7 @@ interface WidgetProps { trades: Trade[]; theme: Theme; onOpenTrade?: (id: string
 
 // ── Skóre tradera ────────────────────────────────────────────────────────────
 
-const scoreTone = (v: number) => v >= 70 ? { text: 'text-emerald-400', stroke: PROFIT, label: 'Silné' } : v >= 45 ? { text: 'text-amber-400', stroke: '#f59e0b', label: 'Průměrné' } : { text: 'text-rose-400', stroke: LOSS, label: 'Slabé' };
+const scoreTone = (v: number) => v >= 70 ? { text: 'text-emerald-700 dark:text-emerald-400', stroke: PROFIT, label: 'Silné' } : v >= 45 ? { text: 'text-amber-700 dark:text-amber-400', stroke: '#f59e0b', label: 'Průměrné' } : { text: 'text-rose-600 dark:text-rose-400', stroke: LOSS, label: 'Slabé' };
 
 export const TraderScoreWidget: React.FC<WidgetProps> = ({ trades }) => {
   const score = useMemo(() => computeTraderScore(trades), [trades]);
@@ -76,8 +76,8 @@ export const TraderScoreWidget: React.FC<WidgetProps> = ({ trades }) => {
               </div>
             </div>
             {score.delta !== null && (
-              <span className={`text-[11px] font-bold flex items-center gap-1 ${score.delta >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {score.delta >= 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}{score.delta > 0 ? '+' : ''}{score.delta} za 50 obchodů
+              <span className={`text-[11px] font-bold flex items-center gap-1 ${score.delta >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                {score.delta >= 0 ? <TrendingUp size={12} /> : <TrendingDown size={12} />}{score.delta > 0 ? '+' : score.delta < 0 ? '−' : '±'}{Math.abs(score.delta)} b. za 50 obchodů
               </span>
             )}
             {weakest && <span className="text-[10.5px] text-[var(--text-secondary)] text-center leading-tight">Nejvíc ti bere: <b className="text-[var(--text-primary)]">{weakest.label}</b></span>}
@@ -86,12 +86,12 @@ export const TraderScoreWidget: React.FC<WidgetProps> = ({ trades }) => {
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
               <RadarChart data={data} outerRadius="72%">
                 <PolarGrid stroke="var(--border-subtle)" />
-                <PolarAngleAxis dataKey="axis" tick={{ fontSize: 10, fill: '#94a3b8', fontWeight: 600 }} />
+                <PolarAngleAxis dataKey="axis" tick={{ fontSize: 10, fill: 'var(--text-secondary)', fontWeight: 600 }} />
                 <Radar dataKey="score" stroke="#8b5cf6" fill="#8b5cf6" fillOpacity={0.28} strokeWidth={2} isAnimationActive={false} />
                 <Tooltip content={({ payload }) => {
                   const p = payload?.[0]?.payload as { axis: string; score: number; value: string } | undefined;
                   if (!p) return null;
-                  return <div className="rounded-lg border border-white/10 bg-[#0b1220]/95 px-2.5 py-1.5 text-[11px] text-slate-200"><b>{p.axis}</b>: {p.score} b. ({p.value})</div>;
+                  return <div className="rounded-lg border border-white/10 bg-[#0b1220]/95 px-2.5 py-1.5 text-[11px] text-slate-200"><b>{p.axis}</b>: {p.score}/100 b. ({p.value})</div>;
                 }} />
               </RadarChart>
             </ResponsiveContainer>
@@ -121,16 +121,16 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
   const impact = useMemo(() => behaviorImpact(insights, trades), [insights, trades]);
   const streak = useMemo(() => cleanStreak(trades, insights), [trades, insights]);
   return (
-    <Shell title="Automatické postřehy" icon={<Sparkles size={16} className="text-amber-400" />}
+    <Shell title="Automatické postřehy" icon={<Sparkles size={16} className="text-amber-700 dark:text-amber-400" />}
       info="Deník sám hledá vzorce chování: revenge vstup do 5 min po ztrátě, navýšení velikosti po ztrátě, overtrading proti tvému průměru, tilt po 3 ztrátách v řadě, den ze zisku do ztráty a nadměrné ztráty. Částka nahoře = čistý výsledek všech označených obchodů (každý obchod jen jednou). Klik otevře obchod."
-      right={impact.trades > 0 ? <span className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${impact.net < 0 ? 'text-rose-400' : 'text-emerald-400'}`} title={`${impact.trades} označených obchodů dohromady`}>{impact.net < 0 ? 'stálo' : 'dalo'} {fmtMoney(impact.net)}</span> : undefined}>
+      right={impact.trades > 0 ? <span className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${impact.net < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} title={`${impact.trades} označených obchodů dohromady`}>{impact.net < 0 ? 'stálo' : 'dalo'} {fmtMoney(impact.net)}</span> : undefined}>
       {!insights.length ? <Empty text="Žádné rizikové vzorce. Takhle dál." /> : (
         <>
           <div className="flex gap-1.5 overflow-x-auto pb-2 shrink-0 no-scrollbar">
             <button onClick={() => setKind(null)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === null ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>Vše {insights.length}</button>
             {summary.map(s => (
               <button key={s.kind} onClick={() => setKind(kind === s.kind ? null : s.kind)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === s.kind ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
-                {s.title} {s.count} <span className={s.impact < 0 ? 'text-rose-400' : 'text-emerald-400'}>{fmtMoney(s.impact)}</span>
+                {s.title} {s.count} <span className={s.impact < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}>{fmtMoney(s.impact)}</span>
               </button>
             ))}
           </div>
@@ -138,8 +138,8 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
             <div className="mb-2 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 rounded-2xl border border-[var(--border-subtle)] bg-white/[0.02] px-3 py-1.5 text-[11.5px] text-[var(--text-secondary)]"
               title="Počet obchodních dní v řadě (od posledního), kdy deník nenašel žádný rizikový vzorec. Dny bez obchodu se nepočítají.">
               <span className="inline-flex items-center gap-1.5">
-                <ShieldCheck size={13} className={streak.current > 0 ? 'text-emerald-400' : 'text-[var(--text-secondary)]'} />
-                Čistá série: <b className={`tabular-nums ${streak.current > 0 ? 'text-emerald-400' : 'text-[var(--text-primary)]'}`}>{streak.current} {daysWord(streak.current)}</b>
+                <ShieldCheck size={13} className={streak.current > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-[var(--text-secondary)]'} />
+                Čistá série: <b className={`tabular-nums ${streak.current > 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-[var(--text-primary)]'}`}>{streak.current} {daysWord(streak.current)}</b>
               </span>
               <span>rekord <b className="tabular-nums text-[var(--text-primary)]">{streak.best}</b></span>
             </div>
@@ -148,7 +148,7 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
             {shown.map(i => (
               <li key={i.id}>
                 <button disabled={!onOpenTrade || !i.tradeIds.length} onClick={() => onOpenTrade?.(i.tradeIds[0])}
-                  className="w-full text-left flex items-start gap-2.5 rounded-2xl px-3 py-2 bg-white/[0.02] hover:bg-white/[0.05] border border-[var(--border-subtle)] transition-colors disabled:cursor-default group">
+                  className="w-full text-left flex items-start gap-2.5 rounded-2xl px-3 py-2 bg-white/[0.02] hover:bg-slate-500/[0.06] border border-[var(--border-subtle)] hover:border-slate-400/40 transition-colors disabled:cursor-default group">
                   <span className={`mt-1.5 h-2 w-2 rounded-full shrink-0 ${SEVERITY_DOT[i.severity]}`} />
                   <span className="flex-1 min-w-0">
                     <span className="flex items-center justify-between gap-2">
@@ -157,7 +157,7 @@ export const InsightsFeedWidget: React.FC<WidgetProps> = ({ trades, onOpenTrade 
                     </span>
                     <span className="block text-[11.5px] leading-snug text-[var(--text-secondary)]">{i.detail}</span>
                   </span>
-                  {onOpenTrade && i.tradeIds.length > 0 && <ChevronRight size={14} className="mt-1 text-[var(--text-secondary)] opacity-0 group-hover:opacity-100 transition-opacity" />}
+                  {onOpenTrade && i.tradeIds.length > 0 && <ChevronRight size={14} className="mt-1 text-[var(--text-secondary)] opacity-0 group-hover:opacity-100 group-hover:translate-x-0.5 transition-all" />}
                 </button>
               </li>
             ))}
@@ -184,9 +184,9 @@ export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
   const maxAbs = Math.max(1, ...rows.map(r => Math.abs(r.net)));
   const best = rows.length > 1 ? [...rows].filter(r => r.trades >= 5).sort((a, b) => b.avg - a.avg)[0] : undefined;
   const worst = rows.length > 1 ? [...rows].filter(r => r.trades >= 5).sort((a, b) => a.avg - b.avg)[0] : undefined;
-  const th = (key: SortKey, label: string, align = 'text-right') => (
-    <th className={`py-1.5 px-2 font-semibold whitespace-nowrap ${align}`}>
-      <button className="inline-flex items-center gap-1 hover:text-[var(--text-primary)]" onClick={() => setSort(s => s?.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === 'key' ? 1 : -1 })}>
+  const th = (key: SortKey, label: string, align = 'text-right', hint?: string) => (
+    <th className={`py-1.5 px-2 font-semibold whitespace-nowrap ${align}`} title={hint} aria-sort={sort?.key === key ? (sort.dir === 1 ? 'ascending' : 'descending') : undefined}>
+      <button className={`inline-flex items-center gap-1 transition-colors hover:text-[var(--text-primary)] ${sort?.key === key ? 'text-[var(--text-primary)]' : ''}`} onClick={() => setSort(s => s?.key === key ? { key, dir: (s.dir * -1) as 1 | -1 } : { key, dir: key === 'key' ? 1 : -1 })}>
         {label}{sort?.key === key && <ArrowUpDown size={10} />}
       </button>
     </th>
@@ -196,7 +196,7 @@ export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
       info="Jeden pohled na výsledky rozdělené podle setupu, instrumentu, dne, hodiny, směru, délky držení, velikosti, emocí, chyb nebo dodržení plánu. Klikni na hlavičku sloupce pro řazení."
       right={
         <select value={dim} onChange={e => { setDim(e.target.value as BreakdownDimension); setSort(null); }}
-          className="bg-white/[0.04] border border-[var(--border-subtle)] rounded-xl px-2 py-1 text-[11.5px] font-semibold text-[var(--text-primary)] outline-none">
+          aria-label="Rozdělit podle" className="bg-white/[0.04] border border-[var(--border-subtle)] rounded-xl px-2 py-1 text-[11.5px] font-semibold text-[var(--text-primary)] outline-none cursor-pointer transition-colors hover:border-slate-400/40 focus-visible:border-violet-500/50">
           {BREAKDOWN_DIMENSIONS.map(d => <option key={d.id} value={d.id} className="bg-slate-900">{d.label}</option>)}
         </select>
       }>
@@ -205,36 +205,36 @@ export const BreakdownWidget: React.FC<WidgetProps> = ({ trades }) => {
           {(best && worst && best.key !== worst.key) && (
             <div className="grid grid-cols-2 gap-2 mb-3 shrink-0">
               <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/[0.06] px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-emerald-400/80 font-bold">Nejlepší na obchod</div>
+                <div className="text-[10px] uppercase tracking-wider text-emerald-700 dark:text-emerald-400/80 font-bold">Nejlepší na obchod</div>
                 <div className="text-[12.5px] font-bold text-[var(--text-primary)] truncate">{best.key}</div>
-                <div className="text-[11px] text-emerald-400 tabular-nums">{fmtMoney(best.avg)} · {best.trades} obch.</div>
+                <div className="text-[11px] text-emerald-700 dark:text-emerald-400 tabular-nums">{fmtMoney(best.avg)} · {best.trades} obch.</div>
               </div>
               <div className="rounded-2xl border border-rose-500/20 bg-rose-500/[0.06] px-3 py-2">
-                <div className="text-[10px] uppercase tracking-wider text-rose-400/80 font-bold">Nejhorší na obchod</div>
+                <div className="text-[10px] uppercase tracking-wider text-rose-600 dark:text-rose-400/80 font-bold">Nejhorší na obchod</div>
                 <div className="text-[12.5px] font-bold text-[var(--text-primary)] truncate">{worst.key}</div>
-                <div className="text-[11px] text-rose-400 tabular-nums">{fmtMoney(worst.avg)} · {worst.trades} obch.</div>
+                <div className="text-[11px] text-rose-600 dark:text-rose-400 tabular-nums">{fmtMoney(worst.avg)} · {worst.trades} obch.</div>
               </div>
             </div>
           )}
           <div className="flex-1 min-h-0 overflow-auto">
             <table className="w-full text-[11.5px] tabular-nums">
               <thead className="sticky top-0 bg-[var(--bg-card,#0b0f17)]/90 backdrop-blur text-[var(--text-secondary)] text-[10.5px] uppercase tracking-wide">
-                <tr>{th('key', 'Skupina', 'text-left')}{th('trades', 'Obch.')}{th('winRate', 'Win %')}{th('profitFactor', 'PF', 'text-right hidden @sm:table-cell')}{th('avg', 'Ø', 'text-right hidden @md:table-cell')}{th('net', 'Celkem')}</tr>
+                <tr>{th('key', 'Skupina', 'text-left')}{th('trades', 'Obch.', 'text-right', 'Počet obchodů (kopie na více účtech jako jeden)')}{th('winRate', 'Win %', 'text-right', 'Podíl ziskových obchodů')}{th('profitFactor', 'PF', 'text-right hidden @sm:table-cell', 'Profit factor = hrubý zisk / hrubá ztráta. Nad 1 vydělává, nad 1,5 je solidní.')}{th('avg', 'Ø $', 'text-right hidden @md:table-cell', 'Průměrný výsledek na obchod v USD')}{th('net', 'Celkem', 'text-right', 'Čistý výsledek skupiny v USD')}</tr>
               </thead>
               <tbody>
                 {sorted.map(r => (
-                  <tr key={r.key} className="border-t border-[var(--border-subtle)]">
+                  <tr key={r.key} className="border-t border-[var(--border-subtle)] transition-colors hover:bg-slate-500/[0.06]">
                     <td className="py-1.5 px-2 text-left font-semibold text-[var(--text-primary)] max-w-[160px] truncate">{r.key}</td>
                     <td className="py-1.5 px-2 text-right text-[var(--text-secondary)]">{r.trades}</td>
                     <td className="py-1.5 px-2 text-right whitespace-nowrap">{fmtPct(r.winRate)}</td>
                     <td className="py-1.5 px-2 text-right hidden @sm:table-cell">{fmtPf(r.profitFactor)}</td>
-                    <td className={`py-1.5 px-2 text-right hidden @md:table-cell ${r.avg >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(r.avg)}</td>
+                    <td className={`py-1.5 px-2 text-right hidden @md:table-cell ${r.avg >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{fmtMoney(r.avg)}</td>
                     <td className="py-1.5 px-2 text-right">
                       <div className="flex items-center justify-end gap-2">
-                        <div className="hidden sm:block w-16 h-1.5 rounded-full bg-white/[0.04] overflow-hidden">
+                        <div className="hidden sm:block w-16 h-1.5 rounded-full bg-slate-500/10 overflow-hidden">
                           <div className="h-full rounded-full" style={{ width: `${(Math.abs(r.net) / maxAbs) * 100}%`, background: r.net >= 0 ? PROFIT : LOSS }} />
                         </div>
-                        <span className={`font-bold ${r.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{fmtMoney(r.net)}</span>
+                        <span className={`font-bold ${r.net >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>{fmtMoney(r.net)}</span>
                       </div>
                     </td>
                   </tr>
@@ -259,9 +259,9 @@ export const TimeHeatmapWidget: React.FC<WidgetProps> = ({ trades }) => {
   const cellMap = new Map(cells.map(c => [`${c.weekday}:${c.hour}`, c]));
   const hovered = hover ? cellMap.get(hover) : undefined;
   return (
-    <Shell title="Heatmapa den × hodina" icon={<Grid3x3 size={16} className="text-emerald-400" />}
+    <Shell title="Heatmapa den × hodina" icon={<Grid3x3 size={16} className="text-emerald-700 dark:text-emerald-400" />}
       info="Čistý výsledek podle dne v týdnu a hodiny vstupu. Zelená = vydělává, červená = prodělává; síla barvy = velikost částky. Najeď na buňku pro detail."
-      right={hovered ? <span className="text-[11px] text-[var(--text-secondary)] tabular-nums whitespace-nowrap">{WEEKDAY_SHORT[hovered.weekday]} {hovered.hour}:00 · {hovered.trades} obch. · WR {fmtPct(hovered.winRate)} · <b className={hovered.net >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{fmtMoney(hovered.net)}</b></span> : undefined}>
+      right={hovered ? <span className="text-[11px] text-[var(--text-secondary)] tabular-nums whitespace-nowrap">{WEEKDAY_SHORT[hovered.weekday]} {hovered.hour}:00 · {hovered.trades} obch. · WR {fmtPct(hovered.winRate)} · <b className={hovered.net >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>{fmtMoney(hovered.net)}</b></span> : undefined}>
       {!cells.length ? <Empty text="Zatím žádné obchody." /> : (
         <div className="flex-1 min-h-0 overflow-auto">
           <div className="grid gap-1" style={{ gridTemplateColumns: `28px repeat(${hours.length}, minmax(30px, 1fr))` }}>
@@ -276,8 +276,8 @@ export const TimeHeatmapWidget: React.FC<WidgetProps> = ({ trades }) => {
                   const alpha = c && maxAbs > 0 ? 0.12 + 0.78 * Math.min(1, Math.abs(c.net) / maxAbs) : 0;
                   return (
                     <div key={k} onMouseEnter={() => setHover(k)} onMouseLeave={() => setHover(null)}
-                      className={`h-9 rounded-lg flex items-center justify-center text-[10px] font-bold tabular-nums transition-transform ${c ? 'hover:scale-105 cursor-default' : ''} ${hover === k ? 'ring-1 ring-white/40' : ''}`}
-                      style={{ background: c ? `${c.net >= 0 ? 'rgba(16,185,129,' : 'rgba(244,63,94,'}${alpha})` : 'rgba(255,255,255,0.02)', color: c ? (alpha > 0.5 ? '#fff' : 'var(--text-secondary)') : 'transparent' }}>
+                      className={`h-9 rounded-lg flex items-center justify-center text-[10px] font-bold tabular-nums transition-transform ${c ? 'hover:scale-105 cursor-default' : ''} ${hover === k ? 'ring-1 ring-slate-400/70' : ''}`}
+                      style={{ background: c ? `${c.net >= 0 ? 'rgba(16,185,129,' : 'rgba(244,63,94,'}${alpha})` : 'rgba(148,163,184,0.06)', color: c ? (alpha > 0.5 ? '#fff' : 'var(--text-secondary)') : 'transparent' }}>
                       {c ? c.trades : ''}
                     </div>
                   );
@@ -285,7 +285,10 @@ export const TimeHeatmapWidget: React.FC<WidgetProps> = ({ trades }) => {
               </React.Fragment>
             ))}
           </div>
-          <div className="mt-2 text-[10px] text-[var(--text-secondary)]">Číslo v buňce = počet obchodů.</div>
+          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-[var(--text-secondary)]">
+            <span>Číslo = počet obchodů · hodina vstupu</span>
+            <span className="inline-flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-[3px] bg-rose-500/70" />ztráta<span className="ml-1.5 h-2.5 w-2.5 rounded-[3px] bg-emerald-500/70" />zisk</span>
+          </div>
         </div>
       )}
     </Shell>
@@ -296,10 +299,10 @@ export const TimeHeatmapWidget: React.FC<WidgetProps> = ({ trades }) => {
 
 export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number }> = ({ trades, initialBalance = 0 }) => {
   const u = useMemo(() => underwater(trades, initialBalance), [trades, initialBalance]);
-  const stat = (label: string, value: string, cls = 'text-[var(--text-primary)]') => (
-    <div className="rounded-2xl bg-white/[0.02] border border-[var(--border-subtle)] px-3 py-1.5 min-w-0">
+  const stat = (label: string, value: string, cls = 'text-[var(--text-primary)]', sub?: string, hint?: string) => (
+    <div className="rounded-2xl bg-white/[0.02] border border-[var(--border-subtle)] px-3 py-1.5 min-w-0 transition-colors hover:border-slate-400/40" title={hint}>
       <div className="text-[9.5px] uppercase tracking-wider text-[var(--text-secondary)] font-bold truncate">{label}</div>
-      <div className={`text-[13px] font-black tabular-nums truncate ${cls}`}>{value}</div>
+      <div className={`text-[13px] font-black tabular-nums truncate ${cls}`}>{value}{sub && <span className="ml-1 text-[10.5px] font-bold opacity-80">{sub}</span>}</div>
     </div>
   );
   return (
@@ -308,10 +311,10 @@ export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number 
       {u.points.length < 2 ? <Empty text="Potřebuju aspoň dva obchodní dny." /> : (
         <>
           <div className="grid grid-cols-2 @md:grid-cols-4 gap-2 mb-3 shrink-0">
-            {stat('Max propad', `${fmtMoney(u.maxDrawdown)}${u.maxDrawdownPct !== null ? ` (${u.maxDrawdownPct.toFixed(1).replace('.', ',')} %)` : ''}`, 'text-rose-400')}
-            {stat('Teď', u.currentDrawdown < 0 ? fmtMoney(u.currentDrawdown) : 'na vrcholu', u.currentDrawdown < 0 ? 'text-rose-400' : 'text-emerald-400')}
-            {stat('Nejdéle pod', `${u.longestDays} dní`)}
-            {stat('Ø délka propadu', u.avgRecoveryDays === null ? '–' : `${Math.round(u.avgRecoveryDays)} dní`)}
+            {stat('Max propad', fmtMoney(u.maxDrawdown), 'text-rose-600 dark:text-rose-400', u.maxDrawdownPct !== null ? `${u.maxDrawdownPct.toFixed(1).replace('.', ',').replace('-', '−')} %` : undefined, 'Největší pokles od vrcholu účtu (v USD a % účtu)')}
+            {stat('Teď', u.currentDrawdown < 0 ? fmtMoney(u.currentDrawdown) : 'na vrcholu', u.currentDrawdown < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400')}
+            {stat('Nejdéle pod', `${u.longestDays} ${daysWord(u.longestDays)}`, undefined, undefined, 'Nejdelší doba pod předchozím vrcholem (kalendářní dny)')}
+            {stat('Ø délka propadu', u.avgRecoveryDays === null ? '–' : `${Math.round(u.avgRecoveryDays)} ${daysWord(Math.round(u.avgRecoveryDays))}`)}
           </div>
           <div className="flex-1 min-h-[90px]">
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
@@ -320,13 +323,13 @@ export const UnderwaterWidget: React.FC<WidgetProps & { initialBalance?: number 
                   <linearGradient id="uwGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={LOSS} stopOpacity={0.05} /><stop offset="100%" stopColor={LOSS} stopOpacity={0.45} /></linearGradient>
                 </defs>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border-subtle)" />
-                <XAxis dataKey="label" tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} minTickGap={40} tickFormatter={(d: string) => d.slice(5).split('-').reverse().join('.')} />
-                <YAxis tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} tickFormatter={(v: number) => v === 0 ? '$0' : `${v < 0 ? '−' : ''}$${Math.abs(Math.round(v)).toLocaleString('en-US')}`} width={56} />
+                <XAxis dataKey="label" tick={{ fontSize: 9, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} minTickGap={40} tickFormatter={(d: string) => d.slice(5).split('-').reverse().join('.')} />
+                <YAxis tick={{ fontSize: 9, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} tickFormatter={(v: number) => v === 0 ? '$0' : `${v < 0 ? '−' : ''}$${Math.abs(Math.round(v)).toLocaleString('en-US')}`} width={56} />
                 <ReferenceLine y={0} stroke="#64748b" strokeDasharray="2 2" />
                 <Tooltip content={({ payload }) => {
                   const p = payload?.[0]?.payload as { label: string; drawdown: number } | undefined;
                   if (!p) return null;
-                  return <div className="rounded-lg border border-white/10 bg-[#0b1220]/95 px-2.5 py-1.5 text-[11px] text-slate-200">{p.label}: <b className={p.drawdown < 0 ? 'text-rose-400' : 'text-emerald-400'}>{p.drawdown < 0 ? fmtMoney(p.drawdown) : 'vrchol'}</b></div>;
+                  return <div className="rounded-lg border border-white/10 bg-[#0b1220]/95 px-2.5 py-1.5 text-[11px] text-slate-200">{p.label}: <b className={p.drawdown < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}>{p.drawdown < 0 ? fmtMoney(p.drawdown) : 'vrchol'}</b></div>;
                 }} />
                 <Area type="stepAfter" dataKey="drawdown" stroke={LOSS} strokeWidth={1.5} fill="url(#uwGrad)" isAnimationActive={false} />
               </AreaChart>
@@ -350,24 +353,24 @@ export const DistributionWidget: React.FC<WidgetProps> = ({ trades }) => {
       right={
         <div className="flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[11px] font-semibold">
           {(['auto', 'R', 'USD'] as const).map(u => (
-            <button key={u} onClick={() => setUnit(u)} className={`px-2 py-0.5 ${unit === u ? 'bg-slate-500/20 text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>{u === 'auto' ? 'Auto' : u === 'USD' ? '$' : 'R'}</button>
+            <button key={u} onClick={() => setUnit(u)} aria-pressed={unit === u} title={u === 'auto' ? 'R, pokud mají obchody zadané riziko, jinak $' : u === 'R' ? 'R = výsledek jako násobek rizika (1R = ztráta na stopu)' : 'Výsledek v USD'} className={`px-2 py-0.5 transition-colors ${unit === u ? 'bg-slate-500/20 text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10'}`}>{u === 'auto' ? 'Auto' : u === 'USD' ? '$' : 'R'}</button>
           ))}
         </div>
       }>
       {!d.sample ? <Empty text={unit === 'R' ? 'Obchody nemají zadané riziko, R nejde spočítat.' : 'Zatím žádné obchody.'} /> : (
         <>
           <div className="flex gap-4 mb-2 text-[11px] text-[var(--text-secondary)] shrink-0 flex-wrap">
-            <span>Ø <b className="text-[var(--text-primary)] tabular-nums">{fmtV(d.mean)}</b></span>
+            <span title="Průměrný výsledek na obchod">Ø <b className="text-[var(--text-primary)] tabular-nums">{fmtV(d.mean)}</b></span>
             <span>Medián <b className="text-[var(--text-primary)] tabular-nums">{fmtV(d.median)}</b></span>
-            <span>{d.sample} obch.</span>
-            {d.topDecileShare !== null && <span>Top 10 % = <b className={`tabular-nums ${d.topDecileShare > 1 ? 'text-amber-400' : 'text-[var(--text-primary)]'}`}>{Math.round(d.topDecileShare * 100)} %</b> zisku</span>}
+            <span title="Výška sloupce = počet obchodů v daném rozmezí výsledku"><b className="text-[var(--text-primary)] tabular-nums">{d.sample}</b> obch. celkem</span>
+            {d.topDecileShare !== null && <span title="Kolik celkového čistého zisku přineslo nejlepších 10 % obchodů. Nad 100 % = bez nich by byl výsledek záporný.">Top 10 % = <b className={`tabular-nums ${d.topDecileShare > 1 ? 'text-amber-700 dark:text-amber-400' : 'text-[var(--text-primary)]'}`}>{Math.round(d.topDecileShare * 100)} %</b> zisku</span>}
           </div>
           <div className="flex-1 min-h-[90px]">
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
               <BarChart data={d.buckets} margin={{ top: 4, right: 4, left: -24, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--border-subtle)" />
-                <XAxis dataKey="label" tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={6} />
-                <YAxis tick={{ fontSize: 9, fill: '#64748b' }} axisLine={false} tickLine={false} allowDecimals={false} />
+                <XAxis dataKey="label" tick={{ fontSize: 9, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} interval="preserveStartEnd" minTickGap={6} />
+                <YAxis tick={{ fontSize: 9, fill: 'var(--text-secondary)' }} axisLine={false} tickLine={false} allowDecimals={false} />
                 <Tooltip cursor={{ fill: 'rgba(255,255,255,0.04)' }} content={({ payload }) => {
                   const p = payload?.[0]?.payload as { label: string; count: number } | undefined;
                   if (!p) return null;
