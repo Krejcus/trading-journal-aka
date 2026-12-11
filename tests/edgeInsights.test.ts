@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, checkDayAgainstRules, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution,
+  behaviorImpact, breakdown, checkDayAgainstRules, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution, riskDaysMap,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -375,5 +375,31 @@ describe('checkDayAgainstRules', () => {
       ['stop-count', false, [c.id]],
     ]);
     expect(checkDayAgainstRules([b], rules).every(x => x.kept)).toBe(true);
+  });
+});
+
+describe('riskDaysMap', () => {
+  it('označí dny s rizikovým vzorcem a čisté dny vynechá', () => {
+    const loss = trade('2026-12-01', 15, 0, -200, { durationMinutes: 5 });
+    const revenge = trade('2026-12-01', 15, 7, -300, { positionSize: 4 });
+    const clean = trade('2026-12-02', 15, 0, 150);
+    const all = [loss, revenge, clean];
+    const map = riskDaysMap(all, detectInsights(all));
+    expect([...map.keys()]).toEqual(['2026-12-01']);
+    expect([...map.get('2026-12-01')!].sort()).toEqual(['revenge', 'size_up_after_loss']);
+  });
+  it('kopie na více účtech dají jeden den bez duplicitních druhů', () => {
+    const a = [trade('2026-12-01', 15, 0, -200), trade('2026-12-01', 15, 7, -300)];
+    const b = a.map(t => ({ ...t, id: `${t.id}-b`, accountId: 'b' }));
+    const all = [...a, ...b];
+    const map = riskDaysMap(all, detectInsights(all));
+    expect(map.get('2026-12-01')).toEqual(['revenge']);
+  });
+  it('postřeh bez dohledatelného obchodu spadne na svůj den', () => {
+    const map = riskDaysMap([], [{ id: 'x', kind: 'tilt_session', severity: 'high', day: '2026-12-05', tradeIds: ['zz'], title: 'Tilt', detail: '', impact: -1 }]);
+    expect(map.get('2026-12-05')).toEqual(['tilt_session']);
+  });
+  it('bez postřehů je mapa prázdná', () => {
+    expect(riskDaysMap([trade('2026-12-01', 15, 0, 100)], []).size).toBe(0);
   });
 });

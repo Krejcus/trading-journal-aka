@@ -454,6 +454,35 @@ export function flaggedTradeKinds(insights: readonly Insight[]): Map<string, Ins
   return out;
 }
 
+/**
+ * Rizikové dny pro kalendář: den (YYYY-MM-DD) → druhy postřehů toho dne.
+ * Den se bere z obchodu (`tradeDay`), kterého se postřeh týká (přes `flaggedTradeKinds`),
+ * takže sedí s tím, jak kalendář řadí obchody do dní. Postřeh bez dohledatelného
+ * obchodu spadne na svůj `insight.day`. Jen pro zobrazení.
+ */
+export function riskDaysMap(trades: readonly Trade[], insights: readonly Insight[]): Map<string, InsightKind[]> {
+  const out = new Map<string, InsightKind[]>();
+  const add = (day: string, kind: InsightKind) => {
+    const kinds = out.get(day) ?? [];
+    if (!kinds.includes(kind)) kinds.push(kind);
+    out.set(day, kinds);
+  };
+  const byTrade = flaggedTradeKinds(insights);
+  const found = new Set<string>();
+  for (const t of trades) {
+    const key = String(t.id);
+    const kinds = byTrade.get(key);
+    if (!kinds) continue;
+    found.add(key);
+    const day = tradeDay(t);
+    kinds.forEach(kind => add(day, kind));
+  }
+  for (const insight of insights) {
+    if (!insight.tradeIds.some(id => found.has(String(id)))) add(insight.day, insight.kind);
+  }
+  return out;
+}
+
 /** Souhrn podle druhu: kolik výskytů a kolik stály (součet P&L dotčených obchodů). */
 export function summarizeInsights(insights: readonly Insight[]): InsightSummary[] {
   const byKind = new Map<InsightKind, InsightSummary>();

@@ -58,6 +58,7 @@ import {
    Sparkles
 } from 'lucide-react';
 import { buildDayAnalysisPrompt, buildWeekAnalysisPrompt } from '../services/aiAnalysisPrompts';
+import { detectInsights, insightKindTitle, riskDaysMap, type InsightKind } from '../lib/edgeInsights';
 import {
    BarChart, Bar, XAxis, YAxis, Tooltip as RechartsTooltip, ResponsiveContainer, Cell, PieChart, Pie, AreaChart, Area, CartesianGrid
 } from 'recharts';
@@ -69,6 +70,14 @@ const resultTextColor = (pnl: number, mode: PnLDisplayMode, trades: Trade[]) => 
 
 const calendarAccountName = (trade: Trade, accounts: Account[]) => String(trade.id).startsWith('combined_')
    ? 'Kombinovaný obchod' : accounts.find(account => account.id === trade.accountId)?.name || trade.accountId;
+
+// Rizikové dny (revenge, tilt, overtrading…) — jen zobrazení, stav přepínače v localStorage.
+const RISK_DAYS_KEY = 'at:calendar:risk-days';
+const readRiskDaysOn = () => { try { return window.localStorage.getItem(RISK_DAYS_KEY) !== '0'; } catch { return true; } };
+const writeRiskDaysOn = (on: boolean) => { try { window.localStorage.setItem(RISK_DAYS_KEY, on ? '1' : '0'); } catch { /* blokováno */ } };
+const riskDaysWord = (n: number) => n === 1 ? 'rizikový den' : n >= 2 && n <= 4 ? 'rizikové dny' : 'rizikových dní';
+const riskTitle = (kinds: readonly InsightKind[]) => `Rizikový den: ${kinds.map(insightKindTitle).join(', ')}`;
+type RiskDays = Map<string, InsightKind[]> | null;
 
 interface DashboardCalendarProps {
    trades: Trade[];
@@ -167,6 +176,10 @@ const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
    const [currentMonthIndex, setCurrentMonthIndex] = useState(0);
    const [selectedDay, setSelectedDay] = useState<DayData | null>(null);
    const [selectedWeek, setSelectedWeek] = useState<WeekData | null>(null);
+   // Postřehy přes celou historii jen jednou na změnu `trades`.
+   const riskDays = useMemo(() => riskDaysMap(trades, detectInsights(trades)), [trades]);
+   const [riskOn, setRiskOn] = useState(readRiskDaysOn);
+   const toggleRisk = () => setRiskOn(on => { writeRiskDaysOn(!on); return !on; });
    const openTrade = onOpenTrade ? (trade: Trade) => {
       setSelectedDay(null);
       setSelectedWeek(null);
@@ -251,6 +264,9 @@ const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
                initialBalance={initialBalance}
                currency={targetCurrency}
                rates={exchangeRates}
+               riskDays={riskOn && !resultsHidden ? riskDays : null}
+               riskOn={riskOn}
+               onToggleRisk={resultsHidden ? undefined : toggleRisk}
             />
          </div>
          {selectedDay && createPortal(
@@ -265,7 +281,7 @@ const DashboardCalendar: React.FC<DashboardCalendarProps> = ({
    );
 };
 
-const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: any }> = ({ year, month, trades, allTrades, preps, reviews, theme, onPrev, onNext, canPrev, canNext, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates, resultsHidden = false }) => {
+const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: any }> = ({ year, month, trades, allTrades, preps, reviews, theme, onPrev, onNext, canPrev, canNext, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates, resultsHidden = false, riskDays = null, riskOn = false, onToggleRisk }) => {
    const formatVal = (val: number, mode: PnLDisplayMode = pnlFormat, bal?: number, rr?: number | null, sign: boolean = true) => {
       return formatPnL(val, mode, bal, rr, sign, currency, rates);
    };
@@ -406,7 +422,13 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                   <button onClick={onNext} disabled={!canNext} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all active:scale-90 ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={16} /></button>
                </div>
                <div className="flex flex-col items-end">
-                  <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Měsíční P&amp;L</span>
+                  <div className="flex items-center gap-1.5">
+                     {onToggleRisk && (
+                        <button type="button" onClick={onToggleRisk} aria-pressed={riskOn} aria-label="Rizikové dny" title={riskOn ? 'Rizikové dny: zapnuto' : 'Rizikové dny: vypnuto'}
+                           className={`w-5 h-5 -my-1 flex items-center justify-center rounded-md border transition-all active:scale-90 bg-[var(--bg-page)] border-[var(--border-subtle)] ${riskOn ? (theme === 'light' ? 'text-amber-600' : 'text-amber-400') : 'text-[var(--text-secondary)] opacity-60'}`}><Flame size={11} /></button>
+                     )}
+                     <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Měsíční P&amp;L</span>
+                  </div>
                   <span className={`text-lg font-mono font-bold tracking-tight leading-tight ${totalMonthColorMetric === null || !Number.isFinite(totalMonthColorMetric) ? 'text-slate-400' : monthIsPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
                      {formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined)}
                   </span>
@@ -428,6 +450,12 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                   {!resultsHidden && (
                      <button type="button" onClick={() => setLandscape(value => !value)} aria-pressed={landscape} title="Krajina měsíce: dny jako sloupce podle výsledku, tažením se otáčí"
                         className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${landscape ? 'bg-blue-500 border-blue-500 text-white' : 'bg-[var(--bg-page)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>3D</button>
+                  )}
+                  {onToggleRisk && (
+                     <button type="button" onClick={onToggleRisk} aria-pressed={riskOn} title="Označí dny s rizikovým chováním (revenge, tilt, overtrading…). Jen zobrazení."
+                        className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors flex items-center gap-1.5 bg-[var(--bg-page)] border-[var(--border-subtle)] hover:text-[var(--text-primary)] ${riskOn ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
+                        <Flame size={12} className={riskOn ? (theme === 'light' ? 'text-amber-600' : 'text-amber-400') : 'opacity-50'} /> Rizikové dny
+                     </button>
                   )}
                </div>
             </div>
@@ -452,7 +480,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             {gridRows.map((row, rIdx) => (
                <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
                   {row.map((cell, cIdx) => (
-                     <CalendarCell key={cIdx} cell={cell} theme={theme} maxPnL={maxDayPnL} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
+                     <CalendarCell key={cIdx} cell={cell} riskDays={riskDays} theme={theme} maxPnL={maxDayPnL} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
                   ))}
                </div>
             ))}
@@ -482,7 +510,11 @@ const formatPnLCompact = (val: number, mode: PnLDisplayMode, trades?: Trade[], i
    return `${sign}$${abs.toFixed(0)}`;
 };
 
-const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
+const RiskMark: React.FC<{ theme: 'dark' | 'light' | 'oled' }> = ({ theme }) => (
+   <Flame size={10} aria-hidden className={`absolute top-1 left-1 md:top-2 md:left-2 pointer-events-none ${theme === 'light' ? 'text-amber-600' : 'text-amber-400'}`} />
+);
+
+const CalendarCell: React.FC<{ cell: GridCell; riskDays?: RiskDays; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ cell, riskDays = null, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
    const formatVal = (val: number, mode: PnLDisplayMode = pnlFormat, bal?: number, rr?: number | null, sign: boolean = true) => {
       return formatPnL(val, mode, bal, rr, sign, currency, rates);
    };
@@ -501,12 +533,18 @@ const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled';
             ? 'border-rose-500/25 bg-rose-500/[0.045] hover:bg-rose-500/[0.08]'
             : 'border-[var(--border-subtle)] bg-[var(--bg-page)]';
       const summaryPnlColor = isPositive ? 'text-emerald-500' : isNegative ? 'text-rose-500' : 'text-slate-400';
+      const riskCount = riskDays ? week.days.filter(d => riskDays.has(d.dateStr)).length : 0;
       return (
          <div onClick={() => onWeekClick(week)} className={`cal-cell rounded-lg flex flex-col items-center justify-center p-2 border transition-colors cursor-pointer relative overflow-hidden group text-[var(--text-secondary)] ${summaryTone}`}>
             <span className="text-[10px] font-semibold opacity-70 mb-0.5">T{weekIndex}</span>
             <span className={`font-semibold font-mono text-[11px] md:text-sm leading-tight ${summaryPnlColor}`}>
                {formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
             </span>
+            {riskCount > 0 && (
+               <span title={`${riskCount} ${riskDaysWord(riskCount)} v týdnu`} className={`mt-0.5 flex items-center gap-0.5 text-[9px] md:text-[10px] font-semibold leading-none ${theme === 'light' ? 'text-amber-600' : 'text-amber-400'}`}>
+                  <Flame size={9} aria-hidden />{riskCount}
+               </span>
+            )}
          </div>
       );
    }
@@ -517,12 +555,14 @@ const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled';
       const gColorMetric = pnlFormat === 'rr' ? calculateTotalRR(gday.trades.filter(t => t.executionStatus !== 'Missed')) : gday.pnl;
       const gIsPositive = gColorMetric !== null && gColorMetric >= 0;
       const gPnlCompact = gday.hasTrades ? formatPnLCompact(gday.pnl, pnlFormat, gday.trades, initialBalance) : null;
+      const gRisk = riskDays?.get(gday.dateStr);
       return (
          <div
             onClick={() => onDayClick(gday)}
-            title={`${gday.dateObj.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long' })} (jiný měsíc)`}
+            title={`${gday.dateObj.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long' })} (jiný měsíc)${gRisk ? ` · ${riskTitle(gRisk)}` : ''}`}
             className={`rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border border-dashed relative overflow-hidden transition-all opacity-40 hover:opacity-70 border-[var(--border-subtle)] bg-transparent`}
          >
+            {gRisk && <RiskMark theme={theme} />}
             <div className="flex justify-end">
                <span className={`font-mono text-[9px] md:text-xs font-black leading-none ${theme !== 'light' ? 'text-slate-600' : 'text-slate-400'}`}>{gday.dayNum}</span>
             </div>
@@ -551,9 +591,11 @@ const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled';
       borderClass = dayIsPositive ? 'border-emerald-500/30' : 'border-rose-500/30';
    }
    const pnlCompact = day.hasTrades ? formatPnLCompact(day.pnl, pnlFormat, day.trades, initialBalance) : null;
+   const risk = riskDays?.get(day.dateStr);
    const textColor = dayColorMetric === null || !Number.isFinite(dayColorMetric) ? 'text-slate-400' : dayIsPositive ? (theme === 'light' ? 'text-emerald-700' : 'text-emerald-300') : (theme === 'light' ? 'text-rose-700' : 'text-rose-300');
    return (
-      <div onClick={() => onDayClick(day)} className={`cal-cell cal-lift rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border relative overflow-hidden transition-all active:scale-95 md:hover:ring-2 md:hover:ring-slate-500/20 ${borderClass} bg-[var(--bg-page)]`} style={bgStyle}>
+      <div onClick={() => onDayClick(day)} title={risk ? riskTitle(risk) : undefined} className={`cal-cell cal-lift rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border relative overflow-hidden transition-all active:scale-95 md:hover:ring-2 md:hover:ring-slate-500/20 ${borderClass} bg-[var(--bg-page)]`} style={bgStyle}>
+         {risk && <RiskMark theme={theme} />}
          {/* Day number */}
          <div className="flex justify-end">
             <span className={`font-mono text-[9px] md:text-xs font-semibold leading-none ${!day.hasTrades ? (theme !== 'light' ? 'text-slate-600' : 'text-slate-400') : 'text-[var(--text-secondary)]'}`}>{day.dayNum}</span>
@@ -1034,6 +1076,6 @@ const TradeDetailOverlay: React.FC<{ trade: Trade, theme: 'dark' | 'light' | 'ol
    );
 };
 
-interface SingleMonthViewProps { resultsHidden?: boolean; year: number; month: number; trades: Trade[]; allTrades: Trade[]; preps: DailyPrep[]; reviews: DailyReview[]; theme: 'dark' | 'light' | 'oled'; onPrev: () => void; onNext: () => void; canPrev: boolean; canNext: boolean; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; }
+interface SingleMonthViewProps { resultsHidden?: boolean; year: number; month: number; trades: Trade[]; allTrades: Trade[]; preps: DailyPrep[]; reviews: DailyReview[]; theme: 'dark' | 'light' | 'oled'; onPrev: () => void; onNext: () => void; canPrev: boolean; canNext: boolean; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; riskDays?: RiskDays; riskOn?: boolean; onToggleRisk?: () => void; }
 
 export default DashboardCalendar;
