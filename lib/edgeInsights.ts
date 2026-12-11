@@ -69,7 +69,13 @@ export function collapseCopies(trades: readonly Trade[]): Trade[] {
   return collapseCopiesCached(trades).slice();
 }
 
-interface CopyGroup { trade: Trade; members: Trade[] }
+export interface CopyGroup { trade: Trade; members: Trade[] }
+
+/** Skupiny kopií (sloučený obchod + původní obchody jednotlivých účtů), seřazené podle vstupu.
+ *  Nevzaté obchody se vynechají. Pole skupin je sdílené z cache — neměnit. */
+export function copyGroups(trades: readonly Trade[]): readonly CopyGroup[] {
+  return copyGroupsCached(trades);
+}
 
 const copyGroupsCached = memoByArray(copyGroupsRaw);
 const collapseCopiesCached = memoByArray(trades => copyGroupsCached(trades).map(g => g.trade));
