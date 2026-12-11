@@ -135,6 +135,7 @@ import type { Layout, LayoutItem } from 'react-grid-layout';
 import { perfMarkOnce } from '../lib/perfTrace';
 import { NewWidgetsBanner, EDGE_WIDGET_IDS } from './insights/NewWidgetsBanner';
 import { WeeklyReviewWidget } from './insights/WeeklyReviewWidget';
+import { MonthlyGoalsWidget } from './insights/MonthlyGoalsWidget';
 import { StopRulesWidget, YearHeatmapWidget, PositionCalcWidget, ExcursionWidget, PeriodCompareWidget, DataRulesWidget } from './insights/EdgeWidgets2';
 import { MistakeCostWidget } from './insights/MistakeCostWidget';
 import { SetupScorecardWidget } from './insights/SetupScorecardWidget';
@@ -850,6 +851,7 @@ const MASTER_WIDGET_LIST = [
   { id: 'mistake_cost', label: 'Cena chyb', category: 'Psychologie', icon: <BadgeDollarSign size={18} />, description: 'Kolik tě stály chyby a obchody mimo plán a které emoce předcházejí ztrátám.', preview: <div className="text-rose-500 font-black text-xs">Bez chyb +$1 240</div> },
   { id: 'setup_scorecard', label: 'Playbook: které setupy držet', category: 'Analýza', icon: <BookOpenCheck size={18} />, description: 'Rozhodovací tabulka po setupech: expectancy, vzorek, trend posledních 20 obchodů a verdikt přidat / držet / sledovat / vyřadit.', preview: <div className="text-indigo-400 font-black text-xs">FVG reakce · Držet</div>, defaultRowSpan: 2 },
   { id: 'hold_time', label: 'Délka obchodu', category: 'Analýza', icon: <Hourglass size={18} />, description: 'Držíš ztráty déle než výhry? Výsledek podle délky obchodu (<2 min až >60 min) s tipy.', preview: <div className="text-sky-400 font-black text-xs">Ztráty 1,8× déle</div>, defaultRowSpan: 2 },
+  { id: 'monthly_goals', label: 'Cíle měsíce', category: 'Psychologie', icon: <Flag size={18} />, description: 'P&L cíl měsíce s tempem a procesní cíle: denní ztráta v limitu, dny bez rizikového vzorce, max. obchodů za den, obchody podle plánu.', preview: <div className="text-violet-500 font-black text-xs">Na tempu · 14/16 dní</div>, defaultRowSpan: 2 },
   { id: 'review_queue', label: 'K rozboru', category: 'Analýza', icon: <ClipboardList size={18} />, description: 'Obchody, ze kterých se nejvíc naučíš: velké ztráty, rizikové vzorce, výhry s ziskem na stole a obchody mimo plán.', preview: <div className="text-sky-400 font-black text-xs">6 obchodů · ~22 min</div>, defaultRowSpan: 2 },
   { id: 'position_calc', label: 'Kalkulačka pozice', category: 'KPIs', icon: <Calculator size={18} />, description: 'Kolik kontraktů pro zvolené riziko a stop. Jen výpočet.', preview: <div className="text-violet-400 font-black text-xs">$200 / 20 b. = 5 MNQ</div>, defaultRowSpan: 2 },
   { id: 'bt_avg_r', label: 'Avg R / Expectancy', category: 'Backtest', icon: <Target size={18} />, description: 'Průměrný R-multiple a expectancy na obchod.', preview: <div className="text-violet-500 font-black text-xl">+1.38R</div>, defaultRowSpan: 1 },
@@ -865,7 +867,7 @@ const BACKTEST_WIDGET_IDS = new Set<string>([
   'streak', 'discipline_streak',
   'equity', 'winners_losers', 'monthly_performance', 'session_performance', 'hourly_edge', 'daily_edge', 'calendar',
   'lab_top_leak',
-  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis', 'period_compare', 'data_rules', 'weekly_review', 'mistake_cost', 'setup_scorecard', 'review_queue', 'hold_time',
+  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis', 'period_compare', 'data_rules', 'weekly_review', 'mistake_cost', 'setup_scorecard', 'review_queue', 'hold_time', 'monthly_goals',
   'bt_avg_r', 'bt_confluence_wr', 'bt_sample_size', 'bt_monte_carlo',
 ]);
 
@@ -2407,6 +2409,7 @@ const Dashboard: React.FC<DashboardProps> = ({
       case 'mistake_cost': return <MistakeCostWidget trades={stats.trades} theme={theme} />;
       case 'setup_scorecard': return <SetupScorecardWidget trades={stats.trades} theme={theme} />;
       case 'hold_time': return <HoldTimeWidget trades={stats.trades} theme={theme} />;
+      case 'monthly_goals': return <MonthlyGoalsWidget trades={stats.trades} theme={theme} scope={dashboardMode ?? 'live'} />;
       case 'period_compare': return <PeriodCompareWidget trades={stats.trades} theme={theme} />;
       case 'weekly_review': return <WeeklyReviewWidget trades={stats.trades} theme={theme} />;
       case 'excursion_analysis': return <ExcursionWidget trades={stats.trades} theme={theme} onOpenTrade={id => setSelectedTradeId(id)} />;
@@ -2478,7 +2481,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
               streak: 180, avg_win_loss: 140,
-              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 380, data_rules: 470, weekly_review: 460, mistake_cost: 440, setup_scorecard: 420, review_queue: 440, hold_time: 400,
+              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 380, data_rules: 470, weekly_review: 460, mistake_cost: 440, setup_scorecard: 420, review_queue: 440, hold_time: 400, monthly_goals: 420,
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }
