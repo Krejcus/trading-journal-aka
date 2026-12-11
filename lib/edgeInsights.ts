@@ -953,7 +953,7 @@ export function periodComparison(trades: readonly Trade[], days: number, now = D
 
 export type DataRuleTone = 'stop' | 'avoid' | 'focus' | 'watch';
 
-export interface DataRule { id: string; tone: DataRuleTone; text: string; evidence: string }
+export interface DataRule { id: string; tone: DataRuleTone; text: string; evidence: string; /** Číselný limit pravidla (počet ztrát / max obchodů), kde dává smysl. */ limit?: number }
 
 export const DATA_RULE_MIN_TRADES = 8;
 
@@ -972,12 +972,12 @@ export function personalRules(trades: readonly Trade[]): DataRule[] {
   const badStreak = stop.byLossStreak.find(r => r.key !== '0' && r.metrics.trades >= MIN && r.metrics.avg < 0);
   if (badStreak) {
     const n = Number(badStreak.key);
-    rules.push({ id: 'stop-streak', tone: 'stop', text: `Po ${n === 1 ? 'první ztrátě' : `${n}${n >= 3 ? '+' : ''} ztrátách v řadě`} dnes konec.`, evidence: `${badStreak.label}: ${evidence(badStreak.metrics)}` });
+    rules.push({ id: 'stop-streak', tone: 'stop', text: `Po ${n === 1 ? 'první ztrátě' : `${n}${n >= 3 ? '+' : ''} ztrátách v řadě`} dnes konec.`, evidence: `${badStreak.label}: ${evidence(badStreak.metrics)}`, limit: n });
   }
   const badNumber = stop.byTradeNumber.find(r => r.key !== '1' && r.metrics.trades >= MIN && r.metrics.avg < 0);
   if (badNumber) {
     const n = Number(badNumber.key) - 1;
-    rules.push({ id: 'stop-count', tone: 'stop', text: `Nejvýš ${n} ${n === 1 ? 'obchod' : 'obchody'} denně.`, evidence: `${badNumber.label}: ${evidence(badNumber.metrics)}` });
+    rules.push({ id: 'stop-count', tone: 'stop', text: `Nejvýš ${n} ${n === 1 ? 'obchod' : 'obchody'} denně.`, evidence: `${badNumber.label}: ${evidence(badNumber.metrics)}`, limit: n });
   }
   const up = stop.byDayState.find(r => r.key === 'up');
   if (up && up.metrics.trades >= MIN && up.metrics.avg < 0)
@@ -1011,4 +1011,33 @@ export function personalRules(trades: readonly Trade[]): DataRule[] {
   if (costly) rules.push({ id: 'watch-pattern', tone: 'watch', text: `Hlídej si: ${costly.title.toLowerCase()}.`, evidence: `${costly.count}× · dohromady ${money(costly.impact)}` });
 
   return rules;
+}
+
+export interface DayRuleCheck { ruleId: string; text: string; kept: boolean; detail: string; tradeIds: Array<string | number> }
+
+/**
+ * Kontrola jednoho dne proti pravidlům „kdy skončit“ (z `personalRules` spočítaných z historie PŘED dnem).
+ * Po účtech; kopie na více účtech jako jedno rozhodnutí. Jen zobrazení.
+ */
+export function checkDayAgainstRules(dayTrades: readonly Trade[], rules: readonly DataRule[]): DayRuleCheck[] {
+  const byAccount = groupBy(collapseCopies(dayTrades), t => t.accountId ?? '');
+  const out: DayRuleCheck[] = [];
+  for (const rule of rules) {
+    if (rule.limit === undefined || (rule.id !== 'stop-streak' && rule.id !== 'stop-count')) continue;
+    const over: Trade[] = [];
+    for (const list of byAccount.values()) {
+      let streak = 0;
+      list.forEach((t, i) => {
+        if (rule.id === 'stop-streak' ? streak >= rule.limit! : i >= rule.limit!) over.push(t);
+        streak = isLossTrade(t) ? streak + 1 : isWinTrade(t) ? 0 : streak;
+      });
+    }
+    const net = sum(over.map(t => t.pnl || 0));
+    out.push({
+      ruleId: rule.id, text: rule.text, kept: over.length === 0,
+      detail: over.length ? `Porušeno ${over.length}× · ty obchody ${money(net)}` : 'Dodrženo',
+      tradeIds: over.map(t => t.id),
+    });
+  }
+  return out;
 }

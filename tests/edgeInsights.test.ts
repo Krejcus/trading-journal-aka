@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Trade } from '../types';
 import {
-  behaviorImpact, breakdown, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution,
+  behaviorImpact, breakdown, checkDayAgainstRules, cleanStreak, collapseCopies, computeTraderScore, dailySeries, detectInsights, excursionAnalysis, executedTrades, flaggedTradeKinds, groupMetrics, periodComparison, personalRules, resultDistribution,
   sessionGuard, stopRuleAnalysis, summarizeInsights, timeHeatmap, underwater, yearGrid, TRADER_SCORE_MIN_SAMPLE,
 } from '../lib/edgeInsights';
 
@@ -356,5 +356,24 @@ describe('personalRules', () => {
     expect(ids).toContain('avoid-setup');
     expect(ids).toContain('focus-setup');
     expect(personalRules(t.slice(0, 6))).toEqual([]);
+  });
+});
+
+describe('checkDayAgainstRules', () => {
+  it('pozná obchod po limitu ztrát a nad max počtem; kopie na jiném účtu počítá jednou', () => {
+    const rules = [
+      { id: 'stop-streak', tone: 'stop' as const, text: 'Po první ztrátě dnes konec.', evidence: '', limit: 1 },
+      { id: 'stop-count', tone: 'stop' as const, text: 'Nejvýš 2 obchody denně.', evidence: '', limit: 2 },
+    ];
+    const a = trade('2026-12-01', 10, 0, -100);
+    const b = trade('2026-12-01', 11, 0, 50);
+    const c = trade('2026-12-01', 12, 0, -40);
+    const copy = { ...b, id: 'copy-b', accountId: 'b' } as Trade;
+    const checks = checkDayAgainstRules([a, b, copy, c], rules);
+    expect(checks.map(x => [x.ruleId, x.kept, x.tradeIds])).toEqual([
+      ['stop-streak', false, [b.id]],
+      ['stop-count', false, [c.id]],
+    ]);
+    expect(checkDayAgainstRules([b], rules).every(x => x.kept)).toBe(true);
   });
 });

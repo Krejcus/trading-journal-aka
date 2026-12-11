@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { detectInsights } from '../../lib/edgeInsights';
+import { checkDayAgainstRules, detectInsights, personalRules } from '../../lib/edgeInsights';
 import { ArrowLeft } from 'lucide-react';
 import type { Trade } from '../../types';
 import { DAY_BIAS_LABEL, pragueClock, type DaySession, type DayVerdict } from '../../lib/dayJournal';
@@ -142,15 +142,42 @@ function DayInsightsCard({ ctl, trades }: { ctl: DayController; trades: readonly
     const history = ctl.historyTrades.filter(trade => { const at = tradeTimeMs(trade); return at > last - INSIGHT_WINDOW_MS && at <= last + 86_400_000; });
     return detectInsights(history).filter(insight => insight.tradeIds.some(id => ids.has(String(id))));
   }, [ctl.historyTrades, trades]);
+  // Pravidla „kdy skončit“ spočítaná jen z historie PŘED touto session a kontrola, jestli je den dodržel.
+  const ruleChecks = useMemo(() => {
+    if (!trades.length) return [];
+    const first = Math.min(...trades.map(tradeTimeMs));
+    const before = ctl.historyTrades.filter(trade => tradeTimeMs(trade) < first);
+    return checkDayAgainstRules(trades, personalRules(before));
+  }, [ctl.historyTrades, trades]);
+  const rulesBox = ruleChecks.length ? (
+    <section style={{ borderRadius: 14, border: '1px solid var(--dj-line, rgba(148,163,184,0.25))', padding: '10px 14px' }}>
+      <p style={{ margin: '0 0 4px', fontSize: 12.5, fontWeight: 700, color: 'var(--dj-text)' }}>Tvoje pravidla z dat</p>
+      {ruleChecks.map(check => (
+        <button key={check.ruleId} type="button" disabled={check.kept} onClick={() => check.tradeIds[0] != null && ctl.setSelected({ kind: 'trade', id: String(check.tradeIds[0]) })}
+          style={{ display: 'flex', gap: 8, alignItems: 'baseline', width: '100%', textAlign: 'left', padding: '5px 0', border: 0, background: 'transparent', cursor: check.kept ? 'default' : 'pointer', color: 'inherit', fontFamily: 'inherit' }}>
+          <span style={{ fontSize: 12, fontWeight: 800, color: check.kept ? '#34d399' : '#f43f5e', flex: 'none' }}>{check.kept ? '✓' : '✗'}</span>
+          <span style={{ minWidth: 0 }}>
+            <span style={{ display: 'block', fontSize: 12, fontWeight: 600, color: 'var(--dj-text)' }}>{check.text}</span>
+            <span style={{ display: 'block', fontSize: 11, color: check.kept ? 'var(--dj-muted)' : '#fb7185' }}>{check.detail}</span>
+          </span>
+        </button>
+      ))}
+    </section>
+  ) : null;
   if (!insights.length) {
     return trades.length ? (
-      <section style={{ borderRadius: 14, border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', padding: '10px 14px' }}>
-        <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: '#34d399' }}>Žádný rizikový vzorec — bez revenge, tiltu i overtradingu.</p>
-      </section>
+      <>
+        {rulesBox}
+        <section style={{ borderRadius: 14, border: '1px solid rgba(16,185,129,0.25)', background: 'rgba(16,185,129,0.06)', padding: '10px 14px' }}>
+          <p style={{ margin: 0, fontSize: 12, fontWeight: 600, color: '#34d399' }}>Žádný rizikový vzorec — bez revenge, tiltu i overtradingu.</p>
+        </section>
+      </>
     ) : null;
   }
   const dot = { high: '#f43f5e', medium: '#f59e0b', low: '#38bdf8' } as const;
   return (
+    <>
+    {rulesBox}
     <section style={{ borderRadius: 14, border: '1px solid rgba(245,158,11,0.3)', background: 'rgba(245,158,11,0.06)', padding: '12px 14px' }}>
       <p style={{ margin: '0 0 6px', fontSize: 12.5, fontWeight: 700, color: '#fbbf24' }}>Automatické postřehy</p>
       {insights.map((insight, i) => (
@@ -164,6 +191,7 @@ function DayInsightsCard({ ctl, trades }: { ctl: DayController; trades: readonly
         </button>
       ))}
     </section>
+    </>
   );
 }
 
