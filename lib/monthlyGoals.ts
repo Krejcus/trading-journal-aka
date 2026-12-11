@@ -20,13 +20,18 @@ export interface MonthlyGoalSettings {
   cleanDays: boolean;
 }
 
+/** Bez nastavení jen cíl z dat (dny bez rizikového vzorce). Částky a limity si trader zadá sám:
+ *  vymyšlené výchozí hodnoty by ukazovaly „pod tempem“ proti číslům, která nikdy nezadal. */
 export const DEFAULT_MONTHLY_GOALS: MonthlyGoalSettings = {
-  pnlTarget: 2000,
-  dailyLossLimit: 500,
-  maxTradesPerDay: 5,
-  planPct: 80,
+  pnlTarget: null,
+  dailyLossLimit: null,
+  maxTradesPerDay: null,
+  planPct: null,
   cleanDays: true,
 };
+
+/** Předvyplněné hodnoty, když trader cíl ve formuláři zapne. */
+export const GOAL_FALLBACKS = { pnlTarget: 2000, dailyLossLimit: 500, maxTradesPerDay: 5, planPct: 80 } as const;
 
 export const monthlyGoalsKey = (scope: string) => `alphatrade:monthly-goals:v1:${scope}`;
 

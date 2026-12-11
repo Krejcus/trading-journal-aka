@@ -872,7 +872,7 @@ const BACKTEST_WIDGET_IDS = new Set<string>([
   'streak', 'discipline_streak',
   'equity', 'winners_losers', 'monthly_performance', 'session_performance', 'hourly_edge', 'daily_edge', 'calendar',
   'lab_top_leak',
-  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis', 'period_compare', 'data_rules', 'weekly_review', 'mistake_cost', 'setup_scorecard', 'review_queue', 'hold_time', 'monthly_goals', 'today_briefing',
+  'trader_score', 'auto_insights', 'breakdown_explorer', 'time_heatmap', 'underwater', 'result_distribution', 'stop_rules', 'year_heatmap', 'position_calc', 'excursion_analysis', 'period_compare', 'data_rules', 'weekly_review', 'mistake_cost', 'setup_scorecard', 'review_queue', 'hold_time',
   'bt_avg_r', 'bt_confluence_wr', 'bt_sample_size', 'bt_monte_carlo',
 ]);
 

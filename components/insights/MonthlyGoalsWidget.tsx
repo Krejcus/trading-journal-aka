@@ -5,9 +5,10 @@
  * nic tady neblokuje ani neautorizuje obchod.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { useDayTick } from './useDayTick';
 import { Flag, Pencil, Check, X, CircleCheck, CircleAlert } from 'lucide-react';
 import type { Trade } from '../../types';
-import { computeMonthlyGoals, daysWord, loadMonthlyGoals, localDay, saveMonthlyGoals, DEFAULT_MONTHLY_GOALS, type MonthlyGoalSettings, type ProcessGoal } from '../../lib/monthlyGoals';
+import { computeMonthlyGoals, daysWord, loadMonthlyGoals, localDay, saveMonthlyGoals, GOAL_FALLBACKS, type MonthlyGoalSettings, type ProcessGoal } from '../../lib/monthlyGoals';
 import { Shell, fmtMoney } from './EdgeWidgets';
 
 type Theme = 'dark' | 'light' | 'oled';
@@ -41,15 +42,25 @@ const goalHint = (g: ProcessGoal) => {
   return g.missed.length ? `Porušeno: ${g.missed.map(shortDay).join(', ')}` : 'Zatím každý obchodní den v pořádku.';
 };
 
+/** Číslo s textovým rozpracováním: pole jde vymazat a přepsat, platná hodnota (> 0) se propíše hned. */
+const NumInput: React.FC<{ value: number | null; disabled: boolean; label: string; step: number; onChange: (v: number | null) => void }> = ({ value, disabled, label, step, onChange }) => {
+  const [text, setText] = useState(value == null ? '' : String(value));
+  useEffect(() => { setText(prev => (Number(prev) === value ? prev : value == null ? '' : String(value))); }, [value]);
+  return (
+    <input type="number" min={1} step={step} inputMode="numeric" disabled={disabled} value={text} aria-label={label}
+      onChange={e => { setText(e.target.value); const n = Number(e.target.value); if (e.target.value !== '' && Number.isFinite(n) && n > 0) onChange(n); }}
+      onBlur={() => { const n = Number(text); if (text === '' || !Number.isFinite(n) || n <= 0) setText(value == null ? '' : String(value)); }}
+      className="w-20 rounded-lg border border-[var(--border-subtle)] bg-white/[0.04] px-2 py-1 text-right tabular-nums text-[12px] text-[var(--text-primary)] outline-none focus:border-violet-500/60 disabled:opacity-40" />
+  );
+};
+
 const NumField: React.FC<{ label: string; prefix?: string; suffix?: string; value: number | null; fallback: number; onChange: (v: number | null) => void; step?: number }> = ({ label, prefix, suffix, value, fallback, onChange, step = 1 }) => (
   <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-primary)] min-w-0">
     <input type="checkbox" checked={value !== null} onChange={e => onChange(e.target.checked ? fallback : null)} className="h-3.5 w-3.5 accent-violet-600 shrink-0" aria-label={`Zapnout: ${label}`} />
     <span className="flex-1 min-w-0 truncate">{label}</span>
     <span className="flex items-center gap-1 shrink-0">
       {prefix && <span className="text-[var(--text-secondary)]">{prefix}</span>}
-      <input type="number" min={1} step={step} inputMode="numeric" disabled={value === null} value={value ?? ''} aria-label={label}
-        onChange={e => { const n = Number(e.target.value); if (Number.isFinite(n) && n > 0) onChange(n); }}
-        className="w-20 rounded-lg border border-[var(--border-subtle)] bg-white/[0.04] px-2 py-1 text-right tabular-nums text-[12px] text-[var(--text-primary)] outline-none focus:border-violet-500/60 disabled:opacity-40" />
+      <NumInput step={step} disabled={value === null} value={value} label={label} onChange={onChange} />
       {suffix && <span className="text-[var(--text-secondary)] w-3">{suffix}</span>}
     </span>
   </label>
@@ -60,9 +71,10 @@ const MonthlyGoalsWidgetView: React.FC<{ trades: Trade[]; theme: Theme; scope?: 
   const [draft, setDraft] = useState<MonthlyGoalSettings | null>(null);
   useEffect(() => { setSettings(loadMonthlyGoals(scope)); setDraft(null); }, [scope]);
 
+  const tick = useDayTick(); // tempo „za obchodní den“ se má po půlnoci přepočítat
   const now = new Date();
   const month = localDay(now).slice(0, 7);
-  const r = useMemo(() => computeMonthlyGoals(trades, settings, month), [trades, settings, month]);
+  const r = useMemo(() => computeMonthlyGoals(trades, settings, month), [trades, settings, month, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const monthLabel = MONTHS[now.getMonth()];
 
   const save = () => { if (!draft) return; saveMonthlyGoals(scope, draft); setSettings(draft); setDraft(null); };
@@ -90,10 +102,10 @@ const MonthlyGoalsWidgetView: React.FC<{ trades: Trade[]; theme: Theme; scope?: 
         {draft ? (
           <div className="flex flex-col gap-2">
             <div className="text-[10px] uppercase tracking-wider font-bold text-[var(--text-secondary)]">Nastav cíle (zaškrtnutím zapneš / vypneš)</div>
-            <NumField label="P&L cíl měsíce" prefix="$" value={draft.pnlTarget} fallback={DEFAULT_MONTHLY_GOALS.pnlTarget!} step={100} onChange={v => edit({ pnlTarget: v })} />
-            <NumField label="Max. denní ztráta" prefix="$" value={draft.dailyLossLimit} fallback={DEFAULT_MONTHLY_GOALS.dailyLossLimit!} step={50} onChange={v => edit({ dailyLossLimit: v })} />
-            <NumField label="Nejvýš obchodů za den" value={draft.maxTradesPerDay} fallback={DEFAULT_MONTHLY_GOALS.maxTradesPerDay!} onChange={v => edit({ maxTradesPerDay: v === null ? null : Math.max(1, Math.round(v)) })} />
-            <NumField label="Obchody podle plánu" suffix="%" value={draft.planPct} fallback={DEFAULT_MONTHLY_GOALS.planPct!} step={5} onChange={v => edit({ planPct: v === null ? null : Math.min(100, v) })} />
+            <NumField label="P&L cíl měsíce" prefix="$" value={draft.pnlTarget} fallback={GOAL_FALLBACKS.pnlTarget} step={100} onChange={v => edit({ pnlTarget: v })} />
+            <NumField label="Max. denní ztráta" prefix="$" value={draft.dailyLossLimit} fallback={GOAL_FALLBACKS.dailyLossLimit} step={50} onChange={v => edit({ dailyLossLimit: v })} />
+            <NumField label="Nejvýš obchodů za den" value={draft.maxTradesPerDay} fallback={GOAL_FALLBACKS.maxTradesPerDay} onChange={v => edit({ maxTradesPerDay: v === null ? null : Math.max(1, Math.round(v)) })} />
+            <NumField label="Obchody podle plánu" suffix="%" value={draft.planPct} fallback={GOAL_FALLBACKS.planPct} step={5} onChange={v => edit({ planPct: v === null ? null : Math.min(100, v) })} />
             <label className="flex items-center gap-2 text-[11.5px] text-[var(--text-primary)]">
               <input type="checkbox" checked={draft.cleanDays} onChange={e => edit({ cleanDays: e.target.checked })} className="h-3.5 w-3.5 accent-violet-600" />
               Dny bez rizikového vzorce (revenge, tilt, overtrading)
@@ -121,7 +133,7 @@ const MonthlyGoalsWidgetView: React.FC<{ trades: Trade[]; theme: Theme; scope?: 
               </div>
             ) : (
               <div className="text-[11.5px] text-[var(--text-secondary)]">
-                P&L cíl je vypnutý — měsíc zatím <span className={`font-bold tabular-nums ${r.net >= 0 ? POS : NEG}`}>{fmtMoney(r.net)}</span>.
+                P&L cíl zatím nemáš — nastav ho tužkou vpravo nahoře. Měsíc zatím <span className={`font-bold tabular-nums ${r.net >= 0 ? POS : NEG}`}>{fmtMoney(r.net)}</span>.
               </div>
             )}
 

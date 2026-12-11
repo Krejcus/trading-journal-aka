@@ -616,6 +616,10 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
     if (riskCount === 0) return;
     setRiskFilter(true); setEnrichFilter(false); setCopierReviewFilter(false);
   }, [riskFilterRequest, onRiskFilterRequestHandled, riskCount, allTrades.length, trades.length]);
+  // Odchod ze stránky dřív, než se obchody načetly: nevyřízený požadavek nenechávat viset v rodiči.
+  const riskRequestDoneRef = useRef(onRiskFilterRequestHandled);
+  riskRequestDoneRef.current = onRiskFilterRequestHandled;
+  useEffect(() => () => riskRequestDoneRef.current?.(), []);
 
   // --- PRŮVODCE DOPLNĚNÍM ---
   // Otevři frontu od prvního nedoplněného obchodu.

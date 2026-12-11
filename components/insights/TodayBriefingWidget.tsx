@@ -4,6 +4,7 @@
  * Čistě zobrazovací: nic neblokuje, nesahá na LIVE ani neautorizuje obchod.
  */
 import React, { useMemo } from 'react';
+import { useDayTick } from './useDayTick';
 import { Sunrise, OctagonX, Ban, Target, Eye, CircleCheck, CircleAlert, Rocket } from 'lucide-react';
 import type { Trade } from '../../types';
 import type { DataRuleTone } from '../../lib/edgeInsights';
@@ -41,10 +42,11 @@ const Section: React.FC<{ title: string; children: React.ReactNode; className?: 
 );
 
 const TodayBriefingWidgetView: React.FC<{ trades: Trade[]; theme: Theme; now?: number }> = ({ trades, now }) => {
+  const tick = useDayTick();
   const at = now ?? Date.now();
   // Přepočet stačí jednou za den nebo při změně obchodů (ne na každý render).
   const dayKey = new Date(at).toDateString();
-  const b = useMemo(() => computeTodayBriefing(trades, at), [trades, dayKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const b = useMemo(() => computeTodayBriefing(trades, at), [trades, dayKey, tick]); // eslint-disable-line react-hooks/exhaustive-deps
   const t = b.todaySoFar;
   const streakLimit = b.rules.find(r => r.id === 'stop-streak')?.limit;
   const countLimit = b.rules.find(r => r.id === 'stop-count')?.limit;
