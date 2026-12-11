@@ -93,7 +93,7 @@ export function findSimilarTrades(trade: Trade, allTrades: readonly Trade[], lim
       const ids = [String(t.id), ...(t.combinedTradeIds ?? []).map(String)];
       if (ids.some(id => selfIds.has(id))) continue;
       // Kopie vybraného obchodu na jiném účtu (stejná minuta vstupu, směr, instrument).
-      if (Number.isFinite(selfAt) && `${Math.floor(entryMs(t) / 60_000)}:${directionOf(t)}:${instrumentRoot(t)}` === selfKey) continue;
+      if (ref.time !== null && Number.isFinite(selfAt) && `${Math.floor(entryMs(t) / 60_000)}:${directionOf(t)}:${instrumentRoot(t)}` === selfKey) continue;
 
       const minute = entryMinuteOfDay(t);
       const minutesApart = ref.time !== null && minute !== null ? minuteGap(ref.time, minute) : null;

@@ -31,9 +31,10 @@ export const shiftWeek = (monday: string, weeks: number) => shiftDay(monday, wee
 
 /** Klíč setupu: `signal`, jinak štítky (`tags`), jinak „Bez setupu“. */
 export function setupKeys(t: Trade): string[] {
-  const signal = t.signal?.trim();
+  const signal = typeof t.signal === 'string' ? t.signal.trim() : '';
   if (signal) return [signal];
-  const tags = (t.tags ?? []).map(s => s.trim()).filter(Boolean);
+  // Štítky z DB mohou obsahovat null / ne-řetězce — ty se přeskočí.
+  const tags = (Array.isArray(t.tags) ? t.tags : []).map(s => (typeof s === 'string' ? s.trim() : '')).filter(Boolean);
   return tags.length ? [...new Set(tags)] : [NO_SETUP];
 }
 export const NO_SETUP = 'Bez setupu';

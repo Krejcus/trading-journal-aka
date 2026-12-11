@@ -144,7 +144,7 @@ export function decideVerdict(input: {
 export function setupScorecard(trades: readonly Trade[]): SetupScoreRow[] {
   const groups = new Map<string, Trade[]>();
   for (const t of collapseCopies(trades)) {
-    const key = t.signal?.trim() || 'Bez setupu';
+    const key = (typeof t.signal === 'string' && t.signal.trim()) || 'Bez setupu';
     const list = groups.get(key);
     if (list) list.push(t); else groups.set(key, [t]);
   }

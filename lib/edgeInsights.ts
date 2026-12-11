@@ -62,7 +62,10 @@ function collapseCopiesRaw(trades: readonly Trade[]): Trade[] {
   const groups = new Map<string, Array<{ accounts: Set<string>; members: Trade[] }>>();
   const order: Array<{ accounts: Set<string>; members: Trade[] }> = [];
   for (const t of list) {
-    const key = `${Math.floor(entryMs(t) / 60_000)}:${Math.floor(exitMs(t) / 60_000)}:${t.direction}:${(t.instrument || t.symbol || '').toUpperCase()}`;
+    // Bez známého času vstupu nejde kopii prokázat — takový obchod se neslučuje.
+    const key = hasEntryTime(t)
+      ? `${Math.floor(entryMs(t) / 60_000)}:${Math.floor(exitMs(t) / 60_000)}:${t.direction}:${(t.instrument || t.symbol || '').toUpperCase()}`
+      : `untimed:${String(t.id)}:${order.length}`;
     const account = String(t.accountId ?? '');
     const bucket = groups.get(key) ?? [];
     let group = bucket.find(g => !g.accounts.has(account));
@@ -90,10 +93,27 @@ function collapseCopiesRaw(trades: readonly Trade[]): Trade[] {
   });
 }
 
+/** Má obchod známý čas vstupu (`entryTime` / `entryDate` / `timestamp`)? Bez něj by
+ *  getTradeEntryDate vrátil „teď“ — hodina, den v týdnu i pořadí by pak byly vymyšlené. */
+export function hasEntryTime(t: Trade): boolean {
+  const n = Number(t.entryTime);
+  if (t.entryTime != null && Number.isFinite(n) && n > 0) return true;
+  if (t.entryDate && Number.isFinite(new Date(t.entryDate).getTime())) return true;
+  return Number.isFinite(t.timestamp);
+}
+
+/** Poledne obchodního dne (místní čas) — stabilní náhrada vstupu u obchodu bez času. */
+function dayNoonMs(t: Trade): number | null {
+  if (typeof t.date !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(t.date)) return null;
+  const [y, m, d] = t.date.slice(0, 10).split('-').map(Number);
+  return new Date(y, m - 1, d, 12).getTime();
+}
+
 export function entryMs(t: Trade): number {
   // Rychlá cesta bez vytváření Date: celé kladné ms v `entryTime` (stejný výsledek jako getTradeEntryDate).
   const raw = t.entryTime as unknown;
   if (typeof raw === 'number' && Number.isInteger(raw) && raw > 0 && raw <= 8.64e15) return raw;
+  if (!hasEntryTime(t)) { const noon = dayNoonMs(t); if (noon !== null) return noon; }
   return getTradeEntryDate(t).getTime();
 }
 
@@ -575,12 +595,20 @@ const DURATION_BUCKETS: Array<{ max: number; label: string }> = [
   { max: 2, label: 'do 2 min' }, { max: 5, label: '2–5 min' }, { max: 15, label: '5–15 min' }, { max: 60, label: '15–60 min' }, { max: Infinity, label: 'nad 1 h' },
 ];
 
+/** Štítky bez prázdných, ne-řetězcových a zdvojených hodnot (obchod se do skupiny počítá jednou). */
+const labelList = (list: unknown): string[] =>
+  Array.isArray(list) ? [...new Set(list.map(v => (typeof v === 'string' ? v.trim() : '')).filter(Boolean))] : [];
+
 function dimensionKeys(t: Trade, dim: BreakdownDimension): Array<{ key: string; order: number }> {
   switch (dim) {
     case 'instrument': return [{ key: (t.instrument || t.symbol || 'Neznámý').toUpperCase(), order: 0 }];
-    case 'setup': return [{ key: t.signal?.trim() || 'Bez setupu', order: 0 }];
-    case 'weekday': { const d = getTradeEntryDate(t).getDay(); return [{ key: WEEKDAYS[d], order: (d + 6) % 7 }]; }
-    case 'hour': { const h = getTradeEntryDate(t).getHours(); return [{ key: `${String(h).padStart(2, '0')}:00`, order: h }]; }
+    case 'setup': return [{ key: (typeof t.signal === 'string' && t.signal.trim()) || 'Bez setupu', order: 0 }];
+    case 'weekday': { const d = new Date(entryMs(t)).getDay(); return Number.isFinite(d) ? [{ key: WEEKDAYS[d], order: (d + 6) % 7 }] : [{ key: 'Neznámý', order: 99 }]; }
+    case 'hour': {
+      if (!hasEntryTime(t)) return [{ key: 'Neznámá', order: 99 }];
+      const h = getTradeEntryDate(t).getHours();
+      return [{ key: `${String(h).padStart(2, '0')}:00`, order: h }];
+    }
     case 'direction': return [{ key: t.direction === 'Short' ? 'Short' : 'Long', order: t.direction === 'Short' ? 1 : 0 }];
     case 'duration': {
       const m = t.durationMinutes;
@@ -589,8 +617,8 @@ function dimensionKeys(t: Trade, dim: BreakdownDimension): Array<{ key: string; 
       return [{ key: DURATION_BUCKETS[i].label, order: i }];
     }
     case 'size': { const s = t.positionSize; return s && s > 0 ? [{ key: `${s} ks`, order: s }] : [{ key: 'Neznámá', order: 9999 }]; }
-    case 'emotion': return t.emotions?.length ? t.emotions.map(e => ({ key: e, order: 0 })) : [{ key: 'Bez emoce', order: 999 }];
-    case 'mistake': return t.mistakes?.length ? t.mistakes.map(e => ({ key: e, order: 0 })) : [{ key: 'Bez chyby', order: 999 }];
+    case 'emotion': { const keys = labelList(t.emotions); return keys.length ? keys.map(key => ({ key, order: 0 })) : [{ key: 'Bez emoce', order: 999 }]; }
+    case 'mistake': { const keys = labelList(t.mistakes); return keys.length ? keys.map(key => ({ key, order: 0 })) : [{ key: 'Bez chyby', order: 999 }]; }
     case 'plan': {
       const p = t.planAdherence ?? (t.executionStatus === 'Invalid' || t.isValid === false ? 'No' : t.executionStatus === 'Valid' || t.isValid === true ? 'Yes' : undefined);
       return [{ key: p === 'Yes' ? 'Podle plánu' : p === 'Partial' ? 'Částečně' : p === 'No' ? 'Mimo plán' : 'Nehodnoceno', order: p === 'Yes' ? 0 : p === 'Partial' ? 1 : p === 'No' ? 2 : 3 }];
@@ -623,6 +651,7 @@ export function timeHeatmap(trades: readonly Trade[]): { cells: HeatCell[]; hour
   const map = new Map<string, Trade[]>();
   const hourSet = new Set<number>();
   for (const t of collapseCopies(trades)) {
+    if (!hasEntryTime(t)) continue; // bez času vstupu nemá v heatmapě hodinu
     const d = getTradeEntryDate(t);
     const weekday = (d.getDay() + 6) % 7;
     const hour = d.getHours();
@@ -1059,13 +1088,13 @@ export function personalRules(trades: readonly Trade[]): DataRule[] {
   const worstOf = (rows: BreakdownRow[]) => rows.filter(r => r.avg < 0).sort((a, b) => a.avg - b.avg)[0];
   const bestOf = (rows: BreakdownRow[]) => rows.filter(r => r.avg > 0).sort((a, b) => b.avg - a.avg)[0];
 
-  const hours = pick('hour');
+  const hours = pick('hour').filter(r => r.order < 24); // bez „Neznámá“ (obchody bez času)
   const worstHour = worstOf(hours);
   if (worstHour) {
     const h = Number(worstHour.key.slice(0, 2));
     rules.push({ id: 'avoid-hour', tone: 'avoid', text: `Mezi ${h}:00 a ${h + 1}:00 neobchoduj (nebo jen s polovičním rizikem).`, evidence: evidence(worstHour) });
   }
-  const worstDay = worstOf(pick('weekday'));
+  const worstDay = worstOf(pick('weekday').filter(r => r.order < 7));
   if (worstDay) rules.push({ id: 'avoid-weekday', tone: 'avoid', text: `${worstDay.key}: tvůj nejslabší den, zvaž menší riziko.`, evidence: evidence(worstDay) });
   const setups = pick('setup');
   const worstSetup = setups.length > 1 ? worstOf(setups) : undefined;
