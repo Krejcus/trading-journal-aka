@@ -48,7 +48,7 @@ export interface BriefingToday {
   net: number;
   wins: number;
   losses: number;
-  /** Ztráty v řadě na konci dneška (BE řadu ukončí). */
+  /** Ztráty v řadě na konci dneška (BE řadu nepřeruší, jen výhra). */
   lossStreak: number;
   ruleChecks: DayRuleCheck[];
 }
@@ -80,8 +80,12 @@ export function rulesForToday(rules: readonly DataRule[], today: string): DataRu
 }
 
 function lossStreakAtEnd(list: readonly Trade[]): number {
+  // Stejně jako „Kdy přestat“: BE sérii nepřeruší, jen výhra.
   let n = 0;
-  for (let i = list.length - 1; i >= 0 && isLossTrade(list[i]); i--) n++;
+  for (let i = list.length - 1; i >= 0; i--) {
+    if (isWinTrade(list[i])) break;
+    if (isLossTrade(list[i])) n++;
+  }
   return n;
 }
 

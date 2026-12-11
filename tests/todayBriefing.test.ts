@@ -102,3 +102,13 @@ describe('computeTodayBriefing', () => {
     expect(b.watch.weakSpot).toMatchObject({ kind: 'hour', label: '09:00', trades: 20, net: -1600 });
   });
 });
+
+describe('ztráty v řadě v briefingu', () => {
+  it('BE sérii ztrát nepřeruší, výhra ano', async () => {
+    const { computeTodayBriefing } = await import('../lib/todayBriefing');
+    const mk = (id: number, h: number, pnl: number) => ({ id, accountId: 'a', signal: 'X', pnl, runUp: 0, drawdown: 0, date: '2026-12-10', direction: 'Long', timestamp: new Date(2026, 11, 10, h, 0).getTime(), entryTime: new Date(2026, 11, 10, h, 0).getTime(), duration: '5m', durationMinutes: 5, riskAmount: 100 } as never);
+    const now = new Date(2026, 11, 10, 22, 0).getTime();
+    expect(computeTodayBriefing([mk(1, 15, -100), mk(2, 16, 0)], now).todaySoFar.lossStreak).toBe(1);
+    expect(computeTodayBriefing([mk(1, 15, -100), mk(2, 16, 50)], now).todaySoFar.lossStreak).toBe(0);
+  });
+});
