@@ -37,6 +37,8 @@ import { lookupBacktestTradeIdentities } from './services/backtestTradeIdentityL
 import { getBacktestRunOwnerId } from './services/backtestRunService';
 import { safeSetItem } from './utils/safeStorage';
 import { isSidebarToggleShortcut, readSidebarHidden, writeSidebarHidden } from './lib/sidebarMode';
+import WhatsNewDialog from './components/WhatsNewDialog';
+import { isWhatsNewSeen } from './lib/whatsNew';
 import CommandPalette, { isEditableTarget, isPaletteShortcut, type PaletteAction, type PalettePage } from './components/CommandPalette';
 import { readRestoredNavigation, saveNavigation } from './lib/navigationRestore';
 import { businessDataFingerprint, mergePayoutImages, stripPayoutImagesForCache } from './utils/businessPayoutSync';
@@ -1578,6 +1580,7 @@ const App: React.FC = () => {
   }, [inNativeShell, toggleSidebarHidden]);
   // Paleta příkazů (⌘K / Ctrl+K): stránky, akce a hledání obchodů. Jen navigace.
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [whatsNewOpen, setWhatsNewOpen] = useState(false);
   useEffect(() => {
     if (inNativeShell) return;
     const onKey = (event: KeyboardEvent) => {
@@ -4141,6 +4144,7 @@ const App: React.FC = () => {
           actions={([
             { id: 'review', label: 'Projít obchody k doplnění', keywords: 'review inbox doplnit', run: () => openReview() },
             { id: 'risk', label: 'Ukázat obchody s rizikovým chováním', keywords: 'revenge tilt riziko chovani postrehy overtrading historie', run: () => { setHistoryRiskRequest(true); navigateTo('history'); } },
+            { id: 'whats-new', label: 'Co je nového', keywords: 'novinky zmeny vydani changelog nove', badge: paletteOpen && !isWhatsNewSeen() ? 'Nové' : undefined, run: () => setWhatsNewOpen(true) },
             { id: 'sidebar', label: sidebarHidden ? 'Ukázat boční menu' : 'Skrýt boční menu', keywords: 'sidebar menu', shortcut: '⌘B', run: toggleSidebarHidden },
             { id: 'theme', label: theme === 'light' ? 'Přepnout na tmavý motiv' : 'Přepnout na světlý motiv', keywords: 'theme dark light motiv barva', run: () => changeTheme(theme === 'light' ? 'dark' : 'light') },
             { id: 'backtest', label: dashboardMode === 'backtesting' ? 'Přepnout na živé obchody' : 'Přepnout na backtest', keywords: 'backtest live svet rezim', run: toggleBacktestMode },
@@ -4151,6 +4155,8 @@ const App: React.FC = () => {
           onOpenTrade={(trade) => setAiChatTrade(trade)}
         />
       )}
+
+      {!inNativeShell && <WhatsNewDialog open={whatsNewOpen} onClose={() => setWhatsNewOpen(false)} />}
 
       {/* Sidebar — pouze desktop */}
       <div className="hidden lg:block" data-boot="sidebar">

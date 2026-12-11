@@ -5,7 +5,7 @@ import type { Trade } from '../types';
 import { rankCommands, tradeCommands, type PaletteCommand } from '../lib/commandPalette';
 
 export interface PalettePage { id: string; label: string; keywords?: string }
-export interface PaletteAction { id: string; label: string; keywords?: string; shortcut?: string; run: () => void }
+export interface PaletteAction { id: string; label: string; keywords?: string; shortcut?: string; badge?: string; run: () => void }
 
 /** Je to zkratka palety? ⌘K na Macu, Ctrl+K jinde. */
 export const isPaletteShortcut = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k';
@@ -38,12 +38,12 @@ const CommandPalette: React.FC<{
   const listRef = useRef<HTMLDivElement>(null);
 
   // Počítá se jen při otevřené paletě (zavřená nic neřadí ani nekopíruje).
-  const commands = useMemo<Array<PaletteCommand & { run: () => void }>>(() => {
+  const commands = useMemo<Array<PaletteCommand & { run: () => void; badge?: string }>>(() => {
     if (!open) return [];
     const tradeById = new Map(trades.map(t => [String(t.id), t]));
     return [
       ...pages.map(p => ({ id: `page:${p.id}`, group: 'Stránky' as const, title: p.label, keywords: p.keywords, run: () => onNavigate(p.id) })),
-      ...actions.map(a => ({ id: `action:${a.id}`, group: 'Akce' as const, title: a.label, keywords: a.keywords, shortcut: a.shortcut, run: a.run })),
+      ...actions.map(a => ({ id: `action:${a.id}`, group: 'Akce' as const, title: a.label, keywords: a.keywords, shortcut: a.shortcut, badge: a.badge, run: a.run })),
       ...tradeCommands(trades).map(c => ({ ...c, run: () => { const t = tradeById.get(String(c.tradeId)); if (t) onOpenTrade(t); } })),
     ];
   }, [open, pages, actions, trades, onNavigate, onOpenTrade]);
@@ -124,6 +124,7 @@ const CommandPalette: React.FC<{
                         <span className="block text-[13px] font-semibold truncate">{c.title}</span>
                         {c.subtitle && <span className="block text-[11px] text-[var(--text-secondary)] truncate">{c.subtitle}</span>}
                       </span>
+                      {c.badge && <span className="text-[10px] font-bold uppercase tracking-wide rounded-full px-2 py-0.5 bg-violet-500/15 text-violet-700 dark:text-violet-300">{c.badge}</span>}
                       {c.shortcut && <kbd className="text-[10px] font-bold text-[var(--text-secondary)] border border-[var(--border-subtle)] rounded-md px-1.5 py-0.5">{c.shortcut}</kbd>}
                       {index === active && <CornerDownLeft size={13} aria-hidden className="text-[var(--text-secondary)]" />}
                     </button>
