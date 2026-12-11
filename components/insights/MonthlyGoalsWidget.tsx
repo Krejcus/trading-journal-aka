@@ -10,6 +10,7 @@ import { Flag, Pencil, Check, X, CircleCheck, CircleAlert } from 'lucide-react';
 import type { Trade } from '../../types';
 import { computeMonthlyGoals, daysWord, loadMonthlyGoals, localDay, saveMonthlyGoals, GOAL_FALLBACKS, type MonthlyGoalSettings, type ProcessGoal } from '../../lib/monthlyGoals';
 import { Shell, fmtMoney } from './EdgeWidgets';
+import { nTrades } from '../../lib/czPlural';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -38,7 +39,7 @@ const goalText = (g: ProcessGoal) => g.unit === 'dny'
 
 const goalHint = (g: ProcessGoal) => {
   if (!g.total) return g.unit === 'dny' ? 'Tento měsíc zatím žádný obchodní den.' : 'U obchodů tohoto měsíce chybí údaj „podle plánu“ (dodržení plánu / validní obchod).';
-  if (g.unit === 'obchody') return `Cíl ${Math.round(g.goal * 100)} %. Mimo plán: ${g.missed.length} obchodů.`;
+  if (g.unit === 'obchody') return `Cíl ${Math.round(g.goal * 100)} %. Mimo plán: ${nTrades(g.missed.length)}.`;
   return g.missed.length ? `Porušeno: ${g.missed.map(shortDay).join(', ')}` : 'Zatím každý obchodní den v pořádku.';
 };
 

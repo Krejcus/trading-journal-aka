@@ -1,6 +1,7 @@
 import type { Trade } from '../types';
 import { getTradeEntryDate } from '../services/tradeTime';
 import { tradeRMultiple } from '../utils/tradeRisk';
+import { nTrades } from './czPlural';
 
 /**
  * Edge Insights — čistě zobrazovací analytika deníku (skóre tradera, automatické
@@ -429,7 +430,7 @@ function detectAccountInsights(accountTrades: readonly Trade[], options: Partial
         out.push({
           id: `revenge:${minuteKey(cur)}`, kind: 'revenge', severity: cur.pnl < 0 ? 'high' : 'low', day: d.day, tradeIds: [cur.id], contextTradeIds: [prev.id],
           title: KIND_TITLES.revenge,
-          detail: `Vstup ${Math.max(0, Math.round(gapMin))} min po ztrátě ${money(prev.pnl)}. Výsledek ${money(cur.pnl)}.`,
+          detail: `Vstup ${Math.max(0, Math.round(gapMin))}\u00a0min po ztrátě ${money(prev.pnl)}. Výsledek ${money(cur.pnl)}.`,
           impact: cur.pnl,
         });
       }
@@ -454,7 +455,7 @@ function detectAccountInsights(accountTrades: readonly Trade[], options: Partial
         out.push({
           id: `overtrading:${d.day}`, kind: 'overtrading_day', severity: d.net < 0 ? 'high' : 'low', day: d.day, tradeIds: extra.map(t => t.id), contextTradeIds: dayTrades.slice(0, Math.ceil(usual)).map(t => t.id),
           title: KIND_TITLES.overtrading_day,
-          detail: `${dayTrades.length} obchodů, obvykle ${fmtNum(usual, 1)}. Obchody nad průměr daly ${money(sum(extra.map(t => t.pnl)))}.`,
+          detail: `${nTrades(dayTrades.length)}, obvykle ${fmtNum(usual, 1)}. Obchody nad průměr daly ${money(sum(extra.map(t => t.pnl)))}.`,
           impact: sum(extra.map(t => t.pnl)),
         });
       }
@@ -617,7 +618,7 @@ export const BREAKDOWN_DIMENSIONS: Array<{ id: BreakdownDimension; label: string
 const WEEKDAYS = ['Neděle', 'Pondělí', 'Úterý', 'Středa', 'Čtvrtek', 'Pátek', 'Sobota'];
 
 const DURATION_BUCKETS: Array<{ max: number; label: string }> = [
-  { max: 2, label: 'do 2 min' }, { max: 5, label: '2–5 min' }, { max: 15, label: '5–15 min' }, { max: 60, label: '15–60 min' }, { max: Infinity, label: 'nad 1 h' },
+  { max: 2, label: 'do 2\u00a0min' }, { max: 5, label: '2–5\u00a0min' }, { max: 15, label: '5–15\u00a0min' }, { max: 60, label: '15–60\u00a0min' }, { max: Infinity, label: 'nad 1\u00a0h' },
 ];
 
 /** Štítky bez prázdných, ne-řetězcových a zdvojených hodnot (obchod se do skupiny počítá jednou). */
@@ -896,10 +897,10 @@ function stopRuleAnalysisRaw(trades: readonly Trade[]): StopRuleAnalysis {
   const badNumber = byTradeNumber.find(r => r.key !== '1' && r.metrics.trades >= MIN && r.metrics.avg < 0);
   if (badStreak) {
     const losses = Number(badStreak.key);
-    suggestion = `Po ${losses === 1 ? 'první ztrátě' : `${losses}${losses >= 3 ? '+' : ''} ztrátách v řadě`} končit: další obchod ti průměrně dává ${money(badStreak.metrics.avg)} (${badStreak.metrics.trades} obchodů).`;
+    suggestion = `Po ${losses === 1 ? 'první ztrátě' : `${losses}${losses >= 3 ? '+' : ''} ztrátách v řadě`} končit: další obchod ti průměrně dává ${money(badStreak.metrics.avg)} (${nTrades(badStreak.metrics.trades)}).`;
   } else if (badNumber) {
     const n = Number(badNumber.key);
-    suggestion = `Max ${n - 1} ${n - 1 === 1 ? 'obchod' : 'obchody'} denně: ${badNumber.label.toLowerCase()} ti průměrně dává ${money(badNumber.metrics.avg)} (${badNumber.metrics.trades} obchodů).`;
+    suggestion = `Nejvýš ${nTrades(n - 1)} denně: ${badNumber.label.toLowerCase()} ti průměrně dává ${money(badNumber.metrics.avg)} (${nTrades(badNumber.metrics.trades)}).`;
   }
   return { byTradeNumber, byLossStreak, byDayState, suggestion };
 }
@@ -974,13 +975,13 @@ export function sessionGuard(todayTrades: readonly Trade[], history: StopRuleAna
   const streakRow = history.byLossStreak.find(r => r.key === String(Math.min(3, lossStreak)));
   if (lossStreak > 0 && streakRow && streakRow.metrics.trades >= MIN && streakRow.metrics.avg < 0) {
     raise('stop');
-    reasons.push(`${lossStreak} ${lossStreak === 1 ? 'ztráta' : lossStreak < 5 ? 'ztráty' : 'ztrát'} v řadě: další obchod ti v té situaci průměrně dává ${money(streakRow.metrics.avg)} (${streakRow.metrics.trades} obchodů).`);
+    reasons.push(`${lossStreak} ${lossStreak === 1 ? 'ztráta' : lossStreak < 5 ? 'ztráty' : 'ztrát'} v řadě: další obchod ti v té situaci průměrně dává ${money(streakRow.metrics.avg)} (${nTrades(streakRow.metrics.trades)}).`);
   }
   const nextNumber = Math.min(4, list.length + 1);
   const numberRow = history.byTradeNumber.find(r => r.key === String(nextNumber));
   if (list.length > 0 && numberRow && numberRow.metrics.trades >= MIN && numberRow.metrics.avg < 0) {
     raise('caution');
-    reasons.push(`${numberRow.label} ti průměrně dává ${money(numberRow.metrics.avg)} (${numberRow.metrics.trades} obchodů).`);
+    reasons.push(`${numberRow.label} ti průměrně dává ${money(numberRow.metrics.avg)} (${nTrades(numberRow.metrics.trades)}).`);
   }
   const state = net > 0 ? 'up' : net < 0 ? 'down' : 'flat';
   const stateRow = history.byDayState.find(r => r.key === state);
@@ -1118,7 +1119,7 @@ const pfText = (pf: number | null) => pf === null ? '–' : pf === Infinity ? '�
 export function personalRules(trades: readonly Trade[]): DataRule[] {
   const MIN = DATA_RULE_MIN_TRADES;
   const rules: DataRule[] = [];
-  const evidence = (m: GroupMetrics) => `${m.trades} obchodů · Ø ${money(m.avg)} · PF ${pfText(m.profitFactor)}`;
+  const evidence = (m: GroupMetrics) => `${nTrades(m.trades)} · Ø ${money(m.avg)} · PF ${pfText(m.profitFactor)}`;
 
   const stop = stopRuleAnalysis(trades);
   const badStreak = stop.byLossStreak.find(r => r.key !== '0' && r.metrics.trades >= MIN && r.metrics.avg < 0);
@@ -1129,7 +1130,7 @@ export function personalRules(trades: readonly Trade[]): DataRule[] {
   const badNumber = stop.byTradeNumber.find(r => r.key !== '1' && r.metrics.trades >= MIN && r.metrics.avg < 0);
   if (badNumber) {
     const n = Number(badNumber.key) - 1;
-    rules.push({ id: 'stop-count', tone: 'stop', text: `Nejvýš ${n} ${n === 1 ? 'obchod' : 'obchody'} denně.`, evidence: `${badNumber.label}: ${evidence(badNumber.metrics)}`, limit: n });
+    rules.push({ id: 'stop-count', tone: 'stop', text: `Nejvýš ${nTrades(n)} denně.`, evidence: `${badNumber.label}: ${evidence(badNumber.metrics)}`, limit: n });
   }
   const up = stop.byDayState.find(r => r.key === 'up');
   if (up && up.metrics.trades >= MIN && up.metrics.avg < 0)

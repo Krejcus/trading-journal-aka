@@ -143,19 +143,19 @@ export function holdTimeAnalysis(trades: readonly Trade[]): HoldTimeSummary {
   if (timed.length >= MIN_TIP_TRADES) {
     const short = buckets[0];
     if (short.trades >= MIN_BUCKET_TRADES && short.net < 0) {
-      tips.push({ tone: 'warn', text: `Obchody kratší než 2 min ti berou ${fmtMoneyPlain(short.net)} (${short.trades} obch.) – většinou panické výstupy?` });
+      tips.push({ tone: 'warn', text: `Obchody kratší než 2 min ti berou ${fmtMoneyPlain(short.net)} (${short.trades} obch.) – většinou panické výstupy?` });
     }
     const long = buckets.filter(b => b.min >= 30);
     const longTrades = sum(long.map(b => b.trades));
     const longNet = sum(long.map(b => b.net));
     if (longTrades >= MIN_BUCKET_TRADES && longNet < 0) {
-      tips.push({ tone: 'warn', text: `Obchody delší než 30 min ti berou ${fmtMoneyPlain(longNet)} (${longTrades} obch.) – zvaž časový stop.` });
+      tips.push({ tone: 'warn', text: `Obchody delší než 30 min ti berou ${fmtMoneyPlain(longNet)} (${longTrades} obch.) – zvaž časový stop.` });
     }
     if (tips.length < 2 && ratio !== null && ratio >= 1.5) {
       tips.push({ tone: 'warn', text: 'Ztráty necháváš běžet déle než výhry – čekáš, až se otočí? Drž se stopu.' });
     }
     if (tips.length < 2 && best && best.net > 0) {
-      tips.push({ tone: 'good', text: `Nejvíc ti sedí obchody ${best.label}${best.max === Infinity || best.min === 0 ? '' : ' min'} – tam máš edge.` });
+      tips.push({ tone: 'good', text: `Nejvíc ti sedí obchody ${best.label}${best.max === Infinity || best.min === 0 ? '' : '\u00a0min'} – tam máš edge.` });
     }
   }
 

@@ -12,6 +12,7 @@ import {
   setupScorecard, type SampleLevel, type SetupScoreRow, type SetupVerdict,
 } from '../../lib/setupScorecard';
 import { InfoHint, fmtMoney } from './EdgeWidgets';
+import { nTrades } from '../../lib/czPlural';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -97,7 +98,7 @@ const SetupScorecardWidgetView: React.FC<{
                 disabled={!onFilter}
                 className={`w-full grid ${cols} items-center gap-2 rounded-xl px-1.5 py-1.5 text-left text-[11.5px] transition-colors ${onFilter ? 'cursor-pointer hover:bg-slate-500/10' : 'cursor-default'}`}
               >
-                <span className="min-w-0 flex items-center gap-1.5" title={`Vzorek: ${SAMPLE_LABEL[r.sample]} (${r.trades} obchodů; pod ${SCORECARD_SAMPLE_OK} málo, od ${SCORECARD_SAMPLE_SOLID} dost)`}>
+                <span className="min-w-0 flex items-center gap-1.5" title={`Vzorek: ${SAMPLE_LABEL[r.sample]} (${nTrades(r.trades)}; pod ${SCORECARD_SAMPLE_OK} málo, od ${SCORECARD_SAMPLE_SOLID} dost)`}>
                   <SampleBars level={r.sample} />
                   <span className="truncate font-semibold text-[var(--text-primary)]">{r.setup}</span>
                   <span className="hidden @max-sm:inline shrink-0 text-[10px] text-[var(--text-secondary)] tabular-nums">· {r.trades}</span>

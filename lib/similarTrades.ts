@@ -15,7 +15,7 @@ import { collapseCopies, entryMs, groupMetrics, type GroupMetrics } from './edge
 export type SimilarCriterion = 'setup' | 'direction' | 'time' | 'instrument';
 
 export const SIMILAR_WEIGHTS: Record<SimilarCriterion, number> = { setup: 3, direction: 2, time: 2, instrument: 1 };
-export const SIMILAR_CRITERION_LABEL: Record<SimilarCriterion, string> = { setup: 'Setup', direction: 'Směr', time: 'Čas ±60 min', instrument: 'Instrument' };
+export const SIMILAR_CRITERION_LABEL: Record<SimilarCriterion, string> = { setup: 'Setup', direction: 'Směr', time: 'Čas ±60\u00a0min', instrument: 'Instrument' };
 const ORDER: SimilarCriterion[] = ['setup', 'direction', 'time', 'instrument'];
 
 /** Okno denní doby vstupu (minuty na obě strany). */

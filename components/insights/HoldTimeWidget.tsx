@@ -9,6 +9,7 @@ import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, Tooltip, Cartes
 import type { Trade } from '../../types';
 import { fmtHoldMinutes, holdTimeAnalysis, type HoldBucket } from '../../lib/holdTime';
 import { Shell, fmtMoney } from './EdgeWidgets';
+import { plural } from '../../lib/czPlural';
 
 type Theme = 'dark' | 'light' | 'oled';
 type Metric = 'pnl' | 'r';
@@ -66,10 +67,10 @@ const HoldTimeWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trade
               {s.verdict ?? 'Na srovnání výher a ztrát je zatím málo obchodů.'}
             </p>
             <div className="mt-1 grid grid-cols-2 @max-sm:grid-cols-1 gap-x-2 gap-y-0.5 text-[10.5px] tabular-nums text-[var(--text-secondary)]">
-              <span className="min-w-0 truncate" title={`${s.wins.trades} výher`}>
+              <span className="min-w-0 truncate" title={`${s.wins.trades} ${plural(s.wins.trades, 'výhra', 'výhry', 'výher')}`}>
                 <b className={pos}>Výhry</b> Ø {fmtHoldMinutes(s.wins.avgMin)} · med. {fmtHoldMinutes(s.wins.medianMin)}
               </span>
-              <span className="min-w-0 truncate" title={`${s.losses.trades} ztrát`}>
+              <span className="min-w-0 truncate" title={`${s.losses.trades} ${plural(s.losses.trades, 'ztráta', 'ztráty', 'ztrát')}`}>
                 <b className={neg}>Ztráty</b> Ø {fmtHoldMinutes(s.losses.avgMin)} · med. {fmtHoldMinutes(s.losses.medianMin)}
               </span>
             </div>
