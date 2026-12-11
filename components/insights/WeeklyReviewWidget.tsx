@@ -3,11 +3,15 @@
  * přepínač týdne, souhrn, nejlepší/nejhorší den a setup, rizikové vzorce,
  * srovnání s předchozími 4 týdny a body „Na příští týden“.
  */
-import React, { useMemo, useState } from 'react';
-import { CalendarCheck, ChevronLeft, ChevronRight, Ban, OctagonX, Target, ThumbsUp } from 'lucide-react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { toPng } from 'html-to-image';
+import { CalendarCheck, ChevronLeft, ChevronRight, Ban, Download, OctagonX, Target, ThumbsUp } from 'lucide-react';
 import type { Trade } from '../../types';
 import { shiftWeek, tradedWeeks, weeklyRecap, type WeekTip } from '../../lib/weeklyRecap';
+import { weeklyShareFileName } from '../../lib/weeklyShareCard';
 import { Shell, fmtMoney } from './EdgeWidgets';
+import { WEEKLY_CARD_H, WEEKLY_CARD_W, WeeklyShareCard } from './WeeklyShareCard';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -43,6 +47,38 @@ const WeeklyReviewWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
   const first = weeks[0], last = weeks[weeks.length - 1];
   const pos = (n: number) => n >= 0 ? POS : NEG;
   const maxAbs = r ? Math.max(1, ...r.days.map(d => Math.abs(d.net))) : 1;
+  // Export PNG karty: jen lokální stažení, nic se neodesílá. Výchozí stav = částky v $ skryté.
+  const cardRef = useRef<HTMLDivElement>(null);
+  const [hideMoney, setHideMoney] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const downloadCard = useCallback(async () => {
+    const node = cardRef.current;
+    if (!node || !r || busy) return;
+    setBusy(true);
+    setExportError(null);
+    try {
+      await document.fonts?.ready;
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      // Stejně jako TradeShareModal / LiveDayCard: pevné plátno 1200×630, html-to-image hází i holý Event.
+      const dataUrl = await toPng(node, { width: WEEKLY_CARD_W, height: WEEKLY_CARD_H, pixelRatio: 2, cacheBust: true, skipFonts: true, backgroundColor: '#020617' })
+        .catch((error: unknown) => { if (error instanceof Error) throw error; throw new Error('Obrázek se nepodařilo vykreslit.'); });
+      const blob = await fetch(dataUrl).then(res => res.blob());
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = weeklyShareFileName(r.monday);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      console.error('[WeeklyShare]', error);
+      setExportError(error instanceof Error ? error.message : 'Obrázek se nepodařilo stáhnout.');
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, r]);
 
   const nav = week && (
     <div className="flex items-center gap-1 rounded-xl border border-[var(--border-subtle)] p-0.5 text-[11px] font-bold">
@@ -136,9 +172,30 @@ const WeeklyReviewWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ t
                 })}
               </ul>
             </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--border-subtle)] pt-2">
+              {exportError && <span className={`mr-auto text-[11px] ${NEG}`}>{exportError}</span>}
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] font-semibold text-[var(--text-secondary)] select-none" title="Na obrázku budou jen R a %, bez dolarových částek">
+                <input type="checkbox" checked={hideMoney} onChange={e => setHideMoney(e.target.checked)} className="h-3.5 w-3.5 accent-indigo-500" />
+                Skrýt částky v $
+              </label>
+              <button type="button" onClick={() => void downloadCard()} disabled={busy}
+                title="Stáhne PNG kartu týdne (1200×630) do počítače, nic se neodesílá"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] px-2.5 py-1 text-[11px] font-bold text-[var(--text-primary)] transition-colors hover:bg-slate-500/10 disabled:opacity-50">
+                <Download size={13} /> {busy ? 'Připravuji…' : 'Stáhnout obrázek'}
+              </button>
+            </div>
           </div>
         )}
       </div>
+      {r && r.metrics.trades > 0 && typeof document !== 'undefined' && createPortal(
+        // Neviditelná kopie pro export: pevné plátno mimo obrazovku, vždy tmavá. Portál do body,
+        // aby ji transformace mřížky dashboardu neposunula do widgetu.
+        <div aria-hidden="true" style={{ position: 'fixed', left: -20_000, top: 0, width: WEEKLY_CARD_W, height: WEEKLY_CARD_H, pointerEvents: 'none' }}>
+          <div ref={cardRef}><WeeklyShareCard recap={r} hideMoney={hideMoney} /></div>
+        </div>,
+        document.body,
+      )}
     </Shell>
   );
 };
