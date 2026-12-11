@@ -3,14 +3,16 @@
  * předcházejí ztrátám (inspirace: TradeZella Mistakes, Edgewonk Tiltmeter).
  * Čistě zobrazovací; klik na řádek jen volá volitelný `onFilter`.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { BadgeDollarSign } from 'lucide-react';
 import type { Trade } from '../../types';
 import { mistakeCost, type TagCostRow } from '../../lib/mistakeCost';
 import { Shell, fmtMoney } from './EdgeWidgets';
+import { usePersistentChoice } from './usePersistentChoice';
 
 type Theme = 'dark' | 'light' | 'oled';
 type View = 'mistakes' | 'emotions';
+const VIEWS: readonly View[] = ['mistakes', 'emotions'];
 
 const fmtR = (v: number | null) => (v === null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}R`);
 const fmtPct = (v: number | null) => (v === null ? '–' : `${Math.round(v)} %`);
@@ -68,7 +70,7 @@ const MistakeCostWidgetView: React.FC<{
   trades: Trade[]; theme: Theme; onFilter?: (tag: string, kind: 'mistake' | 'emotion') => void;
 }> = ({ trades, onFilter }) => {
   const s = useMemo(() => mistakeCost(trades), [trades]);
-  const [view, setView] = useState<View>('mistakes');
+  const [view, setView] = usePersistentChoice<View>('mistake-cost', VIEWS, 'mistakes');
   const pos = POS;
   const neg = NEG;
   const worstEmotion = s.emotions.find(r => r.net < 0) ?? null;

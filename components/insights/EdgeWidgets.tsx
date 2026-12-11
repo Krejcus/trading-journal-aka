@@ -11,9 +11,10 @@ import { Info, Gauge, Sparkles, LayoutGrid, Grid3x3, Waves, BarChart3, ChevronRi
 import type { Trade } from '../../types';
 import {
   BREAKDOWN_DIMENSIONS, behaviorImpact, breakdown, cleanStreak, computeTraderScore, detectInsights, resultDistribution, summarizeInsights, timeHeatmap, underwater,
-  type BreakdownDimension, type BreakdownRow, type Insight,
+  type BreakdownDimension, type BreakdownRow, type Insight, type InsightKind,
 } from '../../lib/edgeInsights';
 import { plural } from '../../lib/czPlural';
+import { usePersistentChoice } from './usePersistentChoice';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -114,10 +115,15 @@ const fmtDay = (day: string) => {
 
 const daysWord = (n: number) => n === 1 ? 'den' : n >= 2 && n <= 4 ? 'dny' : 'dní';
 
+const INSIGHT_FILTERS: readonly (InsightKind | 'all')[] = ['all', 'revenge', 'size_up_after_loss', 'overtrading_day', 'tilt_session', 'green_to_red', 'outsized_loss'];
+
 const InsightsFeedWidgetView: React.FC<WidgetProps> = ({ trades, onOpenTrade }) => {
   const insights = useMemo(() => detectInsights(trades), [trades]);
   const summary = useMemo(() => summarizeInsights(insights), [insights]);
-  const [kind, setKind] = useState<string | null>(null);
+  const [kindPref, setKindPref] = usePersistentChoice<InsightKind | 'all'>('insights-feed', INSIGHT_FILTERS, 'all');
+  // Uložený filtr bez aktuálních postřehů by ukázal prázdný seznam → zobraz vše.
+  const kind: InsightKind | null = kindPref !== 'all' && insights.some(i => i.kind === kindPref) ? kindPref : null;
+  const setKind = (k: InsightKind | null) => setKindPref(k ?? 'all');
   const shown = (kind ? insights.filter(i => i.kind === kind) : insights).slice(0, 40);
   const impact = useMemo(() => behaviorImpact(insights, trades), [insights, trades]);
   const streak = useMemo(() => cleanStreak(trades, insights), [trades, insights]);
@@ -173,8 +179,10 @@ const InsightsFeedWidgetView: React.FC<WidgetProps> = ({ trades, onOpenTrade }) 
 
 type SortKey = 'key' | 'trades' | 'winRate' | 'profitFactor' | 'avg' | 'net';
 
+const BREAKDOWN_DIM_IDS = BREAKDOWN_DIMENSIONS.map(d => d.id);
+
 const BreakdownWidgetView: React.FC<WidgetProps> = ({ trades }) => {
-  const [dim, setDim] = useState<BreakdownDimension>('setup');
+  const [dim, setDim] = usePersistentChoice<BreakdownDimension>('breakdown', BREAKDOWN_DIM_IDS, 'setup');
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 } | null>(null);
   const rows = useMemo(() => breakdown(trades, dim), [trades, dim]);
   const sorted = useMemo(() => {

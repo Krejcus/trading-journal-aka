@@ -3,12 +3,13 @@
  * vzorce, výhry s velkým zbytkem na stole, obchody mimo plán). Neduplikuje
  * frontu „K doplnění“ v historii. Čistě zobrazovací; klik jen otevře obchod.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { ClipboardList, Clock } from 'lucide-react';
 import type { Trade } from '../../types';
 import { buildReviewQueue, type ReviewPeriod, type ReviewReason } from '../../lib/reviewQueue';
 import { getTradeEntryDate } from '../../services/tradeTime';
 import { Shell, fmtMoney } from './EdgeWidgets';
+import { usePersistentChoice } from './usePersistentChoice';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -28,6 +29,7 @@ const PERIODS: Array<{ id: ReviewPeriod; label: string; hint: string }> = [
   { id: '30d', label: '30 dní', hint: 'Obchody za posledních 30 dní' },
 ];
 
+const PERIOD_IDS = PERIODS.map(p => p.id);
 const fmtR = (v: number | null) => v === null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(1).replace('.', ',')}R`;
 const fmtWhen = (t: Trade) => {
   const d = getTradeEntryDate(t);
@@ -36,7 +38,7 @@ const fmtWhen = (t: Trade) => {
 const plural = (n: number) => n === 1 ? 'obchod' : n >= 2 && n <= 4 ? 'obchody' : 'obchodů';
 
 const ReviewQueueWidgetView: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade?: (id: string | number) => void }> = ({ trades, onOpenTrade }) => {
-  const [period, setPeriod] = useState<ReviewPeriod>('week');
+  const [period, setPeriod] = usePersistentChoice<ReviewPeriod>('review-queue', PERIOD_IDS, 'week');
   const q = useMemo(() => buildReviewQueue(trades, { period }), [trades, period]);
 
   return (

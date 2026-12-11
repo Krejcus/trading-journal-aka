@@ -3,16 +3,18 @@
  * koši vydělává / ztrácí (inspirace: TraderSync, Tradervue holding time).
  * Čistě zobrazovací; nic neřídí obchodování.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Hourglass, Lightbulb, AlertTriangle } from 'lucide-react';
 import { ResponsiveContainer, BarChart, Bar, Cell, XAxis, YAxis, Tooltip, CartesianGrid, ReferenceLine } from 'recharts';
 import type { Trade } from '../../types';
 import { fmtHoldMinutes, holdTimeAnalysis, type HoldBucket } from '../../lib/holdTime';
 import { Shell, fmtMoney } from './EdgeWidgets';
 import { plural } from '../../lib/czPlural';
+import { usePersistentChoice } from './usePersistentChoice';
 
 type Theme = 'dark' | 'light' | 'oled';
 type Metric = 'pnl' | 'r';
+const METRICS: readonly Metric[] = ['pnl', 'r'];
 
 const PROFIT = '#10b981';
 const LOSS = '#f43f5e';
@@ -30,7 +32,7 @@ const CountTick: React.FC<{ x?: number; y?: number; payload?: { value: string };
 const HoldTimeWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades, theme }) => {
   const s = useMemo(() => holdTimeAnalysis(trades), [trades]);
   const hasR = s.buckets.some(b => b.avgR !== null);
-  const [metricPref, setMetric] = useState<Metric>('pnl');
+  const [metricPref, setMetric] = usePersistentChoice<Metric>('hold-time', METRICS, 'pnl');
   const metric: Metric = metricPref === 'r' && hasR ? 'r' : 'pnl';
   const light = theme === 'light';
   const pos = light ? 'text-emerald-600' : 'text-emerald-400';

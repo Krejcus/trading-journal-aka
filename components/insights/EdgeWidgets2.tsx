@@ -11,6 +11,7 @@ import { DATA_RULE_MIN_TRADES, EXCURSION_MIN_SAMPLE, excursionAnalysis, periodCo
 import { pointValueUsd } from '../../services/futuresContractSpecs';
 import { Shell, fmtMoney } from './EdgeWidgets';
 import { nTrades, plural } from '../../lib/czPlural';
+import { usePersistentChoice } from './usePersistentChoice';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -51,9 +52,11 @@ const RowBars: React.FC<{ rows: StopRuleRow[] }> = ({ rows }) => {
   );
 };
 
+const STOP_VIEWS = ['number', 'streak', 'state'] as const;
+
 const StopRulesWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
   const a = useMemo(() => stopRuleAnalysis(trades), [trades]);
-  const [view, setView] = useState<'number' | 'streak' | 'state'>('number');
+  const [view, setView] = usePersistentChoice('stop-rules', STOP_VIEWS, 'number');
   const rows = view === 'number' ? a.byTradeNumber : view === 'streak' ? a.byLossStreak : a.byDayState;
   return (
     <Shell title="Kdy přestat obchodovat" icon={<OctagonX size={16} className="text-rose-600 dark:text-rose-400" />}
@@ -273,6 +276,7 @@ const EmptyNote: React.FC<{ text: string }> = ({ text }) => (
 // ── Srovnání období ──────────────────────────────────────────────────────────
 
 const PERIODS = [7, 30, 90] as const;
+const PERIOD_KEYS = ['7', '30', '90'] as const;
 const sgn = (d: number) => d >= 0 ? '+' : '−';
 const dec = (v: number, n: number) => Math.abs(v).toFixed(n).replace('.', ',');
 const shortDay = (d: string) => { const [, m, day] = d.split('-'); return `${Number(day)}. ${Number(m)}.`; };
@@ -299,7 +303,9 @@ const COMPARE_ROWS: CompareRow[] = [
 ];
 
 const PeriodCompareWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trades }) => {
-  const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
+  const [daysKey, setDaysKey] = usePersistentChoice('period-compare', PERIOD_KEYS, '30');
+  const days = Number(daysKey) as (typeof PERIODS)[number];
+  const setDays = (d: (typeof PERIODS)[number]) => setDaysKey(String(d) as (typeof PERIOD_KEYS)[number]);
   const c = useMemo(() => periodComparison(trades, days), [trades, days]);
   return (
     <Shell title="Srovnání období" icon={<ArrowLeftRight size={16} className="text-teal-600 dark:text-teal-400" />}
