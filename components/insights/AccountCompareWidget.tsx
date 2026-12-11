@@ -6,13 +6,16 @@
 import React, { useMemo } from 'react';
 import { Users, GitCompareArrows } from 'lucide-react';
 import type { Account, Trade } from '../../types';
-import { compareAccounts } from '../../lib/accountCompare';
+import { SLIPPAGE_ALERT_TICKS, compareAccounts } from '../../lib/accountCompare';
 import { Shell, fmtMoney } from './EdgeWidgets';
 
 type Theme = 'dark' | 'light' | 'oled';
 
 const fmtR = (v: number | null) => (v === null ? '–' : `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}R`);
 const fmtPct = (v: number | null) => (v === null ? '–' : `${Math.round(v)} %`);
+const fmtUsd = (v: number) => `${v.toFixed(2).replace('.', ',')} $`;
+const fmtPc = (v: number) => `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')} $`;
+const fmtTicks = (v: number) => { const r = Math.round(v * 10) / 10; const t = String(r).replace('.', ','); return `${t} ${!Number.isInteger(r) ? 'ticku' : r === 1 ? 'tick' : r > 1 && r < 5 ? 'ticky' : 'ticků'}`; };
 const fmtDay = (day: string) => { const [, m, d] = day.split('-'); return d && m ? `${Number(d)}. ${Number(m)}.` : day; };
 const fmtTime = (ms: number | undefined) => {
   if (ms === undefined) return '';
@@ -31,12 +34,13 @@ const AccountCompareWidgetView: React.FC<{ trades: Trade[]; accounts: Account[];
   const th = 'px-2 py-1.5 text-right font-semibold whitespace-nowrap';
   const td = 'px-2 py-1.5 text-right whitespace-nowrap';
   const L = s.largest;
+  const W = s.worstAccount;
 
   return (
     <Shell
       title="Srovnání účtů"
       icon={<Users size={16} className="text-indigo-600 dark:text-indigo-400" />}
-      info="Každý účet zvlášť: počet obchodů, čistý P&L, win rate (bez BE), Ø R, největší propad kumulativního P&L a nejhorší den. „Kopie“ = podíl obchodů, které jsou i na jiném účtu (stejná minuta vstupu a výstupu, směr a instrument). Rozdíly kopií: skupiny, kde se P&L mezi účty liší o víc než 20 % nebo má jiné znaménko — obvykle slippage nebo jiná velikost pozice. Nevzaté obchody se nepočítají."
+      info="Každý účet zvlášť: počet obchodů, čistý P&L, win rate (bez BE), Ø R, největší propad kumulativního P&L a nejhorší den. „Kopie“ = podíl obchodů, které jsou i na jiném účtu (stejná minuta vstupu a výstupu, směr a instrument). Slippage kopií: P&L každé kopie se přepočte na 1 kontrakt (velikost pozice, případně násobek kopírování účtu) a porovná se nejlepší a nejhorší kopie téhož obchodu — v $ na kontrakt a v tickách. Nejhorší účet = ten, který proti nejlepší kopii ztrácí na kontrakt nejvíc. Jiná velikost pozice se ukazuje zvlášť a slippage nezkresluje; kopie bez známé velikosti se vynechají. Nevzaté obchody se nepočítají."
     >
       {s.rows.length < 2 ? (
         <div className="flex-1 flex items-center justify-center text-center text-[12px] text-[var(--text-secondary)] px-4">
@@ -91,24 +95,41 @@ const AccountCompareWidgetView: React.FC<{ trades: Trade[]; accounts: Account[];
 
           <div className="shrink-0 mt-2 rounded-2xl border border-[var(--border-subtle)] bg-slate-500/[0.04] px-3 py-2">
             <p className="text-[11px] font-bold leading-snug text-[var(--text-primary)]">
-              <GitCompareArrows size={13} className={`inline -mt-0.5 mr-1.5 ${s.divergent ? warn : 'text-[var(--text-secondary)]'}`} aria-hidden />
-              Rozdíly kopií{' '}
+              <GitCompareArrows size={13} className={`inline -mt-0.5 mr-1.5 ${s.overAlert ? warn : 'text-[var(--text-secondary)]'}`} aria-hidden />
+              Slippage kopií{' '}
               <span className="font-semibold text-[var(--text-secondary)] tabular-nums">
-                {s.copyGroups ? <>· <b className={s.divergent ? warn : pos}>{s.divergent}</b> z {s.copyGroups} kopírovaných obchodů</> : '· žádné kopírované obchody'}
+                {s.avgSlipPerContract !== null ? (
+                  <>
+                    · Ø <b className={s.overAlert ? warn : 'text-[var(--text-primary)]'}>{fmtUsd(s.avgSlipPerContract)}</b> na kontrakt
+                    {s.avgSlipTicks !== null && <> ({fmtTicks(s.avgSlipTicks)})</>}
+                    {W && <>, nejhorší účet <b className="text-[var(--text-primary)]" title={`Ø o ${fmtUsd(W.avgPerContract)} na kontrakt horší než nejlepší kopie (${W.copies} kopií)`}>{W.label}</b></>}
+                  </>
+                ) : s.copyGroups ? '· chybí velikost pozice' : '· žádné kopírované obchody'}
               </span>
             </p>
-            {L ? (
+            {L && (
               <p className="mt-0.5 text-[10.5px] leading-snug tabular-nums text-[var(--text-secondary)]">
-                Největší: <b className="text-[var(--text-primary)]">{L.instrument} {L.direction === 'Long' ? 'long' : L.direction === 'Short' ? 'short' : L.direction}</b> {fmtDay(L.day)}{L.entryTime !== undefined ? ` ${fmtTime(L.entryTime)}` : ''} — rozdíl <b className={warn}>${Math.round(L.gap).toLocaleString('en-US')}</b>
-                {L.signFlip && <span className={warn}> (jiné znaménko)</span>}:{' '}
-                {L.members.map((m, i) => (
-                  <span key={`${m.accountId}-${i}`}>{i > 0 && ' · '}{m.label} <b className={tone(m.pnl)}>{fmtMoney(m.pnl)}</b></span>
-                ))}
-                . Bývá to slippage nebo jiná velikost pozice.
+                Nad {SLIPPAGE_ALERT_TICKS} ticky na kontrakt: <b className={s.overAlert ? warn : pos}>{s.overAlert}</b> z {s.comparable} kopií.
+                {L.gapPerContract > 0 && (
+                  <>
+                    {' '}Největší rozdíl: <b className="text-[var(--text-primary)]">{L.instrument} {L.direction === 'Long' ? 'long' : L.direction === 'Short' ? 'short' : L.direction}</b> {fmtDay(L.day)}{L.entryTime !== undefined ? ` ${fmtTime(L.entryTime)}` : ''} — <b className={warn}>{fmtUsd(L.gapPerContract)}</b> na kontrakt{L.gapTicks !== null ? ` (${fmtTicks(L.gapTicks)})` : ''}:{' '}
+                    {L.members.map((m, i) => (
+                      <span key={`${m.accountId}-${i}`}>{i > 0 && ' · '}{m.label} <b className={tone(m.perContract)}>{fmtPc(m.perContract)}</b></span>
+                    ))}
+                  </>
+                )}
               </p>
-            ) : s.copyGroups > 0 ? (
-              <p className={`mt-0.5 text-[10.5px] ${pos}`}>Kopie mají napříč účty stejný výsledek (rozdíl do 20 %).</p>
-            ) : null}
+            )}
+            {s.sizeMismatch > 0 && (
+              <p className="mt-0.5 text-[10.5px] leading-snug tabular-nums text-[var(--text-secondary)]" title="Účty měly jiný počet kontraktů; slippage výše je už přepočtená na 1 kontrakt.">
+                Jiná velikost pozice: <b className="text-[var(--text-primary)]">{s.sizeMismatch}</b> {s.sizeMismatch < 5 ? 'kopie' : 'kopií'}
+              </p>
+            )}
+            {s.copyGroups > s.comparable && (
+              <p className="mt-0.5 text-[10px] leading-snug text-[var(--text-secondary)] opacity-80">
+                {s.copyGroups - s.comparable} kopií bez známé velikosti pozice není v porovnání.
+              </p>
+            )}
           </div>
         </>
       )}

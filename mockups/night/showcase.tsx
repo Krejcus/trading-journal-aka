@@ -26,11 +26,11 @@ function withCopies(base: Trade[]): Trade[] {
       const slip = (t.positionSize || 1) * (t.instrument === 'MES' ? 1.25 : 0.5) * (i % 14 === 0 ? 3 : 1);
       out.push({ ...t, id: `${t.id}-apex`, accountId: 'demo-acc-2', pnl: Math.round(t.pnl - slip) });
     }
-    // TOPSTEP: poloviční velikost, každý 3. obchod, slippage 1 tick na kontrakt.
+    // TOPSTEP: poloviční velikost (zaokrouhleno), P&L úměrně velikosti, každý 3. obchod, slippage 1 tick na kontrakt.
     if (i % 3 === 0) {
       const size = Math.max(1, Math.round((t.positionSize || 2) / 2));
       const slip = size * (t.instrument === 'MES' ? 1.25 : 0.5);
-      out.push({ ...t, id: `${t.id}-top`, accountId: 'demo-acc-3', positionSize: size, riskAmount: t.riskAmount ? t.riskAmount * 0.5 : t.riskAmount, pnl: Math.round(t.pnl * 0.5 - slip) });
+      out.push({ ...t, id: `${t.id}-top`, accountId: 'demo-acc-3', positionSize: size, riskAmount: t.riskAmount ? t.riskAmount * (size / (t.positionSize || 2)) : t.riskAmount, pnl: Math.round(t.pnl * (size / (t.positionSize || 2)) - slip) });
     }
   });
   return out;
