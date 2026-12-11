@@ -2458,7 +2458,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
               streak: 180, avg_win_loss: 140,
-              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 360, data_rules: 380,
+              trader_score: 480, auto_insights: 440, breakdown_explorer: 460, time_heatmap: 330, underwater: 330, result_distribution: 320, stop_rules: 330, year_heatmap: 230, position_calc: 300, excursion_analysis: 420, period_compare: 380, data_rules: 470,
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }

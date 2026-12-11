@@ -300,13 +300,13 @@ export const PeriodCompareWidget: React.FC<{ trades: Trade[]; theme: Theme }> = 
       }>
       {!c.current.metrics.trades && !c.previous.metrics.trades ? <EmptyNote text="V posledních obdobích nejsou žádné obchody." /> : (
         <div className="flex-1 min-h-0 overflow-y-auto">
-          <table className="w-full text-[12px]">
+          <table className="w-full text-[12px] @max-sm:text-[11px]">
             <thead>
               <tr className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
                 <th className="py-1 text-left font-bold" />
-                <th className="py-1 px-2 text-right font-bold whitespace-nowrap" title={`${shortDay(c.previous.from)} – ${shortDay(c.previous.to)}`}>Předtím</th>
-                <th className="py-1 px-2 text-right font-bold whitespace-nowrap" title={`${shortDay(c.current.from)} – ${shortDay(c.current.to)}`}>Teď</th>
-                <th className="py-1 pl-2 text-right font-bold">Změna</th>
+                <th className="py-1 px-1.5 text-right font-bold whitespace-nowrap" title={`${shortDay(c.previous.from)} – ${shortDay(c.previous.to)}`}>Předtím</th>
+                <th className="py-1 px-1.5 text-right font-bold whitespace-nowrap" title={`${shortDay(c.current.from)} – ${shortDay(c.current.to)}`}>Teď</th>
+                <th className="py-1 pl-1.5 text-right font-bold">Změna</th>
               </tr>
             </thead>
             <tbody>
@@ -316,10 +316,10 @@ export const PeriodCompareWidget: React.FC<{ trades: Trade[]; theme: Theme }> = 
                 const good = delta === null || row.better === 0 || Math.abs(delta) < 1e-9 ? null : delta * row.better > 0;
                 return (
                   <tr key={row.label} className="border-t border-[var(--border-subtle)]" title={row.hint}>
-                    <td className="py-1.5 pr-2 text-[var(--text-secondary)] whitespace-nowrap">{row.label}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums text-[var(--text-secondary)]">{a === null ? '–' : row.fmt(a)}</td>
-                    <td className="py-1.5 px-2 text-right tabular-nums font-bold text-[var(--text-primary)]">{b === null ? '–' : row.fmt(b)}</td>
-                    <td className={`py-1.5 pl-2 text-right tabular-nums font-bold whitespace-nowrap ${good === null ? 'text-[var(--text-secondary)]' : good ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <td className="py-1.5 pr-1.5 text-[var(--text-secondary)] leading-tight">{row.label}</td>
+                    <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">{a === null ? '–' : row.fmt(a)}</td>
+                    <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap font-bold text-[var(--text-primary)]">{b === null ? '–' : row.fmt(b)}</td>
+                    <td className={`py-1.5 pl-1.5 text-right tabular-nums font-bold whitespace-nowrap ${good === null ? 'text-[var(--text-secondary)]' : good ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {delta === null ? '–' : Math.abs(delta) < 1e-9 ? '=' : `${delta > 0 ? '▲' : '▼'}`}
                     </td>
                   </tr>
