@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import type { Trade } from '../../types';
 import { detectInsights, entryMs, stopRuleAnalysis } from '../../lib/edgeInsights';
 import { fmtMoney } from './EdgeWidgets';
+import { nTrades } from '../../lib/czPlural';
 
 /**
  * Detail obchodu: automatické postřehy, kterých se obchod týká (revenge, tilt…),
@@ -30,7 +31,7 @@ const TradeInsightChips: React.FC<{ trade: Trade; allTrades: readonly Trade[]; i
       <div className="flex flex-wrap gap-1.5">
         {data.index >= 0 && (
           <span className={`${chip} ${isDark ? 'bg-white/[0.03] border-white/10 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-600'}`}
-            title={data.numberRow ? `${data.numberRow.label}: průměrně ${fmtMoney(data.numberRow.metrics.avg)} na obchod (${data.numberRow.metrics.trades} obchodů, kopie na víc účtech jednou)` : undefined}>
+            title={data.numberRow ? `${data.numberRow.label}: průměrně ${fmtMoney(data.numberRow.metrics.avg)} na obchod (${nTrades(data.numberRow.metrics.trades)}, kopie na víc účtech jednou)` : undefined}>
             {data.index + 1}. obchod dne z {data.count}
           </span>
         )}

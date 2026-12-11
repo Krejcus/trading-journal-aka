@@ -1,6 +1,7 @@
 import type { Trade } from '../types';
 import { collapseCopies, groupMetrics, type GroupMetrics } from './edgeInsights';
 import { tradeRMultiple } from '../utils/tradeRisk';
+import { nTrades } from './czPlural';
 
 /**
  * Playbook — rozhodovací tabulka po setupech (inspirace: Edgewonk / TradeZella
@@ -119,13 +120,13 @@ export function decideVerdict(input: {
   const pf = profitFactor ?? 0;
   const exp = `expectancy ${fmtUsd(expectancy)}/obchod, t ${fmtT(tStat)}`;
   if (trades >= SCORECARD_SAMPLE_SOLID && t < -1) {
-    return { verdict: 'drop', reason: `${trades} obchodů a ${exp}: ztráta je zřetelná, ne náhoda. Zvaž vyřazení z playbooku.` };
+    return { verdict: 'drop', reason: `${nTrades(trades)} a ${exp}: ztráta je zřetelná, ne náhoda. Zvaž vyřazení z playbooku.` };
   }
   if (trades >= SCORECARD_SAMPLE_SOLID && t > 1 && pf >= SCORECARD_SCALE_MIN_PF && trend?.direction !== 'down') {
-    return { verdict: 'scale', reason: `${trades} obchodů, ${exp}, PF ${Number.isFinite(pf) ? pf.toFixed(2).replace('.', ',') : '∞'} a forma se nezhoršuje: setup si zaslouží větší pozici (postupně, v rámci risk limitů).` };
+    return { verdict: 'scale', reason: `${nTrades(trades)}, ${exp}, PF ${Number.isFinite(pf) ? pf.toFixed(2).replace('.', ',') : '∞'} a forma se nezhoršuje: setup si zaslouží větší pozici (postupně, v rámci risk limitů).` };
   }
   if (trades < SCORECARD_SAMPLE_OK) {
-    return { verdict: 'watch', reason: `Jen ${trades} obchodů: na závěr je to málo, sbírej dál vzorek.` };
+    return { verdict: 'watch', reason: `Jen ${nTrades(trades)}: na závěr je to málo, sbírej další.` };
   }
   if (expectancy > 0 && trend?.direction === 'down' && trades < SCORECARD_SAMPLE_SOLID) {
     return { verdict: 'watch', reason: `Kladná ${exp}, ale posledních ${trend.recentTrades} obchodů je slabších než dřív a vzorek je menší než ${SCORECARD_SAMPLE_SOLID}.` };
@@ -134,11 +135,11 @@ export function decideVerdict(input: {
     const why = trades < SCORECARD_SAMPLE_SOLID ? `pro větší pozici chybí aspoň ${SCORECARD_SAMPLE_SOLID} obchodů`
       : t <= 1 ? 'zisk zatím není zřetelně nad nulou'
       : pf < SCORECARD_SCALE_MIN_PF ? `PF pod ${String(SCORECARD_SCALE_MIN_PF).replace('.', ',')}`
-      : 'posledních obchodů se zhoršuje';
-    return { verdict: 'keep', reason: `${trades} obchodů, ${exp}. Drž stávající velikost (${why}).` };
+      : 'výsledek posledních obchodů se zhoršuje';
+    return { verdict: 'keep', reason: `${nTrades(trades)}, ${exp}. Drž stávající velikost (${why}).` };
   }
   const why = trades < SCORECARD_SAMPLE_SOLID ? `na vyřazení je potřeba aspoň ${SCORECARD_SAMPLE_SOLID} obchodů` : 'ztráta zatím není zřetelná';
-  return { verdict: 'watch', reason: `${trades} obchodů, ${exp}. Sleduj (${why}).` };
+  return { verdict: 'watch', reason: `${nTrades(trades)}, ${exp}. Sleduj (${why}).` };
 }
 
 export function setupScorecard(trades: readonly Trade[]): SetupScoreRow[] {

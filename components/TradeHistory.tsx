@@ -1063,7 +1063,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
             onClick={() => { setRiskFilter(value => !value); setEnrichFilter(false); setCopierReviewFilter(false); }}
             aria-pressed={riskFilter}
             className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-bold transition-all active:scale-95 ${riskFilter ? 'border border-rose-600 bg-rose-600 text-white hover:bg-rose-700' : 'border border-rose-500/30 bg-rose-500/10 text-rose-700 hover:bg-rose-500/20 dark:text-rose-400'}`}
-            title="Obchody, u kterých automatické postřehy našly rizikový vzorec (revenge, tilt, navýšení po ztrátě, přetrading…)"
+            title="Obchody, u kterých automatické postřehy našly rizikový vzorec (revenge, tilt, navýšení po ztrátě, overtrading…)"
           >
             <Flame size={14} className="shrink-0" /><span className="sm:hidden">Riziko</span><span className="hidden sm:inline">Rizikové chování</span> <span className="tabular-nums">({riskCount})</span>
           </button>

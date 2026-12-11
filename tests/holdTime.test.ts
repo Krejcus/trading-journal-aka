@@ -68,9 +68,9 @@ describe('holdTimeAnalysis', () => {
     expect(s.best?.id).toBe('5-15');
     expect(s.worst?.id).toBe('lt2');
     expect(s.tips).toHaveLength(2);
-    expect(s.tips[0].text).toContain('kratší než 2 min');
+    expect(s.tips[0].text).toContain('kratší než 2\u00a0min');
     expect(s.tips[0].text).toContain('−$300');
-    expect(s.tips[1].text).toContain('delší než 30 min');
+    expect(s.tips[1].text).toContain('delší než 30\u00a0min');
 
     const small = holdTimeAnalysis(list.slice(0, 10));
     expect(small.tips).toEqual([]);

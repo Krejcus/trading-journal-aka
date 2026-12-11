@@ -10,6 +10,7 @@ import type { Trade } from '../../types';
 import { DATA_RULE_MIN_TRADES, EXCURSION_MIN_SAMPLE, excursionAnalysis, periodComparison, personalRules, type DataRuleTone, type PeriodStats, stopRuleAnalysis, yearGrid, type ExcursionPoint, type StopRuleRow } from '../../lib/edgeInsights';
 import { pointValueUsd } from '../../services/futuresContractSpecs';
 import { Shell, fmtMoney } from './EdgeWidgets';
+import { nTrades, plural } from '../../lib/czPlural';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -36,7 +37,7 @@ const RowBars: React.FC<{ rows: StopRuleRow[] }> = ({ rows }) => {
         const pct = (Math.abs(r.metrics.avg) / maxAbs) * 50;
         const pos = r.metrics.avg >= 0;
         return (
-          <div key={r.key} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto] @max-sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-1.5 py-1 text-[11.5px] transition-colors hover:bg-slate-500/[0.06]" title={`${r.label}: ${r.metrics.trades} obchodů, průměr ${fmtMoney(r.metrics.avg)} na obchod`}>
+          <div key={r.key} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto] @max-sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-1.5 py-1 text-[11.5px] transition-colors hover:bg-slate-500/[0.06]" title={`${r.label}: ${nTrades(r.metrics.trades)}, průměr ${fmtMoney(r.metrics.avg)} na obchod`}>
             <span className="truncate text-[var(--text-secondary)]">{r.label} <span>· {r.metrics.trades}</span></span>
             <div className="relative h-2.5 rounded-full bg-slate-500/10">
               <div className="absolute -top-0.5 -bottom-0.5 left-1/2 w-px bg-slate-400/50" />
@@ -206,13 +207,13 @@ const ExcursionWidgetView: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade
   if (a.captureRatio !== null && a.captureRatio < 0.5 && a.winners >= 5)
     tips.push(`Výherní obchody si berou jen ${Math.round(a.captureRatio * 100)} % pohybu. Zkus část pozice nechat běžet nebo posouvat stop za strukturu.`);
   if (a.losersUp1R.share !== null && a.losersUp1R.share >= 0.25 && a.losersUp1R.count >= 3)
-    tips.push(`${a.losersUp1R.count} ztrát bylo předtím aspoň 1R v zisku. Pravidlo „po +1R stop na BE nebo částečný výběr“ by je zmírnilo.`);
+    tips.push(`${a.losersUp1R.count} ${plural(a.losersUp1R.count, 'ztráta byla', 'ztráty byly', 'ztrát bylo')} předtím aspoň 1R v zisku. Pravidlo „po +1R stop na BE nebo částečný výběr“ by je zmírnilo.`);
   if (a.winnersMaeP80 !== null && a.winnersMaeP80 < 0.5 && a.winners >= 8)
     tips.push(`80 % výher nešlo proti tobě víc než ${fmtR(a.winnersMaeP80)}. Stop možná zbytečně široký; ověř na víc datech.`);
   return (
     <Shell title="Výstupy a stop (MFE/MAE)" icon={<Crosshair size={16} className="text-fuchsia-600 dark:text-fuchsia-400" />}
       info="Z grafu víme, kam až cena během obchodu došla ve tvůj prospěch (MFE) a proti tobě (MAE), v R. Bod = obchod: vodorovně jak hluboko šel proti tobě, svisle jak daleko šel do zisku. Zelená výhra, červená ztráta. Klik otevře obchod."
-      right={<span className="text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">{a.points.length} obchodů · {Math.round(a.coverage * 100)} % s daty</span>}>
+      right={<span className="text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">{nTrades(a.points.length)} · {Math.round(a.coverage * 100)} % s daty</span>}>
       {a.points.length < EXCURSION_MIN_SAMPLE ? <EmptyNote text={`Zatím málo obchodů s MFE/MAE z grafu (${a.points.length}/${EXCURSION_MIN_SAMPLE}). Doplní se u obchodů z AlphaBridge.`} /> : (
         <>
           <div className="grid grid-cols-2 @md:grid-cols-4 gap-1.5 shrink-0 mb-2">

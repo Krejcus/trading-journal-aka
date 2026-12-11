@@ -150,7 +150,7 @@ export function weeklyRecap(trades: readonly Trade[], monday?: string): WeeklyRe
   const afterLossStreak = continuationsAfterLosses(cur.list);
 
   const tips: WeekTip[] = [];
-  if (worstSetup) tips.push({ tone: 'avoid', text: `Nejvíc ti bral setup ${worstSetup.key} (${money(worstSetup.net)} za ${worstSetup.trades} obch.) – zvaž ho vynechat nebo zmenšit.` });
+  if (worstSetup) tips.push({ tone: 'avoid', text: `Nejvíc ti bral setup ${worstSetup.key} (${money(worstSetup.net)} za ${worstSetup.trades} obch.) – zvaž, jestli ho vynechat, nebo zmenšit riziko.` });
   if (afterLossStreak.count > 0 && afterLossStreak.net <= 0) tips.push({ tone: 'stop', text: `Po 2 ztrátách v řadě jsi pokračoval ${times(afterLossStreak.count)} (${money(afterLossStreak.net)}) – po druhé ztrátě dne skonči.` });
   const costly = patterns.find(p => p.impact < 0);
   if (costly) tips.push({ tone: 'stop', text: `Nejdražší vzorec: ${costly.title} ${times(costly.count)} (${money(costly.impact)}) – hlídej ho jako první.` });

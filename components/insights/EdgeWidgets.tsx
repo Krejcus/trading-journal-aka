@@ -13,6 +13,7 @@ import {
   BREAKDOWN_DIMENSIONS, behaviorImpact, breakdown, cleanStreak, computeTraderScore, detectInsights, resultDistribution, summarizeInsights, timeHeatmap, underwater,
   type BreakdownDimension, type BreakdownRow, type Insight,
 } from '../../lib/edgeInsights';
+import { plural } from '../../lib/czPlural';
 
 type Theme = 'dark' | 'light' | 'oled';
 
@@ -122,8 +123,8 @@ const InsightsFeedWidgetView: React.FC<WidgetProps> = ({ trades, onOpenTrade }) 
   const streak = useMemo(() => cleanStreak(trades, insights), [trades, insights]);
   return (
     <Shell title="Automatické postřehy" icon={<Sparkles size={16} className="text-amber-700 dark:text-amber-400" />}
-      info="Deník sám hledá vzorce chování: revenge vstup do 5 min po ztrátě, navýšení velikosti po ztrátě, overtrading proti tvému průměru, tilt po 3 ztrátách v řadě, den ze zisku do ztráty a nadměrné ztráty. Částka nahoře = čistý výsledek všech označených obchodů (každý obchod jen jednou). Klik otevře obchod."
-      right={impact.trades > 0 ? <span className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${impact.net < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} title={`${impact.trades} označených obchodů dohromady`}>{impact.net < 0 ? 'stálo' : 'dalo'} {fmtMoney(impact.net)}</span> : undefined}>
+      info="Deník sám hledá vzorce chování: revenge vstup do 5 min po ztrátě, navýšení velikosti po ztrátě, overtrading proti tvému průměru, tilt po 3 ztrátách v řadě, den ze zisku do ztráty a nadměrné ztráty. Částka nahoře = čistý výsledek všech označených obchodů (každý obchod jen jednou). Klik otevře obchod."
+      right={impact.trades > 0 ? <span className={`text-[11px] font-bold tabular-nums whitespace-nowrap ${impact.net < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}`} title={`${impact.trades} ${plural(impact.trades, 'označený obchod', 'označené obchody', 'označených obchodů')} dohromady`}>{impact.net < 0 ? 'stálo' : 'dalo'} {fmtMoney(impact.net)}</span> : undefined}>
       {!insights.length ? <Empty text="Žádné rizikové vzorce. Takhle dál." /> : (
         <>
           <div className="flex gap-1.5 overflow-x-auto pb-2 shrink-0 no-scrollbar">
