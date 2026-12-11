@@ -23,7 +23,7 @@ const EDGE_LG: DashboardWidgetConfig[] = [
   W('trader_score', 0, 10, 5, 4), W('auto_insights', 5, 10, 7, 5),
   W('breakdown_explorer', 0, 14, 5, 5), W('time_heatmap', 5, 15, 7, 4),
   W('underwater', 0, 19, 6, 4), W('result_distribution', 6, 19, 6, 4),
-  W('stop_rules', 0, 23, 6, 4), W('position_calc', 6, 23, 6, 4), W('year_heatmap', 0, 27, 12, 3), W('excursion_analysis', 0, 30, 8, 5), W('period_compare', 8, 30, 4, 5), W('data_rules', 0, 35, 6, 5), W('weekly_review', 0, 40, 6, 5), W('mistake_cost', 6, 40, 6, 5),
+  W('stop_rules', 0, 23, 6, 4), W('position_calc', 6, 23, 6, 4), W('year_heatmap', 0, 27, 12, 3), W('excursion_analysis', 0, 30, 8, 5), W('period_compare', 8, 30, 4, 5), W('data_rules', 0, 35, 6, 5), W('review_queue', 6, 35, 6, 5), W('weekly_review', 0, 40, 6, 5), W('mistake_cost', 6, 40, 6, 5),
 ];
 
 function App() {

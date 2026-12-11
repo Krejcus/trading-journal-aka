@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Sparkles, X, Plus } from 'lucide-react';
 
 /** Nové analytické widgety (noční vydání). Banner je nabídne jednou; nic se nepřidá samo. */
-export const EDGE_WIDGET_IDS = ['trader_score', 'data_rules', 'mistake_cost', 'auto_insights', 'stop_rules', 'breakdown_explorer', 'time_heatmap', 'year_heatmap', 'underwater', 'result_distribution', 'excursion_analysis', 'period_compare', 'weekly_review', 'position_calc'] as const;
+export const EDGE_WIDGET_IDS = ['trader_score', 'data_rules', 'mistake_cost', 'auto_insights', 'stop_rules', 'breakdown_explorer', 'time_heatmap', 'year_heatmap', 'underwater', 'result_distribution', 'excursion_analysis', 'period_compare', 'weekly_review', 'review_queue', 'position_calc'] as const;
 const dismissKey = (scope: string) => `alphatrade:edge-widgets-banner:v1:${scope}`;
 
 export function edgeBannerDismissed(scope: string): boolean {
