@@ -15,7 +15,9 @@ const COPY_ACCOUNTS: Account[] = [
   { ...DEMO_ACCOUNT, id: 'demo-acc-2', name: 'APEX 50K #7' },
   { ...DEMO_ACCOUNT, id: 'demo-acc-3', name: 'TOPSTEP 25K', initialBalance: 25000 },
 ];
-const DEMO_ACCOUNTS: Account[] = [DEMO_ACCOUNT, ...COPY_ACCOUNTS];
+/** `?accounts=3` = kopie na třech účtech (Srovnání účtů); výchozí ukázka má jeden účet. */
+const MULTI = new URLSearchParams(location.search).get('accounts') === '3';
+const DEMO_ACCOUNTS: Account[] = MULTI ? [DEMO_ACCOUNT, ...COPY_ACCOUNTS] : [DEMO_ACCOUNT];
 function withCopies(base: Trade[]): Trade[] {
   const out: Trade[] = [...base];
   base.forEach((t, i) => {
@@ -65,7 +67,7 @@ const EDGE_LG: DashboardWidgetConfig[] = [
 const toXxl = (items: DashboardWidgetConfig[]) => items.map(i => ({ ...i, x: i.x * 2, w: i.w * 2, maxW: 24 }));
 
 function App() {
-  const trades = useMemo(() => withCopies(buildDemoTrades()), []);
+  const trades = useMemo(() => (MULTI ? withCopies(buildDemoTrades()) : buildDemoTrades()), []);
   const stats = useMemo(() => calculateStats(trades, DEMO_ACCOUNT.initialBalance), [trades]);
   const initial = params.get('view') === 'banner' ? BASE_LG : [...BASE_LG, ...EDGE_LG];
   const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: toXxl(initial) });
