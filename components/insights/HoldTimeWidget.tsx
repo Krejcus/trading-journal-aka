@@ -22,7 +22,7 @@ const bucketName = (b: HoldBucket) => (b.min === 0 || b.max === Infinity ? b.lab
 const CountTick: React.FC<{ x?: number; y?: number; payload?: { value: string }; counts: Record<string, number> }> = ({ x = 0, y = 0, payload, counts }) => (
   <g transform={`translate(${x},${y})`}>
     <text y={9} textAnchor="middle" fontSize={9} fill="var(--text-secondary)">{payload?.value}</text>
-    <text y={20} textAnchor="middle" fontSize={8.5} fill="var(--text-secondary)" opacity={0.65}>{counts[payload?.value ?? ''] ?? 0}×</text>
+    <text y={20} textAnchor="middle" fontSize={9} fill="var(--text-secondary)">{counts[payload?.value ?? ''] ?? 0}×</text>
   </g>
 );
 
@@ -45,7 +45,7 @@ const HoldTimeWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ trade
   return (
     <Shell
       title="Délka obchodu"
-      icon={<Hourglass size={16} className="text-sky-400" />}
+      icon={<Hourglass size={16} className="text-sky-600 dark:text-sky-400" />}
       info="Jak dlouho držíš výhry a ztráty (Ø a medián v minutách) a jak se ti daří podle délky obchodu. Sloupce: součet P&L nebo Ø R v každém koši, pod osou počet obchodů. Nevzaté obchody a obchody bez zadané délky se nepočítají, kopie na více účtech se slučují do jednoho obchodu. Nejlepší/nejhorší koš a tipy až od 5 obchodů v koši."
       right={hasR ? (
         <div className="flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[11px] font-semibold">

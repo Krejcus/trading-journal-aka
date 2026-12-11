@@ -16,21 +16,29 @@ const params = new URLSearchParams(location.search);
 if (params.get('theme') === 'light') { document.documentElement.classList.add('light-theme'); document.body.style.background = '#f1f5f9'; }
 const BASE_LG: DashboardWidgetConfig[] = [
   W('kpi_pnl', 0, 0, 2, 2), W('kpi_winrate', 2, 0, 2, 2), W('kpi_profit_factor', 4, 0, 2, 2), W('kpi_day_winrate', 6, 0, 2, 2), W('avg_win_loss', 8, 0, 4, 2),
-  W('equity', 0, 2, 6, 4), W('calendar', 6, 2, 6, 6),
-  W('hourly_edge', 0, 6, 6, 4),
+  W('equity', 0, 2, 6, 3), W('calendar', 6, 2, 6, 6),
+  W('hourly_edge', 0, 5, 6, 3),
 ];
+// Nové widgety po řádcích se stejnou výškou (výška podle obsahu): konce řádků lícují, mřížka nemá díry.
 const EDGE_LG: DashboardWidgetConfig[] = [
-  W('trader_score', 0, 10, 5, 4), W('auto_insights', 5, 10, 7, 5),
-  W('breakdown_explorer', 0, 14, 5, 5), W('time_heatmap', 5, 15, 7, 4),
-  W('underwater', 0, 19, 6, 4), W('result_distribution', 6, 19, 6, 4),
-  W('stop_rules', 0, 23, 6, 4), W('position_calc', 6, 23, 6, 4), W('year_heatmap', 0, 27, 12, 3), W('excursion_analysis', 0, 30, 8, 5), W('period_compare', 8, 30, 4, 5), W('data_rules', 0, 35, 6, 5), W('review_queue', 6, 35, 6, 5), W('weekly_review', 0, 40, 6, 5), W('mistake_cost', 6, 40, 6, 5), W('setup_scorecard', 0, 45, 8, 5), W('hold_time', 8, 45, 4, 5), W('monthly_goals', 0, 50, 6, 5),
+  W('trader_score', 0, 8, 5, 4), W('time_heatmap', 5, 8, 7, 4),
+  W('auto_insights', 0, 12, 7, 4), W('breakdown_explorer', 7, 12, 5, 4),
+  W('underwater', 0, 16, 6, 4), W('result_distribution', 6, 16, 6, 4),
+  W('year_heatmap', 0, 20, 12, 3),
+  W('excursion_analysis', 0, 23, 7, 5), W('period_compare', 7, 23, 5, 5),
+  W('stop_rules', 0, 28, 6, 4), W('position_calc', 6, 28, 6, 4),
+  W('data_rules', 0, 32, 6, 5), W('review_queue', 6, 32, 6, 5),
+  W('setup_scorecard', 0, 37, 7, 4), W('mistake_cost', 7, 37, 5, 4),
+  W('weekly_review', 0, 41, 4, 6), W('monthly_goals', 4, 41, 4, 6), W('hold_time', 8, 41, 4, 6),
 ];
+/** xxl (24 sloupců, ≥1920 px): stejné rozvržení, jen dvojnásobné šířky — jinak by vše sedělo v levé polovině. */
+const toXxl = (items: DashboardWidgetConfig[]) => items.map(i => ({ ...i, x: i.x * 2, w: i.w * 2, maxW: 24 }));
 
 function App() {
   const trades = useMemo(() => buildDemoTrades(), []);
   const stats = useMemo(() => calculateStats(trades, DEMO_ACCOUNT.initialBalance), [trades]);
   const initial = params.get('view') === 'banner' ? BASE_LG : [...BASE_LG, ...EDGE_LG];
-  const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: initial });
+  const [layouts, setLayouts] = useState<DashboardLayouts>({ lg: initial, xxl: toXxl(initial) });
   const [palette, setPalette] = useState(params.get('view') === 'palette');
   const demoUser = { id: 'demo', email: 'demo@example.com', name: 'Demo', currency: 'USD', language: 'cs' } as never;
   if (params.get('view') === 'history') {

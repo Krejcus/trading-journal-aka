@@ -17,7 +17,7 @@ type Theme = 'dark' | 'light' | 'oled';
 const Segmented = <T extends string | number>({ value, options, onChange }: { value: T; options: readonly (readonly [T, string, string?])[]; onChange: (v: T) => void }) => (
   <div className="flex rounded-xl border border-[var(--border-subtle)] p-0.5 text-[11px] font-semibold">
     {options.map(([id, label, hint]) => (
-      <button key={String(id)} onClick={() => onChange(id)} aria-pressed={value === id} title={hint}
+      <button type="button" key={String(id)} onClick={() => onChange(id)} aria-pressed={value === id} title={hint}
         className={`px-2 py-0.5 rounded-lg whitespace-nowrap transition-colors ${value === id ? 'bg-slate-500/20 text-[var(--text-primary)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-slate-500/10'}`}>{label}</button>
     ))}
   </div>
@@ -37,7 +37,7 @@ const RowBars: React.FC<{ rows: StopRuleRow[] }> = ({ rows }) => {
         const pos = r.metrics.avg >= 0;
         return (
           <div key={r.key} className="grid grid-cols-[minmax(0,1.1fr)_minmax(0,1.6fr)_auto] @max-sm:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_auto] items-center gap-2 rounded-lg px-1.5 py-1 text-[11.5px] transition-colors hover:bg-slate-500/[0.06]" title={`${r.label}: ${r.metrics.trades} obchodů, průměr ${fmtMoney(r.metrics.avg)} na obchod`}>
-            <span className="truncate text-[var(--text-secondary)]">{r.label} <span className="opacity-60">· {r.metrics.trades}</span></span>
+            <span className="truncate text-[var(--text-secondary)]">{r.label} <span>· {r.metrics.trades}</span></span>
             <div className="relative h-2.5 rounded-full bg-slate-500/10">
               <div className="absolute -top-0.5 -bottom-0.5 left-1/2 w-px bg-slate-400/50" />
               <div className="absolute top-0 bottom-0 rounded-full transition-[width,left] duration-300" style={{ left: pos ? '50%' : `${50 - pct}%`, width: `${pct}%`, background: pos ? '#10b981' : '#f43f5e' }} />
@@ -156,7 +156,7 @@ const PositionCalcWidgetView: React.FC<{ theme: Theme }> = () => {
     </label>
   );
   return (
-    <Shell title="Kalkulačka pozice" icon={<Calculator size={16} className="text-violet-400" />}
+    <Shell title="Kalkulačka pozice" icon={<Calculator size={16} className="text-violet-600 dark:text-violet-400" />}
       info="Kolik kontraktů můžeš vzít, aby ztráta na stopu nepřesáhla zvolené riziko. Jen výpočet — nic se neodesílá a nemění se žádné nastavení obchodování.">
       <div className="grid grid-cols-2 gap-2.5">
         <label className="flex flex-col gap-1">
@@ -210,7 +210,7 @@ const ExcursionWidgetView: React.FC<{ trades: Trade[]; theme: Theme; onOpenTrade
   if (a.winnersMaeP80 !== null && a.winnersMaeP80 < 0.5 && a.winners >= 8)
     tips.push(`80 % výher nešlo proti tobě víc než ${fmtR(a.winnersMaeP80)}. Stop možná zbytečně široký; ověř na víc datech.`);
   return (
-    <Shell title="Výstupy a stop (MFE/MAE)" icon={<Crosshair size={16} className="text-fuchsia-400" />}
+    <Shell title="Výstupy a stop (MFE/MAE)" icon={<Crosshair size={16} className="text-fuchsia-600 dark:text-fuchsia-400" />}
       info="Z grafu víme, kam až cena během obchodu došla ve tvůj prospěch (MFE) a proti tobě (MAE), v R. Bod = obchod: vodorovně jak hluboko šel proti tobě, svisle jak daleko šel do zisku. Zelená výhra, červená ztráta. Klik otevře obchod."
       right={<span className="text-[10.5px] text-[var(--text-secondary)] whitespace-nowrap">{a.points.length} obchodů · {Math.round(a.coverage * 100)} % s daty</span>}>
       {a.points.length < EXCURSION_MIN_SAMPLE ? <EmptyNote text={`Zatím málo obchodů s MFE/MAE z grafu (${a.points.length}/${EXCURSION_MIN_SAMPLE}). Doplní se u obchodů z AlphaBridge.`} /> : (
@@ -301,7 +301,7 @@ const PeriodCompareWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ 
   const [days, setDays] = useState<(typeof PERIODS)[number]>(30);
   const c = useMemo(() => periodComparison(trades, days), [trades, days]);
   return (
-    <Shell title="Srovnání období" icon={<ArrowLeftRight size={16} className="text-teal-400" />}
+    <Shell title="Srovnání období" icon={<ArrowLeftRight size={16} className="text-teal-600 dark:text-teal-400" />}
       info="Posledních 7, 30 nebo 90 dní proti stejně dlouhému období před nimi. Zelená změna = zlepšení, červená = zhoršení. U počtu obchodů za den barvu neurčuji, záleží na tvém plánu."
       right={
         <Segmented<typeof days> value={days} onChange={setDays} options={PERIODS.map(p => [p, `${p} d`, `Posledních ${p} dní proti ${p} dním před nimi`] as const)} />
@@ -312,7 +312,7 @@ const PeriodCompareWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ 
             <thead>
               <tr className="text-[10px] uppercase tracking-wider text-[var(--text-secondary)]">
                 <th className="py-1 text-left font-bold" />
-                <th className="py-1 px-1.5 text-right font-bold whitespace-nowrap" title={`${shortDay(c.previous.from)} – ${shortDay(c.previous.to)}`}>Předtím</th>
+                <th className="py-1 px-1.5 text-right font-bold whitespace-nowrap @max-md:hidden" title={`${shortDay(c.previous.from)} – ${shortDay(c.previous.to)}`}>Předtím</th>
                 <th className="py-1 px-1.5 text-right font-bold whitespace-nowrap" title={`${shortDay(c.current.from)} – ${shortDay(c.current.to)}`}>Teď</th>
                 <th className="py-1 pl-1.5 text-right font-bold">Změna</th>
               </tr>
@@ -325,10 +325,10 @@ const PeriodCompareWidgetView: React.FC<{ trades: Trade[]; theme: Theme }> = ({ 
                 return (
                   <tr key={row.label} className="border-t border-[var(--border-subtle)] transition-colors hover:bg-slate-500/[0.06] cursor-help" title={row.hint}>
                     <td className="py-1.5 pr-1.5 text-[var(--text-secondary)] leading-tight">{row.label}</td>
-                    <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)]">{a === null ? '–' : row.fmt(a)}</td>
-                    <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap font-bold text-[var(--text-primary)]">{b === null ? '–' : row.fmt(b)}</td>
+                    <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap text-[var(--text-secondary)] @max-md:hidden">{a === null ? '–' : row.fmt(a)}</td>
+                    <td className="py-1.5 px-1.5 text-right tabular-nums whitespace-nowrap font-bold text-[var(--text-primary)]" title={`Předtím: ${a === null ? '–' : row.fmt(a)}`}>{b === null ? '–' : row.fmt(b)}</td>
                     <td className={`py-1.5 pl-1.5 text-right tabular-nums font-bold whitespace-nowrap ${good === null ? 'text-[var(--text-secondary)]' : good ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
-                      {delta === null ? '–' : Math.abs(delta) < 1e-9 ? '=' : <><span className="hidden @xs:inline">{row.fmtDelta(delta)} </span>{delta > 0 ? '▲' : '▼'}</>}
+                      {delta === null ? '–' : Math.abs(delta) < 1e-9 ? '=' : <><span>{row.fmtDelta(delta)} </span>{delta > 0 ? '▲' : '▼'}</>}
                     </td>
                   </tr>
                 );

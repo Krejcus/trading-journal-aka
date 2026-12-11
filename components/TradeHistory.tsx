@@ -1069,7 +1069,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
           <button
             onClick={() => setShowInvalid(value => !value)}
             aria-expanded={showInvalid}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-bold transition-all active:scale-95 ${showInvalid ? 'bg-amber-500 text-slate-950' : 'border border-amber-500/30 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20'}`}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm font-bold transition-all active:scale-95 ${showInvalid ? 'bg-amber-500 text-slate-950' : isDark ? 'border border-amber-500/30 bg-amber-500/10 text-amber-500 hover:bg-amber-500/20' : 'border border-amber-600/40 bg-amber-50 text-amber-800 hover:bg-amber-100'}`}
             title={`Neplatné obchody a obchody mimo plán: ${invalidCount}, celkem ${usd(invalidPnl)}`}
           >
             <AlertTriangle size={14} /> Mimo plán ({invalidCount})

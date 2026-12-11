@@ -24,8 +24,8 @@ const fmtPf = (v: number | null) => v === null ? '–' : v === Infinity ? '∞' 
 const fmtPct = (v: number | null) => v === null ? '–' : `${Math.round(v)} %`;
 
 export const InfoHint: React.FC<{ text: string }> = ({ text }) => (
-  <span className="relative group/info inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50" tabIndex={0} aria-label={text}>
-    <Info size={13} className="text-[var(--text-secondary)] opacity-50 group-hover/info:opacity-100 group-focus-visible/info:opacity-100 transition-opacity cursor-help" />
+  <span className="relative group/info inline-flex rounded-full outline-none focus-visible:ring-2 focus-visible:ring-violet-500/50" tabIndex={0} role="note" aria-label={text}>
+    <Info size={13} aria-hidden className="text-[var(--text-secondary)] opacity-70 group-hover/info:opacity-100 group-focus-visible/info:opacity-100 transition-opacity cursor-help" />
     <span role="tooltip" className="pointer-events-none absolute left-1/2 top-5 z-50 w-64 max-w-[70vw] -translate-x-1/2 translate-y-1 rounded-xl border border-white/10 bg-[#0b1220]/95 px-3 py-2 text-[11px] font-medium normal-case tracking-normal leading-snug text-slate-200 opacity-0 shadow-2xl backdrop-blur-md transition-all duration-150 group-hover/info:translate-y-0 group-hover/info:opacity-100 group-focus-visible/info:translate-y-0 group-focus-visible/info:opacity-100">
       {text}
     </span>
@@ -33,10 +33,10 @@ export const InfoHint: React.FC<{ text: string }> = ({ text }) => (
 );
 
 export const Shell: React.FC<{ title: string; icon: React.ReactNode; info: string; right?: React.ReactNode; children: React.ReactNode; className?: string }> = ({ title, icon, info, right, children, className }) => (
-  <div className={`group/shell p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel ${className ?? ''}`}>
+  <div className={`group/shell p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel edge-shell ${className ?? ''}`}>
     <div className="flex items-center justify-between gap-x-3 gap-y-2 mb-4 shrink-0 flex-wrap">
       <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] min-w-0">
-        <span className="shrink-0 transition-transform duration-200 group-hover/shell:scale-110">{icon}</span><span className="truncate">{title}</span><InfoHint text={info} />
+        <span aria-hidden className="shrink-0 transition-transform duration-200 group-hover/shell:scale-110">{icon}</span><span className="truncate">{title}</span><InfoHint text={info} />
       </h3>
       {right}
     </div>
@@ -60,7 +60,7 @@ const TraderScoreWidgetView: React.FC<WidgetProps> = ({ trades }) => {
   const tone = scoreTone(score.total ?? 0);
   const weakest = [...score.axes].sort((a, b) => a.score - b.score)[0];
   return (
-    <Shell title="Skóre tradera" icon={<Gauge size={16} className="text-violet-400" />} info="Jedno číslo 0–100 ze šesti os: win rate, profit factor, poměr výhra/ztráta, zotavení z propadu, konzistence dnů a disciplína. Kopie jednoho obchodu na víc účtech se počítají jako jedno rozhodnutí. Šipka = posledních 50 obchodů proti předchozím 50.">
+    <Shell title="Skóre tradera" icon={<Gauge size={16} className="text-violet-600 dark:text-violet-400" />} info="Jedno číslo 0–100 ze šesti os: win rate, profit factor, poměr výhra/ztráta, zotavení z propadu, konzistence dnů a disciplína. Kopie jednoho obchodu na víc účtech se počítají jako jedno rozhodnutí. Šipka = posledních 50 obchodů proti předchozím 50.">
       {score.total === null ? <Empty text={`Skóre se ukáže od ${score.minSample} obchodů (zatím ${score.sample}).`} /> : (
         <div className="flex-1 min-h-0 grid grid-cols-1 @sm:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] gap-3 items-center">
           <div className="flex flex-col items-center justify-center gap-1">
@@ -127,9 +127,9 @@ const InsightsFeedWidgetView: React.FC<WidgetProps> = ({ trades, onOpenTrade }) 
       {!insights.length ? <Empty text="Žádné rizikové vzorce. Takhle dál." /> : (
         <>
           <div className="flex gap-1.5 overflow-x-auto pb-2 shrink-0 no-scrollbar">
-            <button onClick={() => setKind(null)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === null ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>Vše {insights.length}</button>
+            <button type="button" onClick={() => setKind(null)} aria-pressed={kind === null} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === null ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>Vše {insights.length}</button>
             {summary.map(s => (
-              <button key={s.kind} onClick={() => setKind(kind === s.kind ? null : s.kind)} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === s.kind ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
+              <button type="button" key={s.kind} onClick={() => setKind(kind === s.kind ? null : s.kind)} aria-pressed={kind === s.kind} className={`px-2.5 py-1 rounded-full text-[11px] font-semibold whitespace-nowrap border transition-colors ${kind === s.kind ? 'bg-slate-500/15 border-slate-500/30 text-[var(--text-primary)]' : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>
                 {s.title} {s.count} <span className={s.impact < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-400'}>{fmtMoney(s.impact)}</span>
               </button>
             ))}
@@ -192,7 +192,7 @@ const BreakdownWidgetView: React.FC<WidgetProps> = ({ trades }) => {
     </th>
   );
   return (
-    <Shell title="Rozpad výkonu" icon={<LayoutGrid size={16} className="text-sky-400" />}
+    <Shell title="Rozpad výkonu" icon={<LayoutGrid size={16} className="text-sky-600 dark:text-sky-400" />}
       info="Jeden pohled na výsledky rozdělené podle setupu, instrumentu, dne, hodiny, směru, délky držení, velikosti, emocí, chyb nebo dodržení plánu. Klikni na hlavičku sloupce pro řazení."
       right={
         <select value={dim} onChange={e => { setDim(e.target.value as BreakdownDimension); setSort(null); }}
@@ -306,7 +306,7 @@ const UnderwaterWidgetView: React.FC<WidgetProps & { initialBalance?: number }> 
     </div>
   );
   return (
-    <Shell title="Podvodní křivka" icon={<Waves size={16} className="text-cyan-400" />}
+    <Shell title="Podvodní křivka" icon={<Waves size={16} className="text-cyan-600 dark:text-cyan-400" />}
       info="Jak hluboko a jak dlouho jsi pod svým posledním vrcholem účtu (po dnech). Ukazuje, kolik času stojí propady a jak rychle se z nich dostáváš.">
       {u.points.length < 2 ? <Empty text="Potřebuju aspoň dva obchodní dny." /> : (
         <>
@@ -348,7 +348,7 @@ const DistributionWidgetView: React.FC<WidgetProps> = ({ trades }) => {
   const d = useMemo(() => resultDistribution(trades, unit), [trades, unit]);
   const fmtV = (v: number) => d.unit === 'R' ? `${v >= 0 ? '+' : '−'}${Math.abs(v).toFixed(2).replace('.', ',')}R` : fmtMoney(v);
   return (
-    <Shell title="Rozložení výsledků" icon={<BarChart3 size={16} className="text-indigo-400" />}
+    <Shell title="Rozložení výsledků" icon={<BarChart3 size={16} className="text-indigo-600 dark:text-indigo-400" />}
       info="Histogram výsledků obchodů v R (násobcích rizika), případně v dolarech. Zdravý systém má ztráty sevřené kolem −1R a dlouhý pravý ocas. Podíl top 10 % ukazuje, jak moc stojí výsledek na pár obchodech."
       right={
         <div className="flex rounded-xl border border-[var(--border-subtle)] overflow-hidden text-[11px] font-semibold">

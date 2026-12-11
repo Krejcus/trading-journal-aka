@@ -58,10 +58,10 @@ const SetupScorecardWidgetView: React.FC<{
   const cols = 'grid-cols-[minmax(0,1.4fr)_2.6rem_3rem_3.6rem_4.6rem_4.8rem_1.4rem_6.6rem] @max-lg:grid-cols-[minmax(0,1.4fr)_2.6rem_3rem_4.6rem_1.4rem_6.6rem] @max-sm:grid-cols-[minmax(0,1fr)_3.3rem_5.9rem] @max-sm:gap-1.5';
 
   return (
-    <div className="p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel">
-      <div className="flex items-center justify-between gap-x-3 gap-y-2 mb-3 shrink-0 flex-wrap">
+    <div className="p-5 md:p-6 rounded-[32px] flex flex-col h-full min-h-0 overflow-hidden glass-panel edge-shell">
+      <div className="flex items-center justify-between gap-x-3 gap-y-2 mb-4 shrink-0 flex-wrap">
         <h3 className="text-[13px] font-bold flex items-center gap-2 text-[var(--text-primary)] min-w-0">
-          <BookOpenCheck size={16} className={light ? 'text-indigo-600' : 'text-indigo-400'} /><span className="truncate">Playbook: které setupy držet</span>
+          <BookOpenCheck size={16} aria-hidden className={`shrink-0 ${light ? 'text-indigo-600' : 'text-indigo-400'}`} /><span className="truncate">Playbook: které setupy držet</span>
           <InfoHint text={`Setup = signál obchodu. Expectancy = průměrný výsledek na obchod v $. Nevzaté obchody se nepočítají, kopie na více účtech se slučují. ${SCORECARD_RULES} Verdikt je jen vodítko k review, nic se nemění samo.`} />
         </h3>
         {rows.length > 0 && (
@@ -79,7 +79,7 @@ const SetupScorecardWidgetView: React.FC<{
           </div>
         ) : (
           <div className="flex-1 min-h-0 overflow-y-auto pr-1 space-y-0.5">
-            <div className={`grid ${cols} gap-2 px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)] opacity-70`}>
+            <div className={`grid ${cols} gap-2 px-1.5 pb-1 text-[10px] font-bold uppercase tracking-wide text-[var(--text-secondary)]`}>
               <span className="truncate">Setup · vzorek</span>
               <span className="text-right @max-sm:hidden">Obch.</span>
               <span className="text-right @max-sm:hidden">WR</span>
@@ -100,7 +100,7 @@ const SetupScorecardWidgetView: React.FC<{
                 <span className="min-w-0 flex items-center gap-1.5" title={`Vzorek: ${SAMPLE_LABEL[r.sample]} (${r.trades} obchodů; pod ${SCORECARD_SAMPLE_OK} málo, od ${SCORECARD_SAMPLE_SOLID} dost)`}>
                   <SampleBars level={r.sample} />
                   <span className="truncate font-semibold text-[var(--text-primary)]">{r.setup}</span>
-                  <span className="hidden @max-sm:inline shrink-0 text-[10px] text-[var(--text-secondary)] opacity-70 tabular-nums">· {r.trades}</span>
+                  <span className="hidden @max-sm:inline shrink-0 text-[10px] text-[var(--text-secondary)] tabular-nums">· {r.trades}</span>
                 </span>
                 <span className="tabular-nums text-right text-[var(--text-secondary)] @max-sm:hidden">{r.trades}</span>
                 <span className="tabular-nums text-right text-[var(--text-secondary)] @max-sm:hidden">{fmtPct(r.winRate)}</span>
