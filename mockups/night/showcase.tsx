@@ -13,6 +13,8 @@ const W = (id: string, x: number, y: number, w: number, h: number, extra: Partia
   ({ id, label: id, visible: true, x, y, w, h, minW: 2, minH: 2, maxW: 12, maxH: 10, ...extra });
 
 const params = new URLSearchParams(location.search);
+/** Ukázková data končí 10. 12. 2026: briefing „teď“ = ten den večer (dnes zatím = 10. 12., včera = 9. 12.). */
+const BRIEFING_NOW = new Date(2026, 11, 10, 22, 0).getTime();
 if (params.get('theme') === 'light') { document.documentElement.classList.add('light-theme'); document.body.style.background = '#f1f5f9'; }
 const BASE_LG: DashboardWidgetConfig[] = [
   W('kpi_pnl', 0, 0, 2, 2), W('kpi_winrate', 2, 0, 2, 2), W('kpi_profit_factor', 4, 0, 2, 2), W('kpi_day_winrate', 6, 0, 2, 2), W('avg_win_loss', 8, 0, 4, 2),
@@ -26,7 +28,7 @@ const EDGE_LG: DashboardWidgetConfig[] = [
   W('underwater', 0, 16, 6, 4), W('result_distribution', 6, 16, 6, 4),
   W('year_heatmap', 0, 20, 12, 3),
   W('excursion_analysis', 0, 23, 7, 5), W('period_compare', 7, 23, 5, 5),
-  W('stop_rules', 0, 28, 6, 4), W('position_calc', 6, 28, 6, 4),
+  W('today_briefing', 0, 28, 4, 5), W('stop_rules', 4, 28, 4, 5), W('position_calc', 8, 28, 4, 5),
   W('data_rules', 0, 32, 6, 5), W('review_queue', 6, 32, 6, 5),
   W('setup_scorecard', 0, 37, 7, 4), W('mistake_cost', 7, 37, 5, 4),
   W('weekly_review', 0, 41, 4, 6), W('monthly_goals', 4, 41, 4, 6), W('hold_time', 8, 41, 4, 6),
@@ -57,7 +59,7 @@ function App() {
       <Dashboard
         stats={stats} theme={(params.get('theme') as 'dark' | 'light') || 'dark'} preps={buildDemoPreps(trades)} reviews={buildDemoReviews(trades)}
         layouts={layouts} sessions={[]} ironRules={[]} onUpdateLayouts={setLayouts} isEditing={false} accounts={[DEMO_ACCOUNT]} emotions={[]}
-        viewMode="individual" exchangeRates={null} allTrades={trades} user={{ id: 'demo', email: 'demo@example.com', name: 'Demo', currency: 'USD', language: 'cs' } as never}
+        viewMode="individual" exchangeRates={null} briefingNow={BRIEFING_NOW} allTrades={trades} user={{ id: 'demo', email: 'demo@example.com', name: 'Demo', currency: 'USD', language: 'cs' } as never}
       />
     </div>
   );
