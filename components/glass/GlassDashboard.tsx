@@ -16,14 +16,14 @@ import { Switch } from '../liquid-glass/controls/Switch';
 import type { Trade } from '../../types';
 import type { GlassOptics } from '../liquid-glass/glass-layer';
 
-// „Výrazné“ sklo pro karty: lesklý okraj, odlesk a světlo jako u tlačítek, lom jen
-// u hrany (bendCurve), takže střed s čísly zůstává klidný.
-const STRONG: GlassOptics = {
-  bendMode: 'radial', refraction: 1.6, bendDepth: 0.55, bendCurve: 8, dispersion: 0.08, saturation: 1.6,
-  light: 0.9, rim: 1.2, fresnel: 0.9, reflection: 0.8, cursorLight: true,
-  borderAlpha: 0.4, borderColor: '#ffffff', dark: { tint: 0.42, borderAlpha: 0.55 },
+// Kompromis pro malé KPI karty: světlý okraj a statický odlesk, lom jen nepatrný
+// u samé hrany, bez světla za kurzorem (to nutí sklo překreslovat při každém pohybu).
+const RIM: GlassOptics = {
+  bendMode: 'radial', refraction: 0.6, bendDepth: 0.35, bendCurve: 14, dispersion: 0, saturation: 1.5,
+  light: 0.45, rim: 0.9, fresnel: 0.6, reflection: 0.35, cursorLight: false,
+  borderAlpha: 0.32, borderColor: '#ffffff', dark: { borderAlpha: 0.5 },
 };
-export type GlassLook = 'soft' | 'strong';
+export type GlassLook = 'soft' | 'rim';
 const LookCtx = React.createContext<GlassLook>('soft');
 
 const fmt = (v: number, digits = 0) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v);
@@ -70,10 +70,10 @@ function makeFmt(stats: TradeStats, unit: Unit): Fmt {
 
 type Detail = { title: string; description?: string; rows?: [string, React.ReactNode][]; trades?: Trade[]; actions?: boolean } | null;
 
-function Card({ className = '', children, onOpen }: { className?: string; children: React.ReactNode; onOpen?: () => void }) {
+function Card({ className = '', children, onOpen, kpi = false }: { className?: string; children: React.ReactNode; onOpen?: () => void; kpi?: boolean }) {
   const look = React.useContext(LookCtx);
   return (
-    <GlassCard {...(look === 'strong' ? { optics: STRONG, tint: 0.5, blur: 6 } : {})} className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
+    <GlassCard {...(look === 'rim' && kpi ? { optics: RIM } : {})} className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
       <div className="contents" onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>{children}</div>
     </GlassCard>
   );
@@ -163,7 +163,7 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
   const sorted = [...stats.trades].sort((x, y) => y.pnl - x.pnl);
   return (
     <>
-      <Card className="col-span-2 flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
+      <Card kpi className="col-span-2 flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
         title: 'Net P&L', description: 'Z čeho se výsledek skládá',
         rows: [['Obchody', C(stats.tradePnL)], ['Korekce', C(stats.financialAdjustments)], ['Výplaty', C(stats.payouts)], ['Hrubý zisk', C(stats.grossProfit)], ['Hrubá ztráta', C(-Math.abs(stats.grossLoss))], ['Nejlepší obchod', C(stats.maxWin)], ['Nejhorší obchod', C(stats.maxLoss)]],
         trades: [...sorted.slice(0, 3), ...sorted.slice(-2)],
@@ -174,7 +174,7 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
         </div>
         <div className="text-[12px] opacity-55"><Count value={stats.totalTrades} format={int} /> obchodů</div>
       </Card>
-      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
+      <Card kpi className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
         title: 'Trade win %', description: 'Výhry, prohry a série',
         rows: [['Výhry', C(stats.winningTrades, int)], ['Prohry', C(stats.losingTrades, int)], ['Break-even', C(stats.breakEvenTrades, int)], ['Nejdelší série výher', C(stats.maxConsecutiveWins, int)], ['Nejdelší série proher', C(stats.maxConsecutiveLosses, int)], ['Long win %', C(stats.longStats.winRate, pct1)], ['Short win %', C(stats.shortStats.winRate, pct1)]],
       })}>
@@ -182,7 +182,7 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
         <div className="text-[26px] font-semibold tabular-nums"><Count value={stats.winRate} format={pct1} /></div>
         <Arc value={stats.winRate / 100} a={stats.winningTrades} b={stats.losingTrades} />
       </Card>
-      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
+      <Card kpi className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
         title: 'Profit factor', description: 'Hrubý zisk děleno hrubou ztrátou',
         rows: [['Hrubý zisk', C(stats.grossProfit)], ['Hrubá ztráta', C(-Math.abs(stats.grossLoss))], ['Long P&L', C(stats.longStats.pnl)], ['Short P&L', C(stats.shortStats.pnl)], ['SQN', C(stats.sqn, dec2)], ['Sharpe', C(stats.sharpeRatio, dec2)]],
       })}>
@@ -190,7 +190,7 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
         <Ring value={pf / (pf + 1)} label={<Count value={pf} format={dec2} />} segs={[['Hrubý zisk', C(stats.grossProfit)], ['Hrubá ztráta', C(-Math.abs(stats.grossLoss))]]} />
         <div className="text-[12px] opacity-55">{C(stats.grossProfit)} / {C(-Math.abs(stats.grossLoss))}</div>
       </Card>
-      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
+      <Card kpi className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
         title: 'Day win %', description: 'Zelené a červené dny',
         rows: [['Zelené dny', C(stats.winningDays, int)], ['Červené dny', C(stats.losingDays, int)], ['Nulové dny', C(stats.breakEvenDays, int)], ['Aktuální série dnů', C(stats.currentDayStreak, int)], ['Nejdelší zelená série', C(stats.maxWinningDayStreak, int)], ['Nejdelší červená série', C(stats.maxLosingDayStreak, int)]],
       })}>
@@ -198,12 +198,12 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
         <div className="text-[26px] font-semibold tabular-nums"><Count value={stats.dayWinRate} format={pct1} /></div>
         <Arc value={stats.dayWinRate / 100} a={stats.winningDays} b={stats.losingDays} labels={['Zelené dny', 'Červené dny']} />
       </Card>
-      <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => toast('DD prostor', { description: 'Nastav drawdown limit u účtu v Nastavení, pak tu uvidíš rezervu.' })}>
+      <Card kpi className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => toast('DD prostor', { description: 'Nastav drawdown limit u účtu v Nastavení, pak tu uvidíš rezervu.' })}>
         <Title info={['DD prostor', 'Kolik ti zbývá do drawdown limitu prop firmy.']}>DD prostor</Title>
         <div className="text-[26px] font-semibold tabular-nums">—</div>
         <div className="text-[12px] opacity-55">Nastav drawdown u účtu</div>
       </Card>
-      <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
+      <Card kpi className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
         title: 'Avg win / loss', description: 'Průměrná výhra proti průměrné ztrátě',
         rows: [['Průměrná výhra', C(stats.avgWin)], ['Průměrná ztráta', C(stats.avgLoss)], ['Poměr', C(ratio, dec2)], ['Průměrné RR', C(stats.avgRR, dec2)], ['Délka výher', mins(stats.avgDurationWin)], ['Délka proher', mins(stats.avgDurationLoss)]],
       })}>

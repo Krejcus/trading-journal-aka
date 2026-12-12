@@ -141,7 +141,7 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
                 <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Setupy</div>
                   <div className="flex flex-col gap-1.5">{SETUPS.map(x => <Checkbox key={x} label={x} checked={f.setups.includes(x)} color="#0ea5e9" onChange={on => set({ setups: on ? [...f.setups, x] : f.setups.filter(y => y !== x) })} />)}</div></div>
                 <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Sklo karet</div>
-                  <GlassTabs aria-label="Sklo" size="sm" value={f.look} onValueChange={v => set({ look: v as GlassLook })} options={[{ value: 'soft', label: 'Jemné' }, { value: 'strong', label: 'Výrazné' }]} /></div>
+                  <GlassTabs aria-label="Sklo" size="sm" value={f.look} onValueChange={v => set({ look: v as GlassLook })} options={[{ value: 'soft', label: 'Matné' }, { value: 'rim', label: 'Okraj' }]} /></div>
                 {active > 0 && <GlassButton size="sm" onClick={() => set({ dir: 'all', setups: SETUPS })}>Zrušit filtry</GlassButton>}
               </div>
             </GlassPopoverContent>
@@ -167,7 +167,7 @@ function Dock() {
 }
 
 function GlassShell({ theme, onTheme }: { theme: 'dark' | 'light'; onTheme: () => void }) {
-  const [f, setF] = useState<Filters>({ mode: 'all', period: 'all', dir: 'all', setups: SETUPS, unit: 'usd', look: 'soft' });
+  const [f, setF] = useState<Filters>({ mode: 'all', period: 'all', dir: 'all', setups: SETUPS, unit: 'usd', look: 'rim' });
   const set = (p: Partial<Filters>) => setF(x => ({ ...x, ...p }));
   const [hidden, setHidden] = useState(false);
   const lastY = React.useRef(0);
