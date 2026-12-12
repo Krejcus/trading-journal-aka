@@ -169,16 +169,22 @@ describe('LIVE → Graf: živá pozice ve štítcích jako návrh', () => {
     expect(liveLineMoveBlockReason(summary(), 'takeProfit', 28965)).toMatch(/dál od trhu/);
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28990)).toBeNull();
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28955)).toMatch(/nad TP/);
-    expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28961)).toMatch(/ticků/);
+    expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28961)).toBeNull(); // tick před trhem (12. 12.: pojistka 8 ticků odstupu pryč)
+    expect(liveLineMoveBlockReason(summary({ mark: 28962, target: 28900 }), 'stopLoss', 28960)).toBeNull(); // 8 ticků za trhem = zavřít
+    expect(liveLineMoveBlockReason(summary({ mark: 28962.25, target: 28900 }), 'stopLoss', 28960)).toMatch(/za trhem/);
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28970)).toBeNull();
     expect(liveLineMoveBlockReason(summary({ mark: null }), 'stopLoss', 28980)).toMatch(/není známá/);
     expect(liveLineMoveBlockReason(summary({ kind: 'pending' }), 'stopLoss', 28990)).toMatch(/vyplněné/);
   });
 
-  it('BE: cena leadera na tick, blokace bez ceny trhu / blízko trhu / už na BE', () => {
-    expect(liveBreakEven(summary(), 28975.5)).toEqual({ price: 28975.5, blocked: null });
-    expect(liveBreakEven(summary({ mark: 28974 }), 28975.5).blocked).toMatch(/ticků/);
-    expect(liveBreakEven(summary({ stop: 28975.5 }), 28975.5).blocked).toMatch(/už je na BE/);
+  it('BE+2: vstup + 2 ticky do zisku; u trhu i těsně za ním projde (zavře se), dál a bez ceny ne; už na BE', () => {
+    expect(liveBreakEven(summary(), 28975.5)).toEqual({ price: 28975, blocked: null });
+    expect(liveBreakEven(summary({ mark: 28974 }), 28975.5).blocked).toBeNull();
+    expect(liveBreakEven(summary({ mark: 28977 }), 28975.5).blocked).toBeNull(); // 8 ticků za trhem → zavřít
+    expect(liveBreakEven(summary({ mark: 28977.25 }), 28975.5).blocked).toMatch(/za trhem/);
+    expect(liveBreakEven(summary({ mark: null }), 28975.5).blocked).toMatch(/není známá/);
+    expect(liveBreakEven(summary({ stop: 28975 }), 28975.5).blocked).toMatch(/už je na BE\+2/);
+    expect(liveBreakEven(summary({ stop: 28970 }), 28975.5).blocked).toMatch(/v zisku za BE\+2/);
     expect(liveBreakEven(summary(), null).blocked).toMatch(/není známý/);
   });
 

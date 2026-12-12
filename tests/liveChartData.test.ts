@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import {
   buildLiveTradeGroup, copierArmedForRules, copierProvablyOff, liveAccountPositionText, liveChartDisarm, liveTradeGroupKey, shortAccountLabel,
 } from '../lib/liveTradeGroupSource';
-import { breakEvenStop, liveChartPosition, tightenBlockReason, TIGHTEN_MIN_TICKS } from '../lib/liveChartPosition';
+import { breakEvenStop, liveChartPosition, STOP_THROUGH_CLOSE_TICKS, tightenBlockReason, TIGHTEN_MIN_TICKS } from '../lib/liveChartPosition';
 import { EMPTY_JOURNAL_LIVE_VIEW, type JournalLiveView } from '../lib/journalLivePosition';
 import { limitAccounts, participatingFollowers, soloTradeBlockReason, targetMultiplier } from '../lib/liveTradeTarget';
 import type { LiveAccount, LiveOrder } from '../services/tradecopiaLiveService';
@@ -171,15 +171,18 @@ describe('LIVE → Graf: SL na BE a pojistka utažení (fáze 2c, jen UI)', () =
     expect(breakEvenStop('long', null)).toBeNull();
   });
 
-  it('utažení jen s cenou od brokera a aspoň N ticků od trhu; posun dál od trhu bez pojistky', () => {
-    const gap = TIGHTEN_MIN_TICKS * 0.25;
+  it('utažení jen s cenou od brokera; do trhu a nejvýš 8 ticků za něj projde (za trhem = zavřít), dál ne (12. 12. 2026)', () => {
+    const through = STOP_THROUGH_CLOSE_TICKS * 0.25;
     expect(tightenBlockReason('long', 29000, 28990, null)).toBeNull();
     expect(tightenBlockReason('long', 29000, 29010, null)).toMatch(/není známá/);
-    expect(tightenBlockReason('long', 29000, 29010, 29010 + gap)).toBeNull();
-    expect(tightenBlockReason('long', 29000, 29010, 29010 + gap - 0.25)).toMatch(/ticků/);
-    expect(tightenBlockReason('long', 29000, 29020, 29010)).toMatch(/ticků/);
-    expect(tightenBlockReason('short', 29100, 29090, 29090 - gap)).toBeNull();
-    expect(tightenBlockReason('short', 29100, 29090, 29090 - gap + 0.25)).toMatch(/ticků/);
+    expect(tightenBlockReason('long', 29000, 29010, 29010 + TIGHTEN_MIN_TICKS * 0.25)).toBeNull();
+    expect(tightenBlockReason('long', 29000, 29010, 29010.25)).toBeNull(); // tick před trhem
+    expect(tightenBlockReason('long', 29000, 29010, 29010)).toBeNull(); // na trhu → služba odmítne, appka zavře
+    expect(tightenBlockReason('long', 29000, 29010, 29010 - through)).toBeNull();
+    expect(tightenBlockReason('long', 29000, 29010, 29010 - through - 0.25)).toMatch(/za trhem/);
+    expect(tightenBlockReason('short', 29100, 29090, 29089.75)).toBeNull();
+    expect(tightenBlockReason('short', 29100, 29090, 29090 + through)).toBeNull();
+    expect(tightenBlockReason('short', 29100, 29090, 29090 + through + 0.25)).toMatch(/za trhem/);
     expect(tightenBlockReason('short', 29100, 29110, null)).toBeNull();
   });
 });

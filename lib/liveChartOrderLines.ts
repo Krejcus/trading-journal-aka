@@ -1,5 +1,5 @@
 import type { BacktestChartOrderLine } from '../services/backtestOrderLines';
-import { MNQ_TICK, TIGHTEN_MIN_TICKS, breakEvenStop, liveShownOpenPnl, tightenBlockReason, type LiveChartPositionSummary } from './liveChartPosition';
+import { BE_PLUS_TICKS, MNQ_TICK, TIGHTEN_MIN_TICKS, breakEvenStop, liveShownOpenPnl, tightenBlockReason, type LiveChartPositionSummary } from './liveChartPosition';
 import { pendingLegSideProblem } from './leaderOrderManage';
 import { liveUnverifiedActionBlock } from './liveChartRiskPolicy';
 import { liveBareLineId } from './liveBareCloseUi';
@@ -149,7 +149,10 @@ export function liveLineMoveBlockReason(
 
 /** Stav tlačítka BE na štítku pozice. */
 export function liveBreakEven(summary: LiveChartPositionSummary, entryAvg: number | null): { price: number | null; blocked: string | null } {
-  const price = breakEvenStop(summary.side, entryAvg);
+  // BE+2: vstup + 2 ticky do zisku (Filip 12. 12.). Když je trh už za touto cenou (do 8 ticků), služba posun odmítne
+  // a appka pozici zavře (`stopMoveExitReason`).
+  const be = breakEvenStop(summary.side, entryAvg);
+  const price = be == null ? null : Math.round((be + (summary.side === 'long' ? 1 : -1) * BE_PLUS_TICKS * MNQ_TICK) / MNQ_TICK) * MNQ_TICK;
   if (summary.kind !== 'position') return { price: null, blocked: 'BE jde až u vyplněné pozice.' };
   // Neověřená pozice: BE jen jako utažení SL (ne rozšíření).
   const policy = price != null ? liveUnverifiedActionBlock(summary, { kind: 'move-stop', newPrice: price }) : null;
@@ -157,7 +160,9 @@ export function liveBreakEven(summary: LiveChartPositionSummary, entryAvg: numbe
   // Rozjeté SL nohy (pozice z přikoupení) = žádná jedna cena SL: BE nejde, místo tichého kliknutí důvod.
   if (summary.stop == null) return { price, blocked: 'SL pozice není na jedné ceně (nebo není známý) — BE teď nejde.' };
   if (price == null) return { price, blocked: 'Průměrný vstup leadera není známý.' };
-  if (summary.stop != null && price === summary.stop) return { price, blocked: 'SL už je na BE.' };
+  if (summary.stop != null && price === summary.stop) return { price, blocked: 'SL už je na BE+2.' };
+  // SL už je dál v zisku než BE+2: tlačítko by ochranu povolilo (kritik 12. 12.).
+  if (summary.stop != null && (summary.side === 'long' ? summary.stop > price : summary.stop < price)) return { price, blocked: 'SL už je v zisku za BE+2.' };
   return { price, blocked: tightenBlockReason(summary.side, summary.stop, price, summary.mark) };
 }
 
@@ -238,8 +243,8 @@ function positionLines(summary: LiveChartPositionSummary, controls: LivePosition
     // Všechno jedním kliknutím (Filip 5. 11.); dvojklik a změněnou čáru hlídá `liveLineClick` overlaye.
     ...(be && position ? {
       actions: [{
-        id: 'break-even', label: 'BE', disabled: be.blocked != null,
-        title: be.blocked ?? `SL na BE leadera ${be.price?.toFixed(2)} (bez poplatků)`,
+        id: 'break-even', label: 'BE+2', disabled: be.blocked != null,
+        title: be.blocked ?? `SL na BE+2 leadera ${be.price?.toFixed(2)} (bez poplatků); je-li trh už za ní, pozice se zavře`,
       }],
     } : {}),
     // Tah nové nohy z čáry pozice ukazuje výsledek v USD hned při prvním natažení (Filip 8. 12.).

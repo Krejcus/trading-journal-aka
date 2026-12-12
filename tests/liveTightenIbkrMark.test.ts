@@ -22,9 +22,10 @@ describe('pojistka utažení SL / BE: cena z IBKR, když P&L brokera chybí (2. 
     expect((withIbkrTightenMark(summary(null), 'MNQH7', ibkr(), NOW) as { mark: number | null }).mark).toBeNull();
   });
 
-  it('BE: bez ceny blokované, s IBKR ≥ 8 ticků nad BE povolené, blíž blokované', () => {
+  it('BE+2: bez ceny blokované, s IBKR povolené i těsně u trhu, víc než 8 ticků za trhem blokované', () => {
     expect(liveBreakEven(summary(null), 25_000).blocked).toMatch(/není známá/);
     expect(liveBreakEven(withIbkrTightenMark(summary(null), 'MNQZ6', ibkr({ price: 25_002 }), NOW), 25_000).blocked).toBeNull();
-    expect(liveBreakEven(withIbkrTightenMark(summary(null), 'MNQZ6', ibkr({ price: 25_001.75 }), NOW), 25_000).blocked).toMatch(/8 ticků/);
+    expect(liveBreakEven(withIbkrTightenMark(summary(null), 'MNQZ6', ibkr({ price: 25_001.75 }), NOW), 25_000).blocked).toBeNull();
+    expect(liveBreakEven(withIbkrTightenMark(summary(null), 'MNQZ6', ibkr({ price: 24_998.25 }), NOW), 25_000).blocked).toMatch(/za trhem/);
   });
 });

@@ -81,6 +81,16 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-12 — Claude: tlačítko BE = BE+2, SL smí až k trhu (NENASAZENO, PR 100)
+
+- **Filip 12. 12. (karta „Jak má fungovat automatický break-even?“ → „Jen tlačítko BE+2“):** žádná automatika; tlačítko
+  BE na čáře pozice (a Shift+E) posune SL na průměrný vstup + 2 ticky do zisku (`BE_PLUS_TICKS`); když je trh už za
+  touto cenou (do 8 ticků), služba posun odmítne a appka pozici zavře (zápis 11. 12. níže). SL už v zisku za BE+2 = blok.
+- **Pojistka utažení SL (`tightenBlockReason`):** dřív odstup ≥ 8 ticků od trhu („kopírka by followerům nestihla“) —
+  to právě bránilo BE „hned“. Teď blokuje jen bez ceny trhu nebo víc než 8 ticků ZA trhem; followery s neprošlým
+  posunem zavře kopírka po výstupu leadera. TP pojistka beze změny. Kritik: OK s výhradami (častější vypnutí kopírky
+  při SL těsně u trhu — vědomé; restart mezi odmítnutím a výstupem leadera neověřen, `restored` zavření odmítá).
+
 ### 2026-12-11 — Claude: SL posunutý za trh = zavřít pozici (appka, NENASAZENO, PR 100)
 
 - **Filip 11. 12. (projektový chat, „Asi ano“ na návrh):** když posune SL (typicky na BE) a cena je už za ním, má se

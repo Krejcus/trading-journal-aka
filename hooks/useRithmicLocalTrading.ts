@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveTradingCopyEvent, LiveTradingMarketData } from '../components/LiveTradingScreen';
 import type { LiveCandleFeed } from '../lib/liveCandleFeed';
 import type { LiveChartPosition, LiveChartPositionSummary } from '../lib/liveChartPosition';
+import { STOP_THROUGH_CLOSE_TICKS } from '../lib/liveChartPosition';
 import type { LiveEntryPreviewDraft } from '../lib/leaderEntryPreview';
 import type { LeaderEntryPlaceResult } from '../lib/leaderEntryPlace';
 import type { LeaderOrderManageAction, LeaderOrderManageResult } from '../lib/leaderOrderManage';
@@ -158,8 +159,7 @@ export function rithmicFlattenReply(reply: Reply): Reply {
   return { ok: false, sent: 'unknown', error: reason ?? 'Výsledek zavření není znám — ověř stav.' };
 }
 
-/** Nejvýš o kolik ticků za trhem smí být nový SL, aby se posun bral jako „ven teď“ (dál = spíš omyl, jen chyba). */
-export const STOP_THROUGH_CLOSE_TICKS = 8;
+export { STOP_THROUGH_CLOSE_TICKS };
 
 /**
  * Posun SL, který se nedá provést, protože trh už je za novou cenou (11. 12. 2026, Filip: „posunu SL na BE a cena tam

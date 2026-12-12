@@ -236,7 +236,8 @@ describe('U10 list správy: záměry (číslo, BE, BE + n, BE s poplatky)', () =
   it('SL 30 ticků od průměru: „co jsem viděl“ = SL z read modelu', () => {
     expect(plans().move).toEqual({ ok: true, intent: expect.objectContaining({ action: 'move-stop', expectPrice: 24_990, newPrice: 24_992.5, direction: 'tighten' }) });
     expect(plans({ value: 70 }).move).toMatchObject({ ok: true, intent: { newPrice: 24_982.5, direction: 'loosen' } });
-    expect(plans({ units: 'price', value: 25_009 }).move).toMatchObject({ ok: false, reason: expect.stringMatching(/8 ticků/) });
+    expect(plans({ units: 'price', value: 25_009 }).move).toMatchObject({ ok: true }); // tick před trhem (12. 12.)
+    expect(plans({ units: 'price', value: 25_012.25 }).move).toMatchObject({ ok: false, reason: expect.stringMatching(/za trhem/) });
     expect(plans({ value: null }).move).toMatchObject({ ok: false, reason: 'Zadej číslo.' });
     expect(plans({ summary: null }).move).toMatchObject({ ok: false, reason: 'Pozice leadera není známá.' });
   });

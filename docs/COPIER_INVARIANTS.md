@@ -2517,6 +2517,10 @@ existující ochranu.
   Brzda během zápisu = výsledek přizná původní SL followerů. Odmítnutý modify
   followera jde stávající cestou (jen správa u nativního OSO, jinak fail-closed),
   žádná nová výjimka. UI pojistka (8 ticků od ceny z P&L brokera) jen blokuje.
+  **Rithmic 12. 12. 2026 (Filip, BE+2):** UI pojistka už odstup 8 ticků nevyžaduje — SL smí až k trhu a nejvýš
+  `STOP_THROUGH_CLOSE_TICKS` (8) za něj; za trhem služba posun odmítne a appka pozici zavře jako Zavřít
+  (`stopMoveExitReason`, jen uživatelův posun SL, krytí celé pozice, stejný účet a kontrakt). Followery, kterým posun
+  u trhu nedojde, zavře kopírka po úplném výstupu leadera (`closeAfterLeader`, důkaz původu). Tlačítko BE = BE+2.
   **BE / utažení bez ceny z P&L (2. 11. 2026, noční test: BE nešlo ani jednou):** UI pojistka smí místo
   chybějící ceny z P&L brokera vzít čerstvou kotaci IBKR (≤ 3 s) téhož konkrétního kontraktu pozice
   (`lib/liveChartPosition.ts:withIbkrTightenMark`; TradingView/kontinuální nikdy; při akci se vyhodnotí
