@@ -10,7 +10,6 @@ import { GlassCounter } from '../liquid-glass/glass-counter';
 import { GlassTabs } from '../liquid-glass/glass-tabs';
 import { GlassButton } from '../liquid-glass/glass-button';
 import { GlassDialog, GlassDialogContent, GlassDialogTitle, GlassDialogDescription, GlassDialogFooter, GlassDialogClose } from '../liquid-glass/glass-dialog';
-import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle, GlassPopoverDescription } from '../liquid-glass/glass-popover';
 import { GlassToaster, toast } from '../liquid-glass/glass-toast';
 import { Switch } from '../liquid-glass/controls/Switch';
 import type { Trade } from '../../types';
@@ -83,25 +82,42 @@ type Detail = { title: string; description?: string; rows?: [string, React.React
 // Karty jsou lehké CSS sklo (rozmazání pozadí + jemný okraj), ne WebGL: osm velkých WebGL
 // ploch naráz se při scrollu a animacích sekalo. WebGL zůstává jen na malých ovládacích prvcích.
 export const CSS_GLASS = 'css-glass';
+// Safari (a WebKit na iPhonu) přepočítává rozmazání i WebGL sklo při scrollu draze.
+export const IS_SAFARI = typeof navigator !== 'undefined' && /^((?!chrome|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+if (IS_SAFARI && typeof document !== 'undefined') document.documentElement.classList.add('is-safari');
+/** V Safari lehký CSS přepínač s klouzající pilulkou, jinde tekuté sklo knihovny. */
+export function LightTabs(props: React.ComponentProps<typeof GlassTabs>) {
+  const { value, onValueChange, options, className = "" } = props as unknown as { value: string; onValueChange: (v: string) => void; options: { value: string; label: React.ReactNode; 'aria-label'?: string }[]; className?: string };
+  if (!IS_SAFARI) return <GlassTabs {...props} />;
+  const i = Math.max(0, options.findIndex(o => o.value === value));
+  return (
+    <div role="tablist" aria-label={props['aria-label']} className={`relative grid rounded-full bg-current/[0.08] p-1 ${className}`} style={{ gridTemplateColumns: `repeat(${options.length}, minmax(0, auto))` }}>
+      <span aria-hidden className="absolute inset-y-1 rounded-full bg-white/80 shadow dark:bg-white/15" style={{ left: `calc(4px + ${i} * (100% - 8px) / ${options.length})`, width: `calc((100% - 8px) / ${options.length})`, transition: 'left .45s cubic-bezier(.3,1.4,.5,1)' }} />
+      {options.map(o => <button key={o.value} type="button" role="tab" aria-selected={o.value === value} aria-label={o['aria-label']} onClick={() => onValueChange(o.value)} className={`relative z-10 rounded-full px-3 py-1.5 text-[13px] font-semibold transition-opacity ${o.value === value ? '' : 'opacity-60'}`}>{o.label}</button>)}
+    </div>
+  );
+}
 function Card({ className = '', children, onOpen }: { className?: string; children: React.ReactNode; onOpen?: () => void; kpi?: boolean }) {
   const oled = React.useContext(OledCtx);
   return (
-    <div className={`${CSS_GLASS} ${oled ? 'css-glass-oled' : ''} relative rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}
+    <div className={`${CSS_GLASS} ${oled ? "css-glass-oled" : ""} relative rounded-lg p-5 hover:z-20 focus-within:z-20 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}
       onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>
       {children}
     </div>
   );
 }
+// Vysvětlivka je lehké CSS okénko (ne WebGL popover): osm WebGL prvků navíc Safari brzdilo.
 function Info({ title, children }: { title: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
   return (
-    <span onClick={e => e.stopPropagation()} className="inline-flex">
-      <GlassPopover>
-        <GlassPopoverTrigger className="!size-5 !min-h-0 !p-0 text-[11px] font-bold normal-case tracking-normal">i</GlassPopoverTrigger>
-        <GlassPopoverContent className="max-w-[260px]">
-          <GlassPopoverTitle>{title}</GlassPopoverTitle>
-          <GlassPopoverDescription>{children}</GlassPopoverDescription>
-        </GlassPopoverContent>
-      </GlassPopover>
+    <span className="relative inline-flex normal-case tracking-normal" onClick={e => { e.stopPropagation(); setOpen(o => !o); }} onMouseLeave={() => setOpen(false)}>
+      <button type="button" aria-label={`Vysvětlivka: ${title}`} className="grid size-5 place-items-center rounded-full bg-current/[0.1] text-[11px] font-bold transition hover:bg-current/[0.2]">i</button>
+      {open && (
+        <span className="css-glass css-glass-bar absolute left-0 top-7 z-30 block w-[240px] rounded-lg p-3 text-left text-[12px] font-normal leading-snug shadow-xl" style={{ animation: 'gd-pop .22s cubic-bezier(.3,1.4,.5,1)' }}>
+          <span className="mb-1 block text-[13px] font-semibold">{title}</span>
+          <span className="block opacity-75">{children}</span>
+        </span>
+      )}
     </span>
   );
 }
@@ -293,13 +309,13 @@ function Equity({ stats, f }: { stats: TradeStats; f: Fmt }) {
           <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-[250px] w-full touch-none overflow-visible" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)}>
             <defs>
               <linearGradient id="gd-eq" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#34d399" stopOpacity=".45" /><stop offset="1" stopColor="#34d399" stopOpacity="0" /></linearGradient>
-              <filter id="gd-glow"><feGaussianBlur stdDeviation="4" /></filter>
             </defs>
             {[0.25, 0.5, 0.75].map(fr => <line key={fr} x1="0" x2={w} y1={h * fr} y2={h * fr} stroke="currentColor" strokeOpacity=".08" vectorEffect="non-scaling-stroke" />)}
             {vals.length > 1 && <>
               <path d={`${line} L${w},${h} L0,${h} Z`} fill="url(#gd-eq)" />
               {showDd && <path d={ddLine} fill="none" stroke="#fb7185" strokeWidth="1.6" strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />}
-              <path d={line} fill="none" stroke="#34d399" strokeWidth="6" strokeOpacity=".35" filter="url(#gd-glow)" vectorEffect="non-scaling-stroke" />
+              <path d={line} fill="none" stroke="#34d399" strokeWidth="9" strokeOpacity=".14" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              <path d={line} fill="none" stroke="#34d399" strokeWidth="5" strokeOpacity=".22" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
               <path d={line} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
               {hover != null && <line x1={X(hi)} x2={X(hi)} y1="0" y2={h} stroke="currentColor" strokeOpacity=".35" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />}
             </>}

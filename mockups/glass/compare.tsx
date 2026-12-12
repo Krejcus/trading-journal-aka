@@ -5,7 +5,7 @@ import '../../index.css';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from '../../components/Dashboard';
-import GlassDashboard, { type GlassUnit, type GlassLook } from '../../components/glass/GlassDashboard';
+import GlassDashboard, { LightTabs, type GlassUnit, type GlassLook } from '../../components/glass/GlassDashboard';
 import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle } from '../../components/liquid-glass/glass-popover';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { Checkbox } from '../../components/liquid-glass/controls/Checkbox';
@@ -116,14 +116,14 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
             <div className="flex items-center gap-1.5 truncate text-[11px] opacity-60"><span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full opacity-75" style={{ background: mode[2] }} /><span className="relative inline-flex size-1.5 rounded-full" style={{ background: mode[2] }} /></span>{sub}</div>
           </div>
           <div className="hidden flex-1 justify-center lg:flex">
-            <GlassTabs aria-label="Režim" size="sm" value={f.mode} onValueChange={v => set({ mode: v as Mode })}
+            <LightTabs aria-label="Režim" size="sm" value={f.mode} onValueChange={v => set({ mode: v as Mode })}
               options={MODES.map(([v, l, c]) => ({ value: v, label: <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full" style={{ background: c }} />{l}</span> }))} />
           </div>
           <div className="hidden md:block">
-            <GlassTabs aria-label="Období" size="sm" value={f.period} onValueChange={v => set({ period: v as Period })} options={[{ value: 'week', label: 'T' }, { value: 'month', label: '30D' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} />
+            <LightTabs aria-label="Období" size="sm" value={f.period} onValueChange={v => set({ period: v as Period })} options={[{ value: 'week', label: 'T' }, { value: 'month', label: '30D' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} />
           </div>
           <div className="hidden xl:block">
-            <GlassTabs aria-label="Jednotky" size="sm" value={f.unit} onValueChange={v => set({ unit: v as GlassUnit })} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
+            <LightTabs aria-label="Jednotky" size="sm" value={f.unit} onValueChange={v => set({ unit: v as GlassUnit })} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
           </div>
           <GlassPopover>
             <GlassPopoverTrigger className="relative" aria-label="Filtry">
@@ -134,17 +134,17 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
               <GlassPopoverTitle>Co zobrazit</GlassPopoverTitle>
               <div className="mt-2 flex flex-col gap-3 text-sm">
                 <div className="lg:hidden"><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Režim</div>
-                  <GlassTabs aria-label="Režim" size="sm" value={f.mode} onValueChange={v => set({ mode: v as Mode })} options={MODES.map(([v, l]) => ({ value: v, label: l }))} /></div>
+                  <LightTabs aria-label="Režim" size="sm" value={f.mode} onValueChange={v => set({ mode: v as Mode })} options={MODES.map(([v, l]) => ({ value: v, label: l }))} /></div>
                 <div className="md:hidden"><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Období</div>
-                  <GlassTabs aria-label="Období" size="sm" value={f.period} onValueChange={v => set({ period: v as Period })} options={[{ value: 'week', label: 'T' }, { value: 'month', label: '30D' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} /></div>
+                  <LightTabs aria-label="Období" size="sm" value={f.period} onValueChange={v => set({ period: v as Period })} options={[{ value: 'week', label: 'T' }, { value: 'month', label: '30D' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} /></div>
                 <div className="xl:hidden"><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Jednotky</div>
-                  <GlassTabs aria-label="Jednotky" size="sm" value={f.unit} onValueChange={v => set({ unit: v as GlassUnit })} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} /></div>
+                  <LightTabs aria-label="Jednotky" size="sm" value={f.unit} onValueChange={v => set({ unit: v as GlassUnit })} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} /></div>
                 <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Směr</div>
-                  <GlassTabs aria-label="Směr" size="sm" value={f.dir} onValueChange={v => set({ dir: v as Dir })} options={[{ value: 'all', label: 'Oba' }, { value: 'Long', label: 'Long' }, { value: 'Short', label: 'Short' }]} /></div>
+                  <LightTabs aria-label="Směr" size="sm" value={f.dir} onValueChange={v => set({ dir: v as Dir })} options={[{ value: 'all', label: 'Oba' }, { value: 'Long', label: 'Long' }, { value: 'Short', label: 'Short' }]} /></div>
                 <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Setupy</div>
                   <div className="flex flex-col gap-1.5">{SETUPS.map(x => <Checkbox key={x} label={x} checked={f.setups.includes(x)} color="#0ea5e9" onChange={on => set({ setups: on ? [...f.setups, x] : f.setups.filter(y => y !== x) })} />)}</div></div>
                 <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Sklo karet</div>
-                  <GlassTabs aria-label="Sklo" size="sm" value={f.look} onValueChange={v => set({ look: v as GlassLook })} options={[{ value: 'soft', label: 'Matné' }, { value: 'rim', label: 'Okraj' }]} /></div>
+                  <LightTabs aria-label="Sklo" size="sm" value={f.look} onValueChange={v => set({ look: v as GlassLook })} options={[{ value: 'soft', label: 'Matné' }, { value: 'rim', label: 'Okraj' }]} /></div>
                 {active > 0 && <GlassButton size="sm" onClick={() => set({ dir: 'all', setups: SETUPS })}>Zrušit filtry</GlassButton>}
               </div>
             </GlassPopoverContent>
@@ -161,7 +161,7 @@ function Dock() {
   return (
     <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-[max(16px,env(safe-area-inset-bottom))]">
       <div className="css-glass css-glass-bar pointer-events-auto max-w-full rounded-full p-1 shadow-[0_18px_50px_rgba(0,0,0,0.35)]">
-        <GlassTabs aria-label="Navigace" size="lg" value={tab} onValueChange={setTab}
+        <LightTabs aria-label="Navigace" size="lg" value={tab} onValueChange={setTab}
           className="!bg-transparent !p-0 [&_button]:!h-[56px] [&_button]:!px-3 sm:[&_button]:!px-4"
           options={NAV.map(([id, label, d]) => ({ value: id, 'aria-label': label, label: <span className="flex flex-col items-center gap-1 text-[10px] font-semibold leading-none [&_svg]:!size-[21px]">{svg(d)}<span className="hidden min-[400px]:block">{label}</span></span> }))} />
       </div>
