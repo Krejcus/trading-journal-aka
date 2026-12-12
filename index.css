@@ -5608,3 +5608,9 @@ html.glass-ui:not(#_) .floating-glass-header::after { display: none !important; 
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
+
+/* Skleněné karty widgetů: velké zaoblení jako v ukázce (12. 12.). */
+html.glass-ui-cards:not(#_) .dashboard-widget-shell,
+html.glass-ui-cards:not(#_) .dashboard-widget-shell > * {
+  border-radius: 22px !important;
+}

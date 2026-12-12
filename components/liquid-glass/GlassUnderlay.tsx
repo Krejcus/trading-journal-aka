@@ -28,14 +28,14 @@ const LIQUID: GlassOptics = {
   dark: { tint: 0.28, borderAlpha: 0.5 },
 };
 
-export function GlassUnderlay({ className = 'rounded-lg', live = false, tint = 0.45, blur = 5 }: { className?: string; live?: boolean; tint?: number; blur?: number }) {
+export function GlassUnderlay({ className = 'rounded-lg', live = false, tint, blur, liquid = false }: { className?: string; live?: boolean; tint?: number; blur?: number; liquid?: boolean }) {
   return (
     <GlassCard
       aria-hidden
       live={live}
-      tint={tint}
-      blur={blur}
-      optics={LIQUID}
+      tint={tint ?? (liquid ? 0.45 : undefined)}
+      blur={blur ?? (liquid ? 5 : undefined)}
+      optics={liquid ? LIQUID : undefined}
       data-glass-underlay=""
       className={`pointer-events-none !absolute inset-0 -z-10 ${className}`}
     />
