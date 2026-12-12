@@ -27,7 +27,7 @@ const RIM: GlassOptics = {
 // a se světlou linkou, střed zůstává matný kvůli čitelnosti čísel. Statické, nic se nepřekresluje při pohybu.
 export const EDGE_OPTICS: GlassOptics = {
   borderColor: '#ffffff', borderAlpha: 0.75, borderWidth: 1.2, outlineColor: '#000000', outlineAlpha: 0.12, frostEdge: 0.15, refraction: 1.3,
-  dark: { borderColor: '#ffffff', borderAlpha: 0.6, outlineAlpha: 0.35 },
+  dark: { borderAlpha: 0, outlineAlpha: 0.35 },
 };
 // OLED: černé sklo na černém pozadí, okraj nese tvar karty.
 const OLED_OPTICS: GlassOptics = { ...EDGE_OPTICS, dark: { tintColor: '#000000', tint: 0.9, borderColor: '#ffffff', borderAlpha: 0.3, outlineAlpha: 0 } };
