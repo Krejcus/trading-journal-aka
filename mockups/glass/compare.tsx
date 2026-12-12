@@ -108,7 +108,7 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
   const sub = `${f.mode === 'all' ? '2 účty' : mode[1]} · ${{ week: 'tento týden', month: 'posledních 30 dní', '3m': '3 měsíce', all: 'vše' }[f.period]} · ${count} obchodů`;
   return (
     <div className={`fixed inset-x-4 top-4 z-40 transition-all duration-500 lg:inset-x-6 lg:top-6 ${hidden ? '-translate-y-[140%] opacity-0' : ''}`} style={{ transitionTimingFunction: 'cubic-bezier(.3,1.3,.5,1)' }}>
-      <GlassCard tint={0.8} blur={14} optics={EDGE_OPTICS} className="!rounded-lg px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:px-4">
+      <div className="css-glass css-glass-bar rounded-lg px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:px-4">
         <div className="flex items-center gap-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 text-lg font-black text-white shadow-[0_0_16px_rgba(34,211,238,.45)]">α</div>
           <div className="min-w-0 flex-1 lg:flex-none">
@@ -151,7 +151,7 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
           </GlassPopover>
           <GlassButton size="sm" aria-label="Motiv" onClick={onTheme} className="!w-10 !px-0">{theme === 'light' ? '☀︎' : theme === 'oled' ? '●' : '☾'}</GlassButton>
         </div>
-      </GlassCard>
+      </div>
     </div>
   );
 }
@@ -160,11 +160,11 @@ function Dock() {
   const [tab, setTab] = useState('dashboard');
   return (
     <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-[max(16px,env(safe-area-inset-bottom))]">
-      <GlassCard tint={0.8} blur={14} optics={EDGE_OPTICS} className="pointer-events-auto max-w-full !rounded-full !p-1 shadow-[0_18px_50px_rgba(0,0,0,0.35)]">
+      <div className="css-glass css-glass-bar pointer-events-auto max-w-full rounded-full p-1 shadow-[0_18px_50px_rgba(0,0,0,0.35)]">
         <GlassTabs aria-label="Navigace" size="lg" value={tab} onValueChange={setTab}
           className="!bg-transparent !p-0 [&_button]:!h-[56px] [&_button]:!px-3 sm:[&_button]:!px-4"
           options={NAV.map(([id, label, d]) => ({ value: id, 'aria-label': label, label: <span className="flex flex-col items-center gap-1 text-[10px] font-semibold leading-none [&_svg]:!size-[21px]">{svg(d)}<span className="hidden min-[400px]:block">{label}</span></span> }))} />
-      </GlassCard>
+      </div>
     </nav>
   );
 }

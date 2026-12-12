@@ -1,0 +1,18 @@
+/* Lehké CSS sklo pro velké plochy (karty, lišta, dock). Jen zobrazení.
+   Tmavý: bez bílého okraje (Filip 12. 12.), jen jemný horní odlesk. */
+.css-glass {
+  background: rgba(40, 40, 46, 0.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  backdrop-filter: blur(18px) saturate(1.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 10px 30px rgba(0, 0, 0, 0.25);
+}
+.css-glass-bar { background: rgba(32, 32, 38, 0.62); }
+html.light-theme .css-glass {
+  background: rgba(255, 255, 255, 0.62);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.85), inset 0 1px 0 rgba(255, 255, 255, 1), 0 12px 30px rgba(15, 23, 42, 0.08);
+}
+html.light-theme .css-glass-bar { background: rgba(255, 255, 255, 0.72); }
+html.oled-theme .css-glass, .css-glass-oled {
+  background: rgba(0, 0, 0, 0.88);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}

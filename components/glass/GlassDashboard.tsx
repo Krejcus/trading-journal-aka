@@ -15,6 +15,7 @@ import { GlassToaster, toast } from '../liquid-glass/glass-toast';
 import { Switch } from '../liquid-glass/controls/Switch';
 import type { Trade } from '../../types';
 import type { GlassOptics } from '../liquid-glass/glass-layer';
+import './glass.css';
 
 // Kompromis pro malé KPI karty: světlý okraj a statický odlesk, lom jen nepatrný
 // u samé hrany, bez světla za kurzorem (to nutí sklo překreslovat při každém pohybu).
@@ -79,13 +80,16 @@ function makeFmt(stats: TradeStats, unit: Unit): Fmt {
 
 type Detail = { title: string; description?: string; rows?: [string, React.ReactNode][]; trades?: Trade[]; actions?: boolean } | null;
 
-function Card({ className = '', children, onOpen, kpi = false }: { className?: string; children: React.ReactNode; onOpen?: () => void; kpi?: boolean }) {
-  const look = React.useContext(LookCtx);
+// Karty jsou lehké CSS sklo (rozmazání pozadí + jemný okraj), ne WebGL: osm velkých WebGL
+// ploch naráz se při scrollu a animacích sekalo. WebGL zůstává jen na malých ovládacích prvcích.
+export const CSS_GLASS = 'css-glass';
+function Card({ className = '', children, onOpen }: { className?: string; children: React.ReactNode; onOpen?: () => void; kpi?: boolean }) {
   const oled = React.useContext(OledCtx);
   return (
-    <GlassCard optics={oled ? OLED_OPTICS : look === 'rim' && kpi ? { ...RIM, ...EDGE_OPTICS, dark: { ...RIM.dark, ...EDGE_OPTICS.dark } } : EDGE_OPTICS} className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
-      <div className="contents" onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>{children}</div>
-    </GlassCard>
+    <div className={`${CSS_GLASS} ${oled ? 'css-glass-oled' : ''} relative rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}
+      onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>
+      {children}
+    </div>
   );
 }
 function Info({ title, children }: { title: string; children: React.ReactNode }) {
@@ -439,10 +443,10 @@ export default function GlassDashboard({ stats, unit: unitProp, look = 'soft', o
         <GlassTabs aria-label="Jednotky" size="sm" value={unit} onValueChange={v => setUnit(v as Unit)} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
       </div>}
       {stats.totalTrades === 0 ? (
-        <GlassCard className="rounded-lg p-10 text-center">
+        <div className={`${CSS_GLASS} rounded-lg p-10 text-center`}>
           <div className="text-lg font-semibold">Žádné obchody</div>
           <div className="mt-1 text-sm opacity-60">Pro zvolený režim a filtry tu nic není. Zkus jiné období nebo zruš filtry.</div>
-        </GlassCard>
+        </div>
       ) : <div className="grid grid-cols-2 gap-4 lg:grid-cols-12">
         <Kpis stats={stats} f={f} open={setDetail} />
         <Equity stats={stats} f={f} />
