@@ -176,6 +176,8 @@ import {
   FileText
 } from 'lucide-react';
 import AppBackground from './components/AppBackground';
+import { useGlassUi } from './lib/glassUi';
+import { GlassUnderlay } from './components/liquid-glass/GlassUnderlay';
 import BootTransition from './components/BootTransition';
 import { animatePageEnter } from './lib/pageEnter';
 import { incomingThemeToApply, readThemeUpdatedAt, writeThemeUpdatedAt, type AppTheme } from './lib/themeSync';
@@ -486,6 +488,7 @@ const safeHasStoredTheme = (): boolean => {
 };
 
 const App: React.FC = () => {
+  const { controls: glassControls, setPaused: setGlassPaused } = useGlassUi();
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const authEpochRef = useRef(0);
@@ -1181,6 +1184,8 @@ const App: React.FC = () => {
   // Po reloadu (nová verze PWA, nenačtený chunk) zůstane otevřená stránka.
   const [restoredNavigation] = useState(readRestoredNavigation);
   const [activePage, setActivePage] = useState<string>(() => pendingDeepLink?.page ?? restoredNavigation?.page ?? 'dashboard');
+  // Liquid glass pokus: na LIVE obrazovce je sklo vypnuté (INV-UI, LIVE beze změny).
+  useEffect(() => { setGlassPaused(activePage === 'live'); }, [activePage, setGlassPaused]);
   // Každé přepnutí stránky začíná nahoře. Obsah všech stránek sdílí jeden
   // posuvný kontejner, takže bez resetu nová stránka zdědila pozici staré
   // (sjel jsi dolů na Dashboardu → Historie se otevřela dole).
@@ -4134,6 +4139,7 @@ const App: React.FC = () => {
         {/* Deník dne na desktopu: lišta odjede nahoru, deník zabere uvolněné místo. */}
         <header data-boot="header" className={`absolute z-40 px-6 py-2 flex items-center justify-between transition-all duration-500 ease-out rounded-lg floating-glass-header header-clear ${sidebarHidden ? 'lg:left-6' : isSidebarCollapsed ? 'lg:left-[96px]' : 'lg:left-[264px]'} left-4 right-4 top-4 lg:top-6 lg:right-6 ${journalImmersive ? 'lg:-translate-y-[160%] lg:opacity-0 lg:pointer-events-none' : ''} ${isNetworkSpectating ? 'hidden' : ''}`}>
           {/* Vizuál headeru dělá CSS: gradient tint + border + stín + lupa přes backdrop-filter:url(#liquid-glass). */}
+          {glassControls && <GlassUnderlay />}
           <div className="flex items-center gap-3 relative z-10">
             <button onClick={() => setIsSidebarOpen(true)} className="hidden p-2 hover:bg-white/10 rounded-lg"><Menu size={20} /></button>
             <div className="flex items-center gap-2.5 pr-1">

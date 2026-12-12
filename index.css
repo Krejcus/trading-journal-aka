@@ -5585,3 +5585,26 @@ html.boot-pre [data-boot] { opacity: 0; }
 }
 @media(min-width:801px) and (max-width:1000px) { [data-bt-view=list] .bt-session-card>.bt-session-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:480px) { [data-bt-enhanced] .bt-session-stats>div { padding:10px 8px; }[data-bt-enhanced] .bt-session-stats dt { font-size:9px; }[data-bt-enhanced] .bt-session-stats dd { font-size:13px; }.bt-resume-stats { gap:9px; } }
+
+/* ── Liquid glass pokus (12. 12. 2026, lib/glassUi.tsx) ──────────────────────────
+   html.glass-ui: header, menu a mobilní lišta kreslí sklo přes WebGL (GlassUnderlay),
+   proto se jejich CSS sklo vypne. html.glass-ui-cards: totéž pro karty widgetů. */
+html.glass-ui:not(#_) .floating-glass-header {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  isolation: isolate;
+}
+html.glass-ui:not(#_) .floating-glass-header::before,
+html.glass-ui:not(#_) .floating-glass-header::after { display: none !important; }
+
+.glass-ui-cards .dashboard-widget-shell { position: relative; isolation: isolate; }
+.glass-ui-cards .dashboard-widget-shell > :not([data-glass-underlay]) {
+  background: transparent !important;
+  border-color: color-mix(in srgb, var(--text-primary) 8%, transparent) !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}

@@ -1,3 +1,6 @@
+import { useGlassUi } from '../lib/glassUi';
+import { Switch as GlassSwitch } from './liquid-glass/controls/Switch';
+import { GlassTabs } from './liquid-glass/glass-tabs';
 import React, { createContext, useContext, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 
@@ -77,6 +80,15 @@ export function SettingsRow({ label, desc, children, sub = false, keywords = '' 
 }
 
 export function SettingsSwitch({ on, onChange, label, disabled }: { on: boolean; onChange: () => void; label: string; disabled?: boolean }) {
+  const { controls: glass } = useGlassUi();
+  if (glass) {
+    // Skleněný přepínač (Liquid Glass UI). onChange tu jen přepíná, proto ho voláme jen při skutečné změně.
+    return (
+      <span title={label} className="inline-flex shrink-0">
+        <GlassSwitch checked={on} disabled={disabled} label="" size="sm" color="#6366f1" onChange={next => { if (next !== on) onChange(); }} />
+      </span>
+    );
+  }
   return (
     <button
       type="button"
@@ -98,6 +110,19 @@ export function SettingsSegment<T extends string>({ value, options, onChange, la
   onChange: (value: NoInfer<T>) => void;
   label: string;
 }) {
+  const { controls: glass } = useGlassUi();
+  if (glass && !options.some(option => option.disabled)) {
+    return (
+      <GlassTabs
+        aria-label={label}
+        size="sm"
+        value={value}
+        onValueChange={next => onChange(next as NoInfer<T>)}
+        highlightClassName="bg-white dark:bg-white/15"
+        options={options.map(option => ({ value: option.value, label: option.label }))}
+      />
+    );
+  }
   return (
     <div role="radiogroup" aria-label={label} className="inline-flex gap-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)] p-0.5">
       {options.map(option => (

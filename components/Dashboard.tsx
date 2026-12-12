@@ -1,6 +1,8 @@
 import { withoutRetiredWidgets } from '../lib/retiredDashboardWidgets';
 import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
+import { useGlassUi } from '../lib/glassUi';
+import { GlassUnderlay } from './liquid-glass/GlassUnderlay';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Trade, TradeStats, DailyPrep, DailyReview, DashboardWidgetConfig, DashboardLayouts, SessionConfig, TimeStat, MonthlyData, IronRule, Account, CustomEmotion, DashboardMode, User, PnLDisplayMode, BusinessPayout, EquityPoint } from '../types';
 import { whatIfStats } from '../lib/missedTrade';
@@ -1695,6 +1697,7 @@ const Dashboard: React.FC<DashboardProps> = ({
   onNavigateToSettings,
   defaultLayouts,
 }) => {
+  const { cards: glassCards } = useGlassUi();
   // Pohyb na dashboardu (vynoření karet, dopočty, dojezdy grafů) začne až po
   // prvním těžkém vykreslení — během něj by proběhl v záseku a nebyl vidět.
   const [motionReady, setMotionReady] = useState(false);
@@ -2429,9 +2432,11 @@ const Dashboard: React.FC<DashboardProps> = ({
                 rows.push(
                   <div key={`kpi-pair-${item.widget.id}-${second.widget.id}`} className="grid grid-cols-2 gap-3">
                     <motion.div style={{ minHeight: 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+{glassCards && <GlassUnderlay />}
                       {item.content}
                     </motion.div>
                     <motion.div style={{ minHeight: 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+{glassCards && <GlassUnderlay />}
                       {second.content}
                     </motion.div>
                   </div>
@@ -2442,6 +2447,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                 rows.push(
                   <div key={`kpi-solo-${item.widget.id}`} className="grid grid-cols-2 gap-3">
                     <motion.div style={{ minHeight: 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+{glassCards && <GlassUnderlay />}
                       {item.content}
                     </motion.div>
                   </div>
@@ -2452,6 +2458,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                 const style = fixedHeight ? { height: fixedHeight } : { minHeight: 260 };
                 rows.push(
                   <motion.div key={item.widget.id} style={style} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+{glassCards && <GlassUnderlay />}
                     {item.content}
                   </motion.div>
                 );
@@ -2538,6 +2545,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                       />
                     )}
                     <div className={`dashboard-widget-shell dbe-shell ${isEditing ? 'h-full pointer-events-none select-none' : 'h-full'}`}>
+                      {glassCards && <GlassUnderlay />}
                       {renderWidget(widget.id, widget)}
                     </div>
                   </div>

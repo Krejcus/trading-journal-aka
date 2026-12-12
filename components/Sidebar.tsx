@@ -1,3 +1,5 @@
+import { useGlassUi } from '../lib/glassUi';
+import { GlassUnderlay } from './liquid-glass/GlassUnderlay';
 import React, { useEffect, useRef, useState } from 'react';
 import {
     LayoutDashboard,
@@ -78,6 +80,7 @@ const Sidebar: React.FC<SidebarProps> = ({
     dashboardMode,
     onToggleBacktest,
 }) => {
+  const { controls: glassControls } = useGlassUi();
     const isBacktest = dashboardMode === 'backtesting';
     const lang = user.language || 'cs';
     const [isHovered, setIsHovered] = useState(false);
@@ -227,6 +230,7 @@ const Sidebar: React.FC<SidebarProps> = ({
                     </button>
                 )}
                 <div className="sidebar-glass floating-glass-header rounded-lg flex flex-col max-h-full min-h-0 overflow-hidden relative">
+                    {glassControls && <GlassUnderlay />}
                     {hidden && <span className="sidebar-sheen" aria-hidden="true" />}
 
                     {/* Mobilní zavírací tlačítko */}

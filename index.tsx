@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import { GlassUiProvider } from './lib/glassUi';
 import { registerSW } from 'virtual:pwa-register';
 import { UpdateBanner } from './components/UpdateBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
@@ -160,7 +161,7 @@ const renderApp = () => {
           onDismiss={forceUpdate ? undefined : handleDismiss}
           forceUpdate={forceUpdate}
         />
-        <App />
+        <GlassUiProvider><App /></GlassUiProvider>
         <React.Suspense fallback={null}><DrawingMigrationPrompt /></React.Suspense>
         <NativePrivacyGate />
       </ErrorBoundary>

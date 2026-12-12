@@ -1,3 +1,5 @@
+import { useGlassUi } from '../lib/glassUi';
+import { GlassUnderlay } from './liquid-glass/GlassUnderlay';
 import React, { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { LayoutDashboard, History, BookOpen, Bot, ClipboardCheck, MoreHorizontal, Globe, Wallet, Settings, X, Briefcase, Lock, FlaskConical, Radio, Layers, Microscope, RadioTower } from 'lucide-react';
@@ -24,6 +26,7 @@ interface BottomNavProps {
 }
 
 const BottomNav: React.FC<BottomNavProps> = ({ activePage, onNavigate, onLiveIntent, onReview, reviewCount = 0, theme, userRole, onLockedFeature, enrichCount = 0, dashboardMode, onToggleBacktest }) => {
+  const { controls: glassControls } = useGlassUi();
   const [moreOpen, setMoreOpen] = useState(false);
   const isDark = theme !== 'light';
   const isBacktest = dashboardMode === 'backtesting';
@@ -131,6 +134,7 @@ const BottomNav: React.FC<BottomNavProps> = ({ activePage, onNavigate, onLiveInt
         style={{ bottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)' }}
         className="fixed left-3 right-3 z-[60] lg:hidden rounded-2xl floating-glass-header glass-bar-clear"
       >
+        {glassControls && <GlassUnderlay className="rounded-2xl" />}
         <div className="relative z-10 flex items-center justify-around px-2">
           {mainItems.slice(0, 2).map((item) => {
             const Icon = item.icon;

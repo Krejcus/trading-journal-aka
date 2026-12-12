@@ -81,6 +81,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-12 — Claude: pokus „Skleněný vzhled“ (Liquid Glass UI) na větvi
+
+- Větev `claude/project-thread-h2aps8`, jen vzhled, NESLUČOVAT bez Filipova ano.
+- Knihovna Liquid Glass UI (bilalgursen/liquid-glass, WebGL2) zkopírovaná do `components/liquid-glass/`, závislosti `@ui-sdk/core` a `@ui-sdk/react` 0.1.0-beta.13.
+- `lib/glassUi.tsx`: úroveň Vypnuto / Ovládání / Všude (Nastavení → Vzhled, localStorage `alphatrade.glassUi`), bez WebGL2 vypnuto. Na stránce LIVE (vč. kopírky) se sklo vždy vypíná. Nic zobrazovacího neautorizuje příkaz (INV-UI).
+- Sklo: header, sidebar, mobilní spodní lišta, karty widgetů na dashboardu, potvrzovací dialog, přepínače a segmenty v nastavení.
+
 ### 2026-12-10 — Claude: tažení SL/TP živě ve všech grafech layoutu
 
 - **Příznak (Filip):** posun SL/TP se ukazoval jen v grafu pod myší; druhý graf skočil až po puštění a potvrzení brokera.

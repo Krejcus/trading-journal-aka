@@ -1,3 +1,4 @@
+import { useGlassUi } from '../lib/glassUi';
 import { useEffect, useState } from 'react';
 import {
   APPEARANCE_BACKGROUNDS, APPEARANCE_PALETTES, BACKGROUND_NAMES, CARD_TRANSPARENCY_MAX, CARD_TRANSPARENCY_MIN, DEFAULT_APPEARANCE, PALETTE_NAMES,
@@ -60,6 +61,7 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
     speed: appearance.speed === 0 && (background === 'candles' || background === 'equity') ? defaultSpeedFor(background) : appearance.speed,
   });
   const still = appearance.background === 'none';
+  const { level: glassLevel, setLevel: setGlassLevel } = useGlassUi();
 
   // Na telefonu se ovládání zalomí pod popisek, na širší obrazovce je vedle něj.
   const row = 'flex flex-wrap items-center gap-x-4 gap-y-2 min-h-[58px] px-4 sm:px-5 py-2.5 border-b border-[var(--border-subtle)]';
@@ -77,6 +79,15 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
           <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
             {([['light', 'Světlý'], ['dark', 'Tmavý'], ['oled', 'OLED']] as const).map(([value, text]) => (
               <button key={value} type="button" onClick={() => onThemeChange(value)} className={segBtn(theme === value)} aria-pressed={theme === value}>{text}</button>
+            ))}
+          </div>
+        </div>
+
+        <div className={row}>
+          <span className={label}>Skleněný vzhled<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">Pokus, jen vzhled</small></span>
+          <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
+            {([['off', 'Vypnuto'], ['controls', 'Ovládání'], ['all', 'Všude']] as const).map(([value, text]) => (
+              <button key={value} type="button" onClick={() => setGlassLevel(value)} className={segBtn(glassLevel === value)} aria-pressed={glassLevel === value}>{text}</button>
             ))}
           </div>
         </div>
