@@ -23,6 +23,15 @@ const RIM: GlassOptics = {
   light: 0.45, rim: 0.9, fresnel: 0.6, reflection: 0.35, cursorLight: false,
   borderAlpha: 0.32, borderColor: '#ffffff', dark: { borderAlpha: 0.5 },
 };
+// Matné karty s méně matným okrajem: u hrany skoro bez zamlžení (pozadí se tam ostře láme)
+// a se světlou linkou, střed zůstává matný kvůli čitelnosti čísel. Statické, nic se nepřekresluje při pohybu.
+export const EDGE_OPTICS: GlassOptics = {
+  borderColor: '#ffffff', borderAlpha: 0.75, borderWidth: 1.2, outlineColor: '#000000', outlineAlpha: 0.12, frostEdge: 0.15, refraction: 1.3,
+  dark: { borderColor: '#ffffff', borderAlpha: 0.6, outlineAlpha: 0.35 },
+};
+// OLED: černé sklo na černém pozadí, okraj nese tvar karty.
+const OLED_OPTICS: GlassOptics = { ...EDGE_OPTICS, dark: { tintColor: '#000000', tint: 0.9, borderColor: '#ffffff', borderAlpha: 0.3, outlineAlpha: 0 } };
+const OledCtx = React.createContext(false);
 export type GlassLook = 'soft' | 'rim';
 const LookCtx = React.createContext<GlassLook>('soft');
 
@@ -72,8 +81,9 @@ type Detail = { title: string; description?: string; rows?: [string, React.React
 
 function Card({ className = '', children, onOpen, kpi = false }: { className?: string; children: React.ReactNode; onOpen?: () => void; kpi?: boolean }) {
   const look = React.useContext(LookCtx);
+  const oled = React.useContext(OledCtx);
   return (
-    <GlassCard {...(look === 'rim' && kpi ? { optics: RIM } : {})} className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
+    <GlassCard optics={oled ? OLED_OPTICS : look === 'rim' && kpi ? { ...RIM, ...EDGE_OPTICS, dark: { ...RIM.dark, ...EDGE_OPTICS.dark } } : EDGE_OPTICS} className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
       <div className="contents" onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>{children}</div>
     </GlassCard>
   );
@@ -417,13 +427,13 @@ function TradeList({ trades, f }: { trades: Trade[]; f: Fmt }) {
 }
 
 export type GlassUnit = Unit;
-export default function GlassDashboard({ stats, unit: unitProp, look = 'soft' }: { stats: TradeStats; unit?: Unit; look?: GlassLook }) {
+export default function GlassDashboard({ stats, unit: unitProp, look = 'soft', oled = false }: { stats: TradeStats; unit?: Unit; look?: GlassLook; oled?: boolean }) {
   const [unitOwn, setUnit] = useState<Unit>('usd');
   const unit = unitProp ?? unitOwn;
   const [detail, setDetail] = useState<Detail>(null);
   const f = useMemo(() => makeFmt(stats, unit), [stats, unit]);
   return (
-    <LookCtx.Provider value={look}>
+    <OledCtx.Provider value={oled}><LookCtx.Provider value={look}>
     <div className="flex flex-col gap-4 text-neutral-900 dark:text-white">
       {!unitProp && <div className="flex items-center justify-end">
         <GlassTabs aria-label="Jednotky" size="sm" value={unit} onValueChange={v => setUnit(v as Unit)} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
@@ -459,6 +469,6 @@ export default function GlassDashboard({ stats, unit: unitProp, look = 'soft' }:
       </GlassDialog>
       <GlassToaster />
     </div>
-    </LookCtx.Provider>
+    </LookCtx.Provider></OledCtx.Provider>
   );
 }

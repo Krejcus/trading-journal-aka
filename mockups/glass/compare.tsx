@@ -92,11 +92,14 @@ function Header({ glass }: { glass: boolean }) {
   );
 }
 
+import { EDGE_OPTICS } from '../../components/glass/GlassDashboard';
 type Mode = 'all' | 'funded' | 'challenge';
 type Period = 'week' | 'month' | '3m' | 'all';
 type Dir = 'all' | 'Long' | 'Short';
 const MODES: [Mode, string, string][] = [['all', 'Vše', '#fb923c'], ['funded', 'Funded', '#34d399'], ['challenge', 'Challenge', '#60a5fa']];
 const SETUPS = ['Sweep', 'ORB', 'Pullback'];
+type Theme = 'dark' | 'light' | 'oled';
+const nextTheme = (t: Theme): Theme => (t === 'dark' ? 'light' : t === 'light' ? 'oled' : 'dark');
 type Filters = { mode: Mode; period: Period; dir: Dir; setups: string[]; unit: GlassUnit; look: GlassLook };
 
 function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p: Partial<Filters>) => void; theme: string; onTheme: () => void; hidden: boolean; count: number }) {
@@ -105,7 +108,7 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
   const sub = `${f.mode === 'all' ? '2 účty' : mode[1]} · ${{ week: 'tento týden', month: 'posledních 30 dní', '3m': '3 měsíce', all: 'vše' }[f.period]} · ${count} obchodů`;
   return (
     <div className={`absolute inset-x-4 top-4 z-40 transition-all duration-500 lg:inset-x-6 lg:top-6 ${hidden ? '-translate-y-[140%] opacity-0' : ''}`} style={{ transitionTimingFunction: 'cubic-bezier(.3,1.3,.5,1)' }}>
-      <GlassCard tint={0.8} blur={14} className="!rounded-lg px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:px-4">
+      <GlassCard tint={0.8} blur={14} optics={EDGE_OPTICS} className="!rounded-lg px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:px-4">
         <div className="flex items-center gap-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 text-lg font-black text-white shadow-[0_0_16px_rgba(34,211,238,.45)]">α</div>
           <div className="min-w-0 flex-1 lg:flex-none">
@@ -146,7 +149,7 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
               </div>
             </GlassPopoverContent>
           </GlassPopover>
-          <GlassButton size="sm" aria-label="Motiv" onClick={onTheme} className="!w-10 !px-0">{theme === 'light' ? '☀︎' : '☾'}</GlassButton>
+          <GlassButton size="sm" aria-label="Motiv" onClick={onTheme} className="!w-10 !px-0">{theme === 'light' ? '☀︎' : theme === 'oled' ? '●' : '☾'}</GlassButton>
         </div>
       </GlassCard>
     </div>
@@ -157,7 +160,7 @@ function Dock() {
   const [tab, setTab] = useState('dashboard');
   return (
     <nav className="pointer-events-none fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-[max(16px,env(safe-area-inset-bottom))]">
-      <GlassCard tint={0.8} blur={14} className="pointer-events-auto max-w-full !rounded-full !p-1 shadow-[0_18px_50px_rgba(0,0,0,0.35)]">
+      <GlassCard tint={0.8} blur={14} optics={EDGE_OPTICS} className="pointer-events-auto max-w-full !rounded-full !p-1 shadow-[0_18px_50px_rgba(0,0,0,0.35)]">
         <GlassTabs aria-label="Navigace" size="lg" value={tab} onValueChange={setTab}
           className="!bg-transparent !p-0 [&_button]:!h-[56px] [&_button]:!px-3 sm:[&_button]:!px-4"
           options={NAV.map(([id, label, d]) => ({ value: id, 'aria-label': label, label: <span className="flex flex-col items-center gap-1 text-[10px] font-semibold leading-none [&_svg]:!size-[21px]">{svg(d)}<span className="hidden min-[400px]:block">{label}</span></span> }))} />
@@ -166,8 +169,8 @@ function Dock() {
   );
 }
 
-function GlassShell({ theme, onTheme }: { theme: 'dark' | 'light'; onTheme: () => void }) {
-  const [f, setF] = useState<Filters>({ mode: 'all', period: 'all', dir: 'all', setups: SETUPS, unit: 'usd', look: 'rim' });
+function GlassShell({ theme, onTheme }: { theme: Theme; onTheme: () => void }) {
+  const [f, setF] = useState<Filters>({ mode: 'all', period: 'all', dir: 'all', setups: SETUPS, unit: 'usd', look: 'soft' });
   const set = (p: Partial<Filters>) => setF(x => ({ ...x, ...p }));
   const [hidden, setHidden] = useState(false);
   const lastY = React.useRef(0);
@@ -181,12 +184,12 @@ function GlassShell({ theme, onTheme }: { theme: 'dark' | 'light'; onTheme: () =
   }, [f.mode, f.period, f.dir, f.setups]);
   return (
     <>
-      <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />
+      {theme !== 'oled' && <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />}
       <div className="flex h-screen overflow-hidden bg-[var(--bg-page)] font-sans text-[var(--text-primary)]">
         <main className="relative flex h-screen flex-1 flex-col overflow-hidden">
           <TopBar f={f} set={set} theme={theme} onTheme={onTheme} hidden={hidden} count={trades.length} />
           <div className="flex-1 overflow-y-auto px-4 pb-32 pt-24 lg:px-6 lg:pt-28" onScroll={e => { const y = e.currentTarget.scrollTop; setHidden(y > 80 && y > lastY.current); lastY.current = y; }}>
-            <GlassDashboard stats={stats} unit={f.unit} look={f.look} />
+            <GlassDashboard stats={stats} unit={f.unit} look={f.look} oled={theme === 'oled'} />
           </div>
         </main>
         <Dock />
@@ -195,12 +198,12 @@ function GlassShell({ theme, onTheme }: { theme: 'dark' | 'light'; onTheme: () =
   );
 }
 
-function Shell({ glass, theme, onTheme }: { glass: boolean; theme: 'dark' | 'light'; onTheme: () => void }) {
+function Shell({ glass, theme, onTheme }: { glass: boolean; theme: Theme; onTheme: () => void }) {
   const stats = useMemo(() => calculateStats(TRADES, 50000), []);
   if (glass) return <GlassShell theme={theme} onTheme={onTheme} />;
   return (
     <>
-      <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />
+      {theme !== 'oled' && <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />}
       <div className="flex h-screen overflow-hidden bg-[var(--bg-page)] font-sans text-[var(--text-primary)]">
         <OldSidebar />
         <main className="relative flex h-screen flex-1 flex-col overflow-hidden lg:pl-[240px]">
@@ -218,18 +221,18 @@ function Shell({ glass, theme, onTheme }: { glass: boolean; theme: 'dark' | 'lig
 
 function Root() {
   const [glass, setGlass] = useState(params.get('v') !== 'old');
-  const [theme, setTheme] = useState<'dark' | 'light'>(params.get('theme') === 'light' ? 'light' : 'dark');
+  const [theme, setTheme] = useState<Theme>((['light', 'oled'].includes(params.get('theme') || '') ? params.get('theme') : 'dark') as Theme);
   const { setLevel } = useGlassUi();
   useEffect(() => { setLevel(glass ? 'controls' : 'off'); }, [glass, setLevel]);
-  useEffect(() => { document.documentElement.classList.toggle('light-theme', theme === 'light'); }, [theme]);
+  useEffect(() => { document.documentElement.classList.toggle('light-theme', theme === 'light'); document.documentElement.classList.toggle('oled-theme', theme === 'oled'); }, [theme]);
   return (
     <>
-      <Shell key={`${glass}-${theme}`} glass={glass} theme={theme} onTheme={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))} />
+      <Shell key={`${glass}-${theme}`} glass={glass} theme={theme} onTheme={() => setTheme(nextTheme)} />
       <div className="fixed left-1/2 bottom-[96px] lg:bottom-6 lg:left-6 lg:translate-x-0 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/70 p-1 text-[12px] font-semibold text-white shadow-lg backdrop-blur">
         {(['old', 'glass'] as const).map(v => (
           <button key={v} type="button" onClick={() => setGlass(v === 'glass')} className={`rounded-full px-3 py-1.5 ${glass === (v === 'glass') ? 'bg-white text-black' : 'opacity-80'}`}>{v === 'old' ? 'Současný' : 'Skleněný'}</button>
         ))}
-        <button type="button" onClick={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))} className="rounded-full px-3 py-1.5 opacity-80">{theme === 'light' ? 'Tmavý' : 'Světlý'}</button>
+        <button type="button" onClick={() => setTheme(nextTheme)} className="rounded-full px-3 py-1.5 opacity-80">{theme === 'dark' ? 'Světlý' : theme === 'light' ? 'OLED' : 'Tmavý'}</button>
       </div>
     </>
   );
