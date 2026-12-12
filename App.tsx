@@ -99,6 +99,7 @@ const JournalReviewInbox = React.lazy(() => import('./components/JournalReviewIn
 import LiveJournalHistory from './components/LiveJournalHistory';
 const HistoryPanelModal = React.lazy(() => import('./components/HistoryPanelModal'));
 const Settings = React.lazy(() => import('./components/Settings'));
+const GlassStudio = React.lazy(() => import('./components/glass/GlassStudio'));
 import type { SettingsTab } from './components/Settings';
 const AccountsManager = React.lazy(() => import('./components/AccountsManager'));
 import WorldShiftOverlay, { WORLD_SHIFT_TIMING } from './components/WorldShiftOverlay';
@@ -488,7 +489,7 @@ const safeHasStoredTheme = (): boolean => {
 };
 
 const App: React.FC = () => {
-  const { controls: glassControls, setPaused: setGlassPaused } = useGlassUi();
+  const { controls: glassControls, studio: glassStudio, setLevel: setGlassLevel, setPaused: setGlassPaused } = useGlassUi();
   const [session, setSession] = useState<Session | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const authEpochRef = useRef(0);
@@ -4000,6 +4001,15 @@ const App: React.FC = () => {
 
   if (!session) {
     return <Auth onLogin={(user) => { }} theme={theme} />;
+  }
+
+  // Pokus: skleněné studio — celý dashboard od nuly (jen zobrazení, LIVE a kopírka mimo).
+  if (glassStudio) {
+    return withPhoneSession(
+      <React.Suspense fallback={<div className="h-screen bg-[var(--bg-page)]" />}>
+        <GlassStudio trades={filteredStatsWithDrawdown.trades} userName={currentUser.name} light={theme === 'light'} onExit={() => setGlassLevel('off')} />
+      </React.Suspense>
+    );
   }
 
   return withPhoneSession(

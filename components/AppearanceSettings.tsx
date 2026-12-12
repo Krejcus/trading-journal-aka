@@ -86,7 +86,7 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
         <div className={row}>
           <span className={label}>Skleněný vzhled<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">Pokus, jen vzhled</small></span>
           <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
-            {([['off', 'Vypnuto'], ['controls', 'Ovládání'], ['all', 'Všude']] as const).map(([value, text]) => (
+            {([['off', 'Vypnuto'], ['controls', 'Ovládání'], ['all', 'Všude'], ['studio', 'Nový dashboard']] as const).map(([value, text]) => (
               <button key={value} type="button" onClick={() => setGlassLevel(value)} className={segBtn(glassLevel === value)} aria-pressed={glassLevel === value}>{text}</button>
             ))}
           </div>

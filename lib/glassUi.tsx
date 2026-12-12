@@ -4,13 +4,14 @@
 // záměrně nepoužívají.
 //
 // Úrovně: 'off' = původní vzhled, 'controls' = sklo na ovládání (header, menu,
-// přepínače, dialogy), 'all' = navíc karty widgetů na dashboardu.
+// přepínače, dialogy), 'all' = navíc karty widgetů na dashboardu, 'studio' = celý
+// nový skleněný dashboard od nuly (components/glass/GlassStudio.tsx).
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 
-export type GlassLevel = 'off' | 'controls' | 'all';
+export type GlassLevel = 'off' | 'controls' | 'all' | 'studio';
 
 const KEY = 'alphatrade.glassUi';
-const LEVELS: GlassLevel[] = ['off', 'controls', 'all'];
+const LEVELS: GlassLevel[] = ['off', 'controls', 'all', 'studio'];
 
 function supportsWebGL2(): boolean {
   try {
@@ -26,12 +27,12 @@ function readLevel(): GlassLevel {
     const raw = localStorage.getItem(KEY);
     if (raw && (LEVELS as string[]).includes(raw)) return raw as GlassLevel;
   } catch { /* soukromý režim apod. */ }
-  // Pokusná větev: výchozí je sklo všude, ať je vidět, jestli má cenu.
-  return 'all';
+  // Pokusná větev: výchozí je skleněné studio (nový dashboard od nuly).
+  return 'studio';
 }
 
-type Ctx = { level: GlassLevel; setLevel: (level: GlassLevel) => void; controls: boolean; cards: boolean; setPaused: (paused: boolean) => void };
-const GlassUiContext = createContext<Ctx>({ level: 'off', setLevel: () => {}, controls: false, cards: false, setPaused: () => {} });
+type Ctx = { level: GlassLevel; setLevel: (level: GlassLevel) => void; controls: boolean; cards: boolean; studio: boolean; setPaused: (paused: boolean) => void };
+const GlassUiContext = createContext<Ctx>({ level: 'off', setLevel: () => {}, controls: false, cards: false, studio: false, setPaused: () => {} });
 
 /** Drží html.colorScheme v souladu s motivem appky (třída light-theme), podle něj kreslí sklo. */
 function syncColorScheme() {
@@ -53,7 +54,7 @@ export function GlassUiProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const root = document.documentElement;
-    root.classList.toggle('glass-ui', effective !== 'off');
+    root.classList.toggle('glass-ui', effective === 'controls' || effective === 'all');
     root.classList.toggle('glass-ui-cards', effective === 'all');
     if (effective === 'off') return;
     syncColorScheme();
@@ -65,7 +66,8 @@ export function GlassUiProvider({ children }: { children: React.ReactNode }) {
   const value = useMemo<Ctx>(() => ({
     level: webgl ? level : 'off',
     setLevel,
-    controls: effective !== 'off',
+    controls: effective === 'controls' || effective === 'all',
+    studio: effective === 'studio',
     cards: effective === 'all',
     setPaused,
   }), [level, webgl, effective]);
