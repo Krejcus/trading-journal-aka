@@ -3,7 +3,7 @@
 // Avg win/loss, Equity křivka, Kalendář), jen nově nakreslené v Liquid Glass.
 // Interaktivní uvnitř (detaily, tooltipy, $ / % / R), ale čistě zobrazení ze stats:
 // nic neukládá ani neposílá (INV-UI).
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { TradeStats } from '../../types';
 import { GlassCard } from '../liquid-glass/glass-card';
 import { GlassCounter } from '../liquid-glass/glass-counter';
@@ -14,11 +14,48 @@ import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTit
 import { GlassToaster, toast } from '../liquid-glass/glass-toast';
 import { Switch } from '../liquid-glass/controls/Switch';
 import type { Trade } from '../../types';
+import type { GlassOptics } from '../liquid-glass/glass-layer';
+
+// „Výrazné“ sklo pro karty: lesklý okraj, odlesk a světlo jako u tlačítek, lom jen
+// u hrany (bendCurve), takže střed s čísly zůstává klidný.
+const STRONG: GlassOptics = {
+  bendMode: 'radial', refraction: 1.6, bendDepth: 0.55, bendCurve: 8, dispersion: 0.08, saturation: 1.6,
+  light: 0.9, rim: 1.2, fresnel: 0.9, reflection: 0.8, cursorLight: true,
+  borderAlpha: 0.4, borderColor: '#ffffff', dark: { tint: 0.42, borderAlpha: 0.55 },
+};
+export type GlassLook = 'soft' | 'strong';
+const LookCtx = React.createContext<GlassLook>('soft');
 
 const fmt = (v: number, digits = 0) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v);
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}`;
 const tone = (v: number) => (v > 0 ? 'text-emerald-500 dark:text-emerald-300' : v < 0 ? 'text-rose-500 dark:text-rose-300' : '');
 const MONTHS = ['Leden', 'Únor', 'Březen', 'Duben', 'Květen', 'Červen', 'Červenec', 'Srpen', 'Září', 'Říjen', 'Listopad', 'Prosinec'];
+
+// Dopočítávání čísel: plynule z předchozí hodnoty na novou (při prvním zobrazení od nuly).
+function useTween(target: number, ms = 900) {
+  const [v, setV] = useState(0);
+  const cur = useRef(0);
+  useEffect(() => {
+    const from = cur.current, t0 = performance.now();
+    let raf = 0;
+    const step = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+      cur.current = from + (target - from) * e;
+      setV(cur.current);
+      if (k < 1) raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [target, ms]);
+  return v;
+}
+function Count({ value, format, ms }: { value: number; format: (v: number) => string; ms?: number }) {
+  const v = useTween(Number.isFinite(value) ? value : 0, ms);
+  return <span className="tabular-nums">{format(v)}</span>;
+}
+const int = (v: number) => String(Math.round(v));
+const pct1 = (v: number) => `${v.toFixed(1)} %`;
+const dec2 = (v: number) => v.toFixed(2);
 
 type Unit = 'usd' | 'pct' | 'r';
 type Fmt = (v: number) => string;
@@ -34,8 +71,9 @@ function makeFmt(stats: TradeStats, unit: Unit): Fmt {
 type Detail = { title: string; description?: string; rows?: [string, React.ReactNode][]; trades?: Trade[]; actions?: boolean } | null;
 
 function Card({ className = '', children, onOpen }: { className?: string; children: React.ReactNode; onOpen?: () => void }) {
+  const look = React.useContext(LookCtx);
   return (
-    <GlassCard className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
+    <GlassCard {...(look === 'strong' ? { optics: STRONG, tint: 0.5, blur: 6 } : {})} className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
       <div className="contents" onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>{children}</div>
     </GlassCard>
   );
@@ -64,29 +102,55 @@ function Title({ children, right, info }: { children: React.ReactNode; right?: R
 const tradeDay = (t: Trade) => (t.exitDate || t.date).slice(0, 10);
 const mins = (v: number) => (v >= 60 ? `${Math.floor(v / 60)} h ${Math.round(v % 60)} min` : `${Math.round(v)} min`);
 
-function Arc({ value, a, b }: { value: number; a: number; b: number }) {
-  // Půlkruh: zelená = výhry, červená = prohry.
+function useSweep(value: number) {
+  // Oblouk se při zobrazení „natočí“ od nuly.
+  const [shown, setShown] = useState(0);
+  useEffect(() => { const id = requestAnimationFrame(() => setShown(value)); return () => cancelAnimationFrame(id); }, [value]);
+  return shown;
+}
+const segStyle = (on: boolean | null, color: string): React.CSSProperties => ({
+  transition: 'stroke-dasharray 1s cubic-bezier(.2,.8,.2,1), stroke-width .35s cubic-bezier(.3,1.6,.5,1), opacity .3s, filter .3s',
+  opacity: on === false ? 0.35 : 1,
+  filter: on ? `drop-shadow(0 0 7px ${color})` : 'none',
+  cursor: 'pointer',
+});
+
+function Arc({ value, a, b, labels = ['Výhry', 'Prohry'] }: { value: number; a: number; b: number; labels?: [string, string] }) {
+  // Půlkruh: zelená = výhry, červená = prohry. Najetím se segment zvýrazní.
   const r = 34, c = Math.PI * r, win = Math.max(0, Math.min(1, value));
+  const shown = useSweep(win);
+  const [hov, setHov] = useState<0 | 1 | null>(null);
+  const total = a + b || 1;
   return (
-    <div className="flex flex-col items-center">
-      <svg viewBox="0 0 88 50" className="h-[52px] w-[92px]">
-        <path d="M10 44 A34 34 0 0 1 78 44" fill="none" stroke="#fb7185" strokeWidth="9" strokeLinecap="round" />
-        <path d="M10 44 A34 34 0 0 1 78 44" fill="none" stroke="#34d399" strokeWidth="9" strokeLinecap="round" strokeDasharray={`${c * win} ${c}`} style={{ transition: 'stroke-dasharray .9s cubic-bezier(.2,.8,.2,1)' }} />
+    <div className="flex flex-col items-center" onPointerLeave={() => setHov(null)}>
+      <svg viewBox="0 0 88 50" className="h-[52px] w-[92px] overflow-visible transition-transform duration-500" style={{ transform: hov != null ? 'scale(1.08)' : 'none', transitionTimingFunction: 'cubic-bezier(.3,1.6,.5,1)' }}>
+        <path d="M10 44 A34 34 0 0 1 78 44" fill="none" stroke="#fb7185" strokeWidth={hov === 1 ? 13 : 9} strokeLinecap="round" style={segStyle(hov == null ? null : hov === 1, '#fb7185')} onPointerEnter={() => setHov(1)} />
+        <path d="M10 44 A34 34 0 0 1 78 44" fill="none" stroke="#34d399" strokeWidth={hov === 0 ? 13 : 9} strokeLinecap="round" strokeDasharray={`${c * shown} ${c}`} style={segStyle(hov == null ? null : hov === 0, '#34d399')} onPointerEnter={() => setHov(0)} />
       </svg>
-      <div className="mt-1 flex gap-4 text-[12px] font-semibold tabular-nums"><span className="text-emerald-500 dark:text-emerald-300">{a}</span><span className="text-rose-500 dark:text-rose-300">{b}</span></div>
+      <div className="relative mt-1 h-[16px] w-full text-center text-[12px] font-semibold tabular-nums">
+        <div className={`absolute inset-0 flex justify-center gap-4 transition-all duration-300 ${hov != null ? '-translate-y-1 opacity-0' : ''}`}><span className="text-emerald-500 dark:text-emerald-300"><Count value={a} format={int} /></span><span className="text-rose-500 dark:text-rose-300"><Count value={b} format={int} /></span></div>
+        <div className={`absolute inset-0 transition-all duration-300 ${hov == null ? 'translate-y-1 opacity-0' : ''} ${hov === 1 ? 'text-rose-500 dark:text-rose-300' : 'text-emerald-500 dark:text-emerald-300'}`}>{hov != null && `${labels[hov]} ${hov === 0 ? a : b} · ${Math.round(((hov === 0 ? a : b) / total) * 100)} %`}</div>
+      </div>
     </div>
   );
 }
 
-function Ring({ value, label }: { value: number; label: string }) {
+function Ring({ value, label, segs }: { value: number; label: React.ReactNode; segs: [[string, React.ReactNode], [string, React.ReactNode]] }) {
   const r = 30, c = 2 * Math.PI * r;
+  const shown = useSweep(value);
+  const [hov, setHov] = useState<0 | 1 | null>(null);
   return (
-    <div className="relative grid size-[78px] place-items-center">
-      <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90">
-        <circle cx="40" cy="40" r={r} fill="none" stroke="#fb7185" strokeWidth="8" />
-        <circle cx="40" cy="40" r={r} fill="none" stroke="#34d399" strokeWidth="8" strokeLinecap="round" strokeDasharray={`${c * value} ${c}`} style={{ transition: 'stroke-dasharray .9s cubic-bezier(.2,.8,.2,1)' }} />
+    <div className="relative grid size-[78px] place-items-center transition-transform duration-500" style={{ transform: hov != null ? 'scale(1.1)' : 'none', transitionTimingFunction: 'cubic-bezier(.3,1.6,.5,1)' }} onPointerLeave={() => setHov(null)}>
+      <svg viewBox="0 0 80 80" className="absolute inset-0 -rotate-90 overflow-visible">
+        <circle cx="40" cy="40" r={r} fill="none" stroke="#fb7185" strokeWidth={hov === 1 ? 12 : 8} style={segStyle(hov == null ? null : hov === 1, '#fb7185')} onPointerEnter={() => setHov(1)} />
+        <circle cx="40" cy="40" r={r} fill="none" stroke="#34d399" strokeWidth={hov === 0 ? 12 : 8} strokeLinecap="round" strokeDasharray={`${c * shown} ${c}`} style={segStyle(hov == null ? null : hov === 0, '#34d399')} onPointerEnter={() => setHov(0)} />
       </svg>
-      <span className="text-[15px] font-semibold tabular-nums">{label}</span>
+      <div className="pointer-events-none flex flex-col items-center leading-tight">
+        {hov == null ? <span className="text-[15px] font-semibold tabular-nums">{label}</span> : <>
+          <span className="text-[8px] font-semibold uppercase tracking-wide opacity-60">{segs[hov][0]}</span>
+          <span className={`text-[11px] font-semibold tabular-nums ${hov === 0 ? 'text-emerald-500 dark:text-emerald-300' : 'text-rose-500 dark:text-rose-300'}`}>{segs[hov][1]}</span>
+        </>}
+      </div>
     </div>
   );
 }
@@ -95,43 +159,44 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
   const pf = Number.isFinite(stats.profitFactor) ? stats.profitFactor : 0;
   const ratio = stats.avgLoss ? Math.abs(stats.avgWin / stats.avgLoss) : 0;
   const winShare = stats.avgWin + Math.abs(stats.avgLoss) > 0 ? stats.avgWin / (stats.avgWin + Math.abs(stats.avgLoss)) : 0.5;
+  const C = (v: number, fm: Fmt = f) => <Count value={v} format={fm} />;
   const sorted = [...stats.trades].sort((x, y) => y.pnl - x.pnl);
   return (
     <>
       <Card className="col-span-2 flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
         title: 'Net P&L', description: 'Z čeho se výsledek skládá',
-        rows: [['Obchody', f(stats.tradePnL)], ['Korekce', f(stats.financialAdjustments)], ['Výplaty', f(stats.payouts)], ['Hrubý zisk', f(stats.grossProfit)], ['Hrubá ztráta', f(-Math.abs(stats.grossLoss))], ['Nejlepší obchod', f(stats.maxWin)], ['Nejhorší obchod', f(stats.maxLoss)]],
+        rows: [['Obchody', C(stats.tradePnL)], ['Korekce', C(stats.financialAdjustments)], ['Výplaty', C(stats.payouts)], ['Hrubý zisk', C(stats.grossProfit)], ['Hrubá ztráta', C(-Math.abs(stats.grossLoss))], ['Nejlepší obchod', C(stats.maxWin)], ['Nejhorší obchod', C(stats.maxLoss)]],
         trades: [...sorted.slice(0, 3), ...sorted.slice(-2)],
       })}>
         <Title info={['Net P&L', 'Skutečná změna účtu: obchody + korekce + výplaty. Klepni na kartu pro rozpad.']}>Net P&amp;L</Title>
         <div className={`flex items-baseline text-[30px] font-semibold leading-none tracking-tight tabular-nums ${tone(stats.totalPnL)}`}>
-          {f === signed ? <><span>{stats.totalPnL >= 0 ? '+' : '−'}</span><GlassCounter value={Math.round(Math.abs(stats.totalPnL))} locales="en-US" format={{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }} /></> : <span>{f(stats.totalPnL)}</span>}
+          {f === signed ? <><span>{stats.totalPnL >= 0 ? '+' : '−'}</span><GlassCounter value={Math.round(Math.abs(stats.totalPnL))} locales="en-US" format={{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }} /></> : <Count value={stats.totalPnL} format={f} />}
         </div>
-        <div className="text-[12px] opacity-55">{stats.totalTrades} obchodů</div>
+        <div className="text-[12px] opacity-55"><Count value={stats.totalTrades} format={int} /> obchodů</div>
       </Card>
       <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
         title: 'Trade win %', description: 'Výhry, prohry a série',
-        rows: [['Výhry', stats.winningTrades], ['Prohry', stats.losingTrades], ['Break-even', stats.breakEvenTrades], ['Nejdelší série výher', stats.maxConsecutiveWins], ['Nejdelší série proher', stats.maxConsecutiveLosses], ['Long win %', `${stats.longStats.winRate.toFixed(1)} %`], ['Short win %', `${stats.shortStats.winRate.toFixed(1)} %`]],
+        rows: [['Výhry', C(stats.winningTrades, int)], ['Prohry', C(stats.losingTrades, int)], ['Break-even', C(stats.breakEvenTrades, int)], ['Nejdelší série výher', C(stats.maxConsecutiveWins, int)], ['Nejdelší série proher', C(stats.maxConsecutiveLosses, int)], ['Long win %', C(stats.longStats.winRate, pct1)], ['Short win %', C(stats.shortStats.winRate, pct1)]],
       })}>
         <div className="self-stretch"><Title info={['Trade win %', 'Podíl ziskových obchodů. Break-even se nepočítá.']}>Trade win %</Title></div>
-        <div className="text-[26px] font-semibold tabular-nums">{stats.winRate.toFixed(1)} %</div>
+        <div className="text-[26px] font-semibold tabular-nums"><Count value={stats.winRate} format={pct1} /></div>
         <Arc value={stats.winRate / 100} a={stats.winningTrades} b={stats.losingTrades} />
       </Card>
       <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
         title: 'Profit factor', description: 'Hrubý zisk děleno hrubou ztrátou',
-        rows: [['Hrubý zisk', f(stats.grossProfit)], ['Hrubá ztráta', f(-Math.abs(stats.grossLoss))], ['Long P&L', f(stats.longStats.pnl)], ['Short P&L', f(stats.shortStats.pnl)], ['SQN', stats.sqn.toFixed(2)], ['Sharpe', stats.sharpeRatio.toFixed(2)]],
+        rows: [['Hrubý zisk', C(stats.grossProfit)], ['Hrubá ztráta', C(-Math.abs(stats.grossLoss))], ['Long P&L', C(stats.longStats.pnl)], ['Short P&L', C(stats.shortStats.pnl)], ['SQN', C(stats.sqn, dec2)], ['Sharpe', C(stats.sharpeRatio, dec2)]],
       })}>
         <div className="self-stretch"><Title info={['Profit factor', 'Nad 1 = vyděláváš. 1,5 a víc je solidní, nad 2 výborné.']}>Profit factor</Title></div>
-        <Ring value={pf / (pf + 1)} label={pf.toFixed(2)} />
-        <div className="text-[12px] opacity-55">{f(stats.grossProfit)} / {f(-Math.abs(stats.grossLoss))}</div>
+        <Ring value={pf / (pf + 1)} label={<Count value={pf} format={dec2} />} segs={[['Hrubý zisk', C(stats.grossProfit)], ['Hrubá ztráta', C(-Math.abs(stats.grossLoss))]]} />
+        <div className="text-[12px] opacity-55">{C(stats.grossProfit)} / {C(-Math.abs(stats.grossLoss))}</div>
       </Card>
       <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
         title: 'Day win %', description: 'Zelené a červené dny',
-        rows: [['Zelené dny', stats.winningDays], ['Červené dny', stats.losingDays], ['Nulové dny', stats.breakEvenDays], ['Aktuální série dnů', stats.currentDayStreak], ['Nejdelší zelená série', stats.maxWinningDayStreak], ['Nejdelší červená série', stats.maxLosingDayStreak]],
+        rows: [['Zelené dny', C(stats.winningDays, int)], ['Červené dny', C(stats.losingDays, int)], ['Nulové dny', C(stats.breakEvenDays, int)], ['Aktuální série dnů', C(stats.currentDayStreak, int)], ['Nejdelší zelená série', C(stats.maxWinningDayStreak, int)], ['Nejdelší červená série', C(stats.maxLosingDayStreak, int)]],
       })}>
         <div className="self-stretch"><Title info={['Day win %', 'Podíl dnů, které skončily v zisku.']}>Day win %</Title></div>
-        <div className="text-[26px] font-semibold tabular-nums">{stats.dayWinRate.toFixed(1)} %</div>
-        <Arc value={stats.dayWinRate / 100} a={stats.winningDays} b={stats.losingDays} />
+        <div className="text-[26px] font-semibold tabular-nums"><Count value={stats.dayWinRate} format={pct1} /></div>
+        <Arc value={stats.dayWinRate / 100} a={stats.winningDays} b={stats.losingDays} labels={['Zelené dny', 'Červené dny']} />
       </Card>
       <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => toast('DD prostor', { description: 'Nastav drawdown limit u účtu v Nastavení, pak tu uvidíš rezervu.' })}>
         <Title info={['DD prostor', 'Kolik ti zbývá do drawdown limitu prop firmy.']}>DD prostor</Title>
@@ -140,16 +205,16 @@ function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail)
       </Card>
       <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
         title: 'Avg win / loss', description: 'Průměrná výhra proti průměrné ztrátě',
-        rows: [['Průměrná výhra', f(stats.avgWin)], ['Průměrná ztráta', f(stats.avgLoss)], ['Poměr', ratio.toFixed(2)], ['Průměrné RR', stats.avgRR.toFixed(2)], ['Délka výher', mins(stats.avgDurationWin)], ['Délka proher', mins(stats.avgDurationLoss)]],
+        rows: [['Průměrná výhra', C(stats.avgWin)], ['Průměrná ztráta', C(stats.avgLoss)], ['Poměr', C(ratio, dec2)], ['Průměrné RR', C(stats.avgRR, dec2)], ['Délka výher', mins(stats.avgDurationWin)], ['Délka proher', mins(stats.avgDurationLoss)]],
       })}>
         <Title info={['Avg win / loss', 'Kolikrát je průměrná výhra větší než průměrná ztráta.']}>Avg win / loss</Title>
-        <div className="text-center text-[30px] font-semibold tabular-nums">{ratio.toFixed(2)}</div>
+        <div className="text-center text-[30px] font-semibold tabular-nums"><Count value={ratio} format={dec2} /></div>
         <div>
           <div className="flex h-2.5 overflow-hidden rounded-full">
             <div style={{ width: `${winShare * 100}%`, background: 'linear-gradient(90deg,#10b981,#6ee7b7)', transition: 'width .6s' }} />
             <div className="flex-1" style={{ background: 'linear-gradient(90deg,#fda4af,#f43f5e)' }} />
           </div>
-          <div className="mt-1.5 flex justify-between text-[12px] font-semibold tabular-nums"><span className="text-emerald-500 dark:text-emerald-300">{f(stats.avgWin)}</span><span className="text-rose-500 dark:text-rose-300">{f(-Math.abs(stats.avgLoss))}</span></div>
+          <div className="mt-1.5 flex justify-between text-[12px] font-semibold tabular-nums"><span className="text-emerald-500 dark:text-emerald-300">{C(stats.avgWin)}</span><span className="text-rose-500 dark:text-rose-300">{C(-Math.abs(stats.avgLoss))}</span></div>
         </div>
       </Card>
     </>
@@ -202,7 +267,7 @@ function Equity({ stats, f }: { stats: TradeStats; f: Fmt }) {
         <div>
           <div className="flex items-baseline gap-3">
             <GlassCounter className="text-[28px] font-semibold tabular-nums" value={Math.round(shown)} locales="en-US" format={{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }} />
-            <div className={`text-sm font-semibold ${tone(hover == null ? change : shown - vals[0])}`}>{f(hover == null ? change : shown - vals[0])}</div>
+            <div className={`text-sm font-semibold ${tone(hover == null ? change : shown - vals[0])}`}><Count value={hover == null ? change : shown - vals[0]} format={f} ms={hover == null ? 900 : 250} /></div>
           </div>
           <div className="text-[12px] opacity-55">{hover == null ? 'Aktuální stav' : new Date(pts[hi].date).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
         </div>
@@ -262,6 +327,7 @@ function Calendar({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Det
   const monthPnl = Array.from({ length: days }, (_, i) => byDay.get(key(i + 1))?.pnl ?? 0).reduce((a, b) => a + b, 0);
   const maxAbs = Math.max(1, ...stats.calendarData.map(d => Math.abs(d.pnl)));
   const maxCount = Math.max(1, ...[...tradesByDay.values()].map(t => t.length));
+  const C = (v: number, fm: Fmt = f) => <Count value={v} format={fm} />;
   const openDay = (d: number) => {
     const ts = tradesByDay.get(key(d)) ?? [];
     const pnl = byDay.get(key(d))?.pnl ?? ts.reduce((a, t) => a + t.pnl, 0);
@@ -269,7 +335,7 @@ function Calendar({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Det
     open({
       title: new Date(y, m, d).toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long' }),
       description: ts.length ? `${ts.length} ${ts.length === 1 ? 'obchod' : ts.length < 5 ? 'obchody' : 'obchodů'}` : 'Žádné obchody',
-      rows: ts.length ? [['Výsledek dne', <span className={tone(pnl)}>{f(pnl)}</span>], ['Úspěšnost', `${Math.round((wins / ts.length) * 100)} %`], ['Nejlepší', f(Math.max(...ts.map(t => t.pnl)))], ['Nejhorší', f(Math.min(...ts.map(t => t.pnl)))]] : [],
+      rows: ts.length ? [['Výsledek dne', <span className={tone(pnl)}>{C(pnl)}</span>], ['Úspěšnost', `${Math.round((wins / ts.length) * 100)} %`], ['Nejlepší', C(Math.max(...ts.map(t => t.pnl)))], ['Nejhorší', C(Math.min(...ts.map(t => t.pnl)))]] : [],
       trades: ts, actions: ts.length > 0,
     });
   };
@@ -280,13 +346,13 @@ function Calendar({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Det
     const traded = ds.filter(d => byDay.has(key(d)));
     open({
       title: `Týden ${wi + 1}`, description: ds.length ? `${ds[0]}. – ${ds[ds.length - 1]}. ${MONTHS[m].toLowerCase()}` : '',
-      rows: [['Výsledek', <span className={tone(pnl)}>{f(pnl)}</span>], ['Obchodní dny', traded.length], ['Zelené dny', traded.filter(d => (byDay.get(key(d))?.pnl ?? 0) > 0).length], ['Obchody', ts.length]],
+      rows: [['Výsledek', <span className={tone(pnl)}>{C(pnl)}</span>], ['Obchodní dny', C(traded.length, int)], ['Zelené dny', C(traded.filter(d => (byDay.get(key(d))?.pnl ?? 0) > 0).length, int)], ['Obchody', C(ts.length, int)]],
       trades: [...ts].sort((a, b) => b.pnl - a.pnl).slice(0, 6),
     });
   };
   return (
     <Card className="col-span-2 flex flex-col gap-4 lg:col-span-6">
-      <Title info={['Obchodní kalendář', 'Klepni na den pro jeho obchody, na týden pro souhrn. Přepínačem změníš, co buňky ukazují.']} right={<span className={`rounded-full bg-current/[0.06] px-3 py-1 text-sm font-semibold tabular-nums ${tone(monthPnl)}`}>{f(monthPnl)}</span>}>Obchodní kalendář</Title>
+      <Title info={['Obchodní kalendář', 'Klepni na den pro jeho obchody, na týden pro souhrn. Přepínačem změníš, co buňky ukazují.']} right={<span className={`rounded-full bg-current/[0.06] px-3 py-1 text-sm font-semibold tabular-nums ${tone(monthPnl)}`}>{C(monthPnl)}</span>}>Obchodní kalendář</Title>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <GlassButton size="sm" aria-label="Předchozí měsíc" onClick={() => setCursor(new Date(y, m - 1, 1))}>‹</GlassButton>
@@ -314,15 +380,15 @@ function Calendar({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Det
                     className={`flex h-[54px] flex-col justify-between rounded-md p-1.5 text-right transition duration-200 hover:scale-[1.04] hover:ring-2 hover:ring-white/40 active:scale-95 ${v ? '' : 'bg-current/[0.04]'}`}
                     style={bg ? { background: bg } : undefined}>
                     <span className="text-[10px] tabular-nums opacity-60">{d}</span>
-                    {v && view === 'pnl' && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{f(v.pnl)}</span>}
-                    {v && view === 'count' && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{n}×</span>}
+                    {v && view === 'pnl' && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{C(v.pnl)}</span>}
+                    {v && view === 'count' && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{C(n, int)}×</span>}
                     {v && view === 'heat' && <span />}
                   </button>
                 );
               })}
               <button type="button" onClick={() => openWeek(wk, wi)} className="flex h-[54px] flex-col items-center justify-center rounded-md bg-current/[0.06] transition hover:bg-current/[0.12] active:scale-95">
                 <span className="text-[10px] opacity-50">T{wi + 1}</span>
-                <span className={`text-[12px] font-semibold tabular-nums ${tone(weekPnl)}`}>{f(weekPnl)}</span>
+                <span className={`text-[12px] font-semibold tabular-nums ${tone(weekPnl)}`}>{C(weekPnl)}</span>
               </button>
             </div>
           );
@@ -350,20 +416,28 @@ function TradeList({ trades, f }: { trades: Trade[]; f: Fmt }) {
   );
 }
 
-export default function GlassDashboard({ stats }: { stats: TradeStats }) {
-  const [unit, setUnit] = useState<Unit>('usd');
+export type GlassUnit = Unit;
+export default function GlassDashboard({ stats, unit: unitProp, look = 'soft' }: { stats: TradeStats; unit?: Unit; look?: GlassLook }) {
+  const [unitOwn, setUnit] = useState<Unit>('usd');
+  const unit = unitProp ?? unitOwn;
   const [detail, setDetail] = useState<Detail>(null);
   const f = useMemo(() => makeFmt(stats, unit), [stats, unit]);
   return (
+    <LookCtx.Provider value={look}>
     <div className="flex flex-col gap-4 text-neutral-900 dark:text-white">
-      <div className="flex items-center justify-end">
+      {!unitProp && <div className="flex items-center justify-end">
         <GlassTabs aria-label="Jednotky" size="sm" value={unit} onValueChange={v => setUnit(v as Unit)} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
-      </div>
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-12">
+      </div>}
+      {stats.totalTrades === 0 ? (
+        <GlassCard className="rounded-lg p-10 text-center">
+          <div className="text-lg font-semibold">Žádné obchody</div>
+          <div className="mt-1 text-sm opacity-60">Pro zvolený režim a filtry tu nic není. Zkus jiné období nebo zruš filtry.</div>
+        </GlassCard>
+      ) : <div className="grid grid-cols-2 gap-4 lg:grid-cols-12">
         <Kpis stats={stats} f={f} open={setDetail} />
         <Equity stats={stats} f={f} />
         <Calendar stats={stats} f={f} open={setDetail} />
-      </div>
+      </div>}
       <GlassDialog open={detail != null} onOpenChange={o => { if (!o) setDetail(null); }}>
         <GlassDialogContent>
           {detail && <>
@@ -385,5 +459,6 @@ export default function GlassDashboard({ stats }: { stats: TradeStats }) {
       </GlassDialog>
       <GlassToaster />
     </div>
+    </LookCtx.Provider>
   );
 }

@@ -5,7 +5,10 @@ import '../../index.css';
 import React, { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from '../../components/Dashboard';
-import GlassDashboard from '../../components/glass/GlassDashboard';
+import GlassDashboard, { type GlassUnit, type GlassLook } from '../../components/glass/GlassDashboard';
+import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle } from '../../components/liquid-glass/glass-popover';
+import { GlassButton } from '../../components/liquid-glass/glass-button';
+import { Checkbox } from '../../components/liquid-glass/controls/Checkbox';
 import AppBackground from '../../components/AppBackground';
 import { DEFAULT_APPEARANCE } from '../../lib/appearance';
 import { calculateStats } from '../../services/analysis';
@@ -32,6 +35,18 @@ for (let d = 150; d >= 0; d--) {
     const iso = new Date(ts).toISOString().slice(0, 10);
     TRADES.push({ id: `t${d}-${i}`, accountId: 'acc1', signal: ['Sweep', 'ORB', 'Pullback'][Math.floor(rnd() * 3)], pnl, riskAmount: risk, runUp: Math.abs(pnl) * 1.2, drawdown: -risk * 0.4, date: iso, entryDate: iso, exitDate: iso, direction: rnd() < 0.6 ? 'Long' : 'Short', outcome: pnl > 0 ? 'Win' : pnl < 0 ? 'Loss' : 'BE', timestamp: ts, entryTime: ts, duration: '12m', durationMinutes: 12, instrument: 'MNQ', symbol: 'MNQ' } as Trade);
   }
+}
+const ACC2: Account = { ...ACC, id: 'acc2', name: 'Challenge 100K', initialBalance: 100000, type: 'Challenge', phase: 'Challenge' } as unknown as Account;
+const CH_TRADES: Trade[] = [];
+for (let d = 90; d >= 0; d--) {
+  const day = new Date(Date.now() - d * 864e5);
+  if (day.getDay() === 0 || day.getDay() === 6 || rnd() < 0.45) continue;
+  const win = rnd() < 0.5;
+  const pnl = Math.round(win ? 500 * (0.8 + rnd() * 1.6) : -500 * (0.5 + rnd() * 0.5));
+  const ts = new Date(day).setHours(16, Math.floor(rnd() * 59));
+  const iso = new Date(ts).toISOString().slice(0, 10);
+  const base = TRADES[0];
+  CH_TRADES.push({ ...base, id: `c${d}`, accountId: 'acc2', pnl, riskAmount: 500, date: iso, entryDate: iso, exitDate: new Date(ts).toISOString(), direction: rnd() < 0.5 ? 'Long' : 'Short', signal: ['Sweep', 'ORB', 'Pullback'][Math.floor(rnd() * 3)] } as Trade);
 }
 const W = (id: string, label: string, x: number, y: number, w: number, h: number) => ({ id, label, visible: true, x, y, w, h, minW: 2, minH: 2, maxW: 12, maxH: 10 });
 const LAYOUTS: DashboardLayouts = {
@@ -77,6 +92,67 @@ function Header({ glass }: { glass: boolean }) {
   );
 }
 
+type Mode = 'all' | 'funded' | 'challenge';
+type Period = 'week' | 'month' | '3m' | 'all';
+type Dir = 'all' | 'Long' | 'Short';
+const MODES: [Mode, string, string][] = [['all', 'Vše', '#fb923c'], ['funded', 'Funded', '#34d399'], ['challenge', 'Challenge', '#60a5fa']];
+const SETUPS = ['Sweep', 'ORB', 'Pullback'];
+type Filters = { mode: Mode; period: Period; dir: Dir; setups: string[]; unit: GlassUnit; look: GlassLook };
+
+function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p: Partial<Filters>) => void; theme: string; onTheme: () => void; hidden: boolean; count: number }) {
+  const mode = MODES.find(m => m[0] === f.mode)!;
+  const active = (f.dir !== 'all' ? 1 : 0) + (f.setups.length < SETUPS.length ? 1 : 0);
+  const sub = `${f.mode === 'all' ? '2 účty' : mode[1]} · ${{ week: 'tento týden', month: 'posledních 30 dní', '3m': '3 měsíce', all: 'vše' }[f.period]} · ${count} obchodů`;
+  return (
+    <div className={`absolute inset-x-4 top-4 z-40 transition-all duration-500 lg:inset-x-6 lg:top-6 ${hidden ? '-translate-y-[140%] opacity-0' : ''}`} style={{ transitionTimingFunction: 'cubic-bezier(.3,1.3,.5,1)' }}>
+      <GlassCard tint={0.8} blur={14} className="!rounded-lg px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:px-4">
+        <div className="flex items-center gap-3">
+          <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 text-lg font-black text-white shadow-[0_0_16px_rgba(34,211,238,.45)]">α</div>
+          <div className="min-w-0 flex-1 lg:flex-none">
+            <div className="text-[17px] font-extrabold leading-tight tracking-tight">Dashboard</div>
+            <div className="flex items-center gap-1.5 truncate text-[11px] opacity-60"><span className="relative flex size-1.5"><span className="absolute inline-flex size-full animate-ping rounded-full opacity-75" style={{ background: mode[2] }} /><span className="relative inline-flex size-1.5 rounded-full" style={{ background: mode[2] }} /></span>{sub}</div>
+          </div>
+          <div className="hidden flex-1 justify-center lg:flex">
+            <GlassTabs aria-label="Režim" size="sm" value={f.mode} onValueChange={v => set({ mode: v as Mode })}
+              options={MODES.map(([v, l, c]) => ({ value: v, label: <span className="flex items-center gap-1.5"><span className="size-1.5 rounded-full" style={{ background: c }} />{l}</span> }))} />
+          </div>
+          <div className="hidden md:block">
+            <GlassTabs aria-label="Období" size="sm" value={f.period} onValueChange={v => set({ period: v as Period })} options={[{ value: 'week', label: 'T' }, { value: 'month', label: '30D' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} />
+          </div>
+          <div className="hidden xl:block">
+            <GlassTabs aria-label="Jednotky" size="sm" value={f.unit} onValueChange={v => set({ unit: v as GlassUnit })} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
+          </div>
+          <GlassPopover>
+            <GlassPopoverTrigger className="relative" aria-label="Filtry">
+              <span className="flex items-center gap-1.5"><svg viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round"><path d="M4 6h16M7 12h10M10 18h4" /></svg><span className="hidden sm:inline">Filtry</span></span>
+              {active > 0 && <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-sky-500 text-[10px] font-bold text-white">{active}</span>}
+            </GlassPopoverTrigger>
+            <GlassPopoverContent align="end" className="w-[290px]">
+              <GlassPopoverTitle>Co zobrazit</GlassPopoverTitle>
+              <div className="mt-2 flex flex-col gap-3 text-sm">
+                <div className="lg:hidden"><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Režim</div>
+                  <GlassTabs aria-label="Režim" size="sm" value={f.mode} onValueChange={v => set({ mode: v as Mode })} options={MODES.map(([v, l]) => ({ value: v, label: l }))} /></div>
+                <div className="md:hidden"><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Období</div>
+                  <GlassTabs aria-label="Období" size="sm" value={f.period} onValueChange={v => set({ period: v as Period })} options={[{ value: 'week', label: 'T' }, { value: 'month', label: '30D' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} /></div>
+                <div className="xl:hidden"><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Jednotky</div>
+                  <GlassTabs aria-label="Jednotky" size="sm" value={f.unit} onValueChange={v => set({ unit: v as GlassUnit })} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} /></div>
+                <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Směr</div>
+                  <GlassTabs aria-label="Směr" size="sm" value={f.dir} onValueChange={v => set({ dir: v as Dir })} options={[{ value: 'all', label: 'Oba' }, { value: 'Long', label: 'Long' }, { value: 'Short', label: 'Short' }]} /></div>
+                <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Setupy</div>
+                  <div className="flex flex-col gap-1.5">{SETUPS.map(x => <Checkbox key={x} label={x} checked={f.setups.includes(x)} color="#0ea5e9" onChange={on => set({ setups: on ? [...f.setups, x] : f.setups.filter(y => y !== x) })} />)}</div></div>
+                <div><div className="mb-1 text-[11px] font-semibold uppercase opacity-55">Sklo karet</div>
+                  <GlassTabs aria-label="Sklo" size="sm" value={f.look} onValueChange={v => set({ look: v as GlassLook })} options={[{ value: 'soft', label: 'Jemné' }, { value: 'strong', label: 'Výrazné' }]} /></div>
+                {active > 0 && <GlassButton size="sm" onClick={() => set({ dir: 'all', setups: SETUPS })}>Zrušit filtry</GlassButton>}
+              </div>
+            </GlassPopoverContent>
+          </GlassPopover>
+          <GlassButton size="sm" aria-label="Motiv" onClick={onTheme} className="!w-10 !px-0">{theme === 'light' ? '☀︎' : '☾'}</GlassButton>
+        </div>
+      </GlassCard>
+    </div>
+  );
+}
+
 function Dock() {
   const [tab, setTab] = useState('dashboard');
   return (
@@ -90,22 +166,51 @@ function Dock() {
   );
 }
 
-function Shell({ glass, theme }: { glass: boolean; theme: 'dark' | 'light' }) {
-  const stats = useMemo(() => calculateStats(TRADES, 50000), []);
+function GlassShell({ theme, onTheme }: { theme: 'dark' | 'light'; onTheme: () => void }) {
+  const [f, setF] = useState<Filters>({ mode: 'all', period: 'all', dir: 'all', setups: SETUPS, unit: 'usd', look: 'soft' });
+  const set = (p: Partial<Filters>) => setF(x => ({ ...x, ...p }));
+  const [hidden, setHidden] = useState(false);
+  const lastY = React.useRef(0);
+  const { trades, stats } = useMemo(() => {
+    const now = Date.now();
+    const from = { week: now - 7 * 864e5, month: now - 31 * 864e5, '3m': now - 92 * 864e5, all: 0 }[f.period];
+    const pool = f.mode === 'funded' ? TRADES : f.mode === 'challenge' ? CH_TRADES : [...TRADES, ...CH_TRADES].sort((x, y) => (x.exitDate || x.date).localeCompare(y.exitDate || y.date));
+    const t = pool.filter(x => new Date(x.exitDate || x.date).getTime() >= from && (f.dir === 'all' || x.direction === f.dir) && f.setups.includes(x.signal || ''));
+    const init = f.mode === 'funded' ? 50000 : f.mode === 'challenge' ? 100000 : 150000;
+    return { trades: t, stats: calculateStats(t, init) };
+  }, [f.mode, f.period, f.dir, f.setups]);
   return (
     <>
       <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />
       <div className="flex h-screen overflow-hidden bg-[var(--bg-page)] font-sans text-[var(--text-primary)]">
-        {!glass && <OldSidebar />}
-        <main className={`relative flex h-screen flex-1 flex-col overflow-hidden ${glass ? '' : 'lg:pl-[240px]'}`}>
-          <Header glass={glass} />
-          <div className={`flex-1 overflow-y-auto px-4 pt-24 lg:px-6 lg:pt-28 ${glass ? 'pb-32' : 'pb-24 lg:pb-8'}`}>
-            {glass ? <GlassDashboard stats={stats} /> : <Dashboard stats={stats} theme={theme} preps={[]} reviews={[]} layouts={LAYOUTS} sessions={[]} ironRules={[]}
-              onUpdateLayouts={() => {}} isEditing={false} accounts={[ACC]} emotions={[]} viewMode="combined" dashboardMode="combined"
-              user={USER} pnlDisplayMode="usd" exchangeRates={null} allTrades={TRADES} payouts={[]} drawdownSummaries={[]} />}
+        <main className="relative flex h-screen flex-1 flex-col overflow-hidden">
+          <TopBar f={f} set={set} theme={theme} onTheme={onTheme} hidden={hidden} count={trades.length} />
+          <div className="flex-1 overflow-y-auto px-4 pb-32 pt-24 lg:px-6 lg:pt-28" onScroll={e => { const y = e.currentTarget.scrollTop; setHidden(y > 80 && y > lastY.current); lastY.current = y; }}>
+            <GlassDashboard stats={stats} unit={f.unit} look={f.look} />
           </div>
         </main>
-        {glass && <Dock />}
+        <Dock />
+      </div>
+    </>
+  );
+}
+
+function Shell({ glass, theme, onTheme }: { glass: boolean; theme: 'dark' | 'light'; onTheme: () => void }) {
+  const stats = useMemo(() => calculateStats(TRADES, 50000), []);
+  if (glass) return <GlassShell theme={theme} onTheme={onTheme} />;
+  return (
+    <>
+      <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />
+      <div className="flex h-screen overflow-hidden bg-[var(--bg-page)] font-sans text-[var(--text-primary)]">
+        <OldSidebar />
+        <main className="relative flex h-screen flex-1 flex-col overflow-hidden lg:pl-[240px]">
+          <Header glass={false} />
+          <div className="flex-1 overflow-y-auto px-4 pt-24 lg:px-6 lg:pt-28 pb-24 lg:pb-8">
+            <Dashboard stats={stats} theme={theme} preps={[]} reviews={[]} layouts={LAYOUTS} sessions={[]} ironRules={[]}
+              onUpdateLayouts={() => {}} isEditing={false} accounts={[ACC]} emotions={[]} viewMode="combined" dashboardMode="combined"
+              user={USER} pnlDisplayMode="usd" exchangeRates={null} allTrades={TRADES} payouts={[]} drawdownSummaries={[]} />
+          </div>
+        </main>
       </div>
     </>
   );
@@ -119,8 +224,8 @@ function Root() {
   useEffect(() => { document.documentElement.classList.toggle('light-theme', theme === 'light'); }, [theme]);
   return (
     <>
-      <Shell key={`${glass}-${theme}`} glass={glass} theme={theme} />
-      <div className="fixed left-1/2 bottom-[96px] lg:bottom-auto lg:top-2 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/70 p-1 text-[12px] font-semibold text-white shadow-lg backdrop-blur">
+      <Shell key={`${glass}-${theme}`} glass={glass} theme={theme} onTheme={() => setTheme(t => (t === 'light' ? 'dark' : 'light'))} />
+      <div className="fixed left-1/2 bottom-[96px] lg:bottom-6 lg:left-6 lg:translate-x-0 z-[60] flex -translate-x-1/2 items-center gap-2 rounded-full bg-black/70 p-1 text-[12px] font-semibold text-white shadow-lg backdrop-blur">
         {(['old', 'glass'] as const).map(v => (
           <button key={v} type="button" onClick={() => setGlass(v === 'glass')} className={`rounded-full px-3 py-1.5 ${glass === (v === 'glass') ? 'bg-white text-black' : 'opacity-80'}`}>{v === 'old' ? 'Současný' : 'Skleněný'}</button>
         ))}
