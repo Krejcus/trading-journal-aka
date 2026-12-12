@@ -107,7 +107,7 @@ function TopBar({ f, set, theme, onTheme, hidden, count }: { f: Filters; set: (p
   const active = (f.dir !== 'all' ? 1 : 0) + (f.setups.length < SETUPS.length ? 1 : 0);
   const sub = `${f.mode === 'all' ? '2 účty' : mode[1]} · ${{ week: 'tento týden', month: 'posledních 30 dní', '3m': '3 měsíce', all: 'vše' }[f.period]} · ${count} obchodů`;
   return (
-    <div className={`absolute inset-x-4 top-4 z-40 transition-all duration-500 lg:inset-x-6 lg:top-6 ${hidden ? '-translate-y-[140%] opacity-0' : ''}`} style={{ transitionTimingFunction: 'cubic-bezier(.3,1.3,.5,1)' }}>
+    <div className={`fixed inset-x-4 top-4 z-40 transition-all duration-500 lg:inset-x-6 lg:top-6 ${hidden ? '-translate-y-[140%] opacity-0' : ''}`} style={{ transitionTimingFunction: 'cubic-bezier(.3,1.3,.5,1)' }}>
       <GlassCard tint={0.8} blur={14} optics={EDGE_OPTICS} className="!rounded-lg px-3 py-2 shadow-[0_18px_50px_rgba(0,0,0,0.3)] sm:px-4">
         <div className="flex items-center gap-3">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg bg-gradient-to-br from-cyan-400 to-violet-500 text-lg font-black text-white shadow-[0_0_16px_rgba(34,211,238,.45)]">α</div>
@@ -174,6 +174,13 @@ function GlassShell({ theme, onTheme }: { theme: Theme; onTheme: () => void }) {
   const set = (p: Partial<Filters>) => setF(x => ({ ...x, ...p }));
   const [hidden, setHidden] = useState(false);
   const lastY = React.useRef(0);
+  // Scrolluje celá stránka, ne vnitřní box: sklo pak při scrollu nemusí znovu „fotit“
+  // obsah pod sebou (u scrollujícího boxu to knihovna dělá při každém posunu = sekání).
+  useEffect(() => {
+    const on = () => { const y = window.scrollY; setHidden(y > 80 && y > lastY.current); lastY.current = y; };
+    window.addEventListener('scroll', on, { passive: true });
+    return () => window.removeEventListener('scroll', on);
+  }, []);
   const { trades, stats } = useMemo(() => {
     const now = Date.now();
     const from = { week: now - 7 * 864e5, month: now - 31 * 864e5, '3m': now - 92 * 864e5, all: 0 }[f.period];
@@ -185,10 +192,10 @@ function GlassShell({ theme, onTheme }: { theme: Theme; onTheme: () => void }) {
   return (
     <>
       {theme !== 'oled' && <AppBackground settings={DEFAULT_APPEARANCE} dark={theme !== 'light'} />}
-      <div className="flex h-screen overflow-hidden bg-[var(--bg-page)] font-sans text-[var(--text-primary)]">
-        <main className="relative flex h-screen flex-1 flex-col overflow-hidden">
+      <div className="min-h-screen font-sans text-[var(--text-primary)]">
+        <main className="relative">
           <TopBar f={f} set={set} theme={theme} onTheme={onTheme} hidden={hidden} count={trades.length} />
-          <div className="flex-1 overflow-y-auto px-4 pb-32 pt-24 lg:px-6 lg:pt-28" onScroll={e => { const y = e.currentTarget.scrollTop; setHidden(y > 80 && y > lastY.current); lastY.current = y; }}>
+          <div className="px-4 pb-32 pt-24 lg:px-6 lg:pt-28">
             <GlassDashboard stats={stats} unit={f.unit} look={f.look} oled={theme === 'oled'} />
           </div>
         </main>
