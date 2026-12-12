@@ -15,7 +15,7 @@ const tone = (v: number) => (v > 0 ? 'text-emerald-500 dark:text-emerald-300' : 
 const MONTHS = ['Leden', 'Únor', 'Březen', 'Duben', 'Květen', 'Červen', 'Červenec', 'Srpen', 'Září', 'Říjen', 'Listopad', 'Prosinec'];
 
 function Card({ className = '', children }: { className?: string; children: React.ReactNode }) {
-  return <GlassCard className={`rounded-[26px] p-5 ${className}`}>{children}</GlassCard>;
+  return <GlassCard className={`rounded-lg p-5 ${className}`}>{children}</GlassCard>;
 }
 function Title({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
   return (
@@ -179,14 +179,14 @@ function Calendar({ stats }: { stats: TradeStats }) {
                 const v = d ? byDay.get(key(d)) : undefined;
                 const a = v ? 0.35 + 0.55 * Math.min(1, Math.abs(v.pnl) / maxAbs) : 0;
                 return (
-                  <div key={di} className={`flex h-[54px] flex-col justify-between rounded-2xl p-1.5 text-right ${d ? '' : 'opacity-0'} ${v ? '' : 'bg-current/[0.04]'}`}
+                  <div key={di} className={`flex h-[54px] flex-col justify-between rounded-md p-1.5 text-right ${d ? '' : 'opacity-0'} ${v ? '' : 'bg-current/[0.04]'}`}
                     style={v ? { background: v.pnl >= 0 ? `rgba(16,185,129,${a})` : `rgba(244,63,94,${a})` } : undefined}>
                     <span className="text-[10px] tabular-nums opacity-60">{d}</span>
                     {v && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{signed(v.pnl)}</span>}
                   </div>
                 );
               })}
-              <div className="flex h-[54px] flex-col items-center justify-center rounded-2xl bg-current/[0.06]">
+              <div className="flex h-[54px] flex-col items-center justify-center rounded-md bg-current/[0.06]">
                 <span className="text-[10px] opacity-50">T{wi + 1}</span>
                 <span className={`text-[12px] font-semibold tabular-nums ${tone(weekPnl)}`}>{signed(weekPnl)}</span>
               </div>

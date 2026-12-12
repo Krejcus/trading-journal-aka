@@ -69,8 +69,8 @@ function OldSidebar() {
 function Header({ glass }: { glass: boolean }) {
   const { controls } = useGlassUi();
   return (
-    <header className={`floating-glass-header header-clear absolute left-4 right-4 top-4 z-40 flex items-center justify-between rounded-lg px-6 py-3 lg:top-6 lg:right-6 ${glass ? 'lg:left-6' : 'lg:left-[264px]'} ${glass ? '!rounded-[22px]' : ''}`}>
-      {controls && <GlassUnderlay className="rounded-[22px]" />}
+    <header className={`floating-glass-header header-clear absolute left-4 right-4 top-4 z-40 flex items-center justify-between rounded-lg px-6 py-3 lg:top-6 lg:right-6 ${glass ? 'lg:left-6' : 'lg:left-[264px]'}`}>
+      {controls && <GlassUnderlay className="rounded-lg" />}
       <div className="relative z-10 text-lg font-semibold">Dashboard</div>
       <div className="relative z-10 flex items-center gap-2 text-sm text-[var(--text-secondary)]">Funded 50K · Tento měsíc</div>
     </header>
