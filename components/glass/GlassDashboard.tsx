@@ -1,30 +1,68 @@
 // Skleněný dashboard (pokus z 12. 12. 2026): stejná kostra a stejné widgety jako
 // současný dashboard (Net P&L, Trade win %, Profit factor, Day win %, DD prostor,
 // Avg win/loss, Equity křivka, Kalendář), jen nově nakreslené v Liquid Glass.
-// Čistě zobrazení ze stats, nic neukládá ani neposílá (INV-UI).
+// Interaktivní uvnitř (detaily, tooltipy, $ / % / R), ale čistě zobrazení ze stats:
+// nic neukládá ani neposílá (INV-UI).
 import React, { useMemo, useState } from 'react';
 import type { TradeStats } from '../../types';
 import { GlassCard } from '../liquid-glass/glass-card';
 import { GlassCounter } from '../liquid-glass/glass-counter';
 import { GlassTabs } from '../liquid-glass/glass-tabs';
 import { GlassButton } from '../liquid-glass/glass-button';
+import { GlassDialog, GlassDialogContent, GlassDialogTitle, GlassDialogDescription, GlassDialogFooter, GlassDialogClose } from '../liquid-glass/glass-dialog';
+import { GlassPopover, GlassPopoverTrigger, GlassPopoverContent, GlassPopoverTitle, GlassPopoverDescription } from '../liquid-glass/glass-popover';
+import { GlassToaster, toast } from '../liquid-glass/glass-toast';
+import { Switch } from '../liquid-glass/controls/Switch';
+import type { Trade } from '../../types';
 
 const fmt = (v: number, digits = 0) => new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: digits, minimumFractionDigits: digits }).format(v);
 const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmt(Math.abs(v))}`;
 const tone = (v: number) => (v > 0 ? 'text-emerald-500 dark:text-emerald-300' : v < 0 ? 'text-rose-500 dark:text-rose-300' : '');
 const MONTHS = ['Leden', 'Únor', 'Březen', 'Duben', 'Květen', 'Červen', 'Červenec', 'Srpen', 'Září', 'Říjen', 'Listopad', 'Prosinec'];
 
-function Card({ className = '', children }: { className?: string; children: React.ReactNode }) {
-  return <GlassCard className={`rounded-lg p-5 ${className}`}>{children}</GlassCard>;
+type Unit = 'usd' | 'pct' | 'r';
+type Fmt = (v: number) => string;
+function makeFmt(stats: TradeStats, unit: Unit): Fmt {
+  const risk = stats.avgRisk > 0 ? stats.avgRisk : Math.abs(stats.avgLoss) || 1;
+  const base = stats.initialBalance || 1;
+  const sign = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '');
+  if (unit === 'pct') return v => `${sign(v)}${(Math.abs(v) / base * 100).toFixed(2)} %`;
+  if (unit === 'r') return v => `${sign(v)}${(Math.abs(v) / risk).toFixed(1)}R`;
+  return signed;
 }
-function Title({ children, right }: { children: React.ReactNode; right?: React.ReactNode }) {
+
+type Detail = { title: string; description?: string; rows?: [string, React.ReactNode][]; trades?: Trade[]; actions?: boolean } | null;
+
+function Card({ className = '', children, onOpen }: { className?: string; children: React.ReactNode; onOpen?: () => void }) {
+  return (
+    <GlassCard className={`rounded-lg p-5 ${onOpen ? 'cursor-pointer transition-transform duration-300 hover:-translate-y-0.5 active:scale-[0.985]' : ''} ${className}`}>
+      <div className="contents" onClick={onOpen} role={onOpen ? 'button' : undefined} tabIndex={onOpen ? 0 : undefined} onKeyDown={onOpen ? e => { if (e.key === 'Enter') onOpen(); } : undefined}>{children}</div>
+    </GlassCard>
+  );
+}
+function Info({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <span onClick={e => e.stopPropagation()} className="inline-flex">
+      <GlassPopover>
+        <GlassPopoverTrigger className="!size-5 !min-h-0 !p-0 text-[11px] font-bold normal-case tracking-normal">i</GlassPopoverTrigger>
+        <GlassPopoverContent className="max-w-[260px]">
+          <GlassPopoverTitle>{title}</GlassPopoverTitle>
+          <GlassPopoverDescription>{children}</GlassPopoverDescription>
+        </GlassPopoverContent>
+      </GlassPopover>
+    </span>
+  );
+}
+function Title({ children, right, info }: { children: React.ReactNode; right?: React.ReactNode; info?: [string, string] }) {
   return (
     <div className="flex items-center justify-between gap-2">
-      <div className="text-[12px] font-semibold uppercase tracking-[0.08em] opacity-55">{children}</div>
+      <div className="flex items-center gap-1.5 text-[12px] font-semibold uppercase tracking-[0.08em]"><span className="opacity-55">{children}</span>{info && <Info title={info[0]}>{info[1]}</Info>}</div>
       {right}
     </div>
   );
 }
+const tradeDay = (t: Trade) => (t.exitDate || t.date).slice(0, 10);
+const mins = (v: number) => (v >= 60 ? `${Math.floor(v / 60)} h ${Math.round(v % 60)} min` : `${Math.round(v)} min`);
 
 function Arc({ value, a, b }: { value: number; a: number; b: number }) {
   // Půlkruh: zelená = výhry, červená = prohry.
@@ -53,49 +91,65 @@ function Ring({ value, label }: { value: number; label: string }) {
   );
 }
 
-function Kpis({ stats }: { stats: TradeStats }) {
+function Kpis({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail) => void }) {
   const pf = Number.isFinite(stats.profitFactor) ? stats.profitFactor : 0;
   const ratio = stats.avgLoss ? Math.abs(stats.avgWin / stats.avgLoss) : 0;
   const winShare = stats.avgWin + Math.abs(stats.avgLoss) > 0 ? stats.avgWin / (stats.avgWin + Math.abs(stats.avgLoss)) : 0.5;
+  const sorted = [...stats.trades].sort((x, y) => y.pnl - x.pnl);
   return (
     <>
-      <Card className="col-span-2 flex min-h-[170px] flex-col justify-between lg:col-span-2">
-        <Title>Net P&amp;L</Title>
+      <Card className="col-span-2 flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
+        title: 'Net P&L', description: 'Z čeho se výsledek skládá',
+        rows: [['Obchody', f(stats.tradePnL)], ['Korekce', f(stats.financialAdjustments)], ['Výplaty', f(stats.payouts)], ['Hrubý zisk', f(stats.grossProfit)], ['Hrubá ztráta', f(-Math.abs(stats.grossLoss))], ['Nejlepší obchod', f(stats.maxWin)], ['Nejhorší obchod', f(stats.maxLoss)]],
+        trades: [...sorted.slice(0, 3), ...sorted.slice(-2)],
+      })}>
+        <Title info={['Net P&L', 'Skutečná změna účtu: obchody + korekce + výplaty. Klepni na kartu pro rozpad.']}>Net P&amp;L</Title>
         <div className={`flex items-baseline text-[30px] font-semibold leading-none tracking-tight tabular-nums ${tone(stats.totalPnL)}`}>
-          <span>{stats.totalPnL >= 0 ? '+' : '−'}</span>
-          <GlassCounter value={Math.round(Math.abs(stats.totalPnL))} locales="en-US" format={{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }} />
+          {f === signed ? <><span>{stats.totalPnL >= 0 ? '+' : '−'}</span><GlassCounter value={Math.round(Math.abs(stats.totalPnL))} locales="en-US" format={{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }} /></> : <span>{f(stats.totalPnL)}</span>}
         </div>
         <div className="text-[12px] opacity-55">{stats.totalTrades} obchodů</div>
       </Card>
-      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2">
-        <div className="self-stretch"><Title>Trade win %</Title></div>
+      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
+        title: 'Trade win %', description: 'Výhry, prohry a série',
+        rows: [['Výhry', stats.winningTrades], ['Prohry', stats.losingTrades], ['Break-even', stats.breakEvenTrades], ['Nejdelší série výher', stats.maxConsecutiveWins], ['Nejdelší série proher', stats.maxConsecutiveLosses], ['Long win %', `${stats.longStats.winRate.toFixed(1)} %`], ['Short win %', `${stats.shortStats.winRate.toFixed(1)} %`]],
+      })}>
+        <div className="self-stretch"><Title info={['Trade win %', 'Podíl ziskových obchodů. Break-even se nepočítá.']}>Trade win %</Title></div>
         <div className="text-[26px] font-semibold tabular-nums">{stats.winRate.toFixed(1)} %</div>
         <Arc value={stats.winRate / 100} a={stats.winningTrades} b={stats.losingTrades} />
       </Card>
-      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2">
-        <div className="self-stretch"><Title>Profit factor</Title></div>
+      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
+        title: 'Profit factor', description: 'Hrubý zisk děleno hrubou ztrátou',
+        rows: [['Hrubý zisk', f(stats.grossProfit)], ['Hrubá ztráta', f(-Math.abs(stats.grossLoss))], ['Long P&L', f(stats.longStats.pnl)], ['Short P&L', f(stats.shortStats.pnl)], ['SQN', stats.sqn.toFixed(2)], ['Sharpe', stats.sharpeRatio.toFixed(2)]],
+      })}>
+        <div className="self-stretch"><Title info={['Profit factor', 'Nad 1 = vyděláváš. 1,5 a víc je solidní, nad 2 výborné.']}>Profit factor</Title></div>
         <Ring value={pf / (pf + 1)} label={pf.toFixed(2)} />
-        <div className="text-[12px] opacity-55">{fmt(stats.grossProfit)} / {fmt(Math.abs(stats.grossLoss))}</div>
+        <div className="text-[12px] opacity-55">{f(stats.grossProfit)} / {f(-Math.abs(stats.grossLoss))}</div>
       </Card>
-      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2">
-        <div className="self-stretch"><Title>Day win %</Title></div>
+      <Card className="flex min-h-[170px] flex-col items-center justify-between lg:col-span-2" onOpen={() => open({
+        title: 'Day win %', description: 'Zelené a červené dny',
+        rows: [['Zelené dny', stats.winningDays], ['Červené dny', stats.losingDays], ['Nulové dny', stats.breakEvenDays], ['Aktuální série dnů', stats.currentDayStreak], ['Nejdelší zelená série', stats.maxWinningDayStreak], ['Nejdelší červená série', stats.maxLosingDayStreak]],
+      })}>
+        <div className="self-stretch"><Title info={['Day win %', 'Podíl dnů, které skončily v zisku.']}>Day win %</Title></div>
         <div className="text-[26px] font-semibold tabular-nums">{stats.dayWinRate.toFixed(1)} %</div>
         <Arc value={stats.dayWinRate / 100} a={stats.winningDays} b={stats.losingDays} />
       </Card>
-      <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2">
-        <Title>DD prostor</Title>
+      <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => toast('DD prostor', { description: 'Nastav drawdown limit u účtu v Nastavení, pak tu uvidíš rezervu.' })}>
+        <Title info={['DD prostor', 'Kolik ti zbývá do drawdown limitu prop firmy.']}>DD prostor</Title>
         <div className="text-[26px] font-semibold tabular-nums">—</div>
         <div className="text-[12px] opacity-55">Nastav drawdown u účtu</div>
       </Card>
-      <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2">
-        <Title>Avg win / loss</Title>
+      <Card className="flex min-h-[170px] flex-col justify-between lg:col-span-2" onOpen={() => open({
+        title: 'Avg win / loss', description: 'Průměrná výhra proti průměrné ztrátě',
+        rows: [['Průměrná výhra', f(stats.avgWin)], ['Průměrná ztráta', f(stats.avgLoss)], ['Poměr', ratio.toFixed(2)], ['Průměrné RR', stats.avgRR.toFixed(2)], ['Délka výher', mins(stats.avgDurationWin)], ['Délka proher', mins(stats.avgDurationLoss)]],
+      })}>
+        <Title info={['Avg win / loss', 'Kolikrát je průměrná výhra větší než průměrná ztráta.']}>Avg win / loss</Title>
         <div className="text-center text-[30px] font-semibold tabular-nums">{ratio.toFixed(2)}</div>
         <div>
           <div className="flex h-2.5 overflow-hidden rounded-full">
-            <div style={{ width: `${winShare * 100}%`, background: 'linear-gradient(90deg,#10b981,#6ee7b7)' }} />
+            <div style={{ width: `${winShare * 100}%`, background: 'linear-gradient(90deg,#10b981,#6ee7b7)', transition: 'width .6s' }} />
             <div className="flex-1" style={{ background: 'linear-gradient(90deg,#fda4af,#f43f5e)' }} />
           </div>
-          <div className="mt-1.5 flex justify-between text-[12px] font-semibold tabular-nums"><span className="text-emerald-500 dark:text-emerald-300">+{fmt(stats.avgWin)}</span><span className="text-rose-500 dark:text-rose-300">−{fmt(Math.abs(stats.avgLoss))}</span></div>
+          <div className="mt-1.5 flex justify-between text-[12px] font-semibold tabular-nums"><span className="text-emerald-500 dark:text-emerald-300">{f(stats.avgWin)}</span><span className="text-rose-500 dark:text-rose-300">{f(-Math.abs(stats.avgLoss))}</span></div>
         </div>
       </Card>
     </>
@@ -103,8 +157,10 @@ function Kpis({ stats }: { stats: TradeStats }) {
 }
 
 type Range = '1m' | '3m' | 'all';
-function Equity({ stats }: { stats: TradeStats }) {
+function Equity({ stats, f }: { stats: TradeStats; f: Fmt }) {
   const [range, setRange] = useState<Range>('all');
+  const [showDd, setShowDd] = useState(true);
+  const [hover, setHover] = useState<number | null>(null);
   const pts = useMemo(() => {
     const all = stats.equityCurve;
     if (range === 'all' || all.length === 0) return all;
@@ -112,43 +168,89 @@ function Equity({ stats }: { stats: TradeStats }) {
     const from = last - (range === '1m' ? 31 : 92) * 864e5;
     return all.filter(p => new Date(p.date).getTime() >= from);
   }, [stats.equityCurve, range]);
+  // Limit: skutečný floor z účtu, jinak ukázkový trailing (peak − 2 500, zastaví se na startu + 100).
+  const floors = useMemo(() => {
+    let peak = -Infinity;
+    return pts.map(p => {
+      if (p.propDrawdownFloor != null) return p.propDrawdownFloor;
+      peak = Math.max(peak, p.equity);
+      return Math.min(peak - 2500, stats.initialBalance + 100);
+    });
+  }, [pts, stats.initialBalance]);
   const w = 640, h = 250;
   const vals = pts.map(p => p.equity);
-  const min = Math.min(...vals), max = Math.max(...vals), span = max - min || 1;
-  const xy = pts.map((p, i) => [(i / Math.max(1, pts.length - 1)) * w, 14 + (1 - (p.equity - min) / span) * (h - 28)] as const);
-  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+  const all = showDd ? [...vals, ...floors] : vals;
+  const min = Math.min(...all), max = Math.max(...all), span = max - min || 1;
+  const X = (i: number) => (i / Math.max(1, pts.length - 1)) * w;
+  const Y = (v: number) => 14 + (1 - (v - min) / span) * (h - 28);
+  const line = vals.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
+  const ddLine = floors.map((v, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ');
   const change = vals.length ? vals[vals.length - 1] - vals[0] : 0;
   const ticks = [max, min + span / 2, min];
+  const hi = hover ?? vals.length - 1;
+  const shown = vals[hi] ?? 0;
+  const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const i = Math.round(((e.clientX - r.left) / r.width) * (pts.length - 1));
+    setHover(Math.max(0, Math.min(pts.length - 1, i)));
+  };
+  const left = pts.length > 1 ? (hi / (pts.length - 1)) * 100 : 0;
   return (
     <Card className="col-span-2 flex flex-col gap-4 lg:col-span-6">
-      <Title right={<GlassTabs aria-label="Období" size="sm" value={range} onValueChange={v => setRange(v as Range)} options={[{ value: '1m', label: '1M' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} />}>Equity křivka</Title>
-      <div className="flex items-baseline gap-3">
-        <div className="text-[28px] font-semibold tabular-nums">{fmt(vals[vals.length - 1] ?? 0)}</div>
-        <div className={`text-sm font-semibold ${tone(change)}`}>{signed(change)}</div>
+      <Title info={['Equity křivka', 'Přejeď po grafu pro stav účtu v daný den. Čárkovaná čára je drawdown limit.']} right={<GlassTabs aria-label="Období" size="sm" value={range} onValueChange={v => { setRange(v as Range); setHover(null); }} options={[{ value: '1m', label: '1M' }, { value: '3m', label: '3M' }, { value: 'all', label: 'Vše' }]} />}>Equity křivka</Title>
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="flex items-baseline gap-3">
+            <GlassCounter className="text-[28px] font-semibold tabular-nums" value={Math.round(shown)} locales="en-US" format={{ style: 'currency', currency: 'USD', maximumFractionDigits: 0 }} />
+            <div className={`text-sm font-semibold ${tone(hover == null ? change : shown - vals[0])}`}>{f(hover == null ? change : shown - vals[0])}</div>
+          </div>
+          <div className="text-[12px] opacity-55">{hover == null ? 'Aktuální stav' : new Date(pts[hi].date).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long', year: 'numeric' })}</div>
+        </div>
+        <Switch size="sm" label="DD limit" checked={showDd} onChange={setShowDd} color="#fb7185" />
       </div>
       <div className="relative">
-        <div className="pointer-events-none absolute inset-y-0 left-0 flex flex-col justify-between py-2 text-[11px] tabular-nums opacity-40">{ticks.map((t, i) => <span key={i}>{fmt(t / 1000, 0).replace('$', '$')}k</span>)}</div>
-        <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="ml-10 h-[250px] w-[calc(100%-2.5rem)] overflow-visible">
-          <defs>
-            <linearGradient id="gd-eq" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#34d399" stopOpacity=".45" /><stop offset="1" stopColor="#34d399" stopOpacity="0" /></linearGradient>
-            <filter id="gd-glow"><feGaussianBlur stdDeviation="4" /></filter>
-          </defs>
-          {[0.25, 0.5, 0.75].map(f => <line key={f} x1="0" x2={w} y1={h * f} y2={h * f} stroke="currentColor" strokeOpacity=".08" vectorEffect="non-scaling-stroke" />)}
-          {xy.length > 1 && <>
-            <path d={`${line} L${w},${h} L0,${h} Z`} fill="url(#gd-eq)" />
-            <path d={line} fill="none" stroke="#34d399" strokeWidth="6" strokeOpacity=".35" filter="url(#gd-glow)" vectorEffect="non-scaling-stroke" />
-            <path d={line} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+        <div className="pointer-events-none absolute inset-y-0 left-0 flex flex-col justify-between py-2 text-[11px] tabular-nums opacity-40">{ticks.map((t, i) => <span key={i}>${(t / 1000).toFixed(1)}k</span>)}</div>
+        <div className="relative ml-10">
+          <svg viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" className="h-[250px] w-full touch-none overflow-visible" onPointerMove={onMove} onPointerDown={onMove} onPointerLeave={() => setHover(null)}>
+            <defs>
+              <linearGradient id="gd-eq" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor="#34d399" stopOpacity=".45" /><stop offset="1" stopColor="#34d399" stopOpacity="0" /></linearGradient>
+              <filter id="gd-glow"><feGaussianBlur stdDeviation="4" /></filter>
+            </defs>
+            {[0.25, 0.5, 0.75].map(fr => <line key={fr} x1="0" x2={w} y1={h * fr} y2={h * fr} stroke="currentColor" strokeOpacity=".08" vectorEffect="non-scaling-stroke" />)}
+            {vals.length > 1 && <>
+              <path d={`${line} L${w},${h} L0,${h} Z`} fill="url(#gd-eq)" />
+              {showDd && <path d={ddLine} fill="none" stroke="#fb7185" strokeWidth="1.6" strokeDasharray="6 5" vectorEffect="non-scaling-stroke" />}
+              <path d={line} fill="none" stroke="#34d399" strokeWidth="6" strokeOpacity=".35" filter="url(#gd-glow)" vectorEffect="non-scaling-stroke" />
+              <path d={line} fill="none" stroke="#34d399" strokeWidth="2.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+              {hover != null && <line x1={X(hi)} x2={X(hi)} y1="0" y2={h} stroke="currentColor" strokeOpacity=".35" strokeDasharray="3 4" vectorEffect="non-scaling-stroke" />}
+            </>}
+          </svg>
+          {hover != null && vals.length > 1 && <>
+            <span className="pointer-events-none absolute size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-emerald-400 shadow-[0_0_12px_#34d399]" style={{ left: `${left}%`, top: `${(Y(shown) / h) * 100}%` }} />
+            <div className="pointer-events-none absolute top-1 z-10 min-w-[150px] rounded-lg border border-white/30 bg-white/55 px-3 py-2 text-[12px] shadow-xl backdrop-blur-xl dark:border-white/15 dark:bg-neutral-900/55" style={{ left: `${left}%`, transform: `translateX(${left > 60 ? 'calc(-100% - 12px)' : '12px'})` }}>
+              <div className="font-semibold">{new Date(pts[hi].date).toLocaleDateString('cs-CZ')}</div>
+              <div className="mt-1 flex justify-between gap-3 tabular-nums"><span className="opacity-60">Equity</span><span className="font-semibold">{fmt(shown)}</span></div>
+              {showDd && <div className="flex justify-between gap-3 tabular-nums"><span className="opacity-60">Limit</span><span className="font-semibold text-rose-500 dark:text-rose-300">{fmt(floors[hi])}</span></div>}
+              {showDd && <div className="flex justify-between gap-3 tabular-nums"><span className="opacity-60">Rezerva</span><span className="font-semibold">{fmt(shown - floors[hi])}</span></div>}
+            </div>
           </>}
-        </svg>
+        </div>
       </div>
     </Card>
   );
 }
 
-function Calendar({ stats }: { stats: TradeStats }) {
+type CalView = 'pnl' | 'count' | 'heat';
+function Calendar({ stats, f, open }: { stats: TradeStats; f: Fmt; open: (d: Detail) => void }) {
   const last = stats.calendarData.length ? new Date(stats.calendarData[stats.calendarData.length - 1].date) : new Date();
   const [cursor, setCursor] = useState(() => new Date(last.getFullYear(), last.getMonth(), 1));
+  const [view, setView] = useState<CalView>('pnl');
   const byDay = useMemo(() => new Map(stats.calendarData.map(d => [d.date.slice(0, 10), d])), [stats.calendarData]);
+  const tradesByDay = useMemo(() => {
+    const map = new Map<string, Trade[]>();
+    for (const t of stats.trades) { const k = tradeDay(t); map.set(k, [...(map.get(k) ?? []), t]); }
+    return map;
+  }, [stats.trades]);
   const y = cursor.getFullYear(), m = cursor.getMonth();
   const lead = (new Date(y, m, 1).getDay() + 6) % 7;
   const days = new Date(y, m + 1, 0).getDate();
@@ -159,13 +261,39 @@ function Calendar({ stats }: { stats: TradeStats }) {
   for (let i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
   const monthPnl = Array.from({ length: days }, (_, i) => byDay.get(key(i + 1))?.pnl ?? 0).reduce((a, b) => a + b, 0);
   const maxAbs = Math.max(1, ...stats.calendarData.map(d => Math.abs(d.pnl)));
+  const maxCount = Math.max(1, ...[...tradesByDay.values()].map(t => t.length));
+  const openDay = (d: number) => {
+    const ts = tradesByDay.get(key(d)) ?? [];
+    const pnl = byDay.get(key(d))?.pnl ?? ts.reduce((a, t) => a + t.pnl, 0);
+    const wins = ts.filter(t => t.pnl > 0).length;
+    open({
+      title: new Date(y, m, d).toLocaleDateString('cs-CZ', { weekday: 'long', day: 'numeric', month: 'long' }),
+      description: ts.length ? `${ts.length} ${ts.length === 1 ? 'obchod' : ts.length < 5 ? 'obchody' : 'obchodů'}` : 'Žádné obchody',
+      rows: ts.length ? [['Výsledek dne', <span className={tone(pnl)}>{f(pnl)}</span>], ['Úspěšnost', `${Math.round((wins / ts.length) * 100)} %`], ['Nejlepší', f(Math.max(...ts.map(t => t.pnl)))], ['Nejhorší', f(Math.min(...ts.map(t => t.pnl)))]] : [],
+      trades: ts, actions: ts.length > 0,
+    });
+  };
+  const openWeek = (wk: (number | null)[], wi: number) => {
+    const ds = wk.slice(0, 5).filter((d): d is number => d != null);
+    const ts = ds.flatMap(d => tradesByDay.get(key(d)) ?? []);
+    const pnl = ds.reduce((s, d) => s + (byDay.get(key(d))?.pnl ?? 0), 0);
+    const traded = ds.filter(d => byDay.has(key(d)));
+    open({
+      title: `Týden ${wi + 1}`, description: ds.length ? `${ds[0]}. – ${ds[ds.length - 1]}. ${MONTHS[m].toLowerCase()}` : '',
+      rows: [['Výsledek', <span className={tone(pnl)}>{f(pnl)}</span>], ['Obchodní dny', traded.length], ['Zelené dny', traded.filter(d => (byDay.get(key(d))?.pnl ?? 0) > 0).length], ['Obchody', ts.length]],
+      trades: [...ts].sort((a, b) => b.pnl - a.pnl).slice(0, 6),
+    });
+  };
   return (
     <Card className="col-span-2 flex flex-col gap-4 lg:col-span-6">
-      <Title right={<span className={`rounded-full bg-current/[0.06] px-3 py-1 text-sm font-semibold tabular-nums ${tone(monthPnl)}`}>{signed(monthPnl)}</span>}>Obchodní kalendář</Title>
-      <div className="flex items-center gap-2">
-        <GlassButton size="sm" aria-label="Předchozí měsíc" onClick={() => setCursor(new Date(y, m - 1, 1))}>‹</GlassButton>
-        <div className="min-w-[150px] text-center text-lg font-semibold">{MONTHS[m]} {y}</div>
-        <GlassButton size="sm" aria-label="Další měsíc" onClick={() => setCursor(new Date(y, m + 1, 1))}>›</GlassButton>
+      <Title info={['Obchodní kalendář', 'Klepni na den pro jeho obchody, na týden pro souhrn. Přepínačem změníš, co buňky ukazují.']} right={<span className={`rounded-full bg-current/[0.06] px-3 py-1 text-sm font-semibold tabular-nums ${tone(monthPnl)}`}>{f(monthPnl)}</span>}>Obchodní kalendář</Title>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <GlassButton size="sm" aria-label="Předchozí měsíc" onClick={() => setCursor(new Date(y, m - 1, 1))}>‹</GlassButton>
+          <div className="min-w-[140px] text-center text-lg font-semibold">{MONTHS[m]} {y}</div>
+          <GlassButton size="sm" aria-label="Další měsíc" onClick={() => setCursor(new Date(y, m + 1, 1))}>›</GlassButton>
+        </div>
+        <GlassTabs aria-label="Zobrazení" size="sm" value={view} onValueChange={v => setView(v as CalView)} options={[{ value: 'pnl', label: 'P&L' }, { value: 'count', label: 'Obchody' }, { value: 'heat', label: 'Teplo' }]} />
       </div>
       <div className="grid grid-cols-6 gap-1.5 text-center text-[11px] font-semibold opacity-45">
         {['Po', 'Út', 'St', 'Čt', 'Pá', 'Týden'].map(d => <div key={d}>{d}</div>)}
@@ -177,19 +305,25 @@ function Calendar({ stats }: { stats: TradeStats }) {
             <div key={wi} className="grid grid-cols-6 gap-1.5">
               {wk.slice(0, 5).map((d, di) => {
                 const v = d ? byDay.get(key(d)) : undefined;
+                const n = d ? tradesByDay.get(key(d))?.length ?? 0 : 0;
                 const a = v ? 0.35 + 0.55 * Math.min(1, Math.abs(v.pnl) / maxAbs) : 0;
+                const bg = !v ? undefined : view === 'count' ? `rgba(99,102,241,${0.25 + 0.6 * (n / maxCount)})` : view === 'heat' ? (v.pnl >= 0 ? `rgba(16,185,129,${a * 0.9})` : `rgba(244,63,94,${a * 0.9})`) : (v.pnl >= 0 ? `rgba(16,185,129,${a})` : `rgba(244,63,94,${a})`);
+                if (!d) return <div key={di} />;
                 return (
-                  <div key={di} className={`flex h-[54px] flex-col justify-between rounded-md p-1.5 text-right ${d ? '' : 'opacity-0'} ${v ? '' : 'bg-current/[0.04]'}`}
-                    style={v ? { background: v.pnl >= 0 ? `rgba(16,185,129,${a})` : `rgba(244,63,94,${a})` } : undefined}>
+                  <button key={di} type="button" onClick={() => openDay(d)} aria-label={`Den ${d}`}
+                    className={`flex h-[54px] flex-col justify-between rounded-md p-1.5 text-right transition duration-200 hover:scale-[1.04] hover:ring-2 hover:ring-white/40 active:scale-95 ${v ? '' : 'bg-current/[0.04]'}`}
+                    style={bg ? { background: bg } : undefined}>
                     <span className="text-[10px] tabular-nums opacity-60">{d}</span>
-                    {v && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{signed(v.pnl)}</span>}
-                  </div>
+                    {v && view === 'pnl' && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{f(v.pnl)}</span>}
+                    {v && view === 'count' && <span className="text-center text-[12px] font-semibold tabular-nums text-white">{n}×</span>}
+                    {v && view === 'heat' && <span />}
+                  </button>
                 );
               })}
-              <div className="flex h-[54px] flex-col items-center justify-center rounded-md bg-current/[0.06]">
+              <button type="button" onClick={() => openWeek(wk, wi)} className="flex h-[54px] flex-col items-center justify-center rounded-md bg-current/[0.06] transition hover:bg-current/[0.12] active:scale-95">
                 <span className="text-[10px] opacity-50">T{wi + 1}</span>
-                <span className={`text-[12px] font-semibold tabular-nums ${tone(weekPnl)}`}>{signed(weekPnl)}</span>
-              </div>
+                <span className={`text-[12px] font-semibold tabular-nums ${tone(weekPnl)}`}>{f(weekPnl)}</span>
+              </button>
             </div>
           );
         })}
@@ -198,12 +332,58 @@ function Calendar({ stats }: { stats: TradeStats }) {
   );
 }
 
-export default function GlassDashboard({ stats }: { stats: TradeStats }) {
+function TradeList({ trades, f }: { trades: Trade[]; f: Fmt }) {
+  if (!trades.length) return null;
   return (
-    <div className="grid grid-cols-2 gap-4 text-neutral-900 dark:text-white lg:grid-cols-12">
-      <Kpis stats={stats} />
-      <Equity stats={stats} />
-      <Calendar stats={stats} />
+    <div className="flex max-h-[240px] flex-col gap-1 overflow-y-auto">
+      {trades.map((t, i) => (
+        <div key={t.id ?? i} className="flex items-center justify-between rounded-md bg-current/[0.05] px-3 py-2 text-sm">
+          <div className="flex items-center gap-2">
+            <span className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${t.direction === 'Long' ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-300' : 'bg-rose-500/20 text-rose-600 dark:text-rose-300'}`}>{t.direction === 'Long' ? 'L' : 'S'}</span>
+            <span className="font-semibold">{t.instrument || t.symbol || 'Obchod'}</span>
+            <span className="text-[11px] opacity-50">{new Date(t.exitDate || t.date).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+          </div>
+          <span className={`font-semibold tabular-nums ${tone(t.pnl)}`}>{f(t.pnl)}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export default function GlassDashboard({ stats }: { stats: TradeStats }) {
+  const [unit, setUnit] = useState<Unit>('usd');
+  const [detail, setDetail] = useState<Detail>(null);
+  const f = useMemo(() => makeFmt(stats, unit), [stats, unit]);
+  return (
+    <div className="flex flex-col gap-4 text-neutral-900 dark:text-white">
+      <div className="flex items-center justify-end">
+        <GlassTabs aria-label="Jednotky" size="sm" value={unit} onValueChange={v => setUnit(v as Unit)} options={[{ value: 'usd', label: '$' }, { value: 'pct', label: '%' }, { value: 'r', label: 'R' }]} />
+      </div>
+      <div className="grid grid-cols-2 gap-4 lg:grid-cols-12">
+        <Kpis stats={stats} f={f} open={setDetail} />
+        <Equity stats={stats} f={f} />
+        <Calendar stats={stats} f={f} open={setDetail} />
+      </div>
+      <GlassDialog open={detail != null} onOpenChange={o => { if (!o) setDetail(null); }}>
+        <GlassDialogContent>
+          {detail && <>
+            <GlassDialogTitle className="capitalize">{detail.title}</GlassDialogTitle>
+            {detail.description && <GlassDialogDescription>{detail.description}</GlassDialogDescription>}
+            {!!detail.rows?.length && (
+              <div className="grid grid-cols-2 gap-x-6 gap-y-2 py-2 text-sm">
+                {detail.rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3"><span className="opacity-60">{k}</span><span className="font-semibold tabular-nums">{v}</span></div>)}
+              </div>
+            )}
+            {detail.trades && <TradeList trades={detail.trades} f={f} />}
+            <GlassDialogFooter>
+              {detail.actions && <GlassButton onClick={() => toast('Ukázka', { description: 'V appce by se tu otevřel deník tohoto dne.' })}>Otevřít deník</GlassButton>}
+              {detail.actions && <GlassButton onClick={() => toast('Ukázka', { description: 'V appce by AI rozebrala tento den.' })}>Analyzovat s AI</GlassButton>}
+              <GlassDialogClose variant="solid">Zavřít</GlassDialogClose>
+            </GlassDialogFooter>
+          </>}
+        </GlassDialogContent>
+      </GlassDialog>
+      <GlassToaster />
     </div>
   );
 }
