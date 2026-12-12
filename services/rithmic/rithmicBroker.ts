@@ -43,7 +43,7 @@ import {
   type OrderType,
 } from '../brokerPort';
 import type { RithmicAccountRegistry } from './rithmicAccountRegistry';
-import { RithmicOrderBook, rithmicExchangeForSymbol, rithmicPriceType, rithmicSide } from './rithmicBrokerMapping';
+import { RithmicOrderBook, orderRefusalText, parseModifyRefusal, rithmicExchangeForSymbol, rithmicPriceType, rithmicSide } from './rithmicBrokerMapping';
 import {
   RithmicClient,
   RithmicRequestError,
@@ -534,7 +534,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
       const gone = account !== undefined ? book.get(account, update.basketId) : undefined;
       const expected = update.notifyType === 'CANCELLATION_FAILED' && account !== undefined
         && (flattenCancelIds.has(key) || (releaseCancelIds.has(key) && gone?.status === 'canceled' && gone.filledQuantity === 0));
-      if (!expected) incident(update.notifyType === 'CANCELLATION_FAILED' ? 'cancel-failed' : 'modify-failed', `${update.notifyType} u příkazu ${update.basketId}: ${update.text || 'bez důvodu'}`);
+      if (!expected) incident(update.notifyType === 'CANCELLATION_FAILED' ? 'cancel-failed' : 'modify-failed', orderRefusalText(update.notifyType, update.basketId, update.text), account);
       return;
     }
     // Evidence ochrany PŘED vysláním události: posluchač může na událost hned reagovat zápisem.
@@ -587,7 +587,8 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         void resolveByRead(source, account, update.basketId, delta.needsRead, delta.attention ?? '').finally(() => resolving.delete(resolveKey));
       }
     }
-    else if (delta.attention) incident('attention', delta.attention);
+    // Odmítnutá změna příkazu patří účtu, jehož je příkaz (LocalExec ji bere jako doložené odmítnutí posunu nohy).
+    else if (delta.attention) incident('attention', delta.attention, parseModifyRefusal(delta.attention) ? account : undefined);
   }
 
   /**

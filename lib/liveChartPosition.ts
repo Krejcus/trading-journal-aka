@@ -114,10 +114,19 @@ export function breakEvenStop(side: 'long' | 'short', entryAvg: number | null | 
   return (side === 'long' ? Math.floor(units + 1e-9) : Math.ceil(units - 1e-9)) * tick;
 }
 
+/** Tlačítko BE posouvá SL na průměrný vstup + tolik ticků do zisku (Filip 12. 12. 2026: „Jen tlačítko BE+2“). */
+export const BE_PLUS_TICKS = 2;
+/**
+ * Nejvýš o kolik ticků ZA trhem smí být nový SL. Takový posun znamená „ven teď“: služba ho odmítne a appka pozici zavře
+ * jako tlačítkem Zavřít (`stopMoveExitReason`). Dál za trhem = spíš omyl tahu, UI ho nepustí.
+ */
+export const STOP_THROUGH_CLOSE_TICKS = 8;
+
 /**
  * UI pojistka utažení SL (jen blokuje, nic neautorizuje — rozhoduje broker):
- * posun k trhu jen s čerstvou cenou z P&L brokera a aspoň `TIGHTEN_MIN_TICKS`
- * od ní. Posun dál od trhu pojistku nepotřebuje. Vrací důvod blokace, nebo null.
+ * posun k trhu jen s čerstvou cenou z P&L brokera. Do trhu i těsně za něj (nejvýš `STOP_THROUGH_CLOSE_TICKS`) projde:
+ * před trhem je to posun, za trhem zavření pozice (11.–12. 2026: dřívějších 8 ticků odstupu bránilo BE „hned“; followery,
+ * kterým posun u trhu nedojde, zavře kopírka po výstupu leadera). Posun dál od trhu pojistku nepotřebuje.
  */
 export function tightenBlockReason(
   side: 'long' | 'short', currentStop: number | null, nextStop: number | null, mark: number | null, tick = MNQ_TICK,
@@ -127,7 +136,7 @@ export function tightenBlockReason(
   if (!toward) return null;
   if (mark == null || !Number.isFinite(mark)) return 'Cena trhu od brokera není známá — utažení SL teď nejde.';
   const gap = side === 'long' ? mark - nextStop : nextStop - mark;
-  if (gap < TIGHTEN_MIN_TICKS * tick - 1e-9) return `Nový SL je blíž než ${TIGHTEN_MIN_TICKS} ticků od trhu (nebo za ním) — kopírka by followerům posun nestihla.`;
+  if (gap < -STOP_THROUGH_CLOSE_TICKS * tick - 1e-9) return `Nový SL je víc než ${STOP_THROUGH_CLOSE_TICKS} ticků za trhem — chceš-li ven, zavři pozici.`;
   return null;
 }
 

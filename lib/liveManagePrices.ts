@@ -12,7 +12,7 @@ import type { TicketBracketUnits } from './liveOrderTicket';
  * ODHAD z poslední sazby brokera (`summary.rows[].fees` = průměrný poplatek za kontrakt
  * z posledních až 20 fillů účtu × kusy, `lib/liveTradeCard.ts:tradeCardFeeRates`) —
  * skutečné poplatky pozice se můžou lišit. Předkontroly jen blokují —
- * TP k trhu (`toward-market`), SL za TP (`beyond-target`) a SL blíž než 8 ticků
+ * TP k trhu (`toward-market`), SL za TP (`beyond-target`) a SL víc než 8 ticků ZA trhem (od 12. 12. 2026; dřív blíž než 8 ticků)
  * od trhu (`tighten-too-close`) znovu odmítne worker, SL přes trh broker.
  *
  * Zaokrouhlení na tick (každé pravidlo hlídá test s mutací floor/ceil):
@@ -139,7 +139,7 @@ export function breakEvenVariantPrice(side: 'long' | 'short', basis: LiveManageB
 /**
  * Zaokrouhlení ceny z pole na tick na stranu trhu: long SL nahoru / long TP dolů,
  * short zrcadlově. Na ticku tak nikdy větší ztráta ani vzdálenější cíl, než bylo
- * zadáno; blízkost trhu pak hlídá pojistka 8 ticků (a worker).
+ * zadáno; SL za trhem pak hlídá pojistka (nejvýš 8 ticků za trhem = zavření, 12. 12. 2026).
  */
 export function roundManagePrice(side: 'long' | 'short', leg: LiveManageLeg, raw: number, tick = MNQ_TICK): number {
   const units = raw / tick;
@@ -253,7 +253,7 @@ const intentFor = (
  * Posun SL / TP na zadanou cenu (už zaokrouhlenou `managePriceFromInput`). `summary`
  * má být pojistkový souhrn v okamžiku akce (`withIbkrTightenMark` s aktuálním časem).
  * Blokuje: nevyplněná pozice, neznámá / rozjetá noha, stejná cena, TP k trhu, SL
- * za TP, SL blíž než 8 ticků od trhu nebo za ním, neznámý trh při utažení.
+ * za TP, SL víc než 8 ticků za trhem, neznámý trh při utažení.
  */
 export function planManageMove(
   summary: LiveChartPositionSummary | null | undefined,

@@ -210,17 +210,17 @@ describe('U1 klávesy: Shift+E / Shift+X / Shift+C → první stisk, jen to, co 
 
   it('Shift+E: BE s cenou; změněná cena v okně dvojstisku je jiný příkaz', () => {
     const guard = lastPress();
-    expect(resolveLiveHotkey(intent('break-even'), positionState(), guard, T0)).toMatchObject({ kind: 'run', command: 'break-even', price: 21000 });
+    expect(resolveLiveHotkey(intent('break-even'), positionState(), guard, T0)).toMatchObject({ kind: 'run', command: 'break-even', price: 21000.5 }); // BE+2 (12. 12.)
     const moved = positionState({ entry: 21002 }, { entryAvg: 21002 });
-    expect(resolveLiveHotkey(intent('break-even'), moved, guard, T0 + 100)).toMatchObject({ kind: 'run', command: 'break-even', price: 21002 });
+    expect(resolveLiveHotkey(intent('break-even'), moved, guard, T0 + 100)).toMatchObject({ kind: 'run', command: 'break-even', price: 21002.5 });
   });
 
   it('Shift+E blokované stejně jako tlačítko BE (rozjeté SL, SL už na BE, neznámý průměr)', () => {
     const guard = lastPress();
     const split = positionState({ stop: null });
     expect(resolveLiveHotkey(intent('break-even'), split, guard, T0)).toMatchObject({ kind: 'blocked' });
-    const atBe = positionState({ stop: 21000 });
-    expect(resolveLiveHotkey(intent('break-even'), atBe, guard, T0)).toMatchObject({ kind: 'blocked', text: 'SL už je na BE.' });
+    const atBe = positionState({ stop: 21000.5 });
+    expect(resolveLiveHotkey(intent('break-even'), atBe, guard, T0)).toMatchObject({ kind: 'blocked', text: 'SL už je na BE+2.' });
     const fresh = positionState();
     expect(resolveLiveHotkey(intent('break-even'), { ...fresh, breakEven: null }, guard, T0).kind).toBe('blocked');
     expect(resolveLiveHotkey(intent('break-even'), { ...fresh, breakEven: { price: null, blocked: null } }, guard, T0).kind).toBe('blocked');

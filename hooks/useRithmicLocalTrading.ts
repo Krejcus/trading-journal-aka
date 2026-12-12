@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { LiveTradingCopyEvent, LiveTradingMarketData } from '../components/LiveTradingScreen';
 import type { LiveCandleFeed } from '../lib/liveCandleFeed';
 import type { LiveChartPosition, LiveChartPositionSummary } from '../lib/liveChartPosition';
+import { STOP_THROUGH_CLOSE_TICKS } from '../lib/liveChartPosition';
 import type { LiveEntryPreviewDraft } from '../lib/leaderEntryPreview';
 import type { LeaderEntryPlaceResult } from '../lib/leaderEntryPlace';
 import type { LeaderOrderManageAction, LeaderOrderManageResult } from '../lib/leaderOrderManage';
@@ -81,7 +82,7 @@ const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
 const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
 const storeView = (system: string, account: string | null): void => { try { if (account) window.localStorage.setItem(viewStorageKey(system), account); else window.localStorage.removeItem(viewStorageKey(system)); } catch { /* jen pohodlí */ } };
 interface Hello { rmsBudget?: unknown; /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
-export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; /** Čas příkazu ve službě (jen měření). */ serverMs?: number }
+export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; /** Broker zápis doloženě odmítl (stav beze změny). */ brokerRejected?: true; /** Čas příkazu ve službě (jen měření). */ serverMs?: number }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
 export interface RithmicLocalTradingOptions {
@@ -156,6 +157,34 @@ export function rithmicFlattenReply(reply: Reply): Reply {
   if (result.status === 'submitted' || result.status === 'already-flat') return reply;
   if (result.status === 'rejected') return { ok: false, sent: false, error: reason ?? 'Rithmic zavření pozice odmítl.' };
   return { ok: false, sent: 'unknown', error: reason ?? 'Výsledek zavření není znám — ověř stav.' };
+}
+
+export { STOP_THROUGH_CLOSE_TICKS };
+
+/**
+ * Posun SL, který se nedá provést, protože trh už je za novou cenou (11. 12. 2026, Filip: „posunu SL na BE a cena tam
+ * dojede dřív“). Obsluha tím chtěla ven na té ceně — profi platformy pozici v tu chvíli zavřou. Vrací důvod, nebo null.
+ * - Služba posun odmítla před odesláním (strana trhu / přímo na trhu) nebo ho doloženě odmítl broker (NOT_MODIFIED):
+ *   jen když je nová cena nejvýš `STOP_THROUGH_CLOSE_TICKS` za poslední cenou (dál je to spíš omyl tahu).
+ * - Část noh se při posunu vyplnila (`triggered`) a zbytek se neposunul (`notMoved`): pozice je zčásti venku a zbytek
+ *   drží starý SL → zavřít zbytek.
+ * Čistá funkce (testovatelná); zavření posílá volající stejně jako tlačítko Zavřít (kopírka ho přenese na followery).
+ */
+export function stopMoveExitReason(reply: Reply, input: { newPrice: number; lastPrice: number | null; tickSize: number | null; net: number }): string | null {
+  if (input.net === 0 || input.lastPrice === null || !input.tickSize || input.tickSize <= 0) return null;
+  // Long: nový SL na trhu nebo nad ním, short: na trhu nebo pod ním — a nejvýš pár ticků (dál je to spíš omyl tahu).
+  // Platí i pro vyplněnou část: povolení SL (tah od trhu), při kterém se noha náhodou spustila, záměr „ven“ není.
+  const beyond = input.net > 0 ? input.newPrice - input.lastPrice : input.lastPrice - input.newPrice;
+  if (beyond < -1e-9 || beyond / input.tickSize > STOP_THROUGH_CLOSE_TICKS + 1e-9) return null;
+  if (reply.ok) {
+    const result = (reply.result ?? {}) as { triggered?: unknown; notMoved?: unknown };
+    const triggered = Array.isArray(result.triggered) ? result.triggered.length : 0;
+    const notMoved = Array.isArray(result.notMoved) ? result.notMoved.length : 0;
+    return triggered > 0 && notMoved > 0 ? 'část SL se při posunu vyplnila, zbytek drží starý SL' : null;
+  }
+  if (reply.sent !== false) return null;
+  const through = reply.brokerRejected === true || /špatné straně trhu|příliš blízko trhu|za novou cenu ochrany/.test(reply.error ?? '');
+  return through ? 'trh je už za novou cenou SL' : null;
 }
 
 /** Pracující nohy pozice podle role a která z nich se kreslí jako čára. Čistá funkce, jen zobrazení. */
@@ -974,6 +1003,28 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     return { ...base, status: 'unknown', blockers: [], reason: reply.error ?? 'Výsledek není znám — ověř stav.' };
   }, [send, expectedPosition]);
 
+  /**
+   * Posun SL nešel, protože trh je už za ním → zavřít pozici jako tlačítko Zavřít (viz `stopMoveExitReason`). Jen když
+   * posouvané nohy kryly CELOU pozici (jinak by zavření vzalo i nezávislé části) a pohled je pořád na stejném účtu
+   * a kontraktu jako při posunu (posun může trvat sekundy; flatten se posílá na účet aktuálního pohledu — critic 11. 12.).
+   */
+  const closeIfStopThrough = useCallback(async (reply: Reply, ctx: { newPrice: number; account: string | null; symbol: string; legs: readonly LocalExecOrderView[]; netBefore: number }): Promise<{ reply: Reply; closed: string | null }> => {
+    const same = { reply, closed: null };
+    if ((helloRef.current?.account ?? null) !== ctx.account || symbolRef.current !== ctx.symbol) return same;
+    const net = stateRef.current?.positions.find((item) => item.symbol === ctx.symbol)?.netQuantity ?? 0;
+    const covered = ctx.legs.reduce((sum, order) => sum + Math.max(0, order.quantity - order.filledQuantity), 0);
+    // Krytí se měří proti pozici PŘED posunem (vyplnění během posunu by jinak „zmenšilo“ pozici a flatten by vzal
+    // i nezávislou část jiné čáry — critic 11. 12., 2. kolo).
+    if (covered < Math.abs(ctx.netBefore) || Math.sign(net) !== Math.sign(ctx.netBefore)) return same;
+    const reason = stopMoveExitReason(reply, { newPrice: ctx.newPrice, lastPrice: priceRef.current, tickSize: helloRef.current?.tickSize ?? null, net });
+    if (reason === null) return same;
+    measure('SL za trhem → zavření pozice', (s) => !s.positions.some((item) => item.symbol === ctx.symbol));
+    setClosingUntil(Date.now() + 4_000);
+    const closed = rithmicFlattenReply(await send({ op: 'flatten', clientId: newId(), symbol: ctx.symbol }));
+    if (!closed.ok) { setClosingUntil(0); return { reply: { ...closed, error: `SL za trhem (${reason}) — zavření pozice: ${closed.error ?? 'neprošlo'}` }, closed: null }; }
+    return { reply: closed, closed: `SL za trhem (${reason}) — pozice zavřena jako tlačítkem Zavřít` };
+  }, [send]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const onManageEntry = useCallback(async (action: LeaderOrderManageAction, expectPrice: number, newPrice?: number): Promise<LeaderOrderManageResult> => {
     const base = { type: 'leader-order-managed' as const, operationId: `manage:${newId()}`, action, checkedAt: Date.now() };
     const blocked = (text: string): LeaderOrderManageResult => ({ ...base, status: 'blocked', blockers: [{ code: 'local-exec', text }] });
@@ -984,6 +1035,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     const finish = (reply: Reply): LeaderOrderManageResult => (reply.ok
       ? { ...base, status: 'acknowledged', blockers: [] }
       : reply.sent === false ? blocked(reply.error ?? 'Neodesláno.') : { ...base, status: 'unknown', blockers: [], reason: reply.error ?? 'Výsledek není znám — ověř stav.' });
+    const finishThrough = (out: { reply: Reply; closed: string | null }): LeaderOrderManageResult => (out.closed ? { ...finish(out.reply), reason: out.closed } : finish(out.reply));
     if (silentRef.current && action !== 'close-position') return blocked('Místní proces neodpovídá — nic se neodeslalo. Zavřít pozici jde.');
     const replaceEntry = async (entry: LocalExecOrderView, change: { price?: number; stopPrice?: number; targetPrice?: number }): Promise<LeaderOrderManageResult> => {
       setHeldEntry(entry);
@@ -1016,11 +1068,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
       const same = leg.tag?.startsWith('uiprot-') ? [leg] : current?.multiEntry === true ? entryLegs.filter((order) => sameLineRef.current(order.price, leg.price)) : entryLegs;
       if (same.length > 1) {
         measure(action === 'move-stop' ? 'Posun SL → čára' : 'Posun TP → čára', (s) => s.orders.filter((order) => same.some((item) => item.orderId === order.orderId)).every((order) => order.price === newPrice));
-        return finish(await send({ op: 'move-legs', symbol: sym, role, price: newPrice, expect: same.map((order) => ({ orderId: order.orderId, price: order.price! })), ...(same.length < entryLegs.length ? { subset: true } : {}) }));
+        const account = helloRef.current?.account ?? null;
+        const netBefore = stateRef.current?.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0;
+        const moved = await send({ op: 'move-legs', symbol: sym, role, price: newPrice, expect: same.map((order) => ({ orderId: order.orderId, price: order.price! })), ...(same.length < entryLegs.length ? { subset: true } : {}) });
+        return role === 'stop' ? finishThrough(await closeIfStopThrough(moved, { newPrice, account, symbol: sym, legs: same, netBefore })) : finish(moved);
       }
       const single = same[0] ?? leg;
       measure(action === 'move-stop' ? 'Posun SL → čára' : 'Posun TP → čára', (s) => s.orders.some((order) => order.orderId === single.orderId && order.price === newPrice));
-      return finish(await send({ op: 'move', orderId: single.orderId, price: newPrice }));
+      const account = helloRef.current?.account ?? null;
+      const netBefore = stateRef.current?.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0;
+      const moved = await send({ op: 'move', orderId: single.orderId, price: newPrice });
+      return role === 'stop' ? finishThrough(await closeIfStopThrough(moved, { newPrice, account, symbol: sym, legs: [single], netBefore })) : finish(moved);
     }
     if (action === 'move-limit') {
       // Posun čekajícího Limitu: služba posouvá jen vlastní Limit; SL/TP jsou u Rithmicu vzdálenosti od vstupu,
@@ -1105,6 +1163,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     const finish = (reply: Reply): LeaderOrderManageResult => (reply.ok
       ? { ...base, status: 'acknowledged', blockers: [] }
       : reply.sent === false ? blocked(reply.error ?? 'Neodesláno.') : { ...base, status: 'unknown', blockers: [], reason: reply.error ?? 'Výsledek není znám — ověř stav.' });
+    const finishThrough = (out: { reply: Reply; closed: string | null }): LeaderOrderManageResult => (out.closed ? { ...finish(out.reply), reason: out.closed } : finish(out.reply));
     if (!availableRef.current) return blocked(NOT_READY);
     if (silentRef.current) return blocked('Místní proces neodpovídá — nic se neodeslalo. Zavřít pozici jde.');
     const sym = symbolRef.current;
@@ -1148,11 +1207,17 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
       const same = leg.tag?.startsWith('uiprot-') ? [leg] : stateRef.current?.multiEntry === true ? entryLegs.filter((order) => sameLineRef.current(order.price, leg.price)) : entryLegs;
       if (same.length > 1) {
         measure(role === 'stop' ? 'Posun SL → čára' : 'Posun TP → čára', (s) => s.orders.filter((order) => same.some((item) => item.orderId === order.orderId)).every((order) => order.price === intent.price));
-        return finish(await send({ op: 'move-legs', symbol: sym, role, price: intent.price, expect: same.map((order) => ({ orderId: order.orderId, price: order.price! })), ...(same.length < entryLegs.length ? { subset: true } : {}) }));
+        const account = helloRef.current?.account ?? null;
+        const netBefore = stateRef.current?.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0;
+        const moved = await send({ op: 'move-legs', symbol: sym, role, price: intent.price, expect: same.map((order) => ({ orderId: order.orderId, price: order.price! })), ...(same.length < entryLegs.length ? { subset: true } : {}) });
+        return role === 'stop' ? finishThrough(await closeIfStopThrough(moved, { newPrice: intent.price, account, symbol: sym, legs: same, netBefore })) : finish(moved);
       }
       const single = same[0] ?? leg;
       measure(`Posun ${name} → čára`, (s) => s.orders.some((order) => order.orderId === single.orderId && order.price === intent.price));
-      return finish(await send({ op: 'move', orderId: single.orderId, price: intent.price }));
+      const account = helloRef.current?.account ?? null;
+      const netBefore = stateRef.current?.positions.find((item) => item.symbol === sym)?.netQuantity ?? 0;
+      const moved = await send({ op: 'move', orderId: single.orderId, price: intent.price });
+      return role === 'stop' ? finishThrough(await closeIfStopThrough(moved, { newPrice: intent.price, account, symbol: sym, legs: [single], netBefore })) : finish(moved);
     }
     // Noha vstupu s ochranou se sama zrušit nedá (Rithmic by zrušil i sestru) — jen samostatná ochrana.
     if (!leg.tag?.startsWith('uiprot-')) return blocked(`${name} patří ke vstupu s ochranou — samotný zrušit nejde, jen zavřít pozici.`);

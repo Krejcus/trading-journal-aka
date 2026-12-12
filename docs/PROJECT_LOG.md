@@ -81,6 +81,60 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-12 — Claude: tlačítko BE = BE+2, SL smí až k trhu (NENASAZENO, PR 100)
+
+- **Filip 12. 12. (karta „Jak má fungovat automatický break-even?“ → „Jen tlačítko BE+2“):** žádná automatika; tlačítko
+  BE na čáře pozice (a Shift+E) posune SL na průměrný vstup + 2 ticky do zisku (`BE_PLUS_TICKS`); když je trh už za
+  touto cenou (do 8 ticků), služba posun odmítne a appka pozici zavře (zápis 11. 12. níže). SL už v zisku za BE+2 = blok.
+- **Pojistka utažení SL (`tightenBlockReason`):** dřív odstup ≥ 8 ticků od trhu („kopírka by followerům nestihla“) —
+  to právě bránilo BE „hned“. Teď blokuje jen bez ceny trhu nebo víc než 8 ticků ZA trhem; followery s neprošlým
+  posunem zavře kopírka po výstupu leadera. TP pojistka beze změny. Kritik: OK s výhradami (častější vypnutí kopírky
+  při SL těsně u trhu — vědomé; restart mezi odmítnutím a výstupem leadera neověřen, `restored` zavření odmítá).
+
+### 2026-12-11 — Claude: SL posunutý za trh = zavřít pozici (appka, NENASAZENO, PR 100)
+
+- **Filip 11. 12. (projektový chat, „Asi ano“ na návrh):** když posune SL (typicky na BE) a cena je už za ním, má se
+  pozice zavřít marketem místo chyby, jako u profi platforem. Platí pro lídra i followery.
+- **Řešení v appce (`hooks/useRithmicLocalTrading.ts`):** po uživatelově posunu SL `stopMoveExitReason` pozná „za trhem“
+  (služba odmítla stranu trhu / přímo na trhu, broker NOT_MODIFIED = `brokerRejected`, nebo část noh se při posunu
+  vyplnila a zbytek ne). Pak appka pošle stejný `flatten` jako tlačítko Zavřít; služba ho u lídra vede přes kopírku,
+  takže se zavřou i followeři. Pojistky (copier-design-critic, 3 kola): nový SL na straně „za trhem“ nejvýš 8 ticků
+  (`STOP_THROUGH_CLOSE_TICKS`, dál = omyl tahu → jen chyba), posouvané nohy kryjí celou pozici před posunem, pohled je
+  po odpovědi pořád na stejném účtu a kontraktu, nejistý výsledek nic nezavírá.
+- Auto break-even (posun SL po X ticích zisku na vstup + odstup) čeká na Filipovu volbu parametrů.
+
+### 2026-12-11 — Claude: posun noh doloženě odmítnutý brokerem (NOT_MODIFIED) není nejistota (NENASAZENO, PR 100)
+
+- **Druhý případ 16:34Z:** Short 11, SL na break-even přímo na trh 2 s po vstupu. Leader vyletěl, u followerů posun
+  prošel místní kontrolou, ale Rithmic odpověděl `NOT_MODIFIED … stop price must be above trade price`. `move-legs`
+  čekal na potvrzení stavem → `unknown` → `follower-unknown`, vypnutí a `closeAfterLeader` odmítl zavřít („zápis
+  s neznámým výsledkem“). Followery zavřel Filip ručně.
+- **Oprava:** adaptér posílá odmítnutí změny (NOT_MODIFIED / MODIFICATION_FAILED) s účtem, text skládá
+  `orderRefusalText` a `LocalExec` ho přes `parseModifyRefusal` zapíše jen pro vlastní účet. V potvrzovací smyčce
+  `move-legs` (a posunu jedné z víc noh) platí odmítnutí za jisté (`sent:false`, `brokerRejected`) jen když: přišlo po
+  začátku zápisu nohy, noha dál pracuje na staré ceně, uplynulo 500 ms bez nové ceny (opožděné odmítnutí staršího
+  zápisu — bez korelace požadavku u Rithmicu) a ještě se neposunula žádná jiná noha. Jinak `unknown` jako dřív.
+- Kritik: 1. kolo OPRAVIT (účet, korelace, značka), 2. kolo OK s výhradami (zbytkové teoretické falešné odmítnutí při
+  ACK pozdějším než 500 ms — bez cesty k nechtěnému obchodu: kopírka se vypne, nic neopakuje). Jednonohý `move` vrací
+  ok hned po zápisu (beze změny).
+
+### 2026-12-11 — Claude: kopírka — zmeškaný výstup followera už není „cizí aktivita“ (NENASAZENO)
+
+- **Incident 11. 12. 16:08 Praha (skupina TEST016 → TEST015, TEST013, Long 5):** Filip posunul SL leadera na
+  break-even prakticky na trh. Noha leadera (3 ks) se hned vyplnila, druhou (2 ks) Rithmic odmítl. Posun SL followerům
+  odmítl LocalExec („nová cena ochrany je na špatné straně trhu“) → `follower-mismatch` → vypnutí. Kontrola velikosti
+  pak followerům zapsala `foreign` („pozice 5 je větší než poměr k leaderovi (2 × 1 = 2)“), takže po úplném výstupu
+  leadera `closeAfterLeader` odmítl followery zavřít (`copy-origin-unproven`) a Filip je zavíral ručně.
+- **Oprava (`rithmicCopier.ts`, watchEpisode):** „víc než poměr k leaderovi“ (kusy z kopie, stejná strana) dál zakládá
+  incident `follower-size` a vypíná, ale nezapisuje `foreign`. Zavření po výstupu leadera rozhodne `originProblem`
+  (úplný záznam, všechna vyplnění z příkazů kopírky). „Větší než kopie“ a „proti leaderovi“ zůstávají cizí; vlastní
+  klíč incidentu `over-ratio:`, aby zhoršení na cizí aktivitu založilo nový incident.
+- **Zamítnuto po copier-design-critic:** okamžitý flatten followera při odmítnutém posunu SL přes trh (předpovídá
+  výstup leadera místo pozorovaného, a v incidentu leader vystoupil jen z části — INV-DIVERGENCE-01). Odmítnutý posun
+  dál = incident a vypnutí; follower drží starý SL, dokud leader nevystoupí úplně.
+- Kritik k diffu: OK s výhradami (Zavřít z grafu přes `allowPartial` zavře followera nad poměrem i bez záznamu — výslovná
+  brzda, přijato). Nasadit = restart služby jen flat, s vypnutou kopírkou a s Filipovým ok.
+
 ### 2026-12-10 — Claude: tažení SL/TP živě ve všech grafech layoutu
 
 - **Příznak (Filip):** posun SL/TP se ukazoval jen v grafu pod myší; druhý graf skočil až po puštění a potvrzení brokera.
