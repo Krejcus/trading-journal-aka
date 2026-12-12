@@ -40,7 +40,7 @@
     "lightweight-charts-drawing": "^0.1.1",
     "lucide-react": "^0.555.0",
     "papaparse": "^5.5.3",
-    "protobufjs": "^7.6.6",
+    "protobufjs": "^8.8.1",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
