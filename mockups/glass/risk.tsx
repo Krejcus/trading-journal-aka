@@ -8,6 +8,7 @@ import { GlassCard } from '../../components/liquid-glass/glass-card';
 import { GlassTabs } from '../../components/liquid-glass/glass-tabs';
 import { GlassCounter } from '../../components/liquid-glass/glass-counter';
 import { GlassSlideToConfirm } from '../../components/liquid-glass/glass-slide-to-confirm';
+import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { GlassActionButton } from '../../components/liquid-glass/glass-action-button';
 import { GlassSelect } from '../../components/liquid-glass/glass-select';
 import { GlassDateReel } from '../../components/liquid-glass/glass-date-reel';
@@ -59,77 +60,116 @@ function useWidth<T extends HTMLElement>() {
 }
 
 /* ---------- LIVE graf: matný, žádné sklo nad grafem ---------- */
-function Chart({ scn, cool }: { scn: Scn; cool: number }) {
-  const d = DAY[scn];
-  const [ref, W] = useWidth<HTMLDivElement>();
-  const H = W < 560 ? 340 : 440, padR = 74, padT = 14, padB = 26;
-  const vis = CANDLES.slice(0, d.bars), n = 46;
-  const hi = 21460, lo = 21338;
-  const y = (v: number) => padT + (hi - v) / (hi - lo) * (H - padT - padB);
-  const cw = Math.max(1, (W - padR - 8) / n), x = (i: number) => 8 + i * cw + cw / 2;
-  const lastC = vis[vis.length - 1]?.c ?? 21400;
-  const entry = 21412, sl = 21398, ppt = 8; // 4 MNQ × $2
-  const lines: Array<{ v: number; label: string; color: string; dash?: string }> = [];
-  if (d.pos) {
-    lines.push({ v: entry, label: `Vstup ${px(entry)}`, color: '#60a5fa' });
-    lines.push({ v: sl, label: `SL ${px(sl)} · ${usd(-(entry - sl) * ppt)}`, color: '#fb7185' });
-    const lim = entry - (LIMIT + d.pnl) / ppt;
-    lines.push({ v: lim, label: `Denní limit ${px(lim)}`, color: '#f59e0b', dash: '6 5' });
-  }
-  if (d.ghost) {
-    lines.push({ v: lastC + 1, label: 'Nový vstup (náhled)', color: '#60a5fa', dash: '3 4' });
-    lines.push({ v: lastC + 1 - 28, label: `SL by riskoval $224`, color: '#fb7185', dash: '3 4' });
-    lines.push({ v: lastC + 1 - (LIMIT + d.pnl) / ppt, label: 'Kam až smí SL ($150)', color: '#f59e0b', dash: '6 5' });
-  }
-  const blocked = d.status !== 'ok' || d.ghost;
-  const why = d.status === 'cool' ? `Cooldown ${Math.floor(cool / 60)}:${String(cool % 60).padStart(2, '0')}` : d.status === 'pause' ? `Pauza do ${d.until}` : d.status === 'lock' ? 'Den zamčený' : d.ghost ? 'SL nad zbytkem limitu' : '';
-  const tone = d.status === 'lock' ? 'rose' : d.status === 'ok' ? 'emerald' : 'amber';
-  const pillText = d.status === 'ok' ? 'Obchod povolen' : d.status === 'cool' ? `Cooldown ${why.slice(9)}` : d.status === 'pause' ? `Pauza do ${d.until}` : 'Den zamčený';
-  const lockX = x(d.bars - 1) + cw / 2 + 2;
-  const pauseFrom = 34, pauseTo = d.bars;
-  return (
-    <div ref={ref} className="relative overflow-hidden rounded-[22px] border border-white/10 bg-[#0b0d18] text-white" style={{ height: H }}>
-      {W > 0 && <svg width={W} height={H} className="absolute inset-0" role="img" aria-label="Graf MNQ s limity">
-        {[21340, 21360, 21380, 21400, 21420, 21440].map(v => <g key={v}><line x1={0} x2={W - padR} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,.05)" /><text x={W - padR + 8} y={y(v) + 4} fill="#7c88a3" fontSize="11">{v.toLocaleString('cs-CZ')}</text></g>)}
-        {Array.from({ length: n }, (_, i) => i).filter(i => i % (W < 560 ? 12 : 6) === 0).map(i => <text key={i} x={x(i)} y={H - 8} fill="#7c88a3" fontSize="11" textAnchor="middle">{tm(i)}</text>)}
-        {(scn === 'pause') && <g><rect x={x(pauseFrom) - cw / 2} y={padT} width={(pauseTo - pauseFrom) * cw} height={H - padT - padB} fill="#f59e0b" opacity=".1" /><text x={x(pauseFrom) - cw / 2 + 6} y={padT + 16} fill="#fbbf24" fontSize="11.5" fontWeight="700">Pauza 16:28–16:48</text></g>}
-        {(scn === 'cool') && <rect x={x(d.bars - 1) + cw / 2} y={padT} width={cw * 2.5} height={H - padT - padB} fill="#818cf8" opacity=".1" />}
-        {vis.map((c, i) => { const up = c.c >= c.o, col = up ? '#34d399' : '#fb7185'; return <g key={i}><line x1={x(i)} x2={x(i)} y1={y(c.h)} y2={y(c.l)} stroke={col} /><rect x={x(i) - cw * 0.32} y={y(Math.max(c.o, c.c))} width={cw * 0.64} height={Math.max(1, Math.abs(y(c.o) - y(c.c)))} fill={col} rx={1} /></g>; })}
-        {lines.map(l => <g key={l.label}><line x1={0} x2={W - padR} y1={y(l.v)} y2={y(l.v)} stroke={l.color} strokeWidth={1.4} strokeDasharray={l.dash} /><rect x={W - padR + 2} y={y(l.v) - 9} width={padR - 4} height={18} rx={5} fill={l.color} /><text x={W - padR + 6} y={y(l.v) + 4} fill="#0b0d18" fontSize="10.5" fontWeight="800">{px(l.v).slice(0, 9)}</text><text x={W - padR - 8} y={y(l.v) - 6} fill={l.color} fontSize="11" fontWeight="700" textAnchor="end" style={{ paintOrder: 'stroke', stroke: '#0b0d18', strokeWidth: 4 }}>{l.label}</text></g>)}
-        {d.pos && <text x={10} y={H - padB - 8} fill="#7c88a3" fontSize="11">MLL je {usd(d.mllLeft)} pod tebou, v grafu se nevejde (↓ {px(entry - d.mllLeft / ppt)})</text>}
-        {scn === 'lock' && <g><line x1={lockX} x2={lockX} y1={padT} y2={H - padB} stroke="#fb7185" strokeWidth={2} strokeDasharray="5 4" /><rect x={lockX} y={padT} width={Math.max(0, W - padR - lockX)} height={H - padT - padB} fill="#fb7185" opacity=".08" /></g>}
-      </svg>}
-      <div className={`absolute left-3 top-3 flex items-center gap-2 rounded-full px-3 py-1.5 text-[12.5px] font-bold ${tone === 'emerald' ? 'bg-emerald-500/15 text-emerald-300 ring-1 ring-emerald-400/30' : tone === 'amber' ? 'bg-amber-500/15 text-amber-300 ring-1 ring-amber-400/35' : 'bg-rose-500/15 text-rose-300 ring-1 ring-rose-400/40'}`}>
-        <span className="size-2 rounded-full bg-current" />{pillText}
-      </div>
-      <div className="absolute bottom-9 right-[84px] flex flex-col items-end gap-1.5">
-        {blocked && <div className="max-w-[260px] rounded-lg bg-[#12152a]/95 px-2.5 py-1.5 text-right text-[12px] font-semibold text-slate-300 ring-1 ring-white/10">{d.ghost ? 'Zmenši SL nebo kontrakty: s 2 MNQ by to prošlo.' : d.status === 'lock' ? 'Zavřít pozici jde, nový vstup ne.' : 'SL, TP a zavření fungují dál.'}</div>}
-        <div className="flex gap-1.5">
-          <button type="button" disabled={blocked} className="h-9 min-w-[78px] rounded-lg bg-blue-600 px-3 text-[13px] font-extrabold text-white disabled:opacity-30">Buy</button>
-          <button type="button" disabled={blocked} className="h-9 min-w-[78px] rounded-lg bg-rose-600 px-3 text-[13px] font-extrabold text-white disabled:opacity-30">Sell</button>
-        </div>
-      </div>
+type Win = { id: number; from: string; to: string };
+const DEFAULT_WINS: Win[] = [{ id: 1, from: '15:30', to: '17:00' }, { id: 2, from: '19:30', to: '21:00' }];
+const toIdx = (t: string) => { const [h, m] = t.split(':').map(Number); return (h * 60 + m - (15 * 60 + 30)) / 2; };
+const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const LockIcon = ({ size = 14 }: { size?: number }) => <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round"><rect x="5" y="11" width="14" height="10" rx="2.5" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>;
+
+function Ring({ pct, color, size = 64, children }: { pct: number; color: string; size?: number; children?: React.ReactNode }) {
+  const r = size / 2 - 5, c = 2 * Math.PI * r;
+  return <div className="relative shrink-0" style={{ width: size, height: size }}>
+    <svg width={size} height={size} className="-rotate-90"><circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgba(255,255,255,.1)" strokeWidth="6" />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth="6" strokeLinecap="round" strokeDasharray={`${c * Math.min(1, pct)} ${c}`} style={{ transition: 'stroke-dasharray .7s cubic-bezier(.2,.8,.2,1)' }} /></svg>
+    <div className="absolute inset-0 grid place-items-center text-center leading-none">{children}</div>
+  </div>;
+}
+function Dots({ n, of, color }: { n: number; of: number; color: string }) {
+  return <span className="flex gap-1">{Array.from({ length: of }, (_, i) => <span key={i} className="size-[9px] rounded-full" style={{ background: i < n ? color : 'rgba(255,255,255,.14)' }} />)}</span>;
+}
+const tone = (p: number) => p >= 1 ? '#fb7185' : p >= 0.75 ? '#fbbf24' : '#a5b4fc';
+
+/* panel limitů v rohu grafu (matný, ne sklo) */
+function RiskHud({ scn, cool, inline }: { scn: Scn; cool: number; inline?: boolean }) {
+  const d = DAY[scn], loss = Math.max(0, -d.pnl), p = loss / LIMIT;
+  return <div className={`${inline ? '' : 'absolute right-[84px] top-3'} flex items-center gap-4 rounded-[20px] bg-[#10132a]/90 px-4 py-3 text-white shadow-[0_18px_40px_-20px_rgba(0,0,0,.8)] ring-1 ring-white/10`}>
+    <Ring pct={p} color={tone(p)}><div><div className="text-[13px] font-bold tabular-nums">{usd(-loss)}</div><div className="mt-0.5 text-[10px] text-slate-400">z ${LIMIT}</div></div></Ring>
+    <div className="grid gap-y-1.5 text-[12px]" style={{ gridTemplateColumns: 'auto auto', columnGap: 14 }}>
+      <span className="text-slate-400">Do MLL</span><b className="tabular-nums">{usd(d.mllLeft)}</b>
+      <span className="text-slate-400">Obchody</span><span className="flex items-center gap-2"><Dots n={d.trades} of={MAXT} color={tone(d.trades / MAXT)} /></span>
+      <span className="text-slate-400">Ztráty v řadě</span><span className="flex items-center gap-2"><Dots n={d.streak} of={3} color={tone(d.streak / 3)} /></span>
+      <span className="text-slate-400">Cooldown</span><b className={`tabular-nums ${d.status === 'cool' ? 'text-indigo-300' : 'text-slate-300'}`}>{d.status === 'cool' ? mmss(cool) : 'volno'}</b>
     </div>
-  );
+  </div>;
 }
 
-/* lišta limitů nad grafem (matná, data) */
-function Meter({ label, value, pct, color }: { label: string; value: string; pct: number; color: string }) {
-  return <div className="min-w-0">
-    <div className="flex items-baseline justify-between gap-2 text-[12px] font-semibold text-slate-400"><span className="truncate">{label}</span><b className="whitespace-nowrap text-[13px] text-white">{value}</b></div>
-    <div className="mt-1.5 h-[5px] overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${Math.min(100, pct)}%`, background: color }} /></div>
-  </div>;
-}
-function RiskStrip({ scn, cool }: { scn: Scn; cool: number }) {
-  const d = DAY[scn], loss = Math.max(0, -d.pnl), lp = loss / LIMIT * 100;
-  const c = (p: number) => p >= 100 ? '#fb7185' : p >= 75 ? '#f59e0b' : '#818cf8';
-  return <div className="grid grid-cols-2 gap-x-5 gap-y-3 rounded-[18px] border border-white/10 bg-[#0b0d18]/90 px-4 py-3 text-white sm:grid-cols-5">
-    <Meter label="Ztráta dne" value={`${usd(-loss)} / $${LIMIT}`} pct={lp} color={c(lp)} />
-    <Meter label="Do MLL" value={usd(d.mllLeft)} pct={(2000 - d.mllLeft) / 2000 * 100} color={c((2000 - d.mllLeft) / 2000 * 100)} />
-    <Meter label="Obchody" value={`${d.trades} / ${MAXT}`} pct={d.trades / MAXT * 100} color={c(d.trades / MAXT * 100)} />
-    <Meter label="Ztráty v řadě" value={`${d.streak} / 3`} pct={d.streak / 3 * 100} color={c(d.streak / 3 * 100)} />
-    <Meter label="Cooldown" value={d.status === 'cool' ? `${Math.floor(cool / 60)}:${String(cool % 60).padStart(2, '0')}` : 'volno'} pct={d.status === 'cool' ? cool / 180 * 100 : 0} color="#818cf8" />
-  </div>;
+function Chart({ scn, cool, wins }: { scn: Scn; cool: number; wins: Win[] }) {
+  const d = DAY[scn];
+  const [ref, W] = useWidth<HTMLDivElement>();
+  const narrow = W < 640;
+  const H = narrow ? 360 : 480, padR = 76, padT = narrow ? 50 : 132, padB = 28;
+  const vis = CANDLES.slice(0, d.bars), n = 60;
+  const hi = 21452, lo = 21336;
+  const y = (v: number) => padT + (hi - v) / (hi - lo) * (H - padT - padB);
+  const cw = Math.max(1, (W - padR - 8) / n), x = (i: number) => 8 + i * cw + cw / 2, xl = (i: number) => 8 + i * cw;
+  const lastC = vis[vis.length - 1]?.c ?? 21400;
+  const entry = 21412, sl = 21398, ppt = 8;
+  type L = { v: number; tag: string; label: string; color: string; dash?: string; zone?: boolean };
+  const lines: L[] = [];
+  if (d.pos) {
+    const lim = entry - (LIMIT + d.pnl) / ppt;
+    lines.push({ v: entry, tag: 'VSTUP', label: 'Long 4 MNQ', color: '#60a5fa' });
+    lines.push({ v: sl, tag: 'SL', label: usd(-(entry - sl) * ppt), color: '#fb7185' });
+    lines.push({ v: lim, tag: 'LIMIT', label: `Denní limit · zbývá ${usd(LIMIT + d.pnl)}`, color: '#fbbf24', dash: '7 5', zone: true });
+  }
+  if (d.ghost) {
+    const e = lastC + 1, lim = e - (LIMIT + d.pnl) / ppt;
+    lines.push({ v: e, tag: 'NÁHLED', label: 'Nový vstup 4 MNQ', color: '#60a5fa', dash: '3 4' });
+    lines.push({ v: lim, tag: 'LIMIT', label: 'SL nejníž sem ($150)', color: '#fbbf24', dash: '7 5', zone: true });
+    lines.push({ v: e - 28, tag: 'SL', label: '$224 · přes limit', color: '#fb7185', dash: '3 4' });
+  }
+  const blocked = d.status !== 'ok' || !!d.ghost;
+  const st = d.status === 'ok' ? (d.ghost ? { c: 'amber', t: 'Blízko denního limitu', s: `zbývá ${usd(LIMIT + d.pnl)}` } : { c: 'emerald', t: 'Obchod povolen', s: `okno do ${wins[0]?.to ?? ''}` })
+    : d.status === 'cool' ? { c: 'indigo', t: 'Cooldown po ztrátě', s: `ještě ${mmss(cool)}` }
+    : d.status === 'pause' ? { c: 'amber', t: `Pauza do ${d.until}`, s: '2 ztráty v řadě' } : { c: 'rose', t: 'Den zamčený', s: 'do konce session' };
+  const pill = { emerald: 'from-emerald-400/25 to-emerald-500/5 text-emerald-200 ring-emerald-300/30', amber: 'from-amber-400/25 to-amber-500/5 text-amber-100 ring-amber-300/35', indigo: 'from-indigo-400/30 to-indigo-500/5 text-indigo-100 ring-indigo-300/35', rose: 'from-rose-500/30 to-rose-600/5 text-rose-100 ring-rose-300/40' }[st.c];
+  const lockX = x(d.bars - 1) + cw / 2 + 2;
+  const btnSub = d.status === 'cool' ? mmss(cool) : d.status === 'pause' ? `do ${d.until}` : d.status === 'lock' ? 'zamčeno' : d.ghost ? 'SL přes limit' : '';
+  const off: Array<[number, number, string]> = [];
+  const sorted = [...wins].sort((a, b) => toIdx(a.from) - toIdx(b.from));
+  let cur = 0;
+  for (const w of sorted) { const f = toIdx(w.from); if (f > cur + 0.01) off.push([cur, f, `Mimo okno · další od ${w.from}`]); cur = Math.max(cur, toIdx(w.to)); }
+  if (cur < n) off.push([cur, n, 'Mimo okno · konec dne']);
+  return (
+    <div>
+      <div ref={ref} className="relative overflow-hidden rounded-[24px] text-white ring-1 ring-white/10" style={{ height: H, background: 'linear-gradient(180deg,#0d1022 0%,#090b16 100%)' }}>
+        {W > 0 && <svg width={W} height={H} className="absolute inset-0" role="img" aria-label="Graf MNQ s limity">
+          <defs>
+            <pattern id="hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="7" stroke="rgba(255,255,255,.1)" strokeWidth="2" /></pattern>
+            <pattern id="hatchR" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="8" stroke="rgba(251,113,133,.16)" strokeWidth="2.5" /></pattern>
+            <linearGradient id="zone" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stopColor="#fb7185" stopOpacity=".22" /><stop offset="1" stopColor="#fb7185" stopOpacity="0" /></linearGradient>
+            <linearGradient id="pz" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stopColor="#fbbf24" stopOpacity=".16" /><stop offset="1" stopColor="#fbbf24" stopOpacity=".04" /></linearGradient>
+          </defs>
+          {[21340, 21360, 21380, 21400, 21420, 21440].map(v => <g key={v}><line x1={0} x2={W - padR} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,.045)" /><text x={W - padR + 10} y={y(v) + 4} fill="#64708c" fontSize="11">{v.toLocaleString('cs-CZ')}</text></g>)}
+          {Array.from({ length: n }, (_, i) => i).filter(i => i % (narrow ? 15 : 5) === 0).map(i => <text key={i} x={x(i)} y={H - 9} fill="#64708c" fontSize="11" textAnchor="middle">{tm(i)}</text>)}
+          {off.map(([a, b2, t], k) => { const x0 = xl(Math.max(0, a)), x1 = xl(Math.min(n, b2)); if (x1 - x0 < 2) return null; return <g key={k}><rect x={x0} y={0} width={x1 - x0} height={H - padB} fill="url(#hatch)" /><rect x={x0} y={0} width={x1 - x0} height={H - padB} fill="rgba(0,0,0,.18)" />{x1 - x0 > 60 && <text x={(x0 + x1) / 2} y={narrow ? padT + 8 : padT + 22} fill="#8b95ad" fontSize="11" fontWeight="600" textAnchor="middle">{t}</text>}</g>; })}
+          {scn === 'pause' && <g><rect x={xl(34)} y={0} width={(d.bars - 34) * cw} height={H - padB} fill="url(#pz)" /><line x1={xl(34)} x2={xl(34)} y1={0} y2={H - padB} stroke="#fbbf24" strokeOpacity=".5" strokeDasharray="3 4" /></g>}
+          {scn === 'cool' && <rect x={xl(d.bars)} y={0} width={cw * 3} height={H - padB} fill="#818cf8" opacity=".12" rx={4} />}
+          {lines.filter(l => l.zone).map(l => <rect key={'z' + l.tag} x={0} y={y(l.v)} width={W - padR} height={Math.max(0, H - padB - y(l.v))} fill="url(#zone)" />)}
+          {vis.map((c, i) => { const up = c.c >= c.o, col = up ? '#2dd4bf' : '#fb7185'; return <g key={i}><line x1={x(i)} x2={x(i)} y1={y(c.h)} y2={y(c.l)} stroke={col} strokeOpacity=".9" /><rect x={x(i) - cw * 0.3} y={y(Math.max(c.o, c.c))} width={cw * 0.6} height={Math.max(1.5, Math.abs(y(c.o) - y(c.c)))} fill={col} rx={1.5} /></g>; })}
+          {lines.map(l => { const yy = y(l.v), lw = l.tag.length * 7 + 16; return <g key={l.tag + l.v}>
+            <line x1={0} x2={W - padR} y1={yy} y2={yy} stroke={l.color} strokeWidth={1.5} strokeDasharray={l.dash} strokeOpacity=".95" />
+            <g transform={`translate(12,${yy - 11})`}><rect width={lw} height={22} rx={11} fill={l.color} /><text x={lw / 2} y={15} fill="#0b0d18" fontSize="10" fontWeight="800" textAnchor="middle" letterSpacing=".04em">{l.tag}</text>
+              <text x={lw + 8} y={15} fill={l.color} fontSize="12" fontWeight="700" style={{ paintOrder: 'stroke', stroke: '#0b0d18', strokeWidth: 4 }}>{l.label}</text></g>
+            <rect x={W - padR + 4} y={yy - 11} width={padR - 8} height={22} rx={8} fill={l.color} /><text x={W - padR / 2} y={yy + 4} fill="#0b0d18" fontSize="11" fontWeight="800" textAnchor="middle">{px(l.v).replace(/,\d+$/, m => m)}</text>
+          </g>; })}
+          {d.pos && <text x={14} y={H - padB - 10} fill="#8b95ad" fontSize="11.5">↓ MLL {px(entry - d.mllLeft / ppt)} · {usd(d.mllLeft)} pod tebou</text>}
+          {scn === 'lock' && <g><rect x={lockX} y={0} width={Math.max(0, W - padR - lockX)} height={H - padB} fill="url(#hatchR)" /><line x1={lockX} x2={lockX} y1={0} y2={H - padB} stroke="#fb7185" strokeWidth={2} /></g>}
+        </svg>}
+        <div className={`absolute left-3 top-3 flex items-center gap-2.5 rounded-2xl bg-gradient-to-br px-3 py-2 ring-1 ${pill}`}>
+          {d.status === 'cool' ? <Ring pct={cool / 180} color="#a5b4fc" size={30} /> : d.status === 'lock' ? <LockIcon size={16} /> : <span className="relative flex size-2.5"><span className="absolute inline-flex size-full animate-ping rounded-full bg-current opacity-40" /><span className="relative inline-flex size-2.5 rounded-full bg-current" /></span>}
+          <div className="leading-tight"><div className="text-[13.5px] font-bold">{st.t}</div><div className="text-[11.5px] opacity-75">{st.s}</div></div>
+        </div>
+        {!narrow && <RiskHud scn={scn} cool={cool} />}
+        {scn === 'lock' && <div className="absolute left-1/2 top-[70%] -translate-x-1/2 -translate-y-1/2 rounded-2xl bg-[#1a0d16]/90 px-5 py-3 text-center text-rose-100 ring-1 ring-rose-300/30"><div className="flex items-center justify-center gap-2 text-[15px] font-bold"><LockIcon /> Den zamčený</div><div className="mt-1 text-[12.5px] opacity-75">Ztráta dne {usd(d.pnl)} přešla limit ${LIMIT}. Zavřít pozici jde.</div></div>}
+        <div className="absolute bottom-10 right-[86px] flex gap-2">
+          {(['Buy', 'Sell'] as const).map(b => <button key={b} type="button" disabled={blocked} className={`flex h-11 min-w-[92px] flex-col items-center justify-center rounded-xl px-3 text-white shadow-[0_10px_24px_-12px_rgba(0,0,0,.9)] ${b === 'Buy' ? 'bg-gradient-to-b from-blue-500 to-blue-700' : 'bg-gradient-to-b from-rose-500 to-rose-700'} disabled:from-slate-700 disabled:to-slate-800 disabled:text-slate-300`}>
+            <span className="flex items-center gap-1.5 text-[13.5px] font-extrabold">{blocked && <LockIcon size={12} />}{b}</span>{blocked && <span className="text-[10.5px] font-semibold opacity-80">{btnSub}</span>}</button>)}
+        </div>
+      </div>
+      {narrow && <div className="mt-3"><RiskHud scn={scn} cool={cool} inline /></div>}
+    </div>
+  );
 }
 
 /* ---------- záložka Risk: sklo na ovládání ---------- */
@@ -151,7 +191,7 @@ const ACCS: Acc[] = [
   { id: 'a4', name: 'Apex 50K •117', firm: 'Kopie', mllLeft: 1150, dll: null, own: 400, buffer: 300, on: 'cut', max: 3 },
 ];
 
-function RiskTab() {
+function RiskTab({ wins, setWins }: { wins: Win[]; setWins: React.Dispatch<React.SetStateAction<Win[]>> }) {
   const [dayOn, setDayOn] = useState(true);
   const [limit, setLimit] = useState(600);
   const [limAct, setLimAct] = useState('lock');
@@ -165,8 +205,6 @@ function RiskTab() {
   const [coolWhen, setCoolWhen] = useState('loss');
   const [coolMin, setCoolMin] = useState(3);
   const [coolDouble, setCoolDouble] = useState(true);
-  const [from, setFrom] = useState<string | null>('15:30');
-  const [to, setTo] = useState<string | null>('18:00');
   const [lockEnd, setLockEnd] = useState(true);
   const [news, setNews] = useState(true);
   const [manual, setManual] = useState(true);
@@ -185,7 +223,7 @@ function RiskTab() {
           <div className="rounded-2xl bg-black/5 p-3 dark:bg-white/5"><div className="opacity-60">Obchody</div><b className="text-[18px] tabular-nums">2 / {maxT}</b></div>
           <div className="rounded-2xl bg-black/5 p-3 dark:bg-white/5"><div className="opacity-60">Ztráty v řadě</div><b className="text-[18px] tabular-nums">1 / {streak + 1}</b></div>
           <div className="rounded-2xl bg-black/5 p-3 dark:bg-white/5"><div className="opacity-60">Nejblíž MLL</div><b className="text-[18px] tabular-nums">•003 · $610</b></div>
-          <div className="rounded-2xl bg-black/5 p-3 dark:bg-white/5"><div className="opacity-60">Okno</div><b className="text-[18px] tabular-nums">{(from ?? '').slice(-5)}–{(to ?? '').slice(-5)}</b></div>
+          <div className="rounded-2xl bg-black/5 p-3 dark:bg-white/5"><div className="opacity-60">Obchodní okna</div><b className="text-[15px] leading-snug tabular-nums">{wins.map(w => `${w.from}–${w.to}`).join(', ')}</b></div>
         </div>
       </Panel>
 
@@ -208,12 +246,19 @@ function RiskTab() {
         <Checkbox label="Po druhé ztrátě dvojnásobný" description={`Tedy ${coolMin * 2} min`} checked={coolDouble} onChange={setCoolDouble} color="#818cf8" />
       </Panel>
 
-      <Panel className="lg:col-span-6" title="Obchodní okno" hint="Mimo okno nové vstupy nejdou.">
-        <div className="grid grid-cols-2 gap-4">
-          <div><div className="mb-2 text-[13px] opacity-60">Od</div><GlassDateReel mode="time" aria-label="Začátek okna" value={from} onValueChange={v => setFrom(v as string | null)} minuteStep={5} hourCycle={24} locale="cs-CZ" /></div>
-          <div><div className="mb-2 text-[13px] opacity-60">Do</div><GlassDateReel mode="time" aria-label="Konec okna" value={to} onValueChange={v => setTo(v as string | null)} minuteStep={5} hourCycle={24} locale="cs-CZ" /></div>
-        </div>
-        <Checkbox label="Po konci okna zamknout den" checked={lockEnd} onChange={setLockEnd} color="#f43f5e" />
+      <Panel className="lg:col-span-6" title="Obchodní okna" hint="Vstupy jdou jen uvnitř oken. Oken může být víc.">
+        {wins.map((w, k) => (
+          <div key={w.id} className="rounded-[22px] bg-black/5 p-3 dark:bg-white/5">
+            <div className="mb-2 flex items-center justify-between"><b className="text-[14px]">Okno {k + 1} <span className="font-medium opacity-55">{w.from}–{w.to}</span></b>
+              {wins.length > 1 && <GlassButton size="sm" onClick={() => setWins(ws => ws.filter(x => x.id !== w.id))}>Odebrat</GlassButton>}</div>
+            <div className="grid grid-cols-2 gap-3">
+              <div><div className="mb-1 text-[12.5px] opacity-60">Od</div><GlassDateReel mode="time" aria-label={`Okno ${k + 1} od`} value={w.from} onValueChange={v => v && setWins(ws => ws.map(x => x.id === w.id ? { ...x, from: String(v).slice(-5) } : x))} minuteStep={5} hourCycle={24} locale="cs-CZ" /></div>
+              <div><div className="mb-1 text-[12.5px] opacity-60">Do</div><GlassDateReel mode="time" aria-label={`Okno ${k + 1} do`} value={w.to} onValueChange={v => v && setWins(ws => ws.map(x => x.id === w.id ? { ...x, to: String(v).slice(-5) } : x))} minuteStep={5} hourCycle={24} locale="cs-CZ" /></div>
+            </div>
+          </div>
+        ))}
+        {wins.length < 4 && <div><GlassButton size="sm" onClick={() => setWins(ws => [...ws, { id: Date.now(), from: '20:00', to: '21:00' }])}>+ Přidat okno</GlassButton></div>}
+        <Checkbox label="Po konci posledního okna zamknout den" checked={lockEnd} onChange={setLockEnd} color="#f43f5e" />
         <Checkbox label="Bez vstupů 2 min před a po zprávách" description="Podle vrstvy zpráv v grafu (CPI, FOMC, NFP…)" checked={news} onChange={setNews} color="#f59e0b" />
       </Panel>
 
@@ -259,6 +304,7 @@ function App() {
   const [tab, setTab] = useState('risk');
   const [scn, setScn] = useState<Scn>('free');
   const [cool, setCool] = useState(164);
+  const [wins, setWins] = useState<Win[]>(DEFAULT_WINS);
   useEffect(() => { if (scn !== 'cool') return; setCool(164); const t = setInterval(() => setCool(c => (c > 1 ? c - 1 : 180)), 1000); return () => clearInterval(t); }, [scn]);
   return (
     <div className="relative min-h-screen font-sans text-neutral-900 dark:text-white" style={{ colorScheme: light ? 'light' : 'dark' }}>
@@ -273,16 +319,15 @@ function App() {
           </GlassCard>
         </header>
 
-        {tab === 'risk' && <RiskTab />}
+        {tab === 'risk' && <RiskTab wins={wins} setWins={setWins} />}
 
         {tab === 'chart' && <div className="flex flex-col gap-4">
           <div className="-mx-4 overflow-x-auto px-4 pb-1 sm:mx-0 sm:px-0">
             <GlassTabs aria-label="Situace" size="sm" value={scn} onValueChange={v => setScn(v as Scn)} options={SCN} />
           </div>
           <p className="text-[14.5px] opacity-75">{DAY[scn].note}</p>
-          <RiskStrip scn={scn} cool={cool} />
-          <Chart scn={scn} cool={cool} />
-          <p className="text-[13px] opacity-55">Nad grafem není sklo: graf a lišta limitů zůstávají matné kvůli plynulosti. Stav vlevo nahoře je vidět i v telefonu, tlačítka se zamknou s důvodem.</p>
+          <Chart scn={scn} cool={cool} wins={wins} />
+          <p className="text-[13px] opacity-55">Šrafované pruhy jsou mimo obchodní okna (nastavíš je v záložce Risk). Nad grafem není sklo, kvůli plynulosti zůstává matný.</p>
         </div>}
 
         {tab === 'copier' && <GlassCard className="rounded-[28px] p-6">
