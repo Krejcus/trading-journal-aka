@@ -81,6 +81,22 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-13 — Claude: zrychlení dashboardu při změně účtu / filtru
+
+- Měření (Filip + Codex na iPhonu a M2, pak ověřeno zde): záseky 80–90 ms při
+  přepnutí filtru a karet dělá sám dashboard, ne sklo. Sklo proto počká.
+- Viníci podle měření po widgetech: Monte Carlo (simulace běžela v renderu
+  a každý sloupec se řadil 5×) a equity graf (recharts kreslil každý obchod).
+- Oprava: sloupce Monte Carla se řadí jednou (stejný výsledek), simulace jde
+  přes `useDeferredValue` až po překreslení ostatních widgetů; equity graf
+  kreslí nejvýš ~600 bodů (`lib/equityDownsample.ts`: první, poslední, min
+  a max každého úseku, všechny výplaty/incidenty). Osa Y a statistiky dál
+  ze všech bodů.
+- Čísla (Chromium, produkční build, medián synchronního překreslení):
+  150 obchodů 44 → 22 ms, 1 000: 61 → 30, 5 000: 108 → 34, 10 000: 181 → 56.
+- Měřicí stránka: `mockups/perf/` (návod v `vite.config.mjs`). Další kandidáti:
+  disciplína a kalendář (~12 a ~17 ms při 10 000), memo widgetů, cache statistik.
+
 ### 2026-12-12 — Claude: tlačítko BE = BE+2, SL smí až k trhu (NENASAZENO, PR 100)
 
 - **Filip 12. 12. (karta „Jak má fungovat automatický break-even?“ → „Jen tlačítko BE+2“):** žádná automatika; tlačítko
