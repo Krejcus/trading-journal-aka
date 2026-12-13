@@ -1,5 +1,5 @@
 import { withoutRetiredWidgets } from '../lib/retiredDashboardWidgets';
-import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback, useDeferredValue } from 'react';
 import { createPortal } from 'react-dom';
 import { useGlassUi } from '../lib/glassUi';
 import { GlassUnderlay } from './liquid-glass/GlassUnderlay';
@@ -568,9 +568,12 @@ const BtMonteCarloWidget: React.FC<{ stats: TradeStats; theme: any; onExpand?: (
   const previousSimulationInput = useRef<MonteCarloInput | null>(null);
   const simulationInput = reuseMonteCarloInput(previousSimulationInput.current, stats.trades, stats.initialBalance);
   previousSimulationInput.current = simulationInput;
+  // Simulace nesmí brzdit přepnutí účtu nebo filtru: ostatní widgety se překreslí hned,
+  // Monte Carlo se dopočítá v navazujícím (odloženém) průchodu.
+  const deferredInput = useDeferredValue(simulationInput);
   const sim = useMemo(() => simulateBacktestMonteCarlo(
-    simulationInput.pnls, simulationInput.initialBalance, { simulations: SIMS },
-  ), [simulationInput]);
+    deferredInput.pnls, deferredInput.initialBalance, { simulations: SIMS },
+  ), [deferredInput]);
 
   if (!sim) {
     return (

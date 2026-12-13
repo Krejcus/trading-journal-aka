@@ -9,6 +9,7 @@ import {
 import { EquityPoint, TradeStats } from '../types';
 import { Info, Calendar, Clock, ShieldCheck, Activity } from 'lucide-react';
 import { thumbSmall } from '../services/imageUrlService';
+import { downsampleEquityPoints } from '../lib/equityDownsample';
 
 // Module-level mouse tracker shared with Dashboard — position at render time, no re-renders
 let _mx = 0, _my = 0;
@@ -320,6 +321,10 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
     return out;
   }, [stats.equityCurve, stats.trades, initialCap, isRRMode]);
 
+  // Graf kreslí nejvýš ~600 bodů (vrcholy, propady a události zůstávají). Osa Y i statistiky
+  // dál vycházejí ze všech bodů.
+  const chartData = React.useMemo(() => downsampleEquityPoints(equityData), [equityData]);
+
   // Baseline pro gradient — v USD mode je to initialCap (start kapitálu),
   // v RR mode je to 0 (start na 0R).
   const baseline = isRRMode ? 0 : initialCap;
@@ -421,7 +426,7 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
               <AreaChart
                 className={`equity-reveal ${motionReady ? 'equity-reveal--on' : ''}`}
-                data={equityData}
+                data={chartData}
                 margin={{ top: 10, right: 10, left: 0, bottom: 0 }}
                 onClick={(data: any) => {
                   if (data && data.activePayload && data.activePayload[0]) {

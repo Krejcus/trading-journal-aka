@@ -1,4 +1,4 @@
-const percentile = (sorted: number[], p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)))];
+const percentile = (sorted: ArrayLike<number>, p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.floor((sorted.length - 1) * p)))];
 
 /** Bootstrap of realized trade P&L. Ruin means equity reached zero, not loss from a later peak. */
 export const simulateBacktestMonteCarlo = (
@@ -42,7 +42,9 @@ export const simulateBacktestMonteCarlo = (
   }
   const fSorted = [...finals].sort((a, b) => a - b);
   const ddSorted = [...maxDDs].sort((a, b) => a - b);
-  const band = (p: number) => cols.map(c => percentile([...c].sort((a, b) => a - b), p));
+  // Každý sloupec stačí seřadit jednou, všech pět pásem pak čte ze stejného pořadí.
+  const sortedCols = cols.map(c => Float64Array.from(c).sort());
+  const band = (p: number) => sortedCols.map(c => percentile(c, p));
   return {
     len, startBalance,
     expectancy: pnls.reduce((a, b) => a + b, 0) / len,
