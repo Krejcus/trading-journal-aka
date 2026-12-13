@@ -6,6 +6,7 @@
  *
  * Spuštění: RITHMIC_USER=... npx tsx scripts/rithmic/devTradeServer.ts [--contract ESZ6] [--port 3311]
  */
+import { chartArchive } from './chartArchiveClient';
 import { requestLucidHandoff } from './lucidHandoff';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -26,7 +27,7 @@ import { liveConsentAccounts, liveConsentPhrase, liveTradingConsentProblem, type
 import WebSocket, { WebSocketServer } from 'ws';
 import { RITHMIC_ACCOUNT_ID_BASE, RithmicAccountRegistry, type RithmicAccountRegistryEntry } from '../../services/rithmic/rithmicAccountRegistry';
 import { createRithmicBroker, type RithmicIncident } from '../../services/rithmic/rithmicBroker';
-import { RithmicCopier, copierInstallProblem, type CopierAccountPort, type CopierGroupConfig } from '../../services/rithmic/copier/rithmicCopier';
+import { RithmicCopier, copierInstallProblem, type CopierAccountPort, type CopierGroupConfig, type CopierFanoutSummary } from '../../services/rithmic/copier/rithmicCopier';
 import { fileCopierStore } from '../../services/rithmic/copier/copierFileStore';
 import { cmeDailyHaltWindow, tradovateSessionEndAt } from '../../services/copierArmSession';
 import { createOrderJournal } from '../../services/rithmic/orderJournal';
@@ -311,7 +312,7 @@ async function main(): Promise<void> {
   // Zámek: kernelový (O_EXLOCK na otevřeném deskriptoru po celý běh) — dva držitelé nejsou možní a smrt procesu
   // ho uvolní sama. Obsah souboru (PID + boot) je jen informace pro čtenáře (services/rithmic/serviceLock.ts).
   const lock = acquireServiceLock(nodeLockFs, lockFile, { pid: process.pid, boot: bootId }, alive);
-  if (!lock.ok) {
+  if (lock.ok === false) {
     const who = lock.heldBy === 'unknown' ? 'proces bez zapsaného PID' : `proces ${lock.heldBy.pid}`;
     // Kernelový zámek drží živý proces (služba nebo stahování historie) — soubor nemazat, jen ten proces ukončit.
     throw new Error(lock.reason === 'kernel'
@@ -795,6 +796,8 @@ async function main(): Promise<void> {
   });
 
   // Ceny: zvláštní spojení na ticker (adaptér ho nepoužívá). Jen pro zobrazení.
+  const archive = chartArchive(join(stateDir, 'charts', SYSTEM.replace(/[^A-Za-z0-9]+/g,'-') + '.sqlite'),
+    process.env.ALPHATRADE_RECORD_TICKS === '1');
   const candles = new RithmicCandleBuilder();
   /** Order flow (jen zobrazení); null, dokud není zapnutý přepínačem a nezjistí se kontrakty. */
   let orderFlow: OrderFlowFeed | null = null;
@@ -861,13 +864,20 @@ async function main(): Promise<void> {
     loopExpectedAt = now + 250;
   }, 250).unref();
   let tickDirty = false;
+  let frameSeq = 0;
+  let tradeStamp: { source: number | null; received: number } | null = null;
+  let previousFrame = 0;
   let lastBar: { time: number; open: number; high: number; low: number; close: number; volume: number } | null = null;
   setInterval(() => {
     if (!tickDirty) return;
-    tickDirty = false;
     const now = Date.now();
-    broadcast({ type: 'tick', symbol: CONTRACT, price: shownPrice(now), bar: candles.current(CONTRACT, now), at: now });
-  }, 16).unref();
+    // Latest complete state only. Ease pressure when a client falls behind.
+    const interval = maxLoopLagMs > 25 || [...clients].some(s => s.bufferedAmount > 65536) ? 16 : 8;
+    if (now - previousFrame < interval - 1) return;
+    previousFrame = now;
+    tickDirty = false;
+    broadcast({ type: 'tick', symbol: CONTRACT, price: shownPrice(now), bar: lastBar ?? candles.current(CONTRACT, now), at: now, seq: ++frameSeq, ...tradeStamp });
+  }, 8).unref();
   /** Poslední obchod; když dlouho žádný nebyl, střed nabídky a poptávky. Jen pro zobrazení. */
   const displayPrice = (now: number): number | null => {
     const last = candles.lastPrice(CONTRACT, now, 3_600_000);
@@ -916,6 +926,7 @@ async function main(): Promise<void> {
    * `at` = kdy se naposledy úspěšně načetla (0 = zatím ne; svíčky můžou být z disku). Po selhání rozhoduje
    * `historyRetryAt` (rostoucí odstup) — oddělené od `at`, jinak se po obnově spojení nic nenačetlo (28. 11.).
    */
+  let confirmedBoundary: number | undefined;
   let historyCache: { bars: Bar[]; at: number } = { bars: [], at: 0 };
   let historyLoading: Promise<Bar[]> | null = null;
   let historyFailures = 0;
@@ -929,6 +940,7 @@ async function main(): Promise<void> {
       mkdirSync(stateDir, { recursive: true });
       writeFileSync(`${historyFile()}.tmp`, historyFileContent(CONTRACT, bars, Date.now()), { mode: 0o600 });
       renameSync(`${historyFile()}.tmp`, historyFile());
+      archive.save(CONTRACT, bars);
     } catch (error) { console.log(`[historie] svíčky nejde uložit na disk (${error instanceof Error ? error.message : String(error)})`); }
   };
   /** Úspěšné načtení po předchozím selhání: připojené stránky se připojí znovu a dostanou čerstvé svíčky. */
@@ -1129,6 +1141,8 @@ async function main(): Promise<void> {
       if (!complete && attempt < 2 && !pendingRepair) { again('historie svíčku minuty obnovy ještě nemá'); return; }
       if (!bars.length) { console.log('[svíčky] po obnově cen není co opravit (v historii žádná svíčka z výpadku)'); return; }
       if (historyCache.bars.length > 0) historyCache = { bars: mergeRepairedBars(historyCache.bars, bars), at: historyCache.at };
+      confirmedBoundary = bars.at(-1)?.time;
+      archive.save(CONTRACT, historyCache.bars);
       // `through` = poslední minuta, kterou služba pokládá za dokončenou (stránka nepoužívá hodiny zařízení).
       broadcast({ type: 'bars', symbol: CONTRACT, bars, through: bars[bars.length - 1].time });
       console.log(`[svíčky] opraveno ${bars.length} svíček po obnově cen (${new Date(bars[0].time * 1_000).toTimeString().slice(0, 5)}–${new Date(bars[bars.length - 1].time * 1_000).toTimeString().slice(0, 5)})${complete ? '' : ' — minuta obnovy v historii není'}`);
@@ -1189,6 +1203,7 @@ async function main(): Promise<void> {
     url: gatewayUrl, credentials: creds, socketFactory, requestTimeoutMs: 10_000,
     events: {
       onTick: (tick) => {
+        archive.tick(tick);
         if (tick.symbol !== CONTRACT) {
           // Druhý odběr (NQ pro order flow) končí tady: NIKDY k upozorněním na cenu, do svíček, měření ani cen pro příkazy.
           orderFlow?.onTick(tick);
@@ -1207,11 +1222,13 @@ async function main(): Promise<void> {
         }
         if (!candles.onTick(tick)) return;
         // Dokončená svíčka musí odejít celá: když tick otevřel novou minutu, pošle se ještě poslední stav té předchozí.
-        const bar = candles.current(CONTRACT, Date.now()) as Bar | null;
-        if (lastBar && bar && bar.time !== lastBar.time && tickDirty) broadcast({ type: 'tick', symbol: CONTRACT, price: lastBar.close, bar: lastBar, at: Date.now() });
+        const eventTime = tick.exchangeAt ?? tick.gatewayAt ?? tick.receivedAt;
+        const bar = candles.current(CONTRACT, eventTime) as Bar | null;
+        if (lastBar && bar && bar.time !== lastBar.time && tickDirty) broadcast({ type: 'tick', symbol: CONTRACT, price: lastBar.close, bar: lastBar, at: Date.now(), seq: ++frameSeq, ...tradeStamp });
+        if (tick.kind === 'trade' && !tick.isSnapshot) tradeStamp = { received: tick.receivedAt, source: tick.exchangeAt ?? tick.gatewayAt };
         lastBar = bar ? { ...bar } : lastBar;
         // Na živém trhu chodí stovky ticků za sekundu. Stránka dostane poslední stav jednou za snímek obrazovky
-        // (16 ms ≈ 60× za sekundu — víc monitor neukáže). Zpráva nese poslední cenu a celou rozpracovanou svíčku,
+        // (8–16 ms podle zatížení). Zpráva nese poslední cenu a celou rozpracovanou svíčku,
         // takže se žádný tick neztrácí: high, low, close i objem v ní jsou.
         tickDirty = true;
       },
@@ -1226,6 +1243,7 @@ async function main(): Promise<void> {
           lastContractTradeAt = 0;
           maxTickGapMs = 0;
           tickDirty = false;
+          tradeStamp = null;
           lastBar = null;
           broadcast({ type: 'beat', at: Date.now(), feed: false });
         }
@@ -1265,7 +1283,7 @@ async function main(): Promise<void> {
   // a i když Rithmic historii zrovna nedá. Čerstvá historie je při prvním připojení stránky přepíše.
   try {
     const stored = parseHistoryFile(JSON.parse(readFileSync(historyFile(), 'utf8')), CONTRACT, Date.now());
-    if (stored.length) { historyCache = { bars: stored, at: 0 }; console.log(`[historie] z disku ${stored.length} svíček (do ${new Date(stored[stored.length - 1].time * 1_000).toLocaleString('cs-CZ')})`); }
+    if (stored.length) { archive.save(CONTRACT, stored); historyCache = { bars: stored, at: 0 }; console.log(`[historie] z disku ${stored.length} svíček (do ${new Date(stored[stored.length - 1].time * 1_000).toLocaleString('cs-CZ')})`); }
   } catch { /* soubor ještě není */ }
   try {
     if (!plantLoginAllowed('history')) throw new Error('hodinový strop přihlášení');
@@ -1323,6 +1341,8 @@ async function main(): Promise<void> {
     let gapFilled = 0;
     let gapReportedAt = 0;
     let gapTurn = 0;
+    let nextAudit = Date.now() + 15 * 60_000;
+    let auditThrough = Math.floor(Date.now()/60_000)*60-60;
     const tradingIdle = (): boolean => {
       if (!acceptingWrites || uncertainAccounts.size > 0 || activeCommands > 0 || !broker.isConnected()) return false;
       if (lastWriteAt !== null && performance.now() - lastWriteAt < 30_000) return false;
@@ -1370,6 +1390,37 @@ async function main(): Promise<void> {
       if (!cap) return;
       const toMinute = Math.floor(at / 60_000) * 60 - 300; // posledních 5 min nechat historii doběhnout
       const fromMinute = toMinute - GAP_LOOKBACK_S;
+      // Share the existing idle, backoff and request-budget gates. No trading state writes.
+      if (at >= nextAudit && clients.size && !IS_TEST_SYSTEM && toMinute > auditThrough
+        && candles.finished(CONTRACT).some(b => b.time > auditThrough && b.time <= toMinute)) {
+        nextAudit = at + 15 * 60_000;
+        if (!spendGapRequests(1)) return;
+        requestTimes.push(at);
+        gapBusy = true;
+        const fromSec = Math.max(auditThrough + 60, toMinute - 6*3600);
+        const symbol = CONTRACT;
+        void ticker.timeBarReplay({symbol, exchange:'CME', barType:'MINUTE_BAR', period:1,
+          fromSec, toSec:toMinute+60, timeoutMs:20_000}).then(rows => {
+          if (!tradingIdle() || CONTRACT !== symbol || forcedOut || pendingRepair || !historyOk) return;
+          const { bars } = repairedBarsFrom(rows, {fromSec,lastSec:toMinute,dueAtMs:at});
+          if (!bars.length) return;
+          const local = new Map(candles.finished(symbol).map(b => [b.time,b]));
+          const changed = bars.filter(b => {
+            const c = local.get(b.time);
+            return !c || c.open !== b.open || c.high !== b.high || c.low !== b.low || c.close !== b.close || c.volume !== b.volume;
+          });
+          const confirmed = new Set(bars.map(b => b.time));
+          const absent = [...local.keys()].filter(t => t >= fromSec && t <= toMinute && !confirmed.has(t));
+          auditThrough = Math.min(bars[bars.length-1].time, ...absent.map(t => t-60));
+          console.log('[OHLCV]', symbol, 'checked', bars.length, 'corrections', changed.length, 'unconfirmed', absent.length);
+          historyCache = {bars:mergeRepairedBars(historyCache.bars,bars),at:historyCache.at};
+          confirmedBoundary = bars.at(-1)?.time;
+          archive.save(CONTRACT,historyCache.bars);
+          if (changed.length) broadcast({type:'bars',symbol,bars:changed,through:toMinute});
+        }).catch(error => fail(error instanceof Error ? error.message : String(error),
+          error instanceof RithmicRequestError && error.outcome === 'rejected')).finally(() => { gapBusy=false; });
+        return;
+      }
       const entries = Object.entries(cap.sources);
       for (let i = 0; i < entries.length; i += 1) {
         const [source, symbol] = entries[(gapTurn + i) % entries.length];
@@ -2401,7 +2452,7 @@ async function main(): Promise<void> {
     const sendHistory = (history: Bar[]) => {
       if (!history.length || socket.readyState !== WebSocket.OPEN) return;
       const at = Date.now();
-      hello(mergeRithmicDisplayHistory(history, liveBars(at, history[history.length - 1].time - 1)), at);
+      hello(mergeRithmicDisplayHistory(access.local ? archive.extend(CONTRACT, history) : history, liveBars(at, history[history.length - 1].time - 1), confirmedBoundary), at);
     };
     const cached = historyCache.bars;
     sendHistory(cached);
@@ -2661,7 +2712,7 @@ async function main(): Promise<void> {
           const command = (() => { const { account: _ignored, ...rest } = rawCommand; return rest as unknown as LocalExecCommand; })();
           activeCommands++;
           commandEpoch++;
-          let result: LocalExecResult;
+          let result: LocalExecResult & { copier?: CopierFanoutSummary };
           try {
             // Potvrzení patří jen výskytu blokace, který karta ukazovala (`shownBlockedId` z vykreslení, na kterém se
             // kliklo: identita procesu + pořadí). Na skutečném účtu povinně — bez ní (starší stránka) nic; na Rithmic Test
@@ -2741,7 +2792,7 @@ async function main(): Promise<void> {
                 finally { if (target) { const left = (soloActive.get(target) ?? 1) - 1; if (left > 0) soloActive.set(target, left); else soloActive.delete(target); } }
               }
             }
-            if ((!result!.ok && result!.sent === 'unknown') || (result!.ok && rawCommand.op === 'flatten' && (result!.result as { status?: string } | null)?.status === 'indeterminate')) uncertainAccounts.add(target ?? '?');
+            if ((result!.ok === false && result!.sent === 'unknown') || (result!.ok && rawCommand.op === 'flatten' && (result!.result as { status?: string } | null)?.status === 'indeterminate')) uncertainAccounts.add(target ?? '?');
             if (result!.ok && access.local && rawCommand.op === 'ack') {
               uncertainAccounts.delete(target ?? '?');
               uncertainAccounts.delete('?');

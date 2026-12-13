@@ -77,6 +77,7 @@ it('joins cached replay to newer ticks without duplicating the boundary minute o
   expect(mergeRithmicDisplayHistory([cached], [overlap, next])).toEqual([
     { ...cached, low: 7, close: 13 }, next,
   ]);
+  expect(mergeRithmicDisplayHistory([cached], [overlap, next], 60)).toEqual([cached, next]);
   expect(mergeRithmicDisplayHistory([cached], [next])).toEqual([cached, next]);
   expect(mergeRithmicDisplayHistory([], [next])).toEqual([next]);
 });

@@ -81,6 +81,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-13 — Codex: LIVE graf a historie
+
+- Panel po přepnutí intervalu ověřuje cílovou řadu. Načítání starších dat se hlásí jen v příslušném panelu. Pro přepočty se opětovně používají ověřené bloky svíček.
+- Místní služba obsahuje archiv minut a kontrolu OHLCV v klidu. Záznam ticků je výchozím nastavením vypnutý. Podrobnosti a omezení měření jsou v LIVE_CHART_20261212.md.
+- Před vydáním webu byla služba na Macu zastavená po odmítnutí přihlášení k historii (13 permission denied). Webový deploy sám o sobě službu neaktualizuje. Ověřit příjem dat při otevřeném trhu.
+
 ### 2026-12-13 — Claude: zrychlení dashboardu při změně účtu / filtru
 
 - Měření (Filip + Codex na iPhonu a M2, pak ověřeno zde): záseky 80–90 ms při

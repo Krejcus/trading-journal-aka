@@ -47,6 +47,17 @@ beforeEach(() => {
 });
 
 describe('denní kbelíky svíček', () => {
+  it('reuses fully published contract days after 30 days but refreshes continuous symbols', async () => {
+    const day = MONDAY - 91 * DAY_MS;
+    vi.setSystemTime(new Date(day+60*DAY_MS));
+    for (const symbol of ['MNQH6','MNQ.v.0']) {
+      const key = `databento-glbx-day-v1|ohlcv-1m|${symbol}|${new Date(day).toISOString().slice(0,10)}`;
+      idbStore.set(key,{expiresAt: day+40*DAY_MS,coveredThroughMs:day+DAY_MS,
+        candles:[{time:day/1000,open:11,high:11,low:11,close:11,volume:2}]});
+      await loadMarketCandles({symbol,start:new Date(day),end:new Date(day+DAY_MS)});
+      expect(invoke).toHaveBeenCalledTimes(symbol==='MNQH6'?0:1);
+    }
+  });
   it('does not round a LIVE historical cutoff into unpublished data or bypass the store', async () => {
     const day = MONDAY + DAY_MS;
     vi.setSystemTime(new Date(day + DAY_MS + 12 * 3600_000));

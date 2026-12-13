@@ -1,3 +1,4 @@
+import FeedInspector from './FeedInspector';
 import { withPositionBoxAcknowledgement } from '../services/positionBoxHandoff';
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { liveScreenContext, startLiveSmoothnessMeter } from '../lib/liveSmoothnessMeter';
@@ -1156,6 +1157,7 @@ const LiveTradingScreen: React.FC<Props> = ({
         <LiveNewsChip warning={news.warning} />
         {accountBar && <LiveAccountBar data={accountBar} openPnl={shownOpenPnl} isDark={isDark} />}
         {/* S výběrem účtu v liště (21. 11.) zůstává ze štítku jen stav spojení, a to jen když je co hlásit. */}
+        {marketData?.liveFeed?.carriesVolume && <FeedInspector test={marketData.quality.title.includes('Test') || solo?.label?.includes('LOCAL-SIM')} symbol={marketData.liveSource ?? ''} gaps={marketData.quality.missingMinutes} />}
         {accountBar && solo?.statusNote && <span data-solo-status title={soloAccountLabel ?? undefined}
           className={`flex h-[30px] items-center whitespace-nowrap rounded-lg border px-2.5 text-[11px] font-extrabold ${solo.statusNote === 'jen čtení' || solo.statusNote === 'jen zavírání' || solo.statusNote === 'připojuji' ? 'border-amber-500/60 bg-amber-500/10 text-amber-500' : 'border-rose-500/60 bg-rose-500/10 text-rose-500'}`}>{solo.statusNote}</span>}
         {soloAccountLabel && !accountBar && <span title="Tento graf obchoduje jen tento účet. Kopírka Tradovate s ním nesouvisí." className="flex h-[30px] items-center whitespace-nowrap rounded-lg border border-indigo-500/50 bg-indigo-500/10 px-2.5 text-[11px] font-extrabold text-indigo-400">{soloAccountLabel}</span>}

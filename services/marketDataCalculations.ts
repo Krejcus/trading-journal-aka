@@ -564,20 +564,27 @@ export function timeframeBucketStart(unixSeconds: number, timeframe: MarketTimef
 }
 
 /** Align intraday and daily bars to the CME equity-index session opening at 18:00 New York. */
-const cmeClockCache = new Map<number, readonly [number, number, number]>();
-const CME_CLOCK_CACHE_LIMIT = 32_768;
+// Modern New York DST transitions coincide with UTC hour boundaries.
+// Cache the wall-clock hour, not every timestamp. Keep two bounded generations.
+let hours = new Map<number, number>();
+let previousHours = new Map<number, number>();
 function cmeBucketStart(unixSeconds: number, minutes: number): number {
-  // Only immutable timestamp -> NY clock conversion is reused. OHLCV is always
-  // recomputed from the supplied rows, including corrections to old candles.
-  // Exact timestamps retain Intl's DST behavior; no assumed/fixed UTC offset.
-  let clock = cmeClockCache.get(unixSeconds);
-  if (!clock) {
-    const parts = Object.fromEntries(nyParts.formatToParts(new Date(unixSeconds * 1000)).map(part => [part.type, part.value]));
-    clock = [Number(parts.hour), Number(parts.minute), Number(parts.second)];
-    if (cmeClockCache.size >= CME_CLOCK_CACHE_LIMIT) cmeClockCache.delete(cmeClockCache.keys().next().value!);
-    cmeClockCache.set(unixSeconds, clock);
+  // New York has whole-hour offsets throughout modern CME history. These
+  // intervals align identically in UTC even on a DST transition.
+  if (Number.isInteger(unixSeconds) && minutes > 0 && 60 % minutes === 0) {
+    const span = minutes * 60;
+    return Math.floor(unixSeconds / span) * span;
   }
-  const [hour, minute, second] = clock;
+  const utcHour = Math.floor(unixSeconds / 3600);
+  let hour = hours.get(utcHour) ?? previousHours.get(utcHour);
+  if (hour === undefined) {
+    hour = Number(nyParts.formatToParts(new Date(utcHour * 3600000)).find(part => part.type === 'hour')!.value);
+    if (hours.size >= 32768) { previousHours = hours; hours = new Map(); }
+    hours.set(utcHour, hour);
+  }
+  const elapsed = Math.floor(unixSeconds - utcHour * 3600);
+  const minute = Math.floor(elapsed / 60);
+  const second = elapsed % 60;
   const minutesSinceSessionOpen = ((hour - 18 + 24) % 24) * 60 + minute;
   const secondsIntoBucket = (minutesSinceSessionOpen % minutes) * 60 + second;
   return unixSeconds - secondsIntoBucket;

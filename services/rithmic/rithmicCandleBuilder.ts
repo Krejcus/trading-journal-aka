@@ -20,6 +20,8 @@ export interface RithmicCandle {
 }
 
 interface SymbolState {
+  firstAt: number;
+  closeAt: number;
   forming: RithmicCandle | null;
   finished: RithmicCandle[];
   lastPrice: number | null;
@@ -51,7 +53,7 @@ export class RithmicCandleBuilder {
   private state(symbol: string): SymbolState {
     let state = this.symbols.get(symbol);
     if (!state) {
-      state = { forming: null, finished: [], lastPrice: null, lastPriceAt: 0, lastTradeLagMs: null, bid: null, ask: null, bidAt: 0, askAt: 0, quoteNotifiedAt: 0 };
+      state = { firstAt: 0, closeAt: 0, forming: null, finished: [], lastPrice: null, lastPriceAt: 0, lastTradeLagMs: null, bid: null, ask: null, bidAt: 0, askAt: 0, quoteNotifiedAt: 0 };
       this.symbols.set(symbol, state);
     }
     return state;
@@ -102,11 +104,14 @@ export class RithmicCandleBuilder {
         state.finished.push(forming);
         if (state.finished.length > this.keepFinished) state.finished.splice(0, state.finished.length - this.keepFinished);
       }
+      state.firstAt = state.closeAt = tickTimeMs(tick);
       state.forming = { time: minute, open: price, high: price, low: price, close: price, volume: size };
     } else {
       forming.high = Math.max(forming.high, price);
       forming.low = Math.min(forming.low, price);
-      forming.close = price;
+      const eventAt = tickTimeMs(tick);
+      if (eventAt < state.firstAt) { state.firstAt = eventAt; forming.open = price; }
+      if (eventAt >= state.closeAt) { state.closeAt = eventAt; forming.close = price; }
       forming.volume += size;
     }
     if (at >= state.lastPriceAt) {

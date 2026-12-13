@@ -145,3 +145,12 @@ describe('pojistka zpoždění proudu — hrany (oponentura 2. 12. 2026)', () =>
     expect(b.lastPrice('MNQZ6', T0 + 7_000, 5_000, 5_000)).toBeNull();
   });
 });
+
+it('orders the open and close by source timestamp, with arrival order for ties', () => {
+  const b = new RithmicCandleBuilder();
+  for (const [t,p] of [[100,27000],[300,27001],[200,26999],[50,26998],[300,27002]]) {
+    b.onTick(trade(t,p,1,{receivedAt:T0+500}));
+  }
+  expect(b.current('MNQZ6',T0+500)).toMatchObject({open:26998,close:27002,high:27002,low:26998,volume:5});
+  expect(b.lastPrice('MNQZ6',T0+500,1000)).toBe(27002);
+});

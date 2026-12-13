@@ -27,13 +27,14 @@ export function armOlderHistory(gate: OlderHistoryGate, _firstTime: number | und
 
 export function olderHistoryDue(gate: OlderHistoryGate, input: {
   fromLogical: number;
+  reserve?: number;
   windowStart: number;
   hasLoader: boolean;
   loading: boolean;
   firstTime: number | undefined;
 }): boolean {
   return gate.armed
-    && input.fromLogical < OLDER_HISTORY_LEFT_EDGE_BARS
+    && input.fromLogical < (input.reserve ?? OLDER_HISTORY_LEFT_EDGE_BARS)
     && input.windowStart === 0
     && input.hasLoader
     && !input.loading

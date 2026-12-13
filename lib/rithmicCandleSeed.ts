@@ -35,12 +35,14 @@ export function patchSeedCandles<T extends SeedCandle>(current: readonly T[], re
 type DisplayBar = SeedCandle & { open: number; high: number; low: number; close: number; volume: number };
 
 /** The replay and the local ticks can both contain the boundary minute. Their volumes overlap. */
-export function mergeRithmicDisplayHistory(history: readonly DisplayBar[], live: readonly DisplayBar[]): DisplayBar[] {
+export function mergeRithmicDisplayHistory(history: readonly DisplayBar[], live: readonly DisplayBar[], confirmedBoundary?: number): DisplayBar[] {
   const last = history.at(-1);
   if (!last) return [...live];
   const tail = live.filter(bar => bar.time >= last.time);
   const boundary = tail[0];
   if (boundary?.time !== last.time) return [...history, ...tail];
+  // A replay correction of a closed minute supersedes the original live ticks on reconnect.
+  if (last.time === confirmedBoundary) return [...history, ...tail.slice(1)];
   return [...history.slice(0, -1), {
     ...last, high: Math.max(last.high, boundary.high), low: Math.min(last.low, boundary.low),
     close: boundary.close, volume: Math.max(last.volume, boundary.volume),

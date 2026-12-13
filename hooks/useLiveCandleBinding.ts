@@ -1,10 +1,11 @@
+import { appliedTiming } from '../lib/liveFeedHealth';
 import { useEffect, useRef } from 'react';
 import { noteLiveChartUpdate, noteLivePanel, noteTickToPaint } from '../lib/liveSmoothnessMeter';
 import type { Bar } from '@getcandlekit/charts';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import { LIVE_CANDLE_MAX_GAP_SEC, planLiveCandleUpdate, type LiveCandleFeed } from '../lib/liveCandleFeed';
 import { followLiveEdge, type LiveFollowMemory } from '../lib/liveChartFollow';
-import { timeframeMinutes, type MarketCandle, type MarketTimeframe } from '../services/marketData';
+import { timeframeBucketStart, timeframeMinutes, type MarketCandle, type MarketTimeframe } from '../services/marketData';
 import { perfDuration } from '../lib/perfTrace';
 import { notifyLiveLegend } from '../lib/liveLegend';
 import { subscribeAppForeground } from '../lib/appForeground';
@@ -27,6 +28,9 @@ export const LIVE_CANDLE_REVERT_GRACE_MS = 30_000;
 
 export interface LiveCandleTarget {
   api: ChartViewApi | null;
+  panel?: number;
+  series?: () => MarketCandle[];
+  ready?: () => boolean;
   root: string;
   timeframe: MarketTimeframe;
   /** 1m svíčky, ze kterých graf skládá svůj timeframe. */
@@ -46,6 +50,7 @@ export interface LiveCandleDrawn {
   lastLiveAt: number;
   /** Trh nakreslených barů: výdrž se nikdy nepřenese na jiný symbol. */
   root?: string;
+  timeframe?: MarketTimeframe;
 }
 
 const emptyDrawn = (now = Date.now()): LiveCandleDrawn => ({ appended: new Set(), originals: new Map(), last: null, bars: new Map(), lastLiveAt: now });
@@ -72,6 +77,35 @@ export function revertLiveCandle(controller: ChartController, drawn: LiveCandleD
   }
 }
 
+const repairing = new WeakSet<ChartController>();
+const lastRepair = new WeakMap<ChartController, number>();
+
+// If an old interval wrote a newer timestamp into the new panel, restore
+// only its own verified window. Never roll back past a genuinely newer tick.
+export function recoverPanel(target: LiveCandleTarget, live: MarketCandle, now: number): boolean {
+  const controller = target.api?.controller;
+  if (!controller || !target.series || target.ready?.() === false || repairing.has(controller)
+    || now - (lastRepair.get(controller) ?? -Infinity) < 2000) return false;
+  const rows = target.series();
+  const end = rows.at(-1);
+  const old = controller.getBars();
+  const tail = old.at(-1);
+  if (!end || !tail || tail.ts > live.time * 1000 || end.time !== timeframeBucketStart(live.time, target.timeframe)
+    || tail.ts <= end.time * 1000 || target.rawCandles.at(-1)?.time !== live.time) return false;
+  const firstBucket = timeframeBucketStart(old[0].ts / 1000, target.timeframe);
+  const first = rows.findIndex(row => row.time >= firstBucket);
+  if (first < 0) return false;
+  const scale = controller.getChart().timeScale();
+  const range = scale.getVisibleLogicalRange();
+  repairing.add(controller);
+  lastRepair.set(controller, now);
+  try {
+    controller.setData(rows.slice(first).map(({time,open,high,low,close,volume}) => ({ts:time*1000,open,high,low,close,volume})));
+    if (range) scale.setVisibleLogicalRange(range);
+    return true;
+  } finally { repairing.delete(controller); }
+}
+
 export function applyLiveCandle(
   feed: LiveCandleFeed,
   target: LiveCandleTarget,
@@ -81,10 +115,14 @@ export function applyLiveCandle(
   now = Date.now(),
 ): boolean {
   const api = target.api;
-  if (!api) return false;
+  if (!api || target.ready?.() === false || repairing.has(api.controller)) return false;
   try {
     const controller = api.controller;
-    const drawn = drawnByController.get(controller);
+    let drawn = drawnByController.get(controller);
+    if (drawn && (drawn.root !== target.root || (drawn.timeframe && drawn.timeframe !== target.timeframe))) {
+      drawnByController.delete(controller);
+      drawn = undefined;
+    }
     const live = feed.current(target.root);
     if (!live) {
       noteLivePanel(target.timeframe, 'nolive');
@@ -101,14 +139,25 @@ export function applyLiveCandle(
     if (lastDataTime != null && live.time - lastDataTime > 60) feed.requestData?.();
     const lastBar = controller.getBars().at(-1);
     const lagSec = lastBar ? live.time - lastBar.ts / 1_000 : undefined;
+    let older = false;
     const bar = planLiveCandleUpdate({
-      lastBar, live, timeframe: target.timeframe, rawCandles: target.rawCandles, widenJump: feed.contractMatchesData?.() === true,
-      onSkip: reason => noteLivePanel(target.timeframe, reason, lagSec),
+      lastBar, live, carriesVolume: feed.carriesVolume, timeframe: target.timeframe, rawCandles: target.rawCandles, widenJump: feed.contractMatchesData?.() === true,
+      onSkip: reason => {
+        older = reason === 'older';
+        noteLivePanel(target.timeframe, reason, lagSec);
+        if (target.panel != null) noteLivePanel('panel' + target.panel + '-' + target.timeframe, reason, lagSec);
+      },
     });
+    if (older && feed.carriesVolume && recoverPanel(target, live, now)) {
+      drawnByController.delete(controller);
+      noteLivePanel(target.timeframe, 'recovered');
+      return applyLiveCandle(feed, target, drawnByController, revertGraceMs, now);
+    }
     if (!bar || !lastBar) return false;
     // Beze změny baru nic nepřekreslovat (emit storu jen s čítači, heartbeat).
     const signature = `${bar.time}:${bar.open}:${bar.high}:${bar.low}:${bar.close}:${bar.volume}`;
     const state = drawn ?? emptyDrawn(now);
+    state.timeframe = target.timeframe;
     state.lastLiveAt = now;
     state.root = target.root;
     if (state.last === signature) { noteLivePanel(target.timeframe, 'same', lagSec); return false; }
@@ -177,10 +226,11 @@ function carryFinishedLiveBars(
     const maxStep = (minutes * 60 + LIVE_CANDLE_MAX_GAP_SEC) * 1_000;
     const state = emptyDrawn(previous.lastLiveAt);
     state.root = target.root;
+    state.timeframe = target.timeframe;
     let lastTs = dataLast.ts;
     for (const bar of carried) {
       if (bar.ts === dataLast.ts) {
-        const written = { ...bar, volume: dataLast.volume ?? bar.volume };
+        const written = { ...bar, volume: feed.carriesVolume ? bar.volume : dataLast.volume ?? bar.volume };
         state.originals.set(bar.ts, { ...dataLast });
         controller.updateBar(written);
         state.bars.set(bar.ts, written);
@@ -222,7 +272,10 @@ export function bindLiveCandleDataResets(
       drawnByController.delete(controller);
       if (!active()) return;
       const current = targets().find(item => item.api?.controller === controller) ?? target;
-      if (previous) carryFinishedLiveBars(feed, current, controller, previous, drawnByController, revertGraceMs);
+      // A child setData may still be inside a timeframe change. Never inject
+      // the previous interval into the new series from a synchronous bus event.
+      if (feed.carriesVolume) { afterReset?.(); return; }
+      if (previous && (!previous.timeframe || previous.timeframe === current.timeframe)) carryFinishedLiveBars(feed, current, controller, previous, drawnByController, revertGraceMs);
       applyLiveCandle(feed, current, drawnByController, revertGraceMs);
       afterReset?.();
     });
@@ -326,7 +379,7 @@ export function useLiveCandleBinding(
       frame = 0;
       let updated = false;
       for (const target of targetsRef.current) updated = applyLiveCandle(feed, target, drawnByController, LIVE_CANDLE_REVERT_GRACE_MS) || updated;
-      if (updated) noteLiveChartUpdate();
+      if (updated) { noteLiveChartUpdate(); if (feed.carriesVolume) appliedTiming(); }
       const appliedAt = performance.now();
       if (updated && appliedAt - lastPaintMetricAt >= 500) {
         lastPaintMetricAt = appliedAt;
@@ -396,7 +449,7 @@ export function useLiveCandleBinding(
       () => targetsRef.current,
       drawnRef.current,
       () => activeFeedRef.current === feed,
-      () => scheduleFollowRef.current(),
+      () => { if (feed.carriesVolume) scheduleRef.current(); scheduleFollowRef.current(); },
       LIVE_CANDLE_REVERT_GRACE_MS,
     );
   }, [feed, chartsKey]);

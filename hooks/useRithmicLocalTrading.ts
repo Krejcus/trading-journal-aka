@@ -1,3 +1,4 @@
+import { missingTradingMinutes, receiveTiming, resetTiming } from '../lib/liveFeedHealth';
 // Obchodování přes místní proces Rithmicu (scripts/rithmic/devTradeServer.ts) pro obrazovku
 // LiveTradingScreen: spojení, stav, cena a svíčky, karty obchodů a příkazy.
 // Stav v prohlížeči slouží JEN k zobrazení — každý příkaz ověřuje místní proces (LocalExec).
@@ -105,6 +106,7 @@ function createFeed() {
   let forming: MarketCandle | null = null;
   let last: number | null = null;
   const feed: LiveCandleFeed = {
+    carriesVolume: true,
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
@@ -115,7 +117,7 @@ function createFeed() {
   };
   return {
     feed,
-    reset() { forming = null; last = null; for (const listener of [...listeners]) listener(); },
+    reset() { resetTiming(); forming = null; last = null; for (const listener of [...listeners]) listener(); },
     push(price: number | null, bar: MarketCandle | null) {
       last = price;
       if (bar) forming = bar;
@@ -539,6 +541,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
               priceRef.current = tickPrice;
               lastMarketAt.current = Date.now();
             }
+            receiveTiming(message);
             feedBox.push(tickPrice, bar);
             // Zbytek obrazovky (lístek, P&L, seznam svíček) se překresluje nejvýš 10× za sekundu: překreslení celé
             // obrazovky při každém ticku graf na živém trhu zasekávalo (17. 11. 2026).
@@ -957,11 +960,12 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     return { ...view, lines: view.lines.map((line) => ({ ...line, title })), badges: view.badges.map((badge) => ({ ...badge, title })), contract: symbol };
   }, [state, symbol, pointValue, position?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const missingMinutes = useMemo(() => missingTradingMinutes(candles), [candles]);
   const marketData = useMemo<LiveTradingMarketData | null>(() => (candles.length && symbol ? ({
     candles,
-    quality: { tone: 'info', title: hello?.system === 'Rithmic Test' ? 'Rithmic Test (simulovaný trh)' : `${hello?.system ?? 'Rithmic'} (živý trh)`, reasons: [], lastCandleAt: candles[candles.length - 1].time * 1_000, capturedAt, missingMinutes: 0, source: symbol },
+    quality: { tone: 'info', title: hello?.system === 'Rithmic Test' ? 'Rithmic Test (simulovaný trh)' : `${hello?.system ?? 'Rithmic'} (živý trh)`, reasons: [], lastCandleAt: candles[candles.length - 1].time * 1_000, capturedAt, missingMinutes, source: symbol },
     loading: false, error: null, liveStatus: link === 'open' && feedLive ? 'live' : 'stale', liveCapturedAt: capturedAt, liveSource: symbol, liveFeed: feedBox.feed,
-  } as unknown as LiveTradingMarketData) : null), [candles, capturedAt, symbol, feedBox, link, feedLive, hello?.system]);
+  } as unknown as LiveTradingMarketData) : null), [candles, missingMinutes, capturedAt, symbol, feedBox, link, feedLive, hello?.system]);
 
   const onPlaceEntry = useCallback(async (draft: LiveEntryPreviewDraft, operationId: string): Promise<LeaderEntryPlaceResult> => {
     const base = { type: 'leader-entry-placed' as const, operationId, checkedAt: Date.now() };

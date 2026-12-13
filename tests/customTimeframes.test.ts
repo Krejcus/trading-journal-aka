@@ -76,3 +76,15 @@ describe('vlastní timeframy', () => {
     expect(customTimeframeOption('W')).toBeNull();
   });
 });
+
+it('celé hodiny a jejich dělitele drží přes změny času v New Yorku', () => {
+  for (const boundary of ['2026-03-08T07:00:00Z', '2026-11-01T06:00:00Z']) {
+    const hour = at(boundary);
+    for (const minutes of [1, 2, 3, 5, 10, 12, 15, 20, 30, 60]) {
+      const tf = minutes === 60 ? '1h' : `${minutes}m` as const;
+      expect(timeframeBucketStart(hour - 1, tf)).toBe(hour - minutes * 60);
+      expect(timeframeBucketStart(hour, tf)).toBe(hour);
+      expect(timeframeBucketStart(hour + minutes * 60 - 1, tf)).toBe(hour);
+    }
+  }
+});

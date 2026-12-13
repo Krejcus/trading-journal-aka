@@ -1,3 +1,4 @@
+import { feedHealth, consumeTiming } from '../lib/liveFeedHealth';
 // Měření plynulosti LIVE grafu — JEN MĚŘENÍ. Nic tu nemění data grafu, ceny ani příkazy.
 //
 // Po minutách zapisuje: snímky za sekundu, počet zaseknutí (mezera mezi snímky nad 50 / 100 ms), nejdelší snímek,
@@ -8,7 +9,7 @@
 import { supabase, isSupabaseConfigured } from '../services/supabase';
 
 /** Označení buildu pro porovnání před/po — při každé změně výkonu grafu se zvýší. */
-export const LIVE_PERF_BUILD = 'htf-20261210';
+export const LIVE_PERF_BUILD = 'panels-20261212';
 
 const STORAGE_KEY = 'at:live:mereni:v1';
 const MAX_ROWS = 1500;
@@ -129,11 +130,17 @@ function flush(now: number): void {
   if (!window) return;
   current = emptyWindow(now);
   // Minuta, kdy byla stránka skoro celá skrytá, nic neříká.
+  const segments = consumeTiming();
   if (window.visibleMs < 20_000 || window.frames === 0) return;
   let context: Record<string, number | string | boolean> = {};
   for (const read of contexts) { try { context = { ...context, ...read() }; } catch { /* jen měření */ } }
   for (const [key, count] of Object.entries(window.panels)) context[`p:${key}`] = count;
   for (const [timeframe, lag] of Object.entries(window.panelLag)) context[`lag:${timeframe}`] = lag;
+  const timing = feedHealth();
+  if (timing.age != null) {
+    Object.assign(context,segments);
+    for (const [k,v] of Object.entries(timing)) if (typeof v === 'number' && Number.isFinite(v)) context['last:'+k] = Math.round(v*10)/10;
+  }
   if (window.panelError) context.panelError = window.panelError;
   const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
   store({

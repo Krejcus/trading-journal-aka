@@ -8,6 +8,7 @@ import { timeframeMinutes, type MarketCandle, type MarketTimeframe } from '../se
  * v grafu (`updateBar`) a nikam neukládá.
  */
 export interface LiveCandleFeed {
+  carriesVolume?: boolean;
   subscribe(listener: () => void): () => void;
   /** Rozpracovaná 1m svíčka pro kořen panelu, nebo `null` (stojí, jiný trh, mimo den). */
   current(root: string): MarketCandle | null;
@@ -80,6 +81,7 @@ export function planLiveCandleUpdate(input: {
   timeframe: MarketTimeframe;
   rawCandles: readonly MarketCandle[];
   /** Kontrakt ceny a dat je potvrzený stejný: širší pojistka. */
+  carriesVolume?: boolean;
   widenJump?: boolean;
   /** Jen měření: proč se nic nekreslí. */
   onSkip?: (reason: 'empty' | 'timeframe' | 'jump' | 'older' | 'gap') => void;
@@ -99,7 +101,7 @@ export function planLiveCandleUpdate(input: {
     : formingReplayBar(formingReplayBase(rawCandles, live.time - 60, timeframe), live, timeframe);
   if (bar.time < lastTime) return skip('older');
   if (bar.time > lastTime + minutes * 60 + LIVE_CANDLE_MAX_GAP_SEC) return skip('gap');
-  // Objem kanál nenese — u rozpracované 1m svíčky zůstane ten, který graf má.
-  if (minutes === 1 && bar.time === lastTime) return { ...bar, volume: lastBar.volume ?? 0 };
+  // Legacy price-only feeds must preserve the stored volume.
+  if (!input.carriesVolume && minutes === 1 && bar.time === lastTime) return { ...bar, volume: lastBar.volume ?? 0 };
   return bar;
 }

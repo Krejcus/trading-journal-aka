@@ -266,7 +266,12 @@ export async function loadMarketCandles(params: {
       const stored = await idbGetMany<StoredDayBucket>(days.map(day => dayBucketKey(schema, params.symbol, day)));
       stored.forEach((bucket, index) => {
         const coveredThrough = bucket?.coveredThroughMs ?? (bucket?.expiresAt - MARKET_CACHE_TTL_MS - DAY_COMPLETE_MARGIN_MS);
-        if (bucket && bucket.expiresAt > Date.now() && coveredThrough >= days[index] + DAY_MS && Array.isArray(bucket.candles)) {
+        // Long-lived reuse only for fully published, nonempty named contracts.
+        // Continuous symbols can roll and legacy buckets may lack coverage.
+        const archived = bucket?.coveredThroughMs != null && /^(?:MNQ|NQ)[HMUZ]\d{1,2}$/.test(params.symbol)
+          && Array.isArray(bucket.candles) && bucket.candles.length > 0
+          && bucket.expiresAt + 335 * DAY_MS > Date.now();
+        if (bucket && (bucket.expiresAt > Date.now() || archived) && coveredThrough >= days[index] + DAY_MS && Array.isArray(bucket.candles)) {
           buckets.set(days[index], bucket.candles);
         }
       });
@@ -296,10 +301,16 @@ export async function loadMarketCandles(params: {
         sourceSymbol ??= result.sourceSymbol;
         const chunk = chunks[index];
         if (result.coveredThroughMs < chunk.endMs) coveredThroughMs = Math.min(coveredThroughMs, result.coveredThroughMs);
+        // Each UTC day is assigned once, including empty sessions.
+        const grouped = new Map<number, MarketCandle[]>();
+        for (const candle of result.candles) {
+          const key = Math.floor(candle.time / 86400) * DAY_MS;
+          const rows = grouped.get(key);
+          if (rows) rows.push(candle);
+          else grouped.set(key, [candle]);
+        }
         for (let day = chunk.startMs; day < chunk.endMs; day += DAY_MS) {
-          const startSec = day / 1000;
-          const endSec = (day + DAY_MS) / 1000;
-          const dayCandles = result.candles.filter(c => c.time >= startSec && c.time < endSec);
+          const dayCandles = grouped.get(day) ?? [];
           buckets.set(day, dayCandles);
           if (day + DAY_MS <= now - DAY_COMPLETE_MARGIN_MS && day + DAY_MS <= result.coveredThroughMs) {
             toStore.push([

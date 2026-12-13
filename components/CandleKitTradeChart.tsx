@@ -77,7 +77,7 @@ import {
   resolveNasdaqFuturesRoot,
   type NasdaqFuturesRoot,
 } from '../services/chartInstrumentLegend';
-import { registerLiveLegend } from '../lib/liveLegend';
+import { registerLiveLegend, notifyLiveLegend } from '../lib/liveLegend';
 import { throttleIndicatorTicks } from '../lib/indicatorTickThrottle';
 import { runExternalDrawingApply } from '../lib/drawingApplyGuard';
 import { thinPriceAxisLabels } from '../services/chartPriceAxisLabels';
@@ -2376,6 +2376,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
 }) => {
   const apiRef = useRef<ChartViewApi | null>(null);
   const chartRootRef = useRef<HTMLDivElement>(null);
+  const lastHistoryRange = useRef({ at: 0, from: 0 });
   const olderHistoryGateRef = useRef(createOlderHistoryGate());
   const olderHistoryCheckFrameRef = useRef<number | null>(null);
   const levelViewportTimerRef = useRef<number | null>(null);
@@ -4536,8 +4537,10 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         }
       }
       const selected = param.time === undefined ? undefined : visibleCandleLookupRef.current.get(Number(param.time));
-      legendFollowsCrosshairRef.current = !!selected;
-      if (selected) updateOhlcLegend(selected.candle, selected.previousClose);
+      const cursorActive = !liveSeries || phoneLayoutRef.current || pointerClientRef.current !== null;
+      const followsLast = liveSeries && selected && selected.candle.time * 1000 === api.controller.getBars().at(-1)?.ts;
+      legendFollowsCrosshairRef.current = !!selected && !!cursorActive && !followsLast;
+      if (selected && legendFollowsCrosshairRef.current) updateOhlcLegend(selected.candle, selected.previousClose);
       else if (!showLatestBarInLegend()) {
         const current = visibleCandlesRef.current;
         const currentLatest = current.at(-1);
@@ -5302,11 +5305,17 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       // hides most provider latency without moving the user's viewport.
       // V replayi je okno vždy celá načtená série, takže obě hrany zůstávají
       // false a jediným důvodem k akci je dotažení historie od providera.
-      const atLeftEdge = logicalRange.from < 160;
+      const now = performance.now();
+      const last = lastHistoryRange.current;
+      const width = logicalRange.to - logicalRange.from;
+      const rapid = now - last.at < 180 && last.from - logicalRange.from > width * 0.1;
+      lastHistoryRange.current = { at: now, from: logicalRange.from };
+      const reserve = liveSeries ? Math.max(160, Math.min(1600, Math.ceil(width * (rapid ? 5 : 2)))) : 160;
+      const atLeftEdge = logicalRange.from < reserve;
       const nearLeftEdge = atLeftEdge && currentWindow.start > 0;
       const nearRightEdge = logicalRange.to > currentVisibleCount - 80 && currentWindow.end < currentCandles.length;
       const needsExternalHistory = olderHistoryDue(olderHistoryGateRef.current, {
-        fromLogical: logicalRange.from,
+        fromLogical: logicalRange.from, reserve,
         windowStart: currentWindow.start,
         hasLoader: Boolean(olderHistoryLoaderRef.current),
         loading: olderHistoryLoadingRef.current,
@@ -6349,6 +6358,10 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         // (crosshairMove bez bodu = konec sledování).
         if (event.pointerType === 'touch') return;
         pointerClientRef.current = null;
+        if (liveSeries && apiRef.current) {
+          legendFollowsCrosshairRef.current = false;
+          notifyLiveLegend(apiRef.current.controller);
+        }
         exactPointerClientRef.current = null;
         if (exactCrosshairLineRef.current) exactCrosshairLineRef.current.style.opacity = '0';
         if (exactCrosshairHorizontalLineRef.current) exactCrosshairHorizontalLineRef.current.style.opacity = '0';

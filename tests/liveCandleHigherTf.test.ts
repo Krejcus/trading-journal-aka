@@ -38,3 +38,33 @@ describe('živá svíčka na vyšším timeframu', () => {
     expect(state.bars[0]).toMatchObject(px({ open: 100, high: 112, low: 95, close: 105.75 }));
   });
 });
+
+it('keeps a Rithmic volume-only update and lets legacy feeds retain their original volume', () => {
+  for (const carriesVolume of [true,false]) {
+    const live=m(0,0,1,-1,0);
+    const {api,state}=chart([px({ts:T0*1000,open:0,high:1,low:-1,close:0,volume:5})]);
+    const drawn=new Map();
+    for (const volume of [17,26]) {
+      applyLiveCandle({subscribe:()=>()=>{}, current:()=>({...live,volume}),lastPrice:()=>live.close,carriesVolume},
+        {api,root:'MNQ',timeframe:'1m',rawCandles:[live]},drawn);
+      expect(state.bars[0].volume).toBe(carriesVolume?volume:5);
+    }
+  }
+});
+
+it('repairs only the stale 15m panel and rejects a genuinely older tick', () => {
+  const start=Date.UTC(2026,11,11,14,30)/1000;
+  const rows=Array.from({length:5},(_,i)=>({...m(i,0,1,-1,0),time:start+i*60}));
+  const live=rows.at(-1)!;
+  const wrong=px({ts:live.time*1000,open:0,high:1,low:-1,close:0,volume:10});
+  const right=chart([wrong]), left=chart([wrong]);
+  right.api.controller.setData=(bars:any[])=>{right.state.bars=bars;};
+  const feed={subscribe:()=>()=>{},current:()=>live,lastPrice:()=>live.close,carriesVolume:true};
+  const target={api:right.api,root:'MNQ',timeframe:'15m' as const,rawCandles:rows,series:()=>[rows[0]]};
+  expect(applyLiveCandle(feed,target,new Map())).toBe(true);
+  expect(right.state.bars[0]).toMatchObject({ts:start*1000,volume:50});
+  expect(left.state.bars[0].ts).toBe(live.time*1000);
+  right.state.bars=[{...wrong,ts:(live.time+900)*1000}];
+  expect(applyLiveCandle(feed,target,new Map())).toBe(false);
+  expect(right.state.bars[0].ts).toBe((live.time+900)*1000);
+});

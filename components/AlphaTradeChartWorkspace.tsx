@@ -1,5 +1,6 @@
 import { animateChartGoTo } from '../lib/chartGoToMotion';
 import { sharedRevealedCandles } from '../services/chartReplayPaint';
+import ChartJumpToNow from './day/ChartJumpToNow';
 import TradeProgress from './TradeProgress';
 import ChartWorkspaceMenu from './ChartWorkspaceMenu';
 import { chartGlassBar, chartGlassButton, chartGlassGrip } from '../services/chartGlass';
@@ -683,6 +684,7 @@ interface WorkspacePanelControl {
   rawCandles: MarketCandle[];
   /** 1m data i s hodinovou historií vyššího timeframu — pro rozpracovaný bar živé svíčky (M začal před 1m daty). */
   liveRawCandles: MarketCandle[];
+  ready?: () => boolean;
   getCandles: () => MarketCandle[];
   getIndicatorState: () => WorkspaceIndicatorState;
   applyIndicatorState: (state: WorkspaceIndicatorState) => void;
@@ -1081,15 +1083,50 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
     return next.candles;
   }, [backtestSession, config.timeframe, htfHistory, rawCandles, replayRawCandles, replayRevealedCount, sessionHistoryCandles]);
   const handleIntervalViewportRestored = useCallback(() => { timeframeViewport.current = null; }, []);
+  // Warm commonly paired intervals without competing with visible rendering.
+  // Limit work per idle slice and cancel when the series is replaced.
+  useEffect(() => {
+    if (!liveOrderEntry || !extendedMinutes.length || typeof window.requestIdleCallback !== 'function') return;
+    const queue = (['2m','5m','15m'] as const).filter(tf => tf !== config.timeframe);
+    let handle = 0;
+    const warm = (deadline: IdleDeadline) => {
+      if (document.visibilityState !== 'visible') return;
+      if (deadline.timeRemaining() > 8) {
+        const tf = queue.shift();
+        if (tf) aggregateWithHtfHistory(extendedMinutes.slice(Math.max(0, Math.floor(extendedMinutes.length / 1024) - 8) * 1024), [], tf);
+      }
+      if (queue.length) handle = window.requestIdleCallback(warm);
+    };
+    handle = window.requestIdleCallback(warm);
+    return () => window.cancelIdleCallback(handle);
+  }, [Boolean(liveOrderEntry), config.timeframe, extendedMinutes]);
+  const [historyWait, setHistoryWait] = useState(0);
+  const historyVersion = useRef(0);
+  useEffect(() => {
+    setHistoryWait(0);
+    setHistoryError(null);
+    return () => { historyVersion.current++; };
+  }, [config.timeframe, config.root, context.trade.symbol]);
   const requestOlderHistory = useCallback((oldestTime: number) => {
     setHistoryError(null);
     const read = backtestSession
       ? requestSessionHistory?.(config.root, historySchema, oldestTime * 1_000)
       : loadOlderRead(oldestTime);
-    return read?.catch(reason => {
+    if (!read) return;
+    const version = ++historyVersion.current;
+    const timers = [300, 1000, 3000].map((delay, index) => window.setTimeout(() => {
+      if (historyVersion.current === version) setHistoryWait(index + 1);
+    }, delay));
+    return read.catch(reason => {
+      if (historyVersion.current !== version) return;
       setHistoryError(reason instanceof Error ? reason.message : 'Starší historii se nepodařilo načíst.');
+    }).finally(() => {
+      timers.forEach(timer => window.clearTimeout(timer));
+      if (historyVersion.current === version) setHistoryWait(0);
     });
   }, [backtestSession, config.root, historySchema, requestSessionHistory, loadOlderRead]);
+  const committedSeries = useRef(candles);
+  useLayoutEffect(() => { committedSeries.current = candles; }, [candles]);
   const candlesRef = useRef(candles);
   candlesRef.current = candles;
   const getCandles = useCallback(() => candlesRef.current, []);
@@ -1108,11 +1145,12 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
       chartApi,
       rawCandles,
       liveRawCandles,
+      ready: () => committedSeries.current === candles,
       getCandles,
       getIndicatorState,
       applyIndicatorState,
     });
-  }, [activeLibraryIndicators, applyIndicatorState, chartApi, config.root, config.showFvg, config.showLevels, config.showStructure, config.timeframe, context.registerPanel, focusTrade, getCandles, getIndicatorState, indicatorController, instance.id, liveRawCandles, rawCandles, updatePanelConfig]);
+  }, [candles, activeLibraryIndicators, applyIndicatorState, chartApi, config.root, config.showFvg, config.showLevels, config.showStructure, config.timeframe, context.registerPanel, focusTrade, getCandles, getIndicatorState, indicatorController, instance.id, liveRawCandles, rawCandles, updatePanelConfig]);
 
   // U4: šipky plnění leadera v PC LIVE grafu (stejná primitiva jako telefon a deník) —
   // jen panel trhu exekuce, jen kontrakt grafu (filtruje obrazovka), ne v přehrávání.
@@ -1373,12 +1411,14 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
           ) : null}
           </>
         )}
-        {(backtestSession ? sessionHistoryLoading : htf.loading) ? (
+        {liveOrderEntry && context.replay.phase === 'off' && <ChartJumpToNow api={chartApi} barCount={candles.length} liftPx={52} />}
+        {(liveOrderEntry ? historyWait > 0 : backtestSession ? sessionHistoryLoading : htf.loading) ? (
           <div style={{ left: 'calc(var(--chart-left-inset, 8px) + 4px)' }} className="pointer-events-none absolute top-3 z-[650] flex items-center gap-1.5 rounded-md border border-slate-700/60 bg-slate-950/80 px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-slate-300">
-            <Loader2 size={11} className="animate-spin" /> Načítám starší historii
+            <Loader2 size={11} className="animate-spin" />
+            {liveOrderEntry && historyWait === 1 ? null : historyWait === 3 ? 'Čekám na starší svíčky…' : 'Načítám starší historii'}
           </div>
         ) : null}
-        {(historyError || (!backtestSession && htf.error)) ? (
+        {(historyError || (!backtestSession && !liveOrderEntry && htf.error)) ? (
           <div style={{ left: 'calc(var(--chart-left-inset, 8px) + 4px)' }} className="pointer-events-none absolute bottom-3 z-[650] max-w-[360px] rounded-md border border-amber-500/40 bg-amber-950/90 px-2 py-1 text-[9px] font-semibold text-amber-100">
             Starší historie není dostupná: {historyError ?? htf.error}. Dosavadní svíčky zůstávají zobrazené; dalším posunem načtení zopakuješ.
           </div>
@@ -1539,8 +1579,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   const panelControlsRef = useRef<Map<string, WorkspacePanelControl>>(new Map());
   const [panelControls, setPanelControls] = useState<Map<string, WorkspacePanelControl>>(panelControlsRef.current);
   // Živá svíčka grafu dne: všechny panely, jen mimo přehrávání a backtest.
-  const liveCandleTargets = useMemo<LiveCandleTarget[]>(() => [...panelControls.values()].map(control => ({
-    api: control.chartApi, root: control.config.root, timeframe: control.config.timeframe, rawCandles: control.liveRawCandles,
+  const liveCandleTargets = useMemo<LiveCandleTarget[]>(() => [...panelControls.values()].map((control, panel) => ({
+    panel, series: control.getCandles, ready: control.ready, api: control.chartApi, root: control.config.root, timeframe: control.config.timeframe, rawCandles: control.liveRawCandles,
   })), [panelControls]);
   // LIVE → Graf: záběr jede za novými svíčkami (deník dneška stojí jako dřív).
   useLiveCandleBinding(!backtestSession && replay.phase !== 'active' ? liveCandles : null, liveCandleTargets, {

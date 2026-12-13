@@ -1,7 +1,7 @@
 import { aggregateCandles, type MarketCandle, type MarketTimeframe } from './marketDataCalculations';
 
 interface Entry { input: Float64Array; results: Map<MarketTimeframe, MarketCandle[]> }
-const cache = new WeakMap<MarketCandle[], Entry>();
+const cache = new WeakMap<MarketCandle, Entry>();
 function sameInput(rows: MarketCandle[], input: Float64Array): boolean {
   if (input.length !== rows.length * 6) return false;
   for (let i = 0; i < rows.length; i++) {
@@ -18,19 +18,35 @@ function snapshot(rows: MarketCandle[]): Float64Array {
 }
 const copy = (rows: MarketCandle[]) => rows.map(c => ({ ...c }));
 
-/** Reuse completed timeframe calculations only after checking every input
- * value. Copies isolate the private cache from mutable chart consumers. */
+// Shared row identities survive appends and partial repairs. Verify each block
+// by value too, so in-place corrections cannot reuse an obsolete result.
+const BLOCK = 1024;
 export function aggregateVerifiedCandles(rows: MarketCandle[], timeframe: MarketTimeframe): MarketCandle[] {
-  if (timeframe === '1m') return aggregateCandles(rows, timeframe);
-  let entry = cache.get(rows);
-  if (!entry || !sameInput(rows, entry.input)) {
-    entry = { input: snapshot(rows), results: new Map() };
-    cache.set(rows, entry);
+  if (timeframe === '1m' || rows.length < 64) return aggregateCandles(rows, timeframe);
+  const result: MarketCandle[] = [];
+  for (let offset = 0; offset < rows.length; offset += BLOCK) {
+    const slice = rows.slice(offset, offset + BLOCK);
+    const key = slice[0];
+    let entry = cache.get(key);
+    if (!entry || !sameInput(slice, entry.input)) {
+      entry = { input: snapshot(slice), results: new Map() };
+      cache.set(key, entry);
+    }
+    let bars = entry.results.get(timeframe);
+    if (!bars) {
+      bars = aggregateCandles(slice, timeframe);
+      if (entry.results.size >= 12) entry.results.delete(entry.results.keys().next().value!);
+      entry.results.set(timeframe, bars);
+    }
+    const last = result.at(-1);
+    const head = bars[0];
+    if (last && head && last.time === head.time) {
+      last.high = Math.max(last.high, head.high);
+      last.low = Math.min(last.low, head.low);
+      last.close = head.close;
+      last.volume += head.volume;
+      result.push(...copy(bars.slice(1)));
+    } else result.push(...copy(bars));
   }
-  const found = entry.results.get(timeframe);
-  if (found) return copy(found);
-  const result = aggregateCandles(rows, timeframe);
-  if (entry.results.size >= 12) entry.results.delete(entry.results.keys().next().value!);
-  entry.results.set(timeframe, copy(result));
   return result;
 }
