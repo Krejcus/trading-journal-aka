@@ -81,6 +81,30 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-13 — Claude: rychlejší přepínání Dashboard ↔ Historie a Filtry v Live
+
+- Problém (Filip): rychlé přepínání Dashboard ↔ Historie se seká (Účty ↔ Lab ne) a Filtry
+  se sekají v Live, v Backtestu ne.
+- Měření (WebKit na M2, skutečné komponenty se vzorovými daty, 10 střídavých přepnutí,
+  záseky = snímky nad 33 ms): Dashboard ↔ Historie na PC 3–14 záseků podle počtu obchodů,
+  nejdelší snímek až 103 ms. Filtry v Live při 5000 obchodech a 20 účtech 11 záseků
+  (p95 35 ms), v Backtestu 0.
+- Příčina: obě stránky se při každém návratu skládaly od nuly. Ve Filtrech se v Live při
+  každé změně počítal znovu drawdown každého prop účtu přes všechny obchody a Live má
+  mnohem víc obchodů (kopie na účtech).
+- Oprava: Dashboard a Historie zůstávají po první návštěvě připojené a skrývají se přes
+  React Activity (bez efektů a animací ve skrytu; LIVE se nezahrnuje). Výpočty dashboardu
+  a Historie berou filtry přes `useDeferredValue` (panel reaguje hned, přepočet na pozadí).
+  Drawdown se počítá jednou pro všechny aktivní účty (`lib/dashboardDrawdowns.ts`), výběr
+  účtů z něj jen vybírá; samotný výpočet beze změny, shodu hlídá
+  `tests/dashboardDrawdowns.test.ts`. Drawdown používá jen zobrazení (widget DD prostor,
+  equity křivka, stránka Účty); kopírka ani rizikové brány ne.
+- Výsledek: Dashboard ↔ Historie na PC 0 záseků při 1000 i 5000 obchodech (nejdelší snímek
+  18 ms), na rozměru iPhonu zhruba polovina. Filtry Live 5000/20 účtů 11 → 8 záseků
+  (p95 35 → 27 ms). Zbytek ve Filtrech je jeden velký přepočet statistik; další krok by byl
+  Web Worker.
+- LIVE, kopírka, exekuce, příkazy a služba Rithmic beze změny.
+
 ### 2026-12-13 — Codex: LIVE graf a historie
 
 - Panel po přepnutí intervalu ověřuje cílovou řadu. Načítání starších dat se hlásí jen v příslušném panelu. Pro přepočty se opětovně používají ověřené bloky svíček.

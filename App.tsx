@@ -46,7 +46,8 @@ import { createSessionRequestGuard } from './utils/sessionRequestGuard';
 import { clearNativeSessionSurfaces, waitForNativeSessionCleanup } from './services/nativeSessionCleanup';
 import { firmOf } from './utils/accountFirm';
 import { adjustmentTotal, getFinancialAdjustments } from './services/tradingIncidents';
-import { calculateAccountDrawdown, portfolioFloorForDate } from './services/propDrawdown';
+import { portfolioFloorForDate } from './services/propDrawdown';
+import { allDashboardDrawdowns, selectDashboardDrawdowns } from './lib/dashboardDrawdowns';
 import { mergeTradeAnalytics, type TradeAnalytics } from './lib/tradeAnalyticsMerge';
 import { mergeDeferredAvatar } from './lib/avatarImage';
 import { isEvidenceJournalTrade, isRetiredJournalTrade } from './lib/journalTradeFacts';
@@ -1181,6 +1182,9 @@ const App: React.FC = () => {
   // Po reloadu (nová verze PWA, nenačtený chunk) zůstane otevřená stránka.
   const [restoredNavigation] = useState(readRestoredNavigation);
   const [activePage, setActivePage] = useState<string>(() => pendingDeepLink?.page ?? restoredNavigation?.page ?? 'dashboard');
+  // Stránky, které po první návštěvě zůstávají připojené (jen Dashboard a Historie; LIVE nikdy).
+  const [keptPages, setKeptPages] = useState<string[]>(() => (activePage === 'dashboard' || activePage === 'history') ? [activePage] : []);
+  if ((activePage === 'dashboard' || activePage === 'history') && !keptPages.includes(activePage)) setKeptPages(pages => pages.includes(activePage) ? pages : [...pages, activePage]);
   // Každé přepnutí stránky začíná nahoře. Obsah všech stránek sdílí jeden
   // posuvný kontejner, takže bez resetu nová stránka zdědila pozici staré
   // (sjel jsi dolů na Dashboardu → Historie se otevřela dole).
@@ -3311,13 +3315,16 @@ const App: React.FC = () => {
     return () => window.removeEventListener('alphatrade:native-refresh', refreshFromNativeShell);
   }, [handleRefreshData, inNativeShell]);
 
+  // Filtry pro výpočty dashboardu a Historie: zpožděná kopie (useDeferredValue). Panel Filtrů
+  // ukáže změnu hned a těžký přepočet statistik a grafů proběhne přerušitelně na pozadí.
+  const viewFilters = React.useDeferredValue(filters);
   const baseFilteredTrades = useMemo(() => filterHistoryTrades(
-    trades, accounts, archivedAccounts, filters, dashboardMode,
-  ), [trades, accounts, archivedAccounts, filters, dashboardMode]);
+    trades, accounts, archivedAccounts, viewFilters, dashboardMode,
+  ), [trades, accounts, archivedAccounts, viewFilters, dashboardMode]);
   // „Co by kdyby“: stejné filtry, ale nevzaté obchody vždy (jinak je výchozí filtr skryje).
   const whatIfTrades = useMemo(() => filterHistoryTrades(
-    trades, accounts, archivedAccounts, { ...filters, executionStatuses: ['Valid', 'Invalid', 'Missed'] }, dashboardMode,
-  ), [trades, accounts, archivedAccounts, filters, dashboardMode]);
+    trades, accounts, archivedAccounts, { ...viewFilters, executionStatuses: ['Valid', 'Invalid', 'Missed'] }, dashboardMode,
+  ), [trades, accounts, archivedAccounts, viewFilters, dashboardMode]);
   const filteredDisplayTrades = useMemo(() => viewMode === 'combined'
     ? aggregateHistoryTrades(baseFilteredTrades) : baseFilteredTrades, [baseFilteredTrades, viewMode]);
   // Deník dne: všechny účty sloučeně, nezávisle na (schovaných) filtrech.
@@ -3367,16 +3374,16 @@ const App: React.FC = () => {
     // Incident nemá směr/setup/outcome. Při analytickém filtru konkrétního druhu
     // obchodu ho proto nezapočítáváme; v běžném P&L pohledu ano.
     const neutralTradeDimensions =
-      filters.directions.length === 2 &&
-      ['Win', 'Loss', 'BE'].every(outcome => filters.outcomes.includes(outcome as 'Win' | 'Loss' | 'BE')) &&
-      filters.executionStatuses.includes('Valid') && filters.executionStatuses.includes('Invalid') &&
-      filters.signals.length === 0 && filters.htfConfluences.length === 0 &&
-      filters.ltfConfluences.length === 0 && filters.mistakes.length === 0;
+      viewFilters.directions.length === 2 &&
+      ['Win', 'Loss', 'BE'].every(outcome => viewFilters.outcomes.includes(outcome as 'Win' | 'Loss' | 'BE')) &&
+      viewFilters.executionStatuses.includes('Valid') && viewFilters.executionStatuses.includes('Invalid') &&
+      viewFilters.signals.length === 0 && viewFilters.htfConfluences.length === 0 &&
+      viewFilters.ltfConfluences.length === 0 && viewFilters.mistakes.length === 0;
     if (!neutralTradeDimensions) return [];
 
     const now = new Date();
-    const scopeAccounts = filters.accounts.length > 0
-      ? contextAccounts.filter(account => filters.accounts.includes(account.id))
+    const scopeAccounts = viewFilters.accounts.length > 0
+      ? contextAccounts.filter(account => viewFilters.accounts.includes(account.id))
       : contextAccounts;
     const accountIds = new Set(scopeAccounts.map(account => account.id));
     const firms = new Set(scopeAccounts.map(firmOf));
@@ -3389,18 +3396,18 @@ const App: React.FC = () => {
 
       const date = new Date(`${adjustment.date}T12:00:00`);
       const dayName = ['Ne', 'Po', 'Út', 'St', 'Čt', 'Pá', 'So'][date.getDay()];
-      if (!filters.days.includes(dayName)) return false;
-      if (filters.period !== 'all') {
+      if (!viewFilters.days.includes(dayName)) return false;
+      if (viewFilters.period !== 'all') {
         const diffDays = (now.getTime() - date.getTime()) / (1000 * 3600 * 24);
-        if (filters.period === 'week' && diffDays > 7) return false;
-        if (filters.period === 'month' && diffDays > 30) return false;
-        if (filters.period === 'quarter' && diffDays > 90) return false;
-        if (filters.period === 'year' && diffDays > 365) return false;
+        if (viewFilters.period === 'week' && diffDays > 7) return false;
+        if (viewFilters.period === 'month' && diffDays > 30) return false;
+        if (viewFilters.period === 'quarter' && diffDays > 90) return false;
+        if (viewFilters.period === 'year' && diffDays > 365) return false;
       }
       return true;
     });
     return matching;
-  }, [dashboardMode, filters, contextAccounts, dailyReviews]);
+  }, [dashboardMode, viewFilters, contextAccounts, dailyReviews]);
 
   const filteredFinancialAdjustments = useMemo(
     () => adjustmentTotal(filteredAdjustmentEvents),
@@ -3413,17 +3420,17 @@ const App: React.FC = () => {
   const filteredPayoutEvents = useMemo(() => {
     if (dashboardMode === 'backtesting') return [];
     const scopeIds = new Set(
-      (filters.accounts.length > 0
-        ? contextAccounts.filter(a => filters.accounts.includes(a.id))
+      (viewFilters.accounts.length > 0
+        ? contextAccounts.filter(a => viewFilters.accounts.includes(a.id))
         : contextAccounts).map(a => a.id)
     );
     const now = new Date();
     return businessPayouts
       .filter(p => p.accountId && scopeIds.has(p.accountId) && (p.status || 'Received') === 'Received' && p.amount > 0)
       .filter(p => {
-        if (filters.period === 'all') return true;
+        if (viewFilters.period === 'all') return true;
         const diffDays = (now.getTime() - new Date(p.date).getTime()) / (1000 * 3600 * 24);
-        const limit = { week: 7, month: 30, quarter: 90, year: 365 }[filters.period as 'week' | 'month' | 'quarter' | 'year'];
+        const limit = { week: 7, month: 30, quarter: 90, year: 365 }[viewFilters.period as 'week' | 'month' | 'quarter' | 'year'];
         return limit === undefined || diffDays <= limit;
       })
       .map(p => ({
@@ -3433,7 +3440,7 @@ const App: React.FC = () => {
         label: 'Výplata',
         referenceId: p.id,
       }));
-  }, [dashboardMode, filters.accounts, filters.period, contextAccounts, businessPayouts]);
+  }, [dashboardMode, viewFilters.accounts, viewFilters.period, contextAccounts, businessPayouts]);
 
   const filteredCurveEvents = useMemo(
     () => [
@@ -3454,19 +3461,17 @@ const App: React.FC = () => {
 
   // Prop-firm DD je lifetime risk stav, proto nerespektuje časový filtr dashboardu.
   // Account filtr ale respektuje — při kopírce widget ukáže nejslabší z vybraných účtů.
+  // Drawdown každého účtu nezávisí na filtru: spočítá se jednou pro všechny aktivní účty
+  // a výběr účtů ve Filtrech z nich jen vybírá (dřív se při každém kliknutí počítal znovu
+  // přes všechny obchody). Stejné výsledky (tests/dashboardDrawdowns.test.ts).
+  const allDrawdownSummaries = useMemo(() => {
+    if (dashboardMode === 'backtesting') return [];
+    return allDashboardDrawdowns(contextAccounts, trades, businessPayouts, getFinancialAdjustments(dailyReviews));
+  }, [dashboardMode, contextAccounts, dailyReviews, trades, businessPayouts]);
   const drawdownSummaries = useMemo(() => {
     if (dashboardMode === 'backtesting') return [];
-    const selected = new Set(filters.accounts);
-    const scope = contextAccounts.filter(account =>
-      account.status === 'Active' &&
-      account.type !== 'Backtest' &&
-      (selected.size === 0 || selected.has(account.id))
-    );
-    const adjustments = getFinancialAdjustments(dailyReviews);
-    return scope
-      .map(account => calculateAccountDrawdown(account, trades, businessPayouts, adjustments))
-      .filter((summary): summary is NonNullable<typeof summary> => summary != null);
-  }, [dashboardMode, filters.accounts, contextAccounts, dailyReviews, trades, businessPayouts]);
+    return selectDashboardDrawdowns(allDrawdownSummaries, viewFilters.accounts);
+  }, [dashboardMode, viewFilters.accounts, allDrawdownSummaries]);
 
   const filteredStatsWithDrawdown = useMemo(() => {
     if (drawdownSummaries.length === 0) return filteredStats;
@@ -4471,7 +4476,11 @@ const App: React.FC = () => {
                 </div>
               ) : (
                 <React.Suspense fallback={<div className="flex-1" />}>
-                  {activePage === 'dashboard' && (
+                  {/* Dashboard a Historie zůstávají po první návštěvě připojené a při přepnutí se jen
+                      skryjí (React Activity: skrytá stránka nemá běžící efekty ani animace a překreslí se
+                      až v klidu). Návrat je tak bez nového sestavení celé stránky. LIVE se sem nezahrnuje. */}
+                  {keptPages.includes('dashboard') && (
+                    <React.Activity mode={activePage === 'dashboard' ? 'visible' : 'hidden'}>
                     <Dashboard
                       labTopLeak={labTopLeak}
                       stats={filteredStatsWithDrawdown}
@@ -4529,6 +4538,7 @@ const App: React.FC = () => {
                       }}
                       onNavigateToSettings={() => setActivePage('settings')}
                     />
+                    </React.Activity>
                   )}
 
                   {/* Bez obchodů nemá Historie lištu s menu ⋯ — stav načtení, podklady a archiv
@@ -4539,8 +4549,8 @@ const App: React.FC = () => {
                     </HistoryPanelModal>
                   )}
 
-                  {activePage === 'history' && (
-                    <>
+                  {keptPages.includes('history') && (
+                    <React.Activity mode={activePage === 'history' ? 'visible' : 'hidden'}>
                     {dashboardMode !== 'backtesting' && trades.length === 0 && <JournalReviewInbox key={currentUser.id} accounts={[...accounts, ...archivedAccounts.filter(a => !accounts.some(x => x.id === a.id))]} />}
                     {
                     trades.length === 0 ? (
@@ -4577,7 +4587,7 @@ const App: React.FC = () => {
 
                       />
                     )}
-                    </>
+                    </React.Activity>
                   )}
 
 
