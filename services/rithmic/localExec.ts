@@ -170,6 +170,8 @@ export interface LocalExecConfig {
    * vstupu). Důvod = zápis neodejde (`BrokerRequestNotSentError`). Snížení rizika se neptá. Bez něj nic.
    */
   writeGate?: (route?: LocalExecRoute) => string | null;
+  /** Nově zveřejněný zavřený obchod (pravidla dne počítají obchody, ztráty v řadě a cooldown). Jen pozorovatel. */
+  onClose?: (close: LocalExecClose) => void;
   closeStore?: {
     load(account: string): { pending: LocalExecClose[]; closed: LocalExecClose[] } | null;
     save(account: string, state: { pending: LocalExecClose[]; closed: LocalExecClose[] }): void;
@@ -582,6 +584,7 @@ export class LocalExec {
     if (this.closes.some(item => item.id === close.id)) return;
     this.closes.push(close);
     if (this.closes.length > 5) this.closes.shift();
+    try { this.config.onClose?.(close); } catch (error) { this.onIncident({ kind: 'attention', at: this.now(), message: `Pravidla dne nezapočítala obchod: ${(error as Error).message}` }); }
   }
 
   /** Důvod zavření podle příkazu, který pozici dovřel: noha ochrany = SL/TP, vlastní příkaz = ručně, cizí = neuvádí se. */

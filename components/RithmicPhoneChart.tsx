@@ -5,6 +5,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import LiveAccountBar, { liveLimitLinePrices, type LiveAccountBarData } from './LiveAccountBar';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
+import LiveRiskChip from './risk/LiveRiskChip';
+import { riskLimitLeft } from './risk/riskView';
 import type { BacktestChartOrderLine } from '../services/backtestOrderLines';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
 import type { LiveDeskPhoneChartSlots } from './LiveDesk';
@@ -287,9 +289,12 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
     const line = (id: string, price: number, color: string, label: string): BacktestChartOrderLine => ({ id, ownerId: id, ownerType: 'order', kind: 'stopLoss', price, color, label, draggable: false });
     const out: BacktestChartOrderLine[] = [];
     if (prices.dll && limitPrefs.limitDll) out.push(line('limit-dll', prices.dll.price, '#f59e0b', `DLL −${Math.round(prices.dll.amount).toLocaleString('cs-CZ')} USD${away(prices.dll.price)}`));
+    const riskLeft = riskLimitLeft(trading.risk, trading.accountName ?? null, Date.now());
+    const riskLine = riskLeft == null ? null : liveLimitLinePrices({ side: summary.side, quantity: summary.quantity, averagePrice: avg, pointValue: pv, tickSize: trading.tickSize ?? 0.25, realizedToday: 0, dailyLossLimit: riskLeft }).dll;
+    if (riskLine) out.push(line('limit-risk-day', riskLine.price, '#fb923c', `Limit dne −${Math.round(riskLine.amount).toLocaleString('cs-CZ')} USD${away(riskLine.price)}`));
     if (prices.mll && limitPrefs.limitMll && !(limitPrefs.limitDll && prices.mll.price === prices.dll?.price)) out.push(line('limit-mll', prices.mll.price, '#e11d48', `MLL −${Math.round(prices.mll.amount).toLocaleString('cs-CZ')} USD${away(prices.mll.price)}`));
     return out.length ? out : undefined;
-  }, [limitAccount, summary, avg, pv, trading.tickSize, quotePrice, limitPrefs.limitDll, limitPrefs.limitMll]);
+  }, [limitAccount, summary, avg, pv, trading.tickSize, trading.risk, trading.accountName, quotePrice, limitPrefs.limitDll, limitPrefs.limitMll]);
 
   const mode = rithmicPhoneModeLabel({ system: trading.system, readOnly: viewOnly, closeOnly: closeOnlyHere, liveAccount: trading.liveAccount, simulation: Boolean(simulationUrl) });
   // S výběrem účtu: P&L, výběr a štítek režimu jen když je co hlásit (jen čtení, SKUTEČNÝ ÚČET …), ne „simulace“.
@@ -309,7 +314,8 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
 
   // Hlavička grafu jde schovat (režim bez lišt): karty a brzda se pak kreslí nad grafem, ať nikdy nezmizí.
   const [headerShown, setHeaderShown] = useState(false);
-  const headerRef = useCallback((node: HTMLDivElement | null) => setHeaderShown(node != null), []);
+  const [headerHeight, setHeaderHeight] = useState(0);
+  const headerRef = useCallback((node: HTMLDivElement | null) => { setHeaderShown(node != null); setHeaderHeight(node ? node.getBoundingClientRect().bottom : 0); }, []);
   const status = (floating: boolean) => <RithmicPhoneStatus cards={lastSeen ? [...cards, {
     id: 'stale-price', tone: 'amber', title: `Poslední známá cena ${lastSeen.price}`,
     text: `V ${new Date(lastSeen.at).toLocaleTimeString('cs-CZ')} · čekám na živou cenu.`,
@@ -357,7 +363,8 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
             </div>
           </div>
         ),
-        overlay: <>{overlay}{!headerShown && status(true)}</>,
+        // Čip pravidel dne plave vpravo nahoře nad grafem (v hlavičce na telefonu není místo a druhý řádek by bral graf).
+        overlay: <>{overlay}{!headerShown && status(true)}{trading.risk && !viewOnly && <div data-rithmic-phone-risk style={{ position: 'absolute', right: 6, top: (headerShown ? headerHeight : 0) + 6, zIndex: 43 }}><LiveRiskChip compact risk={trading.risk} account={trading.accountName ?? null} sendRisk={trading.sendRisk} /></div>}</>,
         market,
         position: shownPosition,
         onLeave,

@@ -1,3 +1,4 @@
+import type { RiskStatus } from '../services/rithmic/riskRules';
 import { missingTradingMinutes, receiveTiming, resetTiming } from '../lib/liveFeedHealth';
 // Obchodování přes místní proces Rithmicu (scripts/rithmic/devTradeServer.ts) pro obrazovku
 // LiveTradingScreen: spojení, stav, cena a svíčky, karty obchodů a příkazy.
@@ -295,6 +296,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   // Kopírka ve službě (29. 11. 2026): stav jen pro zobrazení a pro rozhodnutí, ZDA nabídnout zapnutí — rozhoduje služba.
   // Řazení podle startu služby a pořadí (INV-FRESH-02); `copierAt` = kdy přišel (čerstvost 15 s, INV-FRESH-03).
   const [copier, setCopier] = useState<{ status: CopierStatus; at: number } | null>(null);
+  // Pravidla dne (záložka Risk, 14. 12. 2026): stav ze služby JEN pro zobrazení (INV-UI-03) — rozhoduje služba.
+  // `at` = kdy přišel; starší než 15 s appka ukáže jako neznámý stav, nic se podle něj nepovoluje.
+  const [risk, setRisk] = useState<{ status: RiskStatus; at: number } | null>(null);
   const acceptCopier = useCallback((status: CopierStatus) => {
     // Starší stav se zahodí CELÝ — ani jeho čas neprodlouží čerstvost (Codex).
     // Stejné `seq` (heartbeat bez změny) se bere jen s novějším časem služby (Codex).
@@ -599,6 +603,9 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             }
           } else if (message.type === 'accounts') {
             setServiceAccounts(parseAccounts(message.accounts));
+          } else if (message.type === 'risk') {
+            const status = message.status as RiskStatus | undefined;
+            if (status && typeof status === 'object' && typeof status.now === 'number' && status.rules) setRisk({ status, at: Date.now() });
           } else if (message.type === 'copier') {
             const status = message.status as CopierStatus | undefined;
             if (status && typeof status === 'object' && typeof status.seq === 'number' && typeof status.startedAt === 'number') acceptCopier(status);
@@ -691,11 +698,14 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const NOT_READY = 'Spojení s Rithmicem není připravené — nic se neodeslalo.';
   const inPosition = Boolean(state?.positions.some((item) => item.symbol === hello?.symbol));
   // Zastavení / blokace stálého obchodu: jen zobrazení důvodu — vstup odmítne služba sama.
-  const entryBlockedReason = tradingHalt?.halted ? 'Obchod je nouzově zastavený — nové vstupy nejdou.' : tradingBlocked ? `Nové vstupy stojí: ${tradingBlocked}` : uncertain.some(item => !item.confirmed) ? 'Nejdřív ověř výsledek předchozího příkazu.' : readOnly ? 'Účet je připojený jen pro čtení — příkazy jsou vypnuté.' : hello?.closeOnly ? 'Účet je v režimu jen pro zavírání.' : !maxContracts ? 'Limit RMS není dostupný nebo je nulový.' : entryReady ? (inPosition && !scaleInRef.current?.canAdd ? scaleInRef.current?.reason ?? IN_POSITION : null)
+  // Pravidla dne: důvod ze služby (čerstvý stav) jen ukáže, proč vstup neprojde — rozhoduje služba (INV-UI-03).
+  const riskEntryProblem = risk && Date.now() - risk.at <= 15_000 ? risk.status.accounts.find((item) => item.account === hello?.account)?.problem ?? null : null;
+  const entryBlockedReasonBase = tradingHalt?.halted ? 'Obchod je nouzově zastavený — nové vstupy nejdou.' : tradingBlocked ? `Nové vstupy stojí: ${tradingBlocked}` : uncertain.some(item => !item.confirmed) ? 'Nejdřív ověř výsledek předchozího příkazu.' : readOnly ? 'Účet je připojený jen pro čtení — příkazy jsou vypnuté.' : hello?.closeOnly ? 'Účet je v režimu jen pro zavírání.' : !maxContracts ? 'Limit RMS není dostupný nebo je nulový.' : entryReady ? (inPosition && !scaleInRef.current?.canAdd ? scaleInRef.current?.reason ?? IN_POSITION : null)
     : link !== 'open' ? 'Místní proces Rithmicu není připojený.'
     : !state?.connected ? 'Rithmic je odpojený.'
     : silent ? 'Místní proces neodpovídá — jde jen zavřít pozici.'
     : 'Ceny z Rithmicu stojí — nový vstup nejde, zavření a zrušení ano.';
+  const entryBlockedReason = entryBlockedReasonBase ?? (riskEntryProblem ? `Pravidla dne: ${riskEntryProblem}` : null);
 
   // Rozběhnuté příkazy (bez potvrzení incidentu): během nich × a Shift+X odpoví „čeká se na výsledek“, takže graf
   // musí ukázat brzdu (Flatten na nic nečeká). Jen pro nabídku brzdy — nic se podle toho neposílá.
@@ -746,6 +756,13 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (reply.ok && status && typeof status === 'object' && typeof status.seq === 'number' && typeof status.startedAt === 'number') acceptCopier(status);
     return reply.ok ? { ok: true, result } : { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
   }, [acceptCopier]);
+  /** Pravidla dne: stav, uložení, ruční zámek dne. Není to obchodní příkaz (nejde do deníku nejistých příkazů). */
+  const sendRisk = useCallback(async (command: { op: 'risk-status' | 'risk-set' | 'risk-lock-day' } & Record<string, unknown>): Promise<{ ok: boolean; error?: string }> => {
+    const reply = await (connectionRef.current?.send(command) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
+    const result = (reply as { result?: unknown }).result as RiskStatus | undefined;
+    if (reply.ok && result && typeof result === 'object' && typeof result.now === 'number') setRisk({ status: result, at: Date.now() });
+    return reply.ok ? { ok: true } : { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
+  }, []);
   /**
    * Výběr účtu v liště (§27 bod 8): jen pohled — služba pošle identitu a stav vybraného účtu. Příkazy pak nesou tento
    * účet; dokud nová identita nedorazí, nesou předchozí (služba je odmítne, nic neodejde na jiný účet).
@@ -1310,6 +1327,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     /** Tento klient je Mac, kde služba běží (služba posílá PID jen místním klientům) — jen tady jde obchod povolit. */
     localAdmin: typeof hello?.maintenancePid === 'number', closeBlocked, changeTradingHalt,
     copier, sendCopier,
+    /** Pravidla dne ze služby (jen zobrazení) a příkazy pro ně. */
+    risk, sendRisk,
     /** Účty přihlášení a výběr účtu pohledu (§26/§27). `accountViews` = služba umí víc účtů. */
     rmsBudget,
     serviceAccounts, accountViews: hello?.views === true, defaultAccount: hello?.defaultAccount ?? null, selectAccount, refreshAccounts,

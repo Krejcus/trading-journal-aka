@@ -526,7 +526,7 @@ describe('Rithmic graf na telefonu', () => {
     // Karty a brzda: v hlavičce, a když je hlavička schovaná, nad grafem; i v prázdném stavu.
     // Pod hlavičkou PLAVOU (nulová výška v toku), aby graf při výpadku spojení neposkočil.
     expect(wrapper).toMatch(/\{header\(accountBar \? \{ account, compact: true \} : \{ group, account \}\)\}\n\s+<div style=\{\{ position: 'absolute', left: 0, right: 0, top: '100%', zIndex: 44, pointerEvents: 'none' \}\}>/);
-    expect(wrapper).toMatch(/overlay: <>\{overlay\}\{!headerShown && status\(true\)\}<\/>/);
+    expect(wrapper).toMatch(/overlay: <>\{overlay\}\{!headerShown && status\(true\)\}/);
     expect(wrapper.slice(wrapper.indexOf('data-rithmic-phone-empty'))).toContain('{status(false)}');
     expect(wrapper).toMatch(/if \(card\.action\?\.kind === 'ack'\) void confirmIncident\(\);/);
     expect(wrapper).toMatch(/else if \(card\.action\?\.kind === 'verified'\) dismissUncertain\(\);/);

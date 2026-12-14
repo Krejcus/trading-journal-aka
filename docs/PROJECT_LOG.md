@@ -81,6 +81,29 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-14 — Claude: pravidla dne (Risk a okna) ve službě a v LIVE
+
+- **Co:** služba na Macu hlídá pravidla dne (`services/rithmic/riskRules.ts`): denní ztráta (vždy zámek), max obchodů
+  (za den / v okně), ztráty v řadě (pauza / zámek), cooldown po (ztrátovém) obchodu, víc obchodních oken v pražském
+  čase, denní cíl, vlastní limity účtů (ztráta, rezerva nad MLL, max kontraktů), „SL se musí vejít do zbytku limitu“
+  (i s rizikem otevřené pozice) a ruční zámek dne. Blokují jen nový vstup a přikoupení na cestě `solo` a `leader`
+  (writeGate + kontrola při přijetí, i `replace-entry`), nikdy výstupy, SL/TP, posuny ani kopie followerů
+  (INV-RISK-03: vynechaná kopie = divergence). Kopie followerů zapnuté skupiny se do obchodů nepočítají.
+- **Proč takhle:** ztráta dne = min(ledger, closedPnl brokera z téže session), bez dat brokera vstup stojí
+  (ledger smí nahradit broker jen když služba hlídá od začátku session). Poškozený soubor `results/risk-*.json` =
+  zámek dne + výchozí zapnutá pravidla, ne pád služby (výstupy musí jít). Od prvního prošlého vstupu dne nebo se
+  zapnutou kopírkou jdou pravidla jen zpřísnit (`weakerChanges`). Zámek dne zruší vlastní čekající vstupy.
+  Oponentura `copier-design-critic` 2 kola (obě „OPRAVIT PŘED COMMITEM“, vše opravené): zámek ruší čekající vstupy
+  opakovaně každých 5 s v klidu (i po restartu, nejistý výsledek → uncertainAccounts), `risk-lock-day` ne z rozsahu
+  read, poškozený soubor se odloží jako `.corrupt-*` a upozornění drží do uložení pravidel. Bez testu na úrovni služby
+  zůstává `cancelPendingEntriesForLock` (ověřeno jen v kódu).
+- **Appka:** čip pravidel v hlavičce LIVE (PC portálem do lišty, telefon plave vpravo nahoře nad grafem), panel
+  z něj vyroste liquid glass animací (GlassPopover morph), pravidla jako celý list. Knihovna `components/liquid-glass`
+  přenesená z větve skleněného dashboardu (nezměněná) + `@ui-sdk/*` 0.1.0-beta.13. Zámek dne: posuvník a záloha
+  „podrž 1,5 s“ (posuvník v iOS uvnitř jiné aplikace nemusí jít tahem). Čára „Limit dne“ v grafu.
+- **Otevřené:** limity účtů nevyřazují followery z kopírky (u nich hlídá DLL/MLL broker); konec okna neruší čekající
+  vstupy ani nezavírá pozici; nasazení služby jen flat + kopírka vypnutá, s Filipovým OK.
+
 ### 2026-12-13 — Codex: LIVE graf a historie
 
 - Panel po přepnutí intervalu ověřuje cílovou řadu. Načítání starších dat se hlásí jen v příslušném panelu. Pro přepočty se opětovně používají ověřené bloky svíček.

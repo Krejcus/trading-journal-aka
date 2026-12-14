@@ -1386,6 +1386,21 @@ describe('místní služba: nálezy z review 17. 11. večer (brzda, strop, cizí
 });
 
 describe('místní služba: výsledek zavřeného obchodu z vyplnění (jen zobrazení)', () => {
+  it('pravidla dne dostanou každý zveřejněný zavřený obchod jednou (onClose)', async () => {
+    const closes: Array<{ id: string; pointsTotal: number }> = [];
+    const t = await setup({ config: { positionSettleMs: 20, onClose: (close) => closes.push({ id: close.id, pointsTotal: close.pointsTotal }) } });
+    const placed = await t.run(entry({ limitPrice: 6990, stopPrice: 6980, targetPrice: 7030 }));
+    await flush();
+    t.server.fill((placed as { result: { orderId: string } }).result.orderId, 6990);
+    await sleep(120);
+    expect(closes).toEqual([]);
+    t.server.fill(t.exec.state().orders.find((o) => o.role === 'stop')!.orderId, 6980);
+    await sleep(200);
+    expect(closes).toHaveLength(1);
+    expect(closes[0].pointsTotal).toBe(-10);
+    t.broker.stop();
+  });
+
   it('SL: vstup 6990, výstup 6980 → −10 b, důvod sl', async () => {
     const t = await setup({ config: { positionSettleMs: 20 } });
     const placed = await t.run(entry({ limitPrice: 6990, stopPrice: 6980, targetPrice: 7030 }));
