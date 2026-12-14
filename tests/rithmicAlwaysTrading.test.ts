@@ -272,7 +272,8 @@ describe('zastavení v appce (web)', () => {
     expect(hook).toContain("connectionRef.current?.send({ op: 'trading-halt', on, ...(on ? {} : { generation: confirmedGeneration }) })");
     expect(hook).toContain("if (!on && typeof confirmedGeneration !== 'number') return");
     expect(hook).toContain("          setTradingHalt(null);\n          setTradingBlocked(null);");
-    expect(hook).toContain("const entryBlockedReason = tradingHalt?.halted ?");
+    expect(hook).toContain("const entryBlockedReasonBase = tradingHalt?.halted ?");
+    expect(hook).toContain("const entryBlockedReason = entryBlockedReasonBase ?? (riskEntryProblem ? `Pravidla dne: ${riskEntryProblem}` : null);");
     expect(hook).toContain("if ('closeBlocked' in message) setCloseBlocked(");
   });
   it('služba rozesílá změnu zastavení zvenčí a schopnost zavřít (každé 2 s jen při změně)', () => {
@@ -322,11 +323,12 @@ describe('všechny účty přihlášení — zapojení ve službě (§26/§27, 1
     // Účet bez skupiny: zavření jde přímo (brzda nesmí skončit odmítnutím, critic 2. kolo P2-2).
     expect(server).toContain("else if (!managed.groupId) result = await targetExec.execute(command, { stillAllowed, route: 'solo' });");
     // Kill: leader přes kopírku jen bez nového rizika (P2-2-1); „Načíst účty“ zastaví nové příkazy (P2-5).
-    expect(server).toContain("if (route === 'leader') return copier ? copier.leaderProblem(account as string) : null;");
+    // Pravidla dne (14. 12.): brána člověka nejdřív pravidla dne, pak kopírka (humanGate).
+    expect(server).toContain("if (route === 'leader') return humanGate(account, () => (copier ? copier.leaderProblem(account as string) : null));");
     expect(server).toContain("if (refreshingAccounts && rawCommand.op !== 'flatten' && rawCommand.op !== 'cancel') throw new Error('služba právě načítá účty");
     expect(server).toContain('try { outcome = await broker.refreshAccountList!(() => refreshAccountsProblem({ ignoreSpacing: true })); }');
     expect(server).toContain('anyLeader: ALL_ACCOUNTS,');
-    expect(server).toContain("if (route === 'solo') return copier ? copier.soloProblem(account as string) : copierlessSoloProblem(account as string);");
+    expect(server).toContain("if (route === 'solo') return humanGate(account, () => (copier ? copier.soloProblem(account as string) : copierlessSoloProblem(account as string)));");
     expect(server).toContain("cancelPendingOnStop: () => (copier && account !== undefined && copier.managedAccount(account)?.kind === 'copy' ? 'previous-run' as const : true),");
     // Řízení kopií jen se všemi účty a jen účet s kopií (3. kolo P2-A); nepřipnutý účet grafu = výchozí (P2-B).
     expect(server).toContain("const managedNow = ALL_ACCOUNTS && copier && rawCommand.op !== 'ack' && target ? copier.managedAccount(target) : null;");

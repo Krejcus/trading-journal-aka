@@ -8,6 +8,7 @@ import { RithmicCopier, type CopierAccountPort, type CopierDurable, type CopierG
 import { cmeDailyHaltWindow, tradovateSessionEndAt } from '../../services/copierArmSession';
 import { memoryProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { LocalExec } from '../../services/rithmic/localExec';
+import { RiskGuard, type RiskDurable } from '../../services/rithmic/riskRules';
 import { RithmicCandleBuilder } from '../../services/rithmic/rithmicCandleBuilder';
 import { createOrderFlowFeed } from '../../services/rithmic/orderFlowFeed';
 import { createDeviceGateway, type DeviceStore } from '../../services/rithmic/deviceGateway';
@@ -57,9 +58,21 @@ export async function attachSimulation(http: Server, port: number) {
   let copier: RithmicCopier | null = null;
   const candles = new RithmicCandleBuilder();
   let limits: Awaited<ReturnType<typeof broker.readQuantityLimits>> = null;
+  // Pravidla dne jako ve službě (paměťový soubor; peníze účtu ze simulovaných zavření).
+  let riskSaved: RiskDurable | null = null;
+  const riskNames = () => ['LOCAL-SIM', ...followerNames];
+  const risk = new RiskGuard({
+    store: { load: () => riskSaved, save: (state) => { riskSaved = JSON.parse(JSON.stringify(state)); } },
+    pointValue: () => 2,
+    money: (account) => (account === 'LOCAL-SIM' ? { closedPnl: simClosed(), cash: 50_000 + simClosed(), minBalance: 48_000, at: Date.now() } : { closedPnl: 0, cash: 50_000, minBalance: 48_000, at: Date.now() }),
+    counts: (account) => account === 'LOCAL-SIM',
+    onChange: () => broadcast({ type: 'risk', status: risk.status(riskNames()) }),
+    log: (line) => console.log(line),
+  });
+  const riskGate = () => { const problem = risk.entryProblem('LOCAL-SIM'); if (!problem) risk.noteEntry(); return problem; };
   const makeExec = (account: string, follower: boolean) => new LocalExec({
     broker, symbols: { [symbol]: { tickSize: 0.25 } }, systemName: 'Rithmic Test', allowedSystems: ['Rithmic Test'], accountName: account,
-    maxQuantity: 2_147_483_647, ...(follower ? { writeGate: () => (copier ? copier.writeProblem(account) : 'kopírka ještě neběží') } : { quantityLimits: () => limits }),
+    maxQuantity: 2_147_483_647, ...(follower ? { writeGate: () => (copier ? copier.writeProblem(account) : 'kopírka ještě neběží') } : { quantityLimits: () => limits, writeGate: (route) => (route === 'copy' ? null : riskGate()), onClose: (close) => risk.onClose(account, close) }),
     serverPrice: () => price, serverQuote: () => ({ bid: price - 0.25, ask: price + 0.25 }),
     // RITHMIC_SIM_TEST_FEATURES=1 zapne i to, co skutečný spouštěč povoluje jen na Rithmic Test.
     ...(process.env.RITHMIC_SIM_TEST_FEATURES === '1' ? { pendingAdd: true, entrySplit: true, multiPairSwap: true, maxProtectedParts: 20, bareAdd: true, multiEntry: true } : { multiManage: true }),
@@ -173,6 +186,7 @@ export async function attachSimulation(http: Server, port: number) {
     send(client, { type: 'hello', orderFlow: orderFlow.capability(), system: 'Rithmic Test', account: 'LOCAL-SIM', limits, readOnly: false, live: false, symbol, tickSize: 0.25, pointValue: 2, feed: true, price, bars: [...candles.finished(symbol), ...(current ? [current] : [])] });
     send(client, { type: 'state', state: exec.state() });
     if (copier) send(client, { type: 'copier', status: copier.status() });
+    send(client, { type: 'risk', status: risk.status(riskNames()) });
     client.on('message', async raw => {
       let message;
       try { message = JSON.parse(raw.toString()); } catch { return; }
@@ -200,6 +214,19 @@ export async function attachSimulation(http: Server, port: number) {
       } catch (error) {
         send(client, { type: 'reply', id: message.id, ok: false, sent: false, error: error instanceof Error ? error.message : String(error) });
         return;
+      }
+      if (['risk-status', 'risk-set', 'risk-lock-day'].includes(message.command.op)) {
+        try {
+          if (message.command.op === 'risk-set') { const out = risk.setRules(message.command.rules, { copierArmed: (copier?.status().mode ?? 'off') !== 'off' }); if (out.ok === false) throw new Error(out.error); }
+          if (message.command.op === 'risk-lock-day') risk.lockDay('ručně (simulace)');
+          send(client, { type: 'reply', id: message.id, ok: true, result: risk.status(riskNames()) });
+        } catch (error) { send(client, { type: 'reply', id: message.id, ok: false, sent: false, error: error instanceof Error ? error.message : String(error) }); }
+        return;
+      }
+      if (message.command.op === 'entry' && !message.command.reduceOnly) {
+        const basis = message.command.limitPrice ?? message.command.triggerPrice ?? price;
+        const refused = risk.entryProblem('LOCAL-SIM', { quantity: message.command.quantity, stopDistancePoints: typeof message.command.stopPrice === 'number' ? Math.abs(basis - message.command.stopPrice) : null, openRiskUsd: 0 });
+        if (refused) { send(client, { type: 'reply', id: message.id, ok: false, sent: false, error: refused, risk: true }); return; }
       }
       if (typeof message.command.op === 'string' && message.command.op.startsWith('copier-')) {
         try {
@@ -243,6 +270,7 @@ export async function attachSimulation(http: Server, port: number) {
   let lastCloses: ReadonlyArray<{ pointsTotal: number }> = [];
   const unsubscribeCloses = exec.subscribe(state => { lastCloses = state.closes; });
   const simClosed = () => Math.round(lastCloses.reduce((sum, close) => sum + close.pointsTotal * 2, 0) * 100) / 100;
+  setInterval(() => broadcast({ type: 'risk', status: risk.status(riskNames()) }), 5_000).unref();
   const beats = setInterval(() => broadcast({ type: 'beat', feed: true, at: Date.now(), pnl: { closed: simClosed(), at: Date.now() } }), 1000);
   http.once('close', () => {
     clearInterval(ticks); clearInterval(beats); orderFlow.stop(); unsubscribe(); unsubscribeCloses(); exec.detach(); broker.stop(); ws.close(); deviceServer.close();

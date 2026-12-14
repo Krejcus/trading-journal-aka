@@ -127,6 +127,8 @@ interface Props {
   onAttachBrackets?: (input: LiveAttachInput) => Promise<LeaderOrderManageResult>;
   /** Brána odeslání z desku (tatáž jako telefonní lišta); null/chybí = desk nic navíc neblokuje. */
   entryBlockedReason?: string | null;
+  riskSlotRef?: (node: HTMLElement | null) => void;
+  riskLimitLeftUsd?: number | null;
   /** Leader execution skupiny workeru — podklad `liveManageBasis` (BE+n, BE s poplatky); chybí = null. */
   manageLeaderAccountId?: number | null;
   /** Pracující příkazy jako čáry jen pro zobrazení (`live-working`); chybí = žádné. */
@@ -250,6 +252,7 @@ export default React.memo(LiveTradingScreenSlot, (left, right) => (
   && JSON.stringify(left.entryLeaderPosition ?? null) === JSON.stringify(right.entryLeaderPosition ?? null)
   && left.onAttachBrackets === right.onAttachBrackets
   && (left.entryBlockedReason ?? null) === (right.entryBlockedReason ?? null)
+  && left.riskSlotRef === right.riskSlotRef && (left.riskLimitLeftUsd ?? null) === (right.riskLimitLeftUsd ?? null)
   && (left.manageLeaderAccountId ?? null) === (right.manageLeaderAccountId ?? null)
   && left.marketData === right.marketData
   && (left.solo?.label ?? null) === (right.solo?.label ?? null) && (left.solo?.available ?? null) === (right.solo?.available ?? null) && Boolean(left.solo?.singleLeg) === Boolean(right.solo?.singleLeg) && Boolean(left.solo?.historyFromApp) === Boolean(right.solo?.historyFromApp) && Boolean(left.solo?.alerts) === Boolean(right.solo?.alerts)

@@ -15,6 +15,8 @@ import { cmeSessionCloseWarning } from '../lib/cmeSessionClose';
 import type { TradeToast } from '../lib/liveTradeToasts';
 import { type LiveAccountBarData } from './LiveAccountBar';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
+import LiveRiskChip from './risk/LiveRiskChip';
+import { riskLimitLeft } from './risk/riskView';
 import { buildLiveStatusStrip } from '../services/liveStatusStrip';
 import type { Trade } from '../types';
 import { useJournalLiveFills } from '../hooks/useJournalLiveFills';
@@ -58,6 +60,9 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
   // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
   const realAccountBar = useRithmicAccountBar(trading);
+  // Čip pravidel dne: místo v hlavičce dodá obrazovka (stabilní ref), čip se kreslí portálem (vlastní odpočet).
+  const [riskSlot, setRiskSlot] = useState<HTMLElement | null>(null);
+  const riskSlotRef = useCallback((node: HTMLElement | null) => setRiskSlot(node), []);
   const accountBar = accountBarProp ?? realAccountBar;
   const [replaying, setReplaying] = useState(false);
   const { link, state, symbol } = trading;
@@ -289,7 +294,9 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
         entryMaxContracts={trading.maxContracts} entryFrontContract={symbol} manageLeaderAccountId={RITHMIC_SOLO_ACCOUNT} workingOrders={trading.workingView} liveFills={chartFills}
         entryBlockedReason={blocked ? `Nové vstupy stojí: ${blocked}` : trading.entryBlockedReason}
         accountBar={accountBar} onReplayChange={setReplaying} alertWatch={alertWatch.watching}
+        riskSlotRef={riskSlotRef} riskLimitLeftUsd={riskLimitLeft(trading.risk, trading.accountName ?? null, Date.now())}
       />
+      {riskSlot && trading.risk && !trading.readOnly && !crashed && createPortal(<LiveRiskChip risk={trading.risk} account={trading.accountName ?? null} sendRisk={trading.sendRisk} />, riskSlot)}
       {/* Nejistý příkaz: karta se vrací, dokud uživatel nepotvrdí, že stav u brokera ověřil. */}
       {uncertain && !crashed && createPortal(<button type="button" data-rithmic-verified disabled={!trading.helloFresh || link !== 'open'} onClick={dismissUncertain} title={uncertainList.map(item => `${item.label} · ${item.reason}`).join('; ')}
         className={`fixed left-[76px] z-[310] rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 text-[12px] font-extrabold text-amber-500 hover:bg-amber-500/25 ${stackClass(blocked ? 1 : 0)}`}>{uncertain?.confirmed ? 'Zavřít potvrzení' : 'Stav u brokera ověřen'}</button>, document.body)}
