@@ -1727,6 +1727,9 @@ const Dashboard: React.FC<DashboardProps> = ({
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const handleResize = () => setIsMobile(window.innerWidth < 1024);
+    // Dashboard zůstává připojený i ve skrytu (Activity) a bez posluchače: po odkrytí
+    // si proto šířku přečte znovu, jinak by zůstal ve starém rozložení (otočení tabletu).
+    handleResize();
     window.addEventListener('resize', handleResize);
     return () => window.removeEventListener('resize', handleResize);
   }, []);
