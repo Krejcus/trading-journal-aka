@@ -78,6 +78,7 @@ import { useLivePositionBoxFollow } from '../hooks/useLivePositionBoxFollow';
 import LiveChartAutomationSettings, { LiveBoxFollowPane } from './LiveChartAutomationSettings';
 import { startLiveSoundSync } from '../services/liveSoundSettingsSync';
 import RiskWindowsLayer from './risk/RiskWindowsLayer';
+import RiskStateLayer from './risk/RiskStateLayer';
 import { LiveNewsChip, LiveNewsLines, LiveNewsTicketNote, useLiveNews } from './LiveNewsLayer';
 import { LIVE_FILL_ANNOUNCE_LABELS, LIVE_FILL_ANNOUNCE_MODES } from '../lib/liveFillAnnouncer';
 import { previewSymbolFromChartSource } from '../lib/leaderEntryPreview';
@@ -904,6 +905,7 @@ const LiveTradingScreen: React.FC<Props> = ({
     renderLines: (api: Parameters<typeof basePriceAlertBridge.renderLines>[0], dark: boolean) => <>
       <LiveBoxFollowPane api={api} register={registerBoxFollow} />
       <RiskWindowsLayer api={api} isDark={dark} />
+      {!chartReplay && <RiskStateLayer api={api} isDark={dark} />}
       <LiveNewsLines api={api} groups={news.groups} isDark={dark} />
       {alertsOff ? null : basePriceAlertBridge.renderLines(api, dark)}
     </>,

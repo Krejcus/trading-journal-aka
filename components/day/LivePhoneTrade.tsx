@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { getRiskChartState, subscribeRiskChartState } from '../../lib/liveRiskChartState';
 import { ArrowDownUp, GripVertical, Volume2, X } from 'lucide-react';
 import { LIVE_QTY_PRESETS, pressQtyKey, qtyFromBuffer, type LivePillPrefs } from '../../lib/livePhoneTrade';
 import { LIVE_FILL_ANNOUNCE_LABELS, LIVE_FILL_ANNOUNCE_MODES, type LiveFillAnnounceMode } from '../../lib/liveFillAnnouncer';
@@ -34,6 +35,8 @@ export function LiveTradePill({ isDark = true, prefs, onPrefs, bid, ask, onQty, 
   onSide: (side: LiveTradeSide) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  // Pravidla dne vstup nepustí: tlačítka jen zešednou, klepnutí dál funguje a řekne důvod (INV-UI-03).
+  const riskBlocked = useSyncExternalStore(subscribeRiskChartState, getRiskChartState, getRiskChartState).entryBlocked;
   const drag = useRef<{ startX: number; startY: number; x: number; y: number; spanX: number; spanY: number } | null>(null);
   const [pos, setPos] = useState({ x: prefs.x, y: prefs.y });
   const [dragging, setDragging] = useState(false);
@@ -48,7 +51,7 @@ export function LiveTradePill({ isDark = true, prefs, onPrefs, bid, ask, onQty, 
       className="dj-btn dj-pill-side"
       aria-label={kind === 'sell' ? 'Prodat market' : 'Koupit market'}
       onClick={() => { playNativeHapticIfAvailable('medium'); onSide(kind); }}
-      style={{ minWidth: 68, padding: '2px 8px', border: 0, borderRadius: 7, cursor: 'pointer', color: '#fff', textAlign: 'center', lineHeight: 1.1, ...(kind === 'sell' ? SELL_FILL : BUY_FILL) }}
+      style={{ minWidth: 68, padding: '2px 8px', border: 0, borderRadius: 7, cursor: 'pointer', color: '#fff', textAlign: 'center', lineHeight: 1.1, ...(riskBlocked ? { opacity: 0.45, filter: 'saturate(.45)' } : {}), ...(kind === 'sell' ? SELL_FILL : BUY_FILL) }}
     >
       <small style={{ display: 'block', fontSize: 7.5, fontWeight: 800, letterSpacing: '.08em', opacity: 0.82 }}>{kind === 'sell' ? 'PRODAT' : 'KOUPIT'}</small>
       <span className="dj-mono" style={{ fontSize: 11.5, fontWeight: 700 }}>{formatLivePrice(price)}</span>

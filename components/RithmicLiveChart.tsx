@@ -17,7 +17,7 @@ import { type LiveAccountBarData } from './LiveAccountBar';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import LiveRiskChip from './risk/LiveRiskChip';
 import { riskLimitLeft } from './risk/riskView';
-import { publishChartRiskWindows } from '../lib/liveRiskWindows';
+import { usePublishRiskChart } from './risk/usePublishRiskChart';
 import { buildLiveStatusStrip } from '../services/liveStatusStrip';
 import type { Trade } from '../types';
 import { useJournalLiveFills } from '../hooks/useJournalLiveFills';
@@ -61,9 +61,14 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
   // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
   const realAccountBar = useRithmicAccountBar(trading);
-  // Okna z pravidel dne pro šrafování v grafu (jen zobrazení).
-  const riskStatus = trading.risk?.status ?? null;
-  useEffect(() => { if (riskStatus) publishChartRiskWindows(riskStatus); }, [riskStatus]);
+  // Okna, cooldown / pauza / zámek a pásma pozice z pravidel dne pro vrstvy grafu (jen zobrazení).
+  const riskSummary = trading.position?.summary?.kind === 'position' ? trading.position.summary : null;
+  const riskEntry = trading.averagePrice ?? riskSummary?.entry ?? null;
+  usePublishRiskChart({
+    risk: trading.risk, account: trading.accountName ?? null, hasPosition: trading.mayHaveExposure,
+    position: riskSummary && riskEntry != null && riskSummary.quantity > 0 ? { side: riskSummary.side, quantity: riskSummary.quantity, entry: riskEntry, stop: riskSummary.stop ?? null, target: riskSummary.target ?? null } : null,
+    pointValue: trading.pointValue ?? 2, tickSize: trading.tickSize ?? 0.25,
+  });
   // Čip pravidel dne: místo v hlavičce dodá obrazovka (stabilní ref), čip se kreslí portálem (vlastní odpočet).
   const [riskSlot, setRiskSlot] = useState<HTMLElement | null>(null);
   const riskSlotRef = useCallback((node: HTMLElement | null) => setRiskSlot(node), []);
