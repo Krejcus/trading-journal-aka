@@ -62,6 +62,8 @@ export default defineConfig(({ mode }) => {
             '**/assets/AICoachPage-*.js',
             '**/assets/xlsx-*.js',
             '**/assets/CartesianChart-*.js',
+            // Skleněný vzhled (components/at-glass/kit.ts) jen pro toho, kdo ho má zapnutý.
+            '**/assets/kit-*.js',
           ],
         },
         manifest: {

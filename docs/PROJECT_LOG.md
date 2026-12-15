@@ -81,6 +81,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: opravy skleněného vzhledu po kontrole od Codexu
+
+- Všech pět nálezů kontroly PR 106 v kódu sedělo. **Sklo se stahuje až zapnuté:** appka bere prvky
+  z `components/at-glass/glassUi.ts`, skutečný kód je v `kit.ts` a načítá ho jen `glassMode.ts`. Nikdy neimportuj
+  `components/liquid-glass` přímo ze stránek (hlídá `tests/glassFixes.test.ts`); výjimka je panel Risk na LIVE.
+  Vstupní balík po gzipu 475 → 284 kB (před sklem 281), LIVE i se sdílenými částmi zhruba jako před sklem.
+- LIVE si engine skla stahuje dál kvůli panelu Risk, i s vypnutým vzhledem. Tak to bylo už před PR 106.
+- `useGlassMode`/`useGlassActive` jsou true až po stažení balíku, do té doby běží běžný vzhled. Nastavení má
+  jeden zdroj a jeden posluchač `storage`; přepínač v Nastavení čte `useGlassWanted`.
+- `refreshGlass()` už neposílá `resize`, ale mění `data-theme` na skrytém prvku (engine ho v `<body>` sleduje).
+- Rychlé hledání nabízí účty podle `accountsForDashboardMode` (stejná funkce jako dashboard) a stránky podle `canAccess`.
+- Dock: první kliknutí přepíná hned, další do 600 ms čekají 240 ms. Kratší hodnoty (350/140) sérii kliků zhoršily.
+
 ### 2026-12-15 — Claude: cooldown, pauza, zámek a pásma rizika v LIVE grafu
 
 - Doplněný zbytek schválené ukázky (Filip 15. 12.): `components/risk/RiskStateLayer.tsx` kreslí cooldown s odpočtem,
