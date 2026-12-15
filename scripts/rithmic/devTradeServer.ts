@@ -250,7 +250,7 @@ async function main(): Promise<void> {
     try { const raw = JSON.parse(readFileSync(contractFile, 'utf8')); return raw && typeof raw === 'object' ? raw as ContractState : {}; } catch { return {}; }
   };
   const saveContractState = (next: ContractState): boolean => {
-    try { mkdirSync(stateDir, { recursive: true }); writeFileSync(`${contractFile}.tmp`, JSON.stringify(next), { mode: 0o600 }); renameSync(`${contractFile}.tmp`, contractFile); return true; }
+    try { mkdirSync(stateDir, { recursive: true }); writeFileDurable(contractFile, JSON.stringify(next)); return true; } // fsync souboru i složky (Codex 15. 12.)
     catch (error) { console.log(`[kontrakt] stav nejde uložit (${error instanceof Error ? error.message : String(error)})`); return false; }
   };
   mkdirSync(stateDir, { recursive: true });
