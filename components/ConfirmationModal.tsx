@@ -2,7 +2,7 @@
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useGlassActive } from './at-glass/glassMode';
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './liquid-glass/glass-dialog';
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './at-glass/glassUi';
 import { AlertTriangle, X, Trash2 } from 'lucide-react';
 
 interface ConfirmationModalProps {

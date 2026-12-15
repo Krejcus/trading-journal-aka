@@ -1,6 +1,5 @@
-import { setGlassMode, useGlassActive, useGlassMode } from './at-glass/glassMode';
-import { Switch } from './liquid-glass/controls/Switch';
-import DockSettings from './at-glass/DockSettings';
+import { setGlassMode, useGlassActive, useGlassWanted } from './at-glass/glassMode';
+import { Switch, DockSettings } from './at-glass/glassUi';
 import { isNativeShell } from '../utils/nativeShell';
 import { useEffect, useState } from 'react';
 import {
@@ -73,7 +72,7 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
     ? (dark ? 'bg-white/15 text-white shadow-sm' : 'bg-white text-slate-900 shadow-sm')
     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`;
   const ends = 'text-[11px] font-semibold text-[var(--text-secondary)] whitespace-nowrap';
-  const glassOn = useGlassMode();
+  const glassOn = useGlassWanted();
   const glassActive = useGlassActive();
 
   return (

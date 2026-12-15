@@ -1,6 +1,4 @@
-import { GlassButton } from './liquid-glass/glass-button';
-import { GlassTabs } from './liquid-glass/glass-tabs';
-import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './liquid-glass/glass-dialog';
+import { GlassButton, GlassTabs, GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Account, Trade, BusinessPayout, BusinessExpense, User, DailyReview } from '../types';

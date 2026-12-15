@@ -11,7 +11,7 @@ import { t } from '../services/translations';
 import { getTradeEntryMinuteOfDay, getTradeEntryDate } from '../services/tradeTime';
 import Charts from './Charts';
 import AtButton from './at-glass/AtButton';
-import { GlassButton } from './liquid-glass/glass-button';
+import { GlassButton } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import { simulateBacktestMonteCarlo } from '../services/backtestMonteCarlo';
 import DashboardCalendar from './DashboardCalendar';

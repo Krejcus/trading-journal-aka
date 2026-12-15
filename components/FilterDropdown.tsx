@@ -1,7 +1,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import GlassFilters from './at-glass/GlassFilters';
+import { GlassFilters } from './at-glass/glassUi';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Filter, RotateCcw, Calendar, Clock, Wallet, TrendingUp, Target, ShieldCheck, Monitor, Zap, AlertOctagon, LayoutGrid, Check, X, Layers, ChevronDown } from 'lucide-react';
 import { TradeFilters, Account, Trade, DashboardMode, PnLDisplayMode } from '../types';

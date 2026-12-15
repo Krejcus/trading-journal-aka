@@ -127,14 +127,12 @@ const LabLivePage = React.lazy(() => import('./components/LabLivePage'));
 
 import Sidebar from './components/Sidebar';
 import BottomNav from './components/BottomNav';
-import GlassDock from './components/at-glass/GlassDock';
-import { GlassButton } from './components/liquid-glass/glass-button';
+import { GlassButton, GlassDock, GlassPalette, GlassToaster, toast as glassToast } from './components/at-glass/glassUi';
 import { turnTheme, warmThemeTurn } from './components/at-glass/themeTurn';
 import { useScrollAttributes } from './components/at-glass/useScrollAttributes';
-import { GlassToaster, toast as glassToast } from './components/liquid-glass/glass-toast';
-import GlassPalette from './components/at-glass/GlassPalette';
 import { dockAutoHides, useDockPrefs } from './components/at-glass/dockPrefs';
 import { setGlassSuppressed, useGlassMode } from './components/at-glass/glassMode';
+import { accountsForDashboardMode, isBacktestAccount } from './lib/dashboardModeAccounts';
 import LockedFeatureModal from './components/LockedFeatureModal';
 import { canAccess } from './utils/featureGating';
 import {
@@ -409,10 +407,6 @@ const DEFAULT_ROADMAP: CareerCheckpoint[] = [
   { id: 'cp_60', label: 'Checkpoint 60 Dní', dayTarget: 60, description: 'Stabilizace disciplíny', status: 'locked', criteria: [{ label: 'Risk Adherence 100%', metric: 'risk_adherence', condition: '==', targetValue: 100 }], rules: DEFAULT_CONSTITUTION },
   { id: 'cp_150', label: 'Finální Verdikt', dayTarget: 150, description: 'Rozhodnutí o budoucnosti tradingu', status: 'locked', criteria: [{ label: 'Max DD < 10%', metric: 'dd', condition: '<', targetValue: 10 }], rules: DEFAULT_CONSTITUTION }
 ];
-
-// Jediná definice hranice mezi live a backtest světem. Když přibude další
-// backtest-like typ účtu (např. 'Replay'), upraví se jen tady.
-const isBacktestAccount = (a?: { type?: string } | null): boolean => a?.type === 'Backtest';
 
 // Sanitizuje uložený per-breakpoint layout (new format): zahodí neznámé widgety,
 // dosadí aktuální constraints a doplní chybějící lg/xxl breakpoint z defaultu.
@@ -3199,23 +3193,7 @@ const App: React.FC = () => {
       const seen = new Set(accounts.map(a => a.id));
       return [...accounts, ...archivedAccounts.filter(a => !seen.has(a.id))].filter(liveFilter);
     }
-    if (dashboardMode === 'combined') {
-      // "Vše" — vrať active i archivované, aby na dashboardu byly všechny obchody
-      // (včetně spálených) započítané do stats/widgetů. Backtest účty vyloučeny.
-      const seen = new Set(accounts.map(a => a.id));
-      return [...accounts, ...archivedAccounts.filter(a => !seen.has(a.id))].filter(a => !isBacktestAccount(a));
-    }
-    if (dashboardMode === 'funded') return accounts.filter(a => a.status === 'Active' && ((a.type === 'Funded' && a.phase === 'Funded') || a.type === 'Live'));
-    if (dashboardMode === 'challenge') return accounts.filter(a => a.status === 'Active' && a.type === 'Funded' && a.phase === 'Challenge');
-    if (dashboardMode === 'backtesting') return accounts.filter(a => a.status === 'Active' && isBacktestAccount(a));
-    // Archiv: deaktivované účty z hlavního pole (mají obchody). 'isArchived' slupky (Passed/Failed,
-    // prázdné) řešíme jinde — Hřbitov. archivedAccounts (lazy) ponecháno jako doplněk pro jistotu.
-    if (dashboardMode === 'archive') {
-      const inactive = accounts.filter(a => a.status === 'Inactive' && !isBacktestAccount(a));
-      const seen = new Set(inactive.map(a => a.id));
-      return [...inactive, ...archivedAccounts.filter(a => !isBacktestAccount(a) && !seen.has(a.id))];
-    }
-    return accounts;
+    return accountsForDashboardMode(accounts, archivedAccounts, dashboardMode);
   }, [accounts, archivedAccounts, activePage, dashboardMode]);
 
   const activeAccount = useMemo(() => accounts.find(a => a.id === activeAccountId) || accounts[0] || DEFAULT_ACCOUNT, [accounts, activeAccountId]);
@@ -4159,7 +4137,8 @@ const App: React.FC = () => {
       {/* Skleněný vzhled: toasty z knihovny, jednou u kořene (návod Liquid Glass UI). */}
       {glass && <GlassToaster />}
       {glass && (
-        <GlassPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} accounts={accounts}
+        <GlassPalette open={paletteOpen} onClose={() => setPaletteOpen(false)}
+          accounts={accounts} archivedAccounts={archivedAccounts} dashboardMode={dashboardMode} userRole={currentUser.role}
           onNavigate={navigateTo}
           onPickAccount={id => { setFilters(f => ({ ...f, accounts: [id] })); navigateTo('dashboard'); }}
           onMode={m => { setDashFocusAccount(null); setDashboardMode(m); markPreferencesDirty(); }}

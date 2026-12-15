@@ -5,15 +5,13 @@ import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGrid, Monitor, Palette, Wallet } from 'lucide-react';
 import { GlassSearch, type GlassSearchItem, type GlassSearchLayer } from '../liquid-glass/glass-search';
-import type { Account, DashboardMode } from '../../types';
+import type { Account, DashboardMode, UserRole } from '../../types';
+import { accountsForDashboardMode } from '../../lib/dashboardModeAccounts';
+import { palettePages } from './palettePages';
 
-const PAGES: [string, string][] = [
-  ['dashboard', 'Dashboard'], ['history', 'Historie'], ['journal', 'Deník'], ['live', 'LIVE'], ['accounts', 'Účty'],
-  ['lab', 'Lab'], ['ai', 'AI Coach'], ['business', 'Byznys'], ['network', 'Síť'], ['settings', 'Nastavení'],
-];
-
-export default function GlassPalette({ open, onClose, accounts, onNavigate, onPickAccount, onMode, onTheme }: {
-  open: boolean; onClose: () => void; accounts: Account[];
+export default function GlassPalette({ open, onClose, accounts, archivedAccounts, dashboardMode, userRole, onNavigate, onPickAccount, onMode, onTheme }: {
+  open: boolean; onClose: () => void; accounts: Account[]; archivedAccounts: Account[];
+  dashboardMode: DashboardMode; userRole?: UserRole;
   onNavigate: (page: string) => void; onPickAccount: (id: string) => void; onMode: (m: DashboardMode) => void; onTheme: (t: 'dark' | 'light' | 'oled') => void;
 }) {
   const [shown, setShown] = useState(open);
@@ -24,12 +22,15 @@ export default function GlassPalette({ open, onClose, accounts, onNavigate, onPi
     addEventListener('keydown', key); return () => removeEventListener('keydown', key);
   }, [open, onClose]);
 
+  const backtest = dashboardMode === 'backtesting';
+  // Účty jen z aktuálního režimu dashboardu (jiný by dal prázdný přehled), stránky jen povolené.
   const layers = useMemo<GlassSearchLayer[]>(() => [
-    { value: 'pages', label: 'Stránky', icon: <LayoutGrid />, items: PAGES.map(([value, label]) => ({ value, label })) },
-    { value: 'accounts', label: 'Účty', icon: <Wallet />, items: accounts.filter(a => !a.isArchived).map(a => ({ value: a.id, label: a.name, description: `Filtrovat přehled jen na tento účet · ${a.phase ?? a.type}` })) },
-    { value: 'modes', label: 'Režim', icon: <Monitor />, items: [['combined', 'Vše'], ['funded', 'Funded'], ['challenge', 'Challenge'], ['archive', 'Archiv']].map(([value, label]) => ({ value, label: `Režim: ${label}` })) },
+    { value: 'pages', label: 'Stránky', icon: <LayoutGrid />, items: palettePages(userRole, dashboardMode) },
+    { value: 'accounts', label: backtest ? 'Sessions' : 'Účty', icon: <Wallet />, items: accountsForDashboardMode(accounts, archivedAccounts, dashboardMode).map(a => ({ value: a.id, label: a.name, description: `Filtrovat přehled jen na tento účet · ${a.phase ?? a.type}` })) },
+    // V backtestu se režim Live účtů nepřepíná, stejně jako ve Filtrech.
+    ...(backtest ? [] : [{ value: 'modes', label: 'Režim', icon: <Monitor />, items: [['combined', 'Vše'], ['funded', 'Funded'], ['challenge', 'Challenge'], ['archive', 'Archiv']].map(([value, label]) => ({ value, label: `Režim: ${label}` })) }]),
     { value: 'theme', label: 'Motiv', icon: <Palette />, items: [['dark', 'Tmavý'], ['light', 'Světlý'], ['oled', 'OLED']].map(([value, label]) => ({ value, label: `Motiv: ${label}` })) },
-  ], [accounts]);
+  ], [accounts, archivedAccounts, backtest, dashboardMode, userRole]);
 
   const act = (item: GlassSearchItem, layer: GlassSearchLayer) => {
     if (layer.value === 'pages') onNavigate(item.value);
