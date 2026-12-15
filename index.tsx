@@ -1,3 +1,5 @@
+// Náhled vzhledu jen pro čtení (jen vývojový běh) — musí zůstat prvním importem.
+import './lib/previewReadOnlyBoot';
 import React, { useState, useEffect } from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';

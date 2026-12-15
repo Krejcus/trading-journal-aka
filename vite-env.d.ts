@@ -8,6 +8,8 @@ interface ImportMetaEnv {
     readonly VITE_NATIVE_BUILD?: string
     readonly VITE_API_ORIGIN?: string
     readonly VITE_NATIVE_AUTH_REDIRECT?: string
+    readonly VITE_PREVIEW_READONLY?: string
+    readonly VITE_COPIER_LOOK?: string
 }
 
 interface ImportMeta {
