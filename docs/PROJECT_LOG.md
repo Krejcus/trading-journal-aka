@@ -81,6 +81,25 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: služba Rithmic sama přechází na další kontrakt (rolování)
+
+- **Problém:** Filip viděl v LIVE grafu jiné svíčky než na TradingView. Ověřeno na 139 minutách
+  (Yahoo): appka přesně sedí s **MNQZ6**, TradingView ukazoval březnový MNQH7 (~275 bodů výš).
+  Rithmic na dotaz „front month“ vrací kontrakt až do expirace (14. 12. ještě Z6), CME roluje
+  8 dní před expirací (10. 12.). Služba si kontrakt připíná jen při startu.
+- **Rozhodnutí (Filip):** přechod musí být do budoucna automatický. Řešení v
+  `services/rithmic/contractRoll.ts` + `devTradeServer.ts`:
+  - start bere po dni rolování další čtvrtletí (jen bezprostředně následující a jen když ho
+    Rithmic zná); po nečistém konci minulého běhu zůstává na kontraktu minulého běhu
+    (soubor `contract-<instanceKey>-<ROOT>.json` ve stateDir), jinak by pozici na něm neviděl;
+  - běžící služba se po dni rolování sama restartuje (kód 1 → launchd), jen v úplném klidu
+    (všechny účty flat bez příkazů, kopírka vypnutá, rezerva přihlášení), mimo US hlavní
+    seanci (13:00–21:15 UTC), klid se ověří znovu těsně před restartem, pokus nejvýš 1× za 6 h;
+  - Zavřít na kontraktu služby už nehlásí „flat“, když účet drží pozici/příkaz na jiném
+    kontraktu (kopírka `refused`, odpověď služby chyba „zavři u brokera“).
+- copier-design-critic 4 kola; poslední verdikt OK s výhradami. Navazující: zobrazit
+  `warning` z odpovědi Zavřít v UI; integrační testy smyčky rolování ve službě.
+
 ### 2026-12-15 — Claude: skleněný vzhled (Liquid Glass UI) za přepínačem
 
 - Rozhodnutí Filipa: skleněný vzhled podle návodu knihovny Liquid Glass UI, v Nastavení →

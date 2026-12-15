@@ -1037,6 +1037,22 @@ describe('Codex kolo 3', () => {
     expect(out.results[0].outcome).toBe('ok');
     expect(f1.calls.some((command) => command.op === 'flatten')).toBe(true);
   });
+  it('Zavřít na novém kontraktu nehlásí flat, když účet drží pozici na dožívajícím (rolování 15. 12.)', async () => {
+    const { copier, f1 } = setup();
+    f1.setPosition(0);
+    (f1 as unknown as { st: LocalExecState }).st = { ...f1.state(), positions: [{ symbol: SYM, netQuantity: 2 }] };
+    const out = await copier.flattenAccounts('g1', 'MNQH7', 'F1');
+    expect(out.results[0]).toMatchObject({ outcome: 'refused' });
+    expect(out.results[0].detail).toMatch(/MNQZ6/);
+    expect(f1.calls.some((command) => command.op === 'flatten')).toBe(false);
+    // Pracující příkaz na jiném kontraktu také.
+    (f1 as unknown as { st: LocalExecState }).st = { ...f1.state(), positions: [] };
+    f1.setOrders([{ orderId: 'S1', role: 'stop' }]);
+    expect((await copier.flattenAccounts('g1', 'MNQH7', 'F1')).results[0]).toMatchObject({ outcome: 'refused' });
+    // Úplně prázdný účet je dál „flat“.
+    f1.setOrders([]);
+    expect((await copier.flattenAccounts('g1', 'MNQH7', 'F1')).results[0]).toMatchObject({ outcome: 'skip' });
+  });
   it('Zavřít skupinu s jiným potvrzeným složením nic nezavře', async () => {
     const { copier } = setup();
     await expect(copier.flattenAccounts('g1', SYM, null, ['L1', 'F1'])).rejects.toThrow(/změnila/);

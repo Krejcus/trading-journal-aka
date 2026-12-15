@@ -6,6 +6,7 @@
  *
  * Spuštění: RITHMIC_USER=... npx tsx scripts/rithmic/devTradeServer.ts [--contract ESZ6] [--port 3311]
  */
+import { rollRestartTarget, startContractCandidates } from '../../services/rithmic/contractRoll';
 import { chartArchive } from './chartArchiveClient';
 import { requestLucidHandoff } from './lucidHandoff';
 import { execFile, execFileSync, spawn } from 'node:child_process';
@@ -242,6 +243,16 @@ async function main(): Promise<void> {
   const stateDir = join(userInfo().homedir, 'Library', 'Application Support', 'AlphaTrade', 'rithmic');
   const instanceKey = Buffer.from(JSON.stringify([SYSTEM, creds.user])).toString('base64url');
   const lockFile = join(stateDir, `service-${instanceKey}.lock`);
+  /** Kontrakt minulého běhu a poslední pokus o restart kvůli rolování (jen tato služba; nic z něj neautorizuje obchod). */
+  const contractFile = join(stateDir, `contract-${instanceKey}-${requestedContract.replace(/[^A-Z0-9]/g, '')}.json`);
+  type ContractState = { contract?: unknown; at?: unknown; rollAttempt?: { to?: unknown; at?: unknown } | null };
+  const contractStateNow = (): ContractState => {
+    try { const raw = JSON.parse(readFileSync(contractFile, 'utf8')); return raw && typeof raw === 'object' ? raw as ContractState : {}; } catch { return {}; }
+  };
+  const saveContractState = (next: ContractState): boolean => {
+    try { mkdirSync(stateDir, { recursive: true }); writeFileSync(`${contractFile}.tmp`, JSON.stringify(next), { mode: 0o600 }); renameSync(`${contractFile}.tmp`, contractFile); return true; }
+    catch (error) { console.log(`[kontrakt] stav nejde uložit (${error instanceof Error ? error.message : String(error)})`); return false; }
+  };
   mkdirSync(stateDir, { recursive: true });
   const bootId = currentBootId();
   // Žije držitel zámku? Zámek z jiného bootu Macu je mrtvý, i když jeho PID mezitím dostal cizí proces.
@@ -835,8 +846,11 @@ async function main(): Promise<void> {
     if (!flow || orderFlowExtras.size > 0 || orderFlowNqLookups >= 3) return;
     orderFlowNqLookups += 1;
     try {
-      const nq = await ticker.frontMonthContract('NQ', 'CME');
-      if (!nq || !/^NQ[FGHJKMNQUVXZ]\d{1,2}$/.test(nq)) throw new Error('Rithmic nepotvrdil aktuální kontrakt NQ');
+      const nqFront = await ticker.frontMonthContract('NQ', 'CME');
+      if (!nqFront || !/^NQ[FGHJKMNQUVXZ]\d{1,2}$/.test(nqFront)) throw new Error('Rithmic nepotvrdil aktuální kontrakt NQ');
+      // Stejný měsíc jako kontrakt grafu (MNQH7 → NQH7), jinak by order flow četl dožívající kontrakt.
+      const sameMonth = /^MNQ([FGHJKMNQUVXZ]\d{1,2})$/.exec(CONTRACT)?.[1];
+      const nq = sameMonth ? `NQ${sameMonth}` : nqFront;
       if (!flow.addSource('NQ', nq)) return;
       orderFlowExtras.add(nq);
       console.log(`[order flow] přidán zdroj NQ = ${nq}`);
@@ -1279,6 +1293,20 @@ async function main(): Promise<void> {
       throw new Error(`Rithmic nepotvrdil aktuální kontrakt pro ${requestedContract}.`);
     }
     CONTRACT = front;
+    // Rithmic vrací kontrakt až do expirace; trh (a TradingView) je po dni rolování už na dalším čtvrtletí.
+    const plan = startContractCandidates({ root: requestedContract, rithmicFront: front, nowMs: Date.now(), previousUnclean: Boolean(runRecord?.openIncident), lastContract: contractStateNow().contract });
+    for (const candidate of plan.candidates) {
+      const known = await ticker.referenceData(candidate, 'CME').catch(() => null);
+      if (known) { CONTRACT = candidate; break; }
+      // Po nečistém konci se kontrakt minulého běhu nesmí ztratit kvůli přechodné chybě → start skončí, launchd zkusí znovu.
+      if (plan.pinned) throw new Error(`kontrakt minulého běhu ${candidate} se nepodařilo ověřit u Rithmicu — po nečistém konci nestartuji na jiném`);
+      console.log(`[kontrakt] ${candidate} Rithmic nezná`);
+    }
+    if (plan.reason) console.log(`[kontrakt] ${plan.reason} → ${CONTRACT}`);
+    // Jiný kontrakt než od Rithmicu bez záznamu na disku: pád by příští start vrátil na Rithmic a pozici by nikdo neviděl.
+    if (!saveContractState({ ...contractStateNow(), contract: CONTRACT, at: Date.now() }) && CONTRACT !== front) {
+      throw new Error(`kontrakt ${CONTRACT} nejde zapsat na disk (${contractFile}) — nestartuji na jiném kontraktu, než vrací Rithmic`);
+    }
   }
   // Historie svíček (jen čtení): po připojení stránky doplní poslední dny, které graf jinak nemá.
   // Poslední svíčky z disku (stejný systém a kontrakt, nejvýš 10 dní): graf má co kreslit hned, i bez trhu
@@ -2388,7 +2416,11 @@ async function main(): Promise<void> {
         const members = Array.isArray(command.members) && command.members.every((item) => typeof item === 'string') ? command.members as string[] : undefined;
         // Zavření celé skupiny jen s potvrzeným seznamem členů (starší klient nesmí zavřít nově přidaný účet — Codex).
         if (account === null && !members) throw new Error('zavření skupiny vyžaduje potvrzený seznam účtů — obnov appku; nic se nezavřelo');
-        return active.flattenAccounts(command.groupId, CONTRACT, account, members);
+        const summary = await active.flattenAccounts(command.groupId, CONTRACT, account, members);
+        // Nic neodešlo a některý účet drží pozici na jiném kontraktu → chyba, ne „hotovo“ (critic 15. 12.).
+        const refused = summary.results.filter((item) => item.outcome === 'refused' && /zavři u brokera/.test(item.detail ?? ''));
+        if (refused.length && summary.results.every((item) => item.outcome === 'skip' || item.outcome === 'refused')) throw new Error(refused.map((item) => `${item.account}: ${item.detail}`).join(' · '));
+        return summary;
       }
       case 'copier-arm': {
         full();
@@ -2931,6 +2963,26 @@ async function main(): Promise<void> {
                 finally { if (target) { const left = (soloActive.get(target) ?? 1) - 1; if (left > 0) soloActive.set(target, left); else soloActive.delete(target); } }
               }
             }
+            // Zavřít, které na kontraktu služby nic nenašlo, nesmí hlásit „flat“, když účet drží pozici nebo příkaz na jiném
+            // kontraktu (dožívající měsíc po rolování) — služba ho nezavře (critic 15. 12., INV-DEFAULT-02).
+            if (rawCommand.op === 'flatten' && result!.ok) {
+              const status = (result!.result as { status?: string; results?: Array<{ outcome?: string; detail?: string }> } | null);
+              const refused = status?.results?.find((item) => item.outcome === 'refused' && /zavři u brokera/.test(item.detail ?? ''));
+              let other: string[] = [];
+              if (status?.status === 'already-flat') {
+                try {
+                  const st = targetExec.state();
+                  other = [...new Set([...st.positions.filter((p) => p.netQuantity !== 0 && p.symbol !== CONTRACT).map((p) => p.symbol), ...st.orders.filter((o) => !['filled', 'canceled', 'rejected'].includes(o.status) && o.symbol !== CONTRACT).map((o) => o.symbol)])];
+                } catch { other = ['?']; }
+              }
+              // Přepsat na „neodesláno“ jen když opravdu nic neodešlo; jinak výsledek (i nejistý) ponechat a jen varovat.
+              const copierResults = (result as { copier?: { results?: Array<{ outcome?: string }> } }).copier?.results;
+              const nothingSent = (status?.results ?? copierResults ?? []).every((item) => item.outcome === 'skip' || item.outcome === 'refused');
+              const message = refused ? (refused.detail ?? 'účet má pozici na jiném kontraktu — zavři u brokera')
+                : other.length ? `na ${CONTRACT} nic není, ale účet má pozici nebo příkaz na ${other.join(', ')} — služba ho nezavře, zavři u brokera` : null;
+              if (message && nothingSent) result = { ok: false, sent: false, error: message };
+              else if (message) result = { ...result!, warning: message } as typeof result;
+            }
             if ((result!.ok === false && result!.sent === 'unknown') || (result!.ok && rawCommand.op === 'flatten' && (result!.result as { status?: string } | null)?.status === 'indeterminate')) uncertainAccounts.add(target ?? '?');
             if (result!.ok && access.local && rawCommand.op === 'ack') {
               uncertainAccounts.delete(target ?? '?');
@@ -3118,6 +3170,45 @@ async function main(): Promise<void> {
         console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restartuji se, výchozím bude leader skupiny ${choice.account}`);
         stop(1);
       } catch { /* posouzení selhalo = nic nedělat */ }
+    }, 60_000).unref();
+  }
+  // Rolování kontraktu (15. 12. 2026): kontrakt je připnutý na celý běh. Když běžící služba přejde den rolování CME,
+  // restartuje se sama (kód 1 → launchd) a start vybere další čtvrtletí. Jen v úplném klidu na všech účtech
+  // (žádná pozice, příkaz ani nejistý zápis, kopírka v klidu = vypnutá), s rezervou přihlášení, mimo americkou
+  // hlavní seanci a jen když Rithmic nový kontrakt zná. Klid se posoudí znovu těsně před restartem (po čekání
+  // na Rithmic). Pokus se zapíše na disk: když start nový kontrakt nevezme, další pokus nejdřív za 6 h.
+  if (SERVICE_JOB && !READ_ONLY && ['MNQ', 'NQ', 'ES', 'MES'].includes(requestedContract)) {
+    const rollCalm = (): boolean => !draining && servedIds() !== null && !activeCommands && uncertainAccounts.size === 0 && restartBudgetAvailable()
+      && (leadGone() || (exec?.canRestart(CONTRACT) ?? false))
+      && otherExecsForRestart().every((item) => item.canRestart(CONTRACT))
+      && (copier ? copier.restartProblem() === null : copierFileProblem() === null)
+      && (lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)
+      && !(servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account) ?? []).length > 0);
+    let rollChecks = 0;
+    let rollWaitLogged = false;
+    let rollChecking = false;
+    setInterval(() => {
+      if (draining || rollChecking) return;
+      try {
+        const target = rollRestartTarget({ root: requestedContract, current: CONTRACT, nowMs: Date.now(), previousUnclean: Boolean(runRecord?.openIncident), lastAttempt: contractStateNow().rollAttempt ?? null });
+        if (!target) { rollChecks = 0; return; }
+        if (!rollCalm()) {
+          if (!rollWaitLogged) console.log(`[kontrakt] den rolování: ${CONTRACT} → ${target}; přechod (restart služby) počká, až budou všechny účty flat bez příkazů a kopírka vypnutá`);
+          rollWaitLogged = true; rollChecks = 0; return;
+        }
+        rollChecking = true;
+        ticker.referenceData(target, 'CME').catch(() => null).then((known) => {
+          if (!known) { console.log(`[kontrakt] ${target} Rithmic zatím nezná — zůstávám na ${CONTRACT}`); rollChecks = 0; return; }
+          rollChecks += 1;
+          if (rollChecks < 2) return;
+          // Za čekání na Rithmic mohl přijít ARM, příkaz nebo vyplnění → posoudit znovu.
+          if (!rollCalm()) { rollChecks = 0; return; }
+          saveContractState({ ...contractStateNow(), rollAttempt: { to: target, at: Date.now() } });
+          console.log(`[kontrakt] den rolování: ${CONTRACT} → ${target}, účty v klidu — restartuji se na nový kontrakt`);
+          stop(1);
+        }).catch((error) => { console.log(`[kontrakt] přechod selhal (${error instanceof Error ? error.message : String(error)})`); })
+          .finally(() => { rollChecking = false; });
+      } catch { rollChecking = false; /* posouzení selhalo = nic nedělat */ }
     }, 60_000).unref();
   }
   // Čtení (launchd): zastavený adaptér (např. vyčerpaný rozpočet přihlášení za výpadku sítě) nesmí tiše běžet
