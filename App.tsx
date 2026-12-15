@@ -127,6 +127,14 @@ const LabLivePage = React.lazy(() => import('./components/LabLivePage'));
 
 import Sidebar from './components/Sidebar';
 import BottomNav from './components/BottomNav';
+import GlassDock from './components/at-glass/GlassDock';
+import { GlassButton } from './components/liquid-glass/glass-button';
+import { turnTheme, warmThemeTurn } from './components/at-glass/themeTurn';
+import { useScrollAttributes } from './components/at-glass/useScrollAttributes';
+import { GlassToaster, toast as glassToast } from './components/liquid-glass/glass-toast';
+import GlassPalette from './components/at-glass/GlassPalette';
+import { dockAutoHides, useDockPrefs } from './components/at-glass/dockPrefs';
+import { setGlassSuppressed, useGlassMode } from './components/at-glass/glassMode';
 import LockedFeatureModal from './components/LockedFeatureModal';
 import { canAccess } from './utils/featureGating';
 import {
@@ -174,7 +182,8 @@ import {
   WifiOff,
   Sparkles,
   Database,
-  FileText
+  FileText,
+  Search
 } from 'lucide-react';
 import AppBackground from './components/AppBackground';
 import BootTransition from './components/BootTransition';
@@ -785,6 +794,8 @@ const App: React.FC = () => {
 
   const [trades, setTrades] = useState<Trade[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const accountsRef = useRef(accounts);
+  accountsRef.current = accounts;
   // Automatické uložení účtů jen po úpravě v aplikaci. Načtení z mezipaměti,
   // obnova z DB ani realtime nic neukládají: starší mezipaměť (třeba z jiného
   // zařízení) by jinak po startu přepsala archivaci nebo OAuth vazby v DB.
@@ -1182,9 +1193,35 @@ const App: React.FC = () => {
   // Po reloadu (nová verze PWA, nenačtený chunk) zůstane otevřená stránka.
   const [restoredNavigation] = useState(readRestoredNavigation);
   const [activePage, setActivePage] = useState<string>(() => pendingDeepLink?.page ?? restoredNavigation?.page ?? 'dashboard');
+  // Skleněný vzhled (pokus B2, výchozí vypnuto). LIVE ho nikdy nedostává.
   // Stránky, které po první návštěvě zůstávají připojené (jen Dashboard a Historie; LIVE nikdy).
   const [keptPages, setKeptPages] = useState<string[]>(() => (activePage === 'dashboard' || activePage === 'history') ? [activePage] : []);
   if ((activePage === 'dashboard' || activePage === 'history') && !keptPages.includes(activePage)) setKeptPages(pages => pages.includes(activePage) ? pages : [...pages, activePage]);
+  const glassPref = useGlassMode();
+  const glass = glassPref && activePage !== 'live';
+  useScrollAttributes(glass);
+  // Se schovávacím dockem sahá obsah až dolů a místo pro dock má na svém konci (nemění se při zajetí).
+  const dockHides = dockAutoHides(useDockPrefs(), activePage) && glass;
+  // Třída na <html> řídí jen CSS vzhled widgetů (index.css, sekce AlphaTrade Glass).
+  useEffect(() => { document.documentElement.classList.toggle('at-glass', glass); }, [glass]);
+  useEffect(() => { setGlassSuppressed(activePage === 'live'); }, [activePage]);
+  // Skleněný dock: kódy nejčastějších stránek se po nečinnosti přednačtou, ať rychlé přepnutí
+  // v docku nečeká na stažení a rozbalení chunku. Jen načtení modulů, nic se nevykresluje.
+  useEffect(() => {
+    if (!glass) return;
+    const w = window as Window & { requestIdleCallback?: (cb: () => void) => number; cancelIdleCallback?: (id: number) => void };
+    const run = () => { void import('./components/TradeHistory'); void import('./components/DailyJournal'); void import('./components/LabPage'); void import('./components/AccountsManager'); };
+    const id = w.requestIdleCallback ? w.requestIdleCallback(run) : window.setTimeout(run, 2500);
+    return () => { if (w.cancelIdleCallback) w.cancelIdleCallback(id); else window.clearTimeout(id); };
+  }, [glass]);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const glassRef = useRef(glass);
+  glassRef.current = glass;
+  useEffect(() => {
+    if (!glass) { setPaletteOpen(false); return; }
+    const key = (e: KeyboardEvent) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen(o => !o); } };
+    addEventListener('keydown', key); return () => removeEventListener('keydown', key);
+  }, [glass]);
   // Každé přepnutí stránky začíná nahoře. Obsah všech stránek sdílí jeden
   // posuvný kontejner, takže bez resetu nová stránka zdědila pozici staré
   // (sjel jsi dolů na Dashboardu → Historie se otevřela dole).
@@ -1400,6 +1437,12 @@ const App: React.FC = () => {
     setTheme(next);
     // Ostatním zařízením hned (Realtime), ne až s uložením preferencí.
     pushAccountTheme(next, at);
+  };
+  // Skleněný vzhled: motiv přepne vlna přes obrazovku (themeTurn). Jinde a na LIVE hned jako dřív.
+  const changeThemeWithTurn = (next: AppTheme, control?: Element | null) => {
+    if (next === theme) return;
+    if (glass && control) turnTheme(next, control, changeTheme);
+    else changeTheme(next);
   };
   const changeThemeRef = useRef(changeTheme);
   changeThemeRef.current = changeTheme;
@@ -2334,7 +2377,18 @@ const App: React.FC = () => {
       setTrades(current => isCurrentSession() ? mergeSyncedTrades(current, result).trades : current);
       if (added) {
         // Nový ruční obchod z jiného zařízení: toast a čerstvé zůstatky účtů.
-        setTradeToast({ id: Date.now(), instrument: added.instrument || '?', pnl: Number(added.pnl) || 0, accountId: String(added.accountId || '') });
+        if (glassRef.current) {
+          // Skleněný vzhled: oznámení přes GlassToaster (návod Liquid Glass UI), stejný obsah a stejný proklik.
+          const pnl = Number(added.pnl) || 0;
+          const accName = accountsRef.current.find(a => String(a.id) === String(added.accountId || ''))?.name || '';
+          const pnlTxt = `${pnl >= 0 ? '+' : '−'}$${Math.abs(Math.round(pnl)).toLocaleString('en-US')}`;
+          glassToast('Nový obchod přidán', {
+            description: [added.instrument || '?', pnlTxt, accName].filter(Boolean).join(' · '),
+            action: { label: 'Historie', onAction: () => setActivePage('history') },
+          });
+        } else {
+          setTradeToast({ id: Date.now(), instrument: added.instrument || '?', pnl: Number(added.pnl) || 0, accountId: String(added.accountId || '') });
+        }
         storageService.getAccounts().then(freshAccounts => {
           if (isCurrentSession() && freshAccounts.length > 0) setAccounts(freshAccounts);
         }).catch(() => {});
@@ -3463,7 +3517,7 @@ const App: React.FC = () => {
   // Account filtr ale respektuje — při kopírce widget ukáže nejslabší z vybraných účtů.
   // Drawdown každého účtu nezávisí na filtru: spočítá se jednou pro všechny aktivní účty
   // a výběr účtů ve Filtrech z nich jen vybírá (dřív se při každém kliknutí počítal znovu
-  // přes všechny obchody). Stejné výsledky (tests/dashboardDrawdowns.test.ts).
+  // přes všechny obchody). Stejné výsledky.
   const allDrawdownSummaries = useMemo(() => {
     if (dashboardMode === 'backtesting') return [];
     return allDashboardDrawdowns(contextAccounts, trades, businessPayouts, getFinancialAdjustments(dailyReviews));
@@ -4073,7 +4127,7 @@ const App: React.FC = () => {
       )}
 
       {/* Sidebar — pouze desktop */}
-      <div className="hidden lg:block" data-boot="sidebar">
+      <div className={glass ? 'hidden' : 'hidden lg:block'} data-boot="sidebar">
         <Sidebar
           activePage={activePage}
           setActivePage={setActivePage}
@@ -4102,7 +4156,30 @@ const App: React.FC = () => {
       </div>
 
       {/* Bottom navigation — pouze mobil; v nativním shellu ji nahrazuje TabView */}
-      {!inNativeShell && (
+      {/* Skleněný vzhled: toasty z knihovny, jednou u kořene (návod Liquid Glass UI). */}
+      {glass && <GlassToaster />}
+      {glass && (
+        <GlassPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} accounts={accounts}
+          onNavigate={navigateTo}
+          onPickAccount={id => { setFilters(f => ({ ...f, accounts: [id] })); navigateTo('dashboard'); }}
+          onMode={m => { setDashFocusAccount(null); setDashboardMode(m); markPreferencesDirty(); }}
+          onTheme={next => changeThemeWithTurn(next, document.querySelector('[data-theme-toggle]'))} />
+      )}
+      {!inNativeShell && glass && (
+      <GlassDock
+        activePage={activePage}
+        onNavigate={navigateTo}
+        onLiveIntent={prepareLiveNavigation}
+        onReview={() => openReview()}
+        reviewCount={reviewQueue.length}
+        theme={theme}
+        userRole={currentUser.role}
+        onLockedFeature={(featureId) => setLockedFeatureModal(featureId)}
+        dashboardMode={dashboardMode}
+        onToggleBacktest={toggleBacktestMode}
+      />
+      )}
+      {!inNativeShell && !glass && (
       <BottomNav
         activePage={activePage}
         onNavigate={navigateTo}
@@ -4124,7 +4201,7 @@ const App: React.FC = () => {
         onClose={() => setLockedFeatureModal(null)}
       />
 
-      <main className={`flex-1 h-screen overflow-hidden transition-all duration-300 relative flex flex-col ${sidebarHidden ? 'lg:pl-0' : isSidebarCollapsed ? 'lg:pl-[88px]' : 'lg:pl-[240px]'} ${isNetworkSpectating ? '!ml-0' : ''} ${inNativeShell ? 'pb-0' : 'pb-[72px]'} lg:pb-0`}>
+      <main className={`flex-1 h-screen overflow-hidden transition-all duration-300 relative flex flex-col ${glass ? 'lg:pl-0' : sidebarHidden ? 'lg:pl-0' : isSidebarCollapsed ? 'lg:pl-[88px]' : 'lg:pl-[240px]'} ${isNetworkSpectating ? '!ml-0' : ''} ${inNativeShell ? 'pb-0' : glass ? (dockHides ? 'pb-0' : 'pb-[84px]') : 'pb-[72px] lg:pb-0'}`}>
         {/* SVG displacement filter pro liquid-glass edge refrakci (Stage 2).
             Nízká baseFrequency = velké hladké blobу (jemné lámání), ne wavy koupelnové sklo.
             scale řídí sílu ohybu — laditelné. Použito přes backdrop-filter: url(#liquid-glass). */}
@@ -4137,9 +4214,9 @@ const App: React.FC = () => {
           </filter>
         </svg>
         {/* Deník dne na desktopu: lišta odjede nahoru, deník zabere uvolněné místo. */}
-        <header data-boot="header" className={`absolute z-40 px-6 py-2 flex items-center justify-between transition-all duration-500 ease-out rounded-lg floating-glass-header header-clear ${sidebarHidden ? 'lg:left-6' : isSidebarCollapsed ? 'lg:left-[96px]' : 'lg:left-[264px]'} left-4 right-4 top-4 lg:top-6 lg:right-6 ${journalImmersive ? 'lg:-translate-y-[160%] lg:opacity-0 lg:pointer-events-none' : ''} ${isNetworkSpectating ? 'hidden' : ''}`}>
+        <header data-boot="header" className={`absolute z-40 px-6 py-2 flex items-center justify-between transition-all duration-500 ease-out rounded-lg ${glass ? 'at-bar border' : 'floating-glass-header header-clear'} ${glass || sidebarHidden ? 'lg:left-6' : isSidebarCollapsed ? 'lg:left-[96px]' : 'lg:left-[264px]'} left-4 right-4 top-4 lg:top-6 lg:right-6 ${journalImmersive ? 'lg:-translate-y-[160%] lg:opacity-0 lg:pointer-events-none' : ''} ${isNetworkSpectating ? 'hidden' : ''}`}>
           {/* Vizuál headeru dělá CSS: gradient tint + border + stín + lupa přes backdrop-filter:url(#liquid-glass). */}
-          <div className="flex items-center gap-3 relative z-10">
+          <div className={`flex items-center gap-3 relative z-10 `}>
             <button onClick={() => setIsSidebarOpen(true)} className="hidden p-2 hover:bg-white/10 rounded-lg"><Menu size={20} /></button>
             <div className="flex items-center gap-2.5 pr-1">
               <img
@@ -4161,6 +4238,13 @@ const App: React.FC = () => {
               {activePage === 'live' && 'LIVE'}
               {activePage === 'business' && 'Byznys'}
               {activePage === 'ai' && 'AI Coach'}
+              {glass && activePage === 'dashboard' && (() => {
+                // Podtitul jako v B2: kolik účtů je v přehledu a jak se seskupují (jen popisek).
+                const pool = contextAccounts.filter(a => a.status === 'Active' && a.type !== 'Backtest');
+                const n = filters.accounts.length ? pool.filter(a => filters.accounts.includes(a.id)).length : pool.length;
+                const word = n === 1 ? 'účet' : n > 1 && n < 5 ? 'účty' : 'účtů';
+                return <span className="block text-[11px] font-medium tracking-normal opacity-55">{n} {word} · {viewMode === 'combined' ? 'kombinovaně' : 'jednotlivě'}</span>;
+              })()}
             </h2>
             {dataRefreshSlow && (
               <span role="status" className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${theme !== 'light' ? 'bg-white/5 text-slate-300' : 'bg-slate-200/60 text-slate-500'}`}>
@@ -4263,7 +4347,10 @@ const App: React.FC = () => {
             </div>}
 
             {/* Filtr + přepínač režimu — vlastní skupina blízko u sebe */}
-            <div className="flex items-center gap-1.5">
+            <div className={`flex items-center ${glass ? 'gap-2' : 'gap-1.5'}`}>
+            {glass && (
+              <GlassButton size="lg" title="Rychlé hledání (⌘K)" aria-label="Rychlé hledání" icon={<Search />} className="w-12 !px-0" onClick={() => setPaletteOpen(true)} />
+            )}
             {/* Item 2: Filter Dropdown */}
             {<FilterDropdown
               filters={filters}
@@ -4284,9 +4371,16 @@ const App: React.FC = () => {
               historyLayoutMode={activePage === 'history' ? historyLayoutMode : undefined}
               setHistoryLayoutMode={activePage === 'history' ? setHistoryLayoutMode : undefined}
               grouped={false}
+              glass={glass}
             />}
 
             {/* Item 3: Theme Toggle Button */}
+            {glass ? (
+              <GlassButton size="lg" aria-label="Přepnout motiv" title="Přepnout motiv" className="w-12 !px-0"
+                icon={theme === 'light' ? <Sun /> : theme === 'oled' ? <Zap /> : <Moon />}
+                onPointerEnter={warmThemeTurn}
+                data-theme-toggle="" onClick={event => changeThemeWithTurn(theme === 'dark' ? 'light' : theme === 'light' ? 'oled' : 'dark', event.currentTarget)} />
+            ) : (
             <button
               onClick={() => {
                 let newTheme: 'dark' | 'light' | 'oled' = 'dark';
@@ -4302,6 +4396,7 @@ const App: React.FC = () => {
             >
               {theme === 'light' ? <Sun size={20} /> : (theme === 'oled' ? <Zap size={20} className="text-blue-500" /> : <Moon size={20} />)}
             </button>
+            )}
             </div>
           </div>
         </header>
@@ -4441,7 +4536,7 @@ const App: React.FC = () => {
             onRefresh={handleRefreshData}
             disabled={inNativeShell || !session || loading}
           >
-            <div className={`flex-1 overflow-x-hidden px-4 lg:px-8 pb-12 pt-[80px] ${journalImmersive ? 'lg:pt-6 lg:pb-6' : 'lg:pt-[96px]'} transition-[padding] duration-500 ease-out ${inNativeShell ? `native-page-scroll-content ${activePage === 'accounts' || activePage === 'live' ? 'native-page-scroll-content-extra' : ''}` : ''}`}>
+            <div className={`flex-1 overflow-x-hidden px-4 lg:px-8 ${dockHides ? 'pb-[calc(env(safe-area-inset-bottom,0px)+104px)]' : 'pb-12'} pt-[80px] ${journalImmersive ? 'lg:pt-6 lg:pb-6' : 'lg:pt-[96px]'} transition-[padding] duration-500 ease-out ${inNativeShell ? `native-page-scroll-content ${activePage === 'accounts' || activePage === 'live' ? 'native-page-scroll-content-extra' : ''}` : ''}`}>
               {syncError && (
                 <div className="mb-4 bg-red-500/10 border border-red-500/20 text-red-500 p-3 rounded-xl flex items-center gap-2 text-xs font-bold animate-pulse">
                   <AlertTriangle size={16} />
@@ -4804,7 +4899,7 @@ const App: React.FC = () => {
                       dailyReviews={dailyReviews}
                       appearance={appearance}
                       onAppearanceChange={(next) => { setAppearance(normalizeAppearance(next)); markPreferencesDirty(); }}
-                      onThemeChange={changeTheme}
+                      onThemeChange={changeThemeWithTurn}
                       onCreateAccount={(account) => updateAccountsLocally(prev => [...prev, account])}
 
                     />

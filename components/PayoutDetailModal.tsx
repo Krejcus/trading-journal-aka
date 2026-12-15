@@ -188,7 +188,7 @@ const PayoutDetailModal: React.FC<PayoutDetailModalProps> = ({
         <>
             <div className="fixed inset-0 z-[200] flex items-center justify-center overflow-y-auto bg-black/50 p-4" onClick={onClose}>
                 <div
-                    role="dialog" aria-modal="true" aria-label="Detail výplaty"
+                    role="dialog" aria-modal="true" aria-label="Detail výplaty" data-at-modal=""
                     onClick={(e) => e.stopPropagation()}
                     className="glass-modal grid max-h-[92vh] w-full max-w-[calc(100vw-32px)] gap-2.5 overflow-y-auto overscroll-contain p-2.5 sm:w-auto lg:grid-cols-[auto_270px]"
                 >

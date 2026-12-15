@@ -46,3 +46,7 @@ Bezpečný lokální návratový bod a postup obnovy jsou popsány v `BACKUP_RES
 ## Cloudové omezení
 
 Cloudový Codex může pracovat s kódem dostupným na GitHubu i při vypnutém Macu. Nemůže ale ovládat lokální Chrome, TradingView, načtený `extension/dist`, localhost ani soubory/commity, které nebyly pushnuté na GitHub.
+
+## Liquid Glass UI (skleněný vzhled)
+
+Pro práci se skleněnými komponentami (`components/liquid-glass`, vrstva `components/at-glass`) se řiď oficiálním návodem knihovny v `.claude/skills/liquid-glass/SKILL.md` a `references/components.md` + `references/layout.md` (kopie z github.com/bilalgursen/liquid-glass, složka skills/liquid-glass). Soubory v `components/liquid-glass/` se neupravují, jsou bajt po bajtu z upstreamu; přizpůsobení jen přes props, `className` a `--glass-tint`. Bezpečnostní pravidla tohoto souboru (LIVE, kopírka) mají přednost.

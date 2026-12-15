@@ -81,6 +81,26 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: skleněný vzhled (Liquid Glass UI) za přepínačem
+
+- Rozhodnutí Filipa: skleněný vzhled podle návodu knihovny Liquid Glass UI, v Nastavení →
+  Vzhled, **výchozí Vypnuto**. Přepínač i nastavení docku jsou v localStorage (pro každé
+  zařízení zvlášť). Vypnuto = appka beze změny, na LIVE sklo není nikdy (`useGlassActive`).
+- Co obsahuje (`components/at-glass/`): spodní dock s čočkou (výběr a pořadí stránek,
+  volitelné schovávání) místo bočního menu, lišta jako pilulka ve stylu docku, Filtry jako
+  GlassPopover, rychlé hledání ⌘K, toasty, skleněná tlačítka ve widgetech, Historii a Účtech,
+  matné karty (datové plochy podle návodu nejsou sklo), přepnutí motivu vlnou.
+- Nativní iPhone appka má dole dál systémovou lištu Applu, skleněný dock ani jeho nastavení
+  v ní nejsou.
+- Vlna motivu (`themeTurn.ts`): motiv se musí nastavit synchronně uvnitř `change` a po dobu
+  vlny nesmí přijít `resize`, jinak ji knihovna ukončí a motiv přeskočí najednou. Sklo se
+  proto obnovuje přes `refreshGlass()`.
+- Knihovna `components/liquid-glass` je aktualizovaná na aktuální upstream, beze změn; jen
+  v `glass-dialog.tsx` zůstává typová úprava z PR 103 (projekt nemá `strict`). Návod pro AI
+  je v `.claude/skills/liquid-glass`.
+- Neověřeno: přihlášená appka a výkon na skutečném iPhonu (měřeno v prohlížečích na Macu se
+  vzorovými daty). Skleněný vzhled Labu, Nastavení a Deníku zatím není hotový.
+
 ### 2026-12-13 — Claude: rychlejší přepínání Dashboard ↔ Historie a Filtry v Live
 
 - Problém (Filip): rychlé přepínání Dashboard ↔ Historie se seká (Účty ↔ Lab ne) a Filtry

@@ -1,5 +1,9 @@
 import { isLegacyJournalTrade } from '../lib/journalTradeFacts';
 import { buildTradeGroupIndex, explicitTradeMaster, journalDisplayBalance, isCombinedTrade, tradeAccountLabel, tradeGroupMembers, tradeEstimateNotice } from '../lib/tradeHistoryPresentation';
+import { GlassButton } from './liquid-glass/glass-button';
+import { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator, GlassMenuTrigger } from './liquid-glass/glass-menu';
+import { useGlassActive } from './at-glass/glassMode';
+import { Checkbox } from './liquid-glass/controls/Checkbox';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { QuantumSpinner } from './QuantumLoader';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -141,6 +145,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
   viewMode, setViewMode, enrichSignal, userMistakes = [],
 }) => {
   const isDark = theme !== 'light';
+  const glassUi = useGlassActive();
   const targetCurrency = user.currency || 'USD';
 
   const formatValue = (trade: Trade, mode: PnLDisplayMode = pnlDisplayMode, bal?: number, rr?: number, sign: boolean = true) => {
@@ -987,6 +992,72 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
       />
 
       {/* Multi-Select Toolbar */}
+      {glassUi ? (
+        // Skleněný vzhled podle návodu Liquid Glass UI: jeden 40px řádek, tlačítka 8 px od sebe,
+        // přepínací filtry jako tlačítka (zapnuté = tónované), menu ⋯ = GlassMenu s volbou zobrazení.
+        // Stejné stavy a handlery jako klasická lišta.
+        <div className="flex flex-wrap items-center gap-2 mb-4 px-2">
+          {!isMultiSelectMode && enrichCount > 0 && (
+            <GlassButton aria-pressed={enrichFilter} material={enrichFilter ? 'tinted' : 'clear'} className={enrichFilter ? 'bg-amber-500 text-white' : ''}
+              icon={<Sparkles />} title="Zobrazit jen importované obchody bez screenshotu/konfluence"
+              onClick={() => { setEnrichFilter(v => !v); setCopierReviewFilter(false); }}>K doplnění ({enrichCount})</GlassButton>
+          )}
+          {!isMultiSelectMode && onUpdateTrade && sortedTrades.length > 0 && (
+            <GlassButton icon={<CalendarRange />} title="Projít obchody týdne v jednom grafu a rychle je ohodnotit" onClick={() => setWeeklyReviewOpen(true)}>Review týdne</GlassButton>
+          )}
+          {!isMultiSelectMode && copierReviewCount > 0 && (
+            <GlassButton aria-pressed={copierReviewFilter} material={copierReviewFilter ? 'tinted' : 'clear'} className={copierReviewFilter ? 'bg-indigo-600 text-white' : ''}
+              icon={<Inbox />} title="Zobrazit jen automatické drafty z kopírky"
+              onClick={() => { setCopierReviewFilter(value => !value); setEnrichFilter(false); }}>Nezkontrolované ({copierReviewCount})</GlassButton>
+          )}
+          {!isMultiSelectMode && invalidCount > 0 && (
+            <GlassButton aria-pressed={showInvalid} aria-expanded={showInvalid} material={showInvalid ? 'tinted' : 'clear'} className={showInvalid ? 'bg-amber-500 text-slate-950' : ''}
+              icon={<AlertTriangle />} title={`Neplatné obchody a obchody mimo plán: ${invalidCount}, celkem ${usd(invalidPnl)}`}
+              onClick={() => setShowInvalid(value => !value)}>Mimo plán ({invalidCount})</GlassButton>
+          )}
+          {!isMultiSelectMode && enrichFilter && enrichCount > 0 && (
+            <GlassButton material="tinted" className="bg-emerald-600 text-white" icon={<ChevronRight />} title="Projít nedoplněné obchody jeden po druhém" onClick={startWizard}>Doplnit postupně</GlassButton>
+          )}
+          {!isMultiSelectMode && toolbarStatus && <div className="ml-auto">{toolbarStatus}</div>}
+          {!isMultiSelectMode && (
+            <div className={toolbarStatus ? '' : 'ml-auto'}>
+              <GlassMenu>
+                <GlassMenuTrigger aria-label="Další akce" title="Další akce" className="w-10 !h-10 !px-0"><MoreHorizontal /></GlassMenuTrigger>
+                <GlassMenuContent side="bottom" align="end" className="min-w-56">
+                  {setViewMode && (
+                    <>
+                      <GlassMenuGroup>
+                        <GlassMenuLabel>Zobrazení</GlassMenuLabel>
+                        <GlassMenuRadioGroup value={viewMode} onValueChange={v => setViewMode(v as 'grid' | 'table')}>
+                          <GlassMenuRadioItem value="grid">Mřížka</GlassMenuRadioItem>
+                          <GlassMenuRadioItem value="table">Tabulka</GlassMenuRadioItem>
+                        </GlassMenuRadioGroup>
+                      </GlassMenuGroup>
+                      <GlassMenuSeparator />
+                    </>
+                  )}
+                  <GlassMenuItem onSelect={() => setIsMultiSelectMode(true)}><CheckSquare />Vybrat více</GlassMenuItem>
+                  {menuItems?.map(item => (
+                    <GlassMenuItem key={item.id} onSelect={item.onSelect}><item.icon />{item.label}</GlassMenuItem>
+                  ))}
+                </GlassMenuContent>
+              </GlassMenu>
+            </div>
+          )}
+          {isMultiSelectMode && <GlassButton onClick={clearSelection}>Zrušit výběr</GlassButton>}
+          {isMultiSelectMode && (
+            <>
+              <GlassButton onClick={toggleSelectAll}>{selectedTradeIds.size === visibleTrades.length ? 'Zrušit vše' : 'Vybrat vše'}</GlassButton>
+              {selectedTradeIds.size > 0 && enrichFilter && onUpdateTrade && (
+                <GlassButton icon={<Sparkles />} title="Přidat chyby/tagy najednou k vybraným importovaným obchodům" onClick={() => setBulkTagOpen(true)}>Hromadně otagovat ({selectedTradeIds.size})</GlassButton>
+              )}
+              {selectedTradeIds.size > 0 && (
+                <GlassButton material="tinted" className="bg-rose-600 text-white" icon={<Trash2 />} onClick={handleDeleteSelected}>Smazat vybrané ({selectedTradeIds.size})</GlassButton>
+              )}
+            </>
+          )}
+        </div>
+      ) : (
       <div className="flex items-center gap-3 mb-4 px-2">
         {!isMultiSelectMode && enrichCount > 0 && (
           <button
@@ -1168,6 +1239,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
           </>
         )}
       </div>
+      )}
 
       {/* Neplatné / mimo plán — po dnech (agregát, jen PnL). NAD gridem: dole
           byla s infinite scrollem nedosažitelná (nové karty ji odsouvaly) a obchod
@@ -1289,6 +1361,7 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
                 }}
                 onPointerLeave={() => { if (pasteTargetRef.current?.id === trade.id) pasteTargetRef.current = null; }}
                 onFocus={() => { void prefetchJournalDetail(trade).catch(() => undefined); }}
+                data-at-card=""
                 className={`group relative flex flex-col md:flex-row h-auto md:h-56 rounded-lg border overflow-hidden transition-[border-color,box-shadow,background-color] duration-200 cursor-pointer ${glowClass} glass-panel ${
                   selectedTradeIds.has(trade.id) ? 'ring-2 ring-cyan-400' : ''
                 }`}
@@ -1307,12 +1380,17 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
                       toggleTradeSelection(trade.id);
                     }}
                   >
+                    {glassUi ? (
+                      // Klik zachytí obal (stejný handler jako dřív), zaškrtávátko jen ukazuje stav.
+                      <span className="pointer-events-none"><Checkbox theme={isDark ? 'dark' : 'light'} label="" checked={selectedTradeIds.has(trade.id)} /></span>
+                    ) : (
                     <input
                       type="checkbox"
                       checked={selectedTradeIds.has(trade.id)}
                       onChange={() => {}}
                       className="w-5 h-5 cursor-pointer accent-cyan-500"
                     />
+                    )}
                   </div>
                 )}
 
@@ -1494,19 +1572,23 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
           })}
         </div>
       ) : (
-        <div className={`rounded-lg border overflow-hidden bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
+        <div data-at-panel="" className={`rounded-lg border overflow-hidden bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-[var(--bg-page)] border-b border-[var(--border-subtle)]">
                   {isMultiSelectMode && (
                     <th className="px-4 py-4 w-12">
+                      {glassUi ? (
+                        <Checkbox theme={isDark ? 'dark' : 'light'} size="sm" label="" checked={selectedTradeIds.size === visibleTrades.length && visibleTrades.length > 0} onChange={() => toggleSelectAll()} />
+                      ) : (
                       <input
                         type="checkbox"
                         checked={selectedTradeIds.size === visibleTrades.length && visibleTrades.length > 0}
                         onChange={toggleSelectAll}
                         className="w-4 h-4 cursor-pointer accent-cyan-500"
                       />
+                      )}
                     </th>
                   )}
                   <th className="px-6 py-4 text-[11px] font-semibold text-slate-500">Vizual</th>
@@ -1556,12 +1638,16 @@ const TradeHistory: React.FC<TradeHistoryProps> = ({
                               toggleTradeSelection(trade.id);
                             }}
                           >
+                            {glassUi ? (
+                              <span className="pointer-events-none"><Checkbox theme={isDark ? 'dark' : 'light'} size="sm" label="" checked={selectedTradeIds.has(trade.id)} /></span>
+                            ) : (
                             <input
                               type="checkbox"
                               checked={selectedTradeIds.has(trade.id)}
                               onChange={() => {}}
                               className="w-4 h-4 cursor-pointer accent-cyan-500"
                             />
+                            )}
                           </div>
                         </td>
                       )}

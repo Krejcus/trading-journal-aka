@@ -1,6 +1,8 @@
 
 import React from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { useGlassActive } from './at-glass/glassMode';
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './liquid-glass/glass-dialog';
 import { AlertTriangle, X, Trash2 } from 'lucide-react';
 
 interface ConfirmationModalProps {
@@ -27,6 +29,8 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
     theme
 }) => {
     const isDark = theme !== 'light';
+    // Skleněný vzhled (pokus B2): stejný dialog jako tekuté sklo; mimo LIVE (App tam třídu .at-glass sundá).
+    const glass = useGlassActive();
 
     const overlayVariants = {
         hidden: { opacity: 0 },
@@ -72,6 +76,23 @@ const ConfirmationModal: React.FC<ConfirmationModalProps> = ({
     };
 
     const styles = getVariantStyles();
+
+    if (glass) {
+        // Potvrzení i zrušení vedou na stejné callbacky jako dřív.
+        return (
+            <GlassDialog alert open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
+                <GlassDialogContent className="z-[300]">
+                    <GlassDialogTitle>{title}</GlassDialogTitle>
+                    <GlassDialogDescription>{message}</GlassDialogDescription>
+                    <GlassDialogFooter>
+                        <GlassDialogClose>{cancelText}</GlassDialogClose>
+                        {/* Potvrzení akce, kterou si uživatel sám zvolil (i smazání), je podle návodu hlavní akce: solid. */}
+                        <GlassDialogClose variant="solid" onClick={() => onConfirm()}>{confirmText}</GlassDialogClose>
+                    </GlassDialogFooter>
+                </GlassDialogContent>
+            </GlassDialog>
+        );
+    }
 
     if (!isOpen) return null;
 

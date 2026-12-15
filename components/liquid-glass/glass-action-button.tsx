@@ -27,11 +27,11 @@
 // A label that is plain text changes letter by letter, each coming out of a blur and the dark;
 // any other label rises in as one piece.
 //
-// `sweep` is for the one action that turns the whole page (Publish, Pay, Sign in): the page leans
-// in towards where the band will come from (the top of the screen, unless `from` says otherwise)
-// while the action runs, and when it succeeds a band of colour crosses the screen with the next
-// page behind it. It is `sweepPage` of glass-sweep.ts, called from the button, which is left as
-// it is, live, while the page leans in:
+// `sweep` is for the one action that turns the whole page (Publish, Pay, Sign in): when it
+// succeeds a wave of colour gathers where it will leave from (the top of the screen, unless
+// `from` says otherwise), drawing the page a little towards it, and crosses the screen with the
+// next page behind it. It is `sweepPage` of glass-sweep.ts, called from the button, which is left
+// as it is, live, all the while:
 //
 //   <GlassActionButton
 //     pendingLabel="Publishing"
