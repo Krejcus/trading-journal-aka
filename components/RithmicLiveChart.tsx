@@ -17,6 +17,7 @@ import { type LiveAccountBarData } from './LiveAccountBar';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import LiveRiskChip from './risk/LiveRiskChip';
 import { riskLimitLeft } from './risk/riskView';
+import { publishChartRiskWindows } from '../lib/liveRiskWindows';
 import { buildLiveStatusStrip } from '../services/liveStatusStrip';
 import type { Trade } from '../types';
 import { useJournalLiveFills } from '../hooks/useJournalLiveFills';
@@ -60,6 +61,9 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
   // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
   const realAccountBar = useRithmicAccountBar(trading);
+  // Okna z pravidel dne pro šrafování v grafu (jen zobrazení).
+  const riskStatus = trading.risk?.status ?? null;
+  useEffect(() => { if (riskStatus) publishChartRiskWindows(riskStatus); }, [riskStatus]);
   // Čip pravidel dne: místo v hlavičce dodá obrazovka (stabilní ref), čip se kreslí portálem (vlastní odpočet).
   const [riskSlot, setRiskSlot] = useState<HTMLElement | null>(null);
   const riskSlotRef = useCallback((node: HTMLElement | null) => setRiskSlot(node), []);

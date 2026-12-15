@@ -7,6 +7,7 @@ import LiveAccountBar, { liveLimitLinePrices, type LiveAccountBarData } from './
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import LiveRiskChip from './risk/LiveRiskChip';
 import { riskLimitLeft } from './risk/riskView';
+import { publishChartRiskWindows } from '../lib/liveRiskWindows';
 import type { BacktestChartOrderLine } from '../services/backtestOrderLines';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
 import type { LiveDeskPhoneChartSlots } from './LiveDesk';
@@ -127,6 +128,9 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
   // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
   const realAccountBar = useRithmicAccountBar(trading);
+  // Okna z pravidel dne pro šrafování v grafu (jen zobrazení).
+  const riskStatus = trading.risk?.status ?? null;
+  useEffect(() => { if (riskStatus) publishChartRiskWindows(riskStatus); }, [riskStatus]);
   const accountBar = accountBarProp ?? realAccountBar;
   // Rozsah tohoto zařízení (určila ho služba při spárování a sama ho vynucuje): obrazovka podle něj jen NENABÍZÍ,
   // co by služba stejně odmítla — aby se o odmítnutí člověk nedozvěděl až po klepnutí v nouzi.

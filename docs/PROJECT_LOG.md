@@ -81,6 +81,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: obchodní okna vidět v LIVE grafu
+
+- Zapnutá okna z pravidel dne se v grafu ukazují: dnešek mimo okna šrafovaně (pražský čas) + značka začátku okna,
+  PC i telefon (`components/risk/RiskWindowsLayer.tsx`, `lib/liveRiskWindows.ts`). Jen dnešek: dnešní pravidla na
+  minulé dny neplatila. Svíčky 4h a delší bez šrafy. Vypnout jde v nastavení automatiky grafu. Jen web, bez služby.
+- V PR 103 tahle část z ukázky chyběla a při předání to nezaznělo; našel to Filip.
+
 ### 2026-12-14 — Claude: pravidla dne (Risk a okna) ve službě a v LIVE
 
 - **Co:** služba na Macu hlídá pravidla dne (`services/rithmic/riskRules.ts`): denní ztráta (vždy zámek), max obchodů
