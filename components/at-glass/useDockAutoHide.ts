@@ -80,7 +80,7 @@ export function useDockAutoHide(enabled: boolean, nav: RefObject<HTMLElement | n
   }, [enabled, page, reveal]);
 
   // Skleněné „…“ si pozadí pod sebou vyfotí i mimo obrazovku a po vyjetí by drželo starý snímek
-  // (v Safari vidět jako světlý pruh). Knihovna snímek obnoví na událost resize: jednou během
+  // (v Safari vidět jako světlý pruh). Snímek obnoví refreshGlass: jednou během
   // vyjíždění a jednou po dosednutí (přechod .at-dock trvá 420 ms).
   const wasHidden = useRef(false);
   useEffect(() => {

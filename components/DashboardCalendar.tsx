@@ -1,5 +1,5 @@
 import AtButton from './at-glass/AtButton';
-import { Switch } from './liquid-glass/controls/Switch';
+import { Switch } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';

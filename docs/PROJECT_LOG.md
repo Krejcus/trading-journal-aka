@@ -81,6 +81,21 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: opravy skleněného vzhledu po kontrole od Codexu
+
+- Všech pět nálezů kontroly PR 106 v kódu sedělo. **Sklo se stahuje až zapnuté:** appka bere prvky
+  z `components/at-glass/glassUi.ts`, skutečný kód je v `kit.ts` a načítá ho jen `glassMode.ts`. Nikdy neimportuj
+  `components/liquid-glass` přímo ze stránek (hlídá `tests/glassFixes.test.ts`); výjimka je panel Risk na LIVE.
+  Vstupní balík po gzipu 475 → 284 kB (před sklem 281), LIVE i se sdílenými částmi zhruba jako před sklem.
+- LIVE si engine skla stahuje dál kvůli panelu Risk, i s vypnutým vzhledem. Tak to bylo už před PR 106.
+- `useGlassMode`/`useGlassActive` jsou true až po stažení balíku. Při startu se zapnutým sklem appka čeká za úvodním
+  logem (`BootTransition waitFor`), ať neproblikne běžný vzhled; nejvýš 3 s, pak naběhne běžný a sklo se doplní.
+  Start na LIVE na sklo nečeká. Nastavení má
+  jeden zdroj a jeden posluchač `storage`; přepínač v Nastavení čte `useGlassWanted`.
+- `refreshGlass()` už neposílá `resize`, ale mění `data-theme` na skrytém prvku (engine ho v `<body>` sleduje).
+- Rychlé hledání nabízí účty podle `accountsForDashboardMode` (stejná funkce jako dashboard) a stránky podle `canAccess`.
+- Dock: první kliknutí přepíná hned, další do 600 ms čekají 240 ms. Kratší hodnoty (350/140) sérii kliků zhoršily.
+
 ### 2026-12-15 — Claude: služba Rithmic sama přechází na další kontrakt (rolování)
 
 - **Problém:** Filip viděl v LIVE grafu jiné svíčky než na TradingView. Ověřeno na 139 minutách

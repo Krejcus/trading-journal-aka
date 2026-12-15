@@ -1,9 +1,7 @@
 import { isLegacyJournalTrade } from '../lib/journalTradeFacts';
 import { buildTradeGroupIndex, explicitTradeMaster, journalDisplayBalance, isCombinedTrade, tradeAccountLabel, tradeGroupMembers, tradeEstimateNotice } from '../lib/tradeHistoryPresentation';
-import { GlassButton } from './liquid-glass/glass-button';
-import { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator, GlassMenuTrigger } from './liquid-glass/glass-menu';
+import { GlassButton, GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator, GlassMenuTrigger, Checkbox } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
-import { Checkbox } from './liquid-glass/controls/Checkbox';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { QuantumSpinner } from './QuantumLoader';
 import { motion, AnimatePresence } from 'framer-motion';

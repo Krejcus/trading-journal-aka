@@ -2,7 +2,7 @@
 // když je zapnutý Skleněný vzhled. Stejné položky, zámky a chování jako Sidebar/BottomNav.
 // Podle návodu Liquid Glass UI: tělo je obyčejný panel, sklo jen na ovládání
 // (navigace = GlassTabs s klouzající čočkou, „…“ = GlassMenu). V nativní iPhone appce se nepoužívá.
-import { startTransition, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useTransition, type ReactNode } from 'react';
 import {
   Bot, Briefcase, ClipboardCheck, FlaskConical, Globe, History, LayoutDashboard, Layers, Lock, Microscope, MoreHorizontal,
   NotebookPen, Radio, RadioTower, Settings, Wallet,
@@ -10,6 +10,7 @@ import {
 import type { UserRole } from '../../types';
 import { isLocked } from '../../utils/featureGating';
 import { PHONE_DOCK_LIMIT, dockAutoHides, useDockPrefs } from './dockPrefs';
+import { switchDelay } from './switchDelay';
 import { useDockAutoHide } from './useDockAutoHide';
 import { GlassTabs } from '../liquid-glass/glass-tabs';
 import { GlassMenu, GlassMenuContent, GlassMenuItem, GlassMenuSeparator, GlassMenuTrigger } from '../liquid-glass/glass-menu';
@@ -61,19 +62,26 @@ export default function GlassDock({ activePage, onNavigate, onLiveIntent, onRevi
   const chosen = isBacktest ? all : all.filter(i => !prefs.hidden.includes(i.id));
   const main = wide ? chosen : chosen.slice(0, PHONE_DOCK_LIMIT);
   const more = all.filter(i => !main.includes(i));
-  // Rychlé překlikávání: čočka se posune hned (vlastní stav), ale stránka se přepne až když
-  // klikání na chvíli ustane, a jako přerušitelný přechod (startTransition). Při sérii kliků se tak
-  // vykreslí jen poslední cíl a těžké připojení stránky nepadne do snímků animace čočky.
+  // Čočka se posune hned (vlastní stav `pending`). Jedno kliknutí přepne stránku v příštím snímku;
+  // při rychlém překlikávání se čeká, až klikání na chvíli ustane, ať se vykreslí jen poslední cíl.
+  // Přepnutí je přerušitelný přechod, těžké vykreslení stránky tak neblokuje animaci čočky.
   const [pending, setPending] = useState<string | null>(null);
+  const [switching, startSwitch] = useTransition();
   const timer = useRef<number | undefined>(undefined);
+  const lastClick = useRef(-Infinity);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  useEffect(() => { setPending(null); }, [activePage]);
+  // Hotovo (nebo přepnutí appka odmítla): čočka patří zase skutečné stránce. Dokud čeká další klik, zůstává na něm.
+  useEffect(() => { if (!switching && timer.current === undefined) setPending(null); }, [activePage, switching]);
   const go = (id: string) => {
     window.clearTimeout(timer.current);
+    timer.current = undefined;
     if (isLocked(id, userRole)) { setPending(null); onLockedFeature?.(id); return; }
-    if (id === activePage) { setPending(null); return; }
+    if (id === activePage && !switching) { setPending(null); return; }
     setPending(id);
-    timer.current = window.setTimeout(() => startTransition(() => onNavigate(id)), 140);
+    const now = performance.now();
+    const delay = switchDelay(now - lastClick.current);
+    lastClick.current = now;
+    timer.current = window.setTimeout(() => { timer.current = undefined; startSwitch(() => onNavigate(id)); }, delay);
   };
   const shownPage = pending ?? activePage;
   const value = main.some(i => i.id === shownPage) ? shownPage : null;

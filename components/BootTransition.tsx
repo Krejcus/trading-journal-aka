@@ -26,12 +26,17 @@ function visibleTarget(selector: string): HTMLElement | null {
   return rect.width > 0 && rect.bottom > 0 && rect.top < window.innerHeight ? element : null;
 }
 
-export default function BootTransition({ allowFlight, onDone }: { allowFlight: boolean; onDone: () => void }) {
+export default function BootTransition({ allowFlight, onDone, waitFor }: {
+  allowFlight: boolean; onDone: () => void;
+  /** Na co ještě počkat, než se appka odkryje (skleněný vzhled při startu). */
+  waitFor?: () => Promise<void>;
+}) {
   const overlayRef = useRef<HTMLDivElement>(null);
   const pulseRef = useRef<HTMLDivElement>(null);
   const logoRef = useRef<HTMLImageElement>(null);
   const doneRef = useRef(onDone);
   doneRef.current = onDone;
+  const waitRef = useRef(waitFor);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -52,10 +57,16 @@ export default function BootTransition({ allowFlight, onDone }: { allowFlight: b
     };
 
     if (reducedMotion() || typeof logo.animate !== 'function') {
-      root.classList.remove('boot-pre');
-      const fade = overlay.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards' });
-      const timer = window.setTimeout(finish, 200);
-      return () => { cancelled = true; window.clearTimeout(timer); fade?.cancel(); };
+      let fade: Animation | undefined;
+      let timer: number | undefined;
+      const reveal = () => {
+        if (cancelled) return;
+        root.classList.remove('boot-pre');
+        fade = overlay.animate?.([{ opacity: 1 }, { opacity: 0 }], { duration: 180, fill: 'forwards' });
+        timer = window.setTimeout(finish, 200);
+      };
+      if (waitRef.current) { root.classList.add('boot-pre'); void waitRef.current().then(reveal, reveal); } else reveal();
+      return () => { cancelled = true; root.classList.remove('boot-pre'); window.clearTimeout(timer); fade?.cancel(); };
     }
 
     root.classList.add('boot-pre');
@@ -81,6 +92,7 @@ export default function BootTransition({ allowFlight, onDone }: { allowFlight: b
 
     void (async () => {
       // Logo se točí, dokud se appka pod ním nedokreslí.
+      await waitRef.current?.();
       await whenFramesSettle();
       if (cancelled) return;
       // Dotočit do svislé polohy.

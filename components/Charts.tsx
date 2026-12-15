@@ -8,7 +8,7 @@ import {
 } from 'recharts';
 import { EquityPoint, TradeStats } from '../types';
 import { Info, Calendar, Clock, ShieldCheck, Activity } from 'lucide-react';
-import { Switch } from './liquid-glass/controls/Switch';
+import { Switch } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import { thumbSmall } from '../services/imageUrlService';
 import { downsampleEquityPoints } from '../lib/equityDownsample';

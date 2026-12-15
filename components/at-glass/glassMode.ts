@@ -9,37 +9,97 @@
 //  4. Pozadí statické, v klidu žádná animace, žádný animovaný Badge.
 import { useSyncExternalStore } from 'react';
 
-const KEY = 'alphatrade.glassB2';
-const listeners = new Set<() => void>();
+import { installKit } from './glassUi';
 
-function read(): boolean {
+const KEY = 'alphatrade.glassB2';
+
+// Jeden zdroj pro celou appku: nastavení se čte z localStorage jednou při startu, dál se mění jen
+// tady (přepínačem nebo událostí `storage` z jiné karty) a komponenty ho jen odebírají.
+let wanted = readWanted();   // co si uživatel zapnul
+let ready = false;           // balík skla (./kit) je stažený
+let suppressed = false;      // appka je na LIVE
+// Start appky se zapnutým sklem: dokud se balík stahuje, appka zůstane za úvodním logem, ať neproblikne
+// běžný vzhled. Nejvýš START_WAIT ms od chvíle, kdy je jinak připravená, pak naběhne v běžném vzhledu
+// a sklo se doplní po stažení. START_LIMIT je pojistka pro start, který na sklo nečeká (LIVE).
+const START_WAIT = 3000;
+const START_LIMIT = 15000;
+let starting = false;
+const listeners = new Set<() => void>();
+const emit = () => listeners.forEach(l => l());
+const subscribe = (cb: () => void) => { listeners.add(cb); return () => { listeners.delete(cb); }; };
+const no = () => false;
+
+function readWanted(): boolean {
   try { return localStorage.getItem(KEY) === '1'; } catch { return false; }
+}
+
+let markStarted = () => {};
+const started = new Promise<void>(resolve => {
+  markStarted = () => { resolve(); if (starting) { starting = false; emit(); } };
+});
+/** Hotovo, až je při startu jasné, v jakém vzhledu se appka ukáže (s vypnutým sklem hned). */
+export function whenGlassSettled(): Promise<void> {
+  if (!starting) return Promise.resolve();
+  setTimeout(markStarted, START_WAIT);
+  return started;
+}
+
+let loading = false;
+/** Stáhne skleněný balík. Dokud není, appka běží v běžném vzhledu; výpadek sítě zkusí ještě dvakrát. */
+function loadKit(retries = 2) {
+  if (ready || loading) return;
+  loading = true;
+  import('./kit').then(
+    kit => { installKit(kit); loading = false; ready = true; emit(); markStarted(); },
+    error => {
+      loading = false;
+      markStarted();
+      if (retries > 0 && wanted) setTimeout(() => loadKit(retries - 1), 4000);
+      else console.warn('[glass] Skleněný vzhled se nepodařilo stáhnout, zůstává běžný vzhled.', error);
+    },
+  );
+}
+
+function setWanted(on: boolean) {
+  if (on) loadKit();
+  if (wanted === on) return;
+  wanted = on;
+  emit();
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', e => { if (e.key === KEY || e.key === null) setWanted(readWanted()); });
+  if (wanted) { starting = true; setTimeout(markStarted, START_LIMIT); loadKit(); }
 }
 
 export function setGlassMode(on: boolean) {
   try { localStorage.setItem(KEY, on ? '1' : '0'); } catch { /* soukromý režim */ }
-  listeners.forEach(l => l());
+  setWanted(on);
 }
 
-/** Zapnutý skleněný vzhled (výchozí vypnuto = appka přesně jako dnes). */
+/** Co má uživatel nastavené (pro přepínač v Nastavení), i když se balík ještě stahuje. */
+export function useGlassWanted(): boolean {
+  return useSyncExternalStore(subscribe, () => wanted, no);
+}
+
+/** Zapnutý a stažený skleněný vzhled (výchozí vypnuto = appka přesně jako dnes). */
 export function useGlassMode(): boolean {
-  return useSyncExternalStore(
-    cb => { listeners.add(cb); const s = (e: StorageEvent) => { if (e.key === KEY) cb(); }; addEventListener('storage', s); return () => { listeners.delete(cb); removeEventListener('storage', s); }; },
-    read,
-    () => false,
-  );
+  return useSyncExternalStore(subscribe, () => wanted && ready, no);
+}
+
+/** Start, kdy se ještě neví, jestli sklo stihne naběhnout: navigaci zatím nekreslit. */
+export function useGlassStarting(): boolean {
+  return useSyncExternalStore(subscribe, () => starting, no);
 }
 
 /** App hlásí, že je na LIVE: tam sklo není nikdy (INV-UI). */
-let suppressed = false;
 export function setGlassSuppressed(v: boolean) {
   if (suppressed === v) return;
   suppressed = v;
-  listeners.forEach(l => l());
+  emit();
 }
-/** Skleněný vzhled je opravdu aktivní: zapnutý a appka zrovna není na LIVE. */
+
+/** Skleněný vzhled je opravdu aktivní: zapnutý, stažený a appka zrovna není na LIVE. */
 export function useGlassActive(): boolean {
-  const on = useGlassMode();
-  const off = useSyncExternalStore(cb => { listeners.add(cb); return () => { listeners.delete(cb); }; }, () => suppressed, () => false);
-  return on && !off;
+  return useSyncExternalStore(subscribe, () => wanted && ready && !suppressed, no);
 }
