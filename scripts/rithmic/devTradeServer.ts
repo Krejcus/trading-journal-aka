@@ -42,6 +42,8 @@ import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTr
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
 import { signPriceAlertWatchRequest } from '../../server/priceAlertWatchKey';
+import { RiskGuard } from '../../services/rithmic/riskRules';
+import { fileRiskStore } from '../../services/rithmic/riskFileStore';
 import { LocalExec, type LocalExecCommand, type LocalExecResult, type LocalExecRoute, type ServerPriceUse, type ReplaceMarkerValue } from '../../services/rithmic/localExec';
 import type { ProtectionState, ProtectionStore } from '../../services/rithmic/rithmicProtection';
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
@@ -1637,6 +1639,119 @@ async function main(): Promise<void> {
       return { name, closedPnl: typeof pnl?.closedPnl === 'number' ? pnl.closedPnl : null, problem: closeBlockedFor(name), ...(moneyOf(id) ?? {}), ...(rmsStatus ? { rmsStatus } : {}) };
     });
   };
+  // Pravidla dne (záložka Risk, 14. 12. 2026): hlídá je jen služba. Blokují nový vstup z grafu a vstup leadera, nikdy
+  // výstupy ani kopie followerů (services/rithmic/riskRules.ts). Nečitelný soubor = odložen, den zamčený, výchozí pravidla.
+  const riskFile = join(results, `risk-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);
+  let riskBroadcast: ReturnType<typeof setTimeout> | null = null;
+  const riskAccounts = (): string[] => (ALL_ACCOUNTS ? accountNames() : [defaultName()].filter((name): name is string => !!name));
+  const pushRisk = () => {
+    if (riskBroadcast) return;
+    riskBroadcast = setTimeout(() => { riskBroadcast = null; broadcast({ type: 'risk', status: risk.status(riskAccounts()) }); }, 50);
+  };
+  /** Kopie followera zapnuté kopírky se do obchodů dne nepočítá (jeden obchod skupiny = jeden obchod). */
+  const riskCounts = (account: string): boolean => {
+    const status = copier?.status();
+    if (!status?.armedGroupId) return true;
+    const group = status.groups.find((item) => item.id === status.armedGroupId);
+    return !group?.followers.some((follower) => follower.account === account);
+  };
+  const risk = new RiskGuard({
+    store: fileRiskStore(riskFile),
+    pointValue: () => (typeof ref?.pointValue === 'number' && ref.pointValue > 0 ? ref.pointValue : null),
+    money: (account) => {
+      const id = account === defaultName() ? chartId() : idOfName(account);
+      const money = id === undefined || id < 0 ? null : broker.accountMoney?.(id) ?? null;
+      return money ? { closedPnl: money.closedPnl, cash: money.cash, minBalance: money.minBalance, at: money.at } : null;
+    },
+    counts: riskCounts,
+    onChange: () => pushRisk(),
+    // Za běžícího příkazu ruší až pravidelná kontrola (5 s) — rušení nesmí souběžet s rozběhnutým zápisem.
+    onLock: () => { if (activeCommands === 0) void cancelPendingEntriesForLock(); },
+    log: (line) => console.log(line),
+  });
+  const riskGate = (account: string | null | undefined): string | null => risk.entryProblem(account ?? defaultName() ?? '?');
+  /**
+   * Pravidla dne při přijetí vstupu / výměny čekajícího vstupu: množství, vzdálenost SL a riziko otevřené pozice k jejím
+   * SL (přikoupení). Účet řízený kopírkou jako follower vstup odmítá sám — kopie followerů pravidla nefiltrují.
+   */
+  const riskAcceptProblem = (target: string | null | undefined, command: LocalExecCommand, targetExec: LocalExec): string | null => {
+    if (!((command.op === 'entry' && !command.reduceOnly) || command.op === 'replace-entry')) return null;
+    if (copier?.managedAccount(target ?? '')?.kind === 'copy') return null;
+    const pv = typeof ref?.pointValue === 'number' && ref.pointValue > 0 ? ref.pointValue : null;
+    const execView = targetExec.state();
+    const position = execView.positions.find((item) => item.symbol === CONTRACT && item.netQuantity !== 0);
+    const stops = execView.orders.filter((order) => order.symbol === CONTRACT && order.role === 'stop' && order.status === 'working' && typeof order.price === 'number');
+    const avg = position?.averagePrice ?? null;
+    const covered = stops.reduce((sum, order) => sum + (order.quantity - (order.filledQuantity ?? 0)), 0);
+    const openRiskUsd = !position ? 0 : pv === null || avg == null || covered < Math.abs(position.netQuantity) ? null
+      : stops.reduce((sum, order) => sum + Math.max(0, (position.netQuantity > 0 ? avg - order.price! : order.price! - avg)) * (order.quantity - (order.filledQuantity ?? 0)) * pv, 0);
+    let quantity = 0, stopDistancePoints: number | null = null;
+    if (command.op === 'entry') {
+      const basis = command.orderType === 'Limit' ? command.limitPrice : command.orderType === 'Stop' ? command.triggerPrice : (command.referencePrice ?? freshPrice(Date.now(), 'entry') ?? undefined);
+      quantity = command.quantity;
+      stopDistancePoints = typeof command.stopPrice === 'number' && typeof basis === 'number' ? Math.abs(basis - command.stopPrice) : null;
+    } else if (command.op === 'replace-entry') {
+      // Výměna čekajícího vstupu (nová cena / SL): stejné množství, nová vzdálenost SL (oponentura, replace-entry).
+      const pending = execView.orders.find((order) => order.orderId === command.orderId);
+      const entryPrice = command.price ?? pending?.price;
+      const stopPrice = command.stopPrice ?? pending?.plannedStop;
+      quantity = pending ? pending.quantity - (pending.filledQuantity ?? 0) : 0;
+      stopDistancePoints = typeof entryPrice === 'number' && typeof stopPrice === 'number' ? Math.abs(entryPrice - stopPrice) : null;
+    }
+    return risk.entryProblem(target ?? '?', { quantity, stopDistancePoints, openRiskUsd });
+  };
+  /** Brána zápisu pro rozhodnutí člověka: pravidla dne, pak kopírka. Prošlý vstup = od teď dnes jen zpřísnit. */
+  const humanGate = (account: string | null | undefined, rest: () => string | null): string | null => {
+    const problem = riskGate(account) ?? rest();
+    if (problem === null) risk.noteEntry();
+    return problem;
+  };
+  /**
+   * Zámek dne: zrušit VLASTNÍ čekající vstupy (ne nohy SL/TP) na účtech, kde obchoduje člověk — jinak by vstup zadaný
+   * před zámkem mohl otevřít obchod v zamčeném dni (oponentura 14. 12., bod 2). Leader skupiny přes kopírku (zruší
+   * i kopie), účet řízený kopírkou jako follower se nechá kopírce. Zrušení snižuje riziko; chyba jen do logu a karty.
+   */
+  let cancellingForLock = false;
+  const cancelPendingEntriesForLock = async (): Promise<void> => {
+    if (cancellingForLock) return;
+    cancellingForLock = true;
+    // Jako běžný příkaz: předání a restart počkají (activeCommands), nejistý výsledek jde do uncertainAccounts (P2).
+    activeCommands++;
+    try {
+      for (const name of riskAccounts()) {
+        const item = execFor(name);
+        if (!item) continue;
+        if (copier?.managedAccount(name)?.kind === 'copy') continue;
+        const pending = item.state().orders.filter((order) => order.role === 'entry' && order.status === 'working');
+        for (const order of pending) {
+          const command: LocalExecCommand = { op: 'cancel', orderId: order.orderId };
+          let ok = false, unknown = false, error = '';
+          try {
+            const fanout = copier?.fanoutLeader();
+            if (copier && fanout && fanout.account === name) {
+              const out = await copier.executeLeader(command, {}, name);
+              ok = out.leader.ok; unknown = (!out.leader.ok && out.leader.sent === 'unknown') || (out.copier?.results ?? []).some((r) => r.outcome === 'unknown');
+              if (!out.leader.ok) error = out.leader.error;
+            } else {
+              const out = await item.execute(command, ALL_ACCOUNTS ? { route: 'solo' } : {});
+              ok = out.ok; if (!out.ok) { unknown = out.sent === 'unknown'; error = out.error; }
+            }
+          } catch (thrown) { unknown = true; error = (thrown as Error).message; }
+          if (unknown) uncertainAccounts.add(name);
+          console.log(`[risk] zámek dne: čekající vstup ${order.orderId} na ${name} ${ok ? 'zrušen' : `NEZRUŠEN (${error})`}`);
+          if (!ok) item.onIncident({ kind: 'attention', at: Date.now(), message: `Den je zamčený, ale čekající vstup ${order.orderId} se nepodařilo zrušit (${error || 'neznámý výsledek'}) — zkusím znovu; ověř u brokera.` });
+        }
+      }
+    } finally { activeCommands--; cancellingForLock = false; }
+  };
+  // Stav dne se mění i bez události (konec cooldownu, pauzy, začátek okna) — appce každých 5 s. Zároveň kontrola limitu
+  // podle P&L brokera a opakované rušení čekajících vstupů v zamčeném dni (i po restartu, i vstup potvrzený až po
+  // zámku, i po neúspěšném zrušení — oponentura 2. kolo P1), jen v klidu (žádný rozběhnutý příkaz).
+  setInterval(() => {
+    try { risk.tick(riskAccounts()); } catch (error) { console.error(`[risk] kontrola: ${(error as Error).message}`); }
+    if (risk.entriesClosedForDay() && activeCommands === 0) void cancelPendingEntriesForLock();
+    broadcast({ type: 'risk', status: risk.status(riskAccounts()) });
+  }, 5_000).unref();
   // Značka rozdělané výměny ochrany ZVLÁŠŤ pro každý účet (oponentura N3); účet grafu si nechává původní soubor.
   const markerFor = (account: string | undefined, follower: boolean): string => follower && account !== undefined
     ? join(results, `protect-replace-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}-${Buffer.from(account).toString('base64url')}.json`)
@@ -1654,12 +1769,14 @@ async function main(): Promise<void> {
     // Follower: těsně před každým zápisem nového vstupu se ptá kopírky (brzda mezitím = neodejde, oponentura N5).
     // Všechny účty (§27 bod 7): podle toho, komu zápis patří — leader přes kopírku bez brány, samostatný příkaz služby
     // `soloProblem`, kopie (i chybějící kontext u jiného než výchozího účtu) jen s povolením kopírky.
+    // Pravidla dne (riskGate) jen pro rozhodnutí člověka (samostatný vstup a vstup leadera), nikdy pro kopii followera.
     ...(ALL_ACCOUNTS ? { writeGate: (route?: LocalExecRoute) => {
-      if (route === 'leader') return copier ? copier.leaderProblem(account as string) : null;
-      if (route === 'solo') return copier ? copier.soloProblem(account as string) : copierlessSoloProblem(account as string);
-      if (route === undefined && !follower) return null;
+      if (route === 'leader') return humanGate(account, () => (copier ? copier.leaderProblem(account as string) : null));
+      if (route === 'solo') return humanGate(account, () => (copier ? copier.soloProblem(account as string) : copierlessSoloProblem(account as string)));
+      if (route === undefined && !follower) return humanGate(account, () => null);
       return copier ? copier.writeProblem(account as string) : 'kopírka neběží';
-    } } : follower ? { writeGate: () => (copier ? copier.writeProblem(account as string) : 'kopírka ještě neběží') } : {}),
+    } } : follower ? { writeGate: () => (copier ? copier.writeProblem(account as string) : 'kopírka ještě neběží') } : { writeGate: (route?: LocalExecRoute) => (route === 'copy' ? null : humanGate(account, () => null)) }),
+    onClose: (close) => { const name = account ?? defaultName(); if (name) risk.onClose(name, close); },
     // Strop vzdálenosti ochrany (rozhodnutí Filipa 4. 12. 2026): SL nejvýš 800 ticků (200 b MNQ), TP 2000 ticků (500 b,
     // jako šablony). Dřív obojí 400 ticků — TP dál než 100 b neprošlo, i když riziko nezvyšuje.
     maxProtectionTicks: 800, maxTargetTicks: 2000,
@@ -2443,6 +2560,7 @@ async function main(): Promise<void> {
     const hello = (bars: unknown[], at: number) => {
       const name = viewName(socket);
       send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: name ?? broker.accountName(chartId()), ...(READ_ONLY ? {} : { rmsBudget: budgetViewNow() }), accounts: accountsList(), defaultAccount: defaultName(), views: ALL_ACCOUNTS, limits: limitsFor(name), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+      send(socket, { type: 'risk', status: risk.status(riskAccounts()) });
     };
     hello(liveBars(now, -Infinity), now);
     send(socket, { type: 'state', state: exec!.state() });
@@ -2604,6 +2722,24 @@ async function main(): Promise<void> {
             send(socket, { type: 'reply', id, ok: true, result: alertWatch.status() });
             return;
           }
+          // Pravidla dne (záložka Risk): stav, uložení (jen zpřísnit během dne) a ruční zámek dne (smí každé zařízení —
+          // jen zpřísňuje). Nic z toho nejde k brokerovi.
+          const riskOp = (message.command as unknown as { op?: unknown }).op;
+          if (riskOp === 'risk-status' || riskOp === 'risk-set' || riskOp === 'risk-lock-day') {
+            if (access.deviceId && !activeDevice(access.deviceId)) { socket.terminate(); return; }
+            const body = message.command as unknown as Record<string, unknown>;
+            if (riskOp !== 'risk-status' && access.scope === 'read') throw new Error('toto zařízení je spárované jen pro čtení');
+            if (riskOp === 'risk-set') {
+              if (!access.local && access.scope !== 'full') throw new Error('pravidla dne smí měnit jen Mac nebo zařízení s plným přístupem');
+              const outcome = risk.setRules(body.rules, { copierArmed: (copier?.status().mode ?? 'off') !== 'off' });
+              if (!outcome.ok) throw new Error(outcome.error);
+              console.log(`[risk] pravidla změněna (${access.local ? 'tento Mac' : access.label ?? 'zařízení'})`);
+            } else if (riskOp === 'risk-lock-day') {
+              risk.lockDay(`ručně (${access.local ? 'tento Mac' : access.label ?? 'zařízení'})`);
+            }
+            send(socket, { type: 'reply', id, ok: true, result: risk.status(riskAccounts()) });
+            return;
+          }
           // Kopírka: stav, brzdy, zapnutí a nastavení skupin. Brzdy (vypnout, kill, zámek dne, zavřít) nemají limit
           // příkazů ani nečekají za běžícím příkazem (INV-BRAKE-03); smí je každé spárované zařízení (INV-UI-02).
           const copierOp = (message.command as unknown as { op?: unknown }).op;
@@ -2710,6 +2846,9 @@ async function main(): Promise<void> {
           if (!targetExec) throw new Error(`účet ${target ?? '?'} služba neobsluhuje — nic neodešlo`);
           // Příkaz pro LocalExec bez pole účtu (to patří jen směrování).
           const command = (() => { const { account: _ignored, ...rest } = rawCommand; return rest as unknown as LocalExecCommand; })();
+          // Pravidla dne hned při přijetí vstupu (množství, SL, riziko otevřené pozice); těsně před zápisem znovu writeGate.
+          const riskRefused = riskAcceptProblem(target, command, targetExec);
+          if (riskRefused) { send(socket, { type: 'reply', id, ok: false, sent: false, error: riskRefused, risk: true }); return; }
           activeCommands++;
           commandEpoch++;
           let result: LocalExecResult & { copier?: CopierFanoutSummary };

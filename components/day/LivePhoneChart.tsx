@@ -43,6 +43,7 @@ import {
 import { exitTouchCrosshair } from '../../services/chartTouchCrosshair';
 import { hideExactCrosshairOverlays } from '../../services/chartCrosshairPrecision';
 import { LivePhoneAlertLines, LivePhoneAlertList, LivePhoneAlertSheet, LivePhoneAlertsButton, LivePhoneCrosshairPlus, LivePhonePlusSheet } from './LivePhoneAlerts';
+import RiskWindowsLayer from '../risk/RiskWindowsLayer';
 import { LiveNewsLines, useLiveNews } from '../LiveNewsLayer';
 import { startLiveSoundSync } from '../../services/liveSoundSettingsSync';
 import { alertTitle, movedAlert, newPriceAlert, priceAlertEventTitle, type PriceAlert } from '../../lib/priceAlerts';
@@ -790,6 +791,7 @@ export default function LivePhoneChart({ trades, allTrades, sessions, isDark, on
             onManage={openManage}
           />
           {/* Ekonomické zprávy: jen značky v čase zprávy, žádný štítek u okraje ani odpočet (jen zobrazení). */}
+          {!replay && <RiskWindowsLayer api={api} isDark={isDark} />}
           {!replay && <LiveNewsLines api={api} groups={news.groups} isDark={isDark} phone />}
           <LivePhoneAlertLines
             api={api}

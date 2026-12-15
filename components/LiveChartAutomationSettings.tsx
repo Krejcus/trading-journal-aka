@@ -112,6 +112,10 @@ const LiveChartAutomationSettings: React.FC<{ isDark: boolean }> = ({ isDark }) 
         Cena, kde by otevřená pozice narazila na denní limit (DLL) nebo max loss (MLL). Posouvá se s počtem kusů a průměrem.
       </p>
       <label style={{ ...row, cursor: 'pointer' }}>
+        <span style={label}>Obchodní okna v grafu</span>
+        <input type="checkbox" checked={settings.riskWindows} onChange={event => setLiveChartAutomation({ riskWindows: event.target.checked })} style={{ width: 18, height: 18 }} />
+      </label>
+      <label style={{ ...row, cursor: 'pointer' }}>
         <span style={label}>Automatický snímek obchodu</span>
         <input type="checkbox" checked={settings.autoSnapshots} onChange={event => setLiveChartAutomation({ autoSnapshots: event.target.checked })} style={{ width: 18, height: 18 }} />
       </label>

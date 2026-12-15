@@ -77,6 +77,7 @@ import { useLiveFillAnnounceMode, useLiveFillAnnouncer } from '../hooks/useLiveF
 import { useLivePositionBoxFollow } from '../hooks/useLivePositionBoxFollow';
 import LiveChartAutomationSettings, { LiveBoxFollowPane } from './LiveChartAutomationSettings';
 import { startLiveSoundSync } from '../services/liveSoundSettingsSync';
+import RiskWindowsLayer from './risk/RiskWindowsLayer';
 import { LiveNewsChip, LiveNewsLines, LiveNewsTicketNote, useLiveNews } from './LiveNewsLayer';
 import { LIVE_FILL_ANNOUNCE_LABELS, LIVE_FILL_ANNOUNCE_MODES } from '../lib/liveFillAnnouncer';
 import { previewSymbolFromChartSource } from '../lib/leaderEntryPreview';
@@ -219,6 +220,10 @@ interface Props {
   onAttachBrackets?: (input: LiveAttachInput) => Promise<LeaderOrderManageResult>;
   /** Brána odeslání z desku (tatáž jako telefonní lišta) pro holý Market; výchozí null. */
   entryBlockedReason?: string | null;
+  /** Místo v hlavičce pro čip pravidel dne (portál z RithmicLiveChart). Stabilní funkce. */
+  riskSlotRef?: (node: HTMLElement | null) => void;
+  /** Kolik USD zbývá do vlastního denního limitu (pravidla dne ze služby); null = bez čáry. */
+  riskLimitLeftUsd?: number | null;
   /** Leader execution skupiny workeru — podklad Správy v panelu (U10); výchozí null = bez Správy. */
   manageLeaderAccountId?: number | null;
   /** Pracující příkazy jako čáry JEN PRO ZOBRAZENÍ (U5); výchozí null = žádné. */
@@ -359,7 +364,7 @@ export type LiveTradingMarketData = Omit<ReturnType<typeof useDayChartData>, 'ch
 const LiveTradingScreen: React.FC<Props> = ({
   isDark, tabs, onNavigate, navigationBlocked = false, copier, copyEvents, liveExposurePaint, chartOpenPerformanceAt = 0, leaving = false,
   group: workerGroup = null, position = null, disarm = null, onDisarm, onTargetChange, onPreviewEntry, onPlaceEntry, onManageEntry, manageEntryAvgPrice, managePendingLegsSupported, manageMoveBareEntrySupported, manageMoveLimitSupported, manageGroupLimitMoveSupported, manageGroupLimitStateHash, manageCloseSupported = false, entryMarketSupported = false, entryMaxContracts = 1, entryFrontContract = null, entryScaleIn = null,
-  entryBareSupported = false, entryBarePendingSupported = false, entryBareLimitSupported = false, entryBarePartial = null, entryBareEntry = null, entryLeaderPosition = null, onAttachBrackets, entryBlockedReason = null, manageLeaderAccountId = null,
+  entryBareSupported = false, entryBarePendingSupported = false, entryBareLimitSupported = false, entryBarePartial = null, entryBareEntry = null, entryLeaderPosition = null, onAttachBrackets, entryBlockedReason = null, riskSlotRef, riskLimitLeftUsd = null, manageLeaderAccountId = null,
   workingOrders = null, liveFills = null, userId = null, alertWatch = null,
   bareClose = null, onBareClose, bareLegTrade = null, onBareLeg, manageLockRef = null, onReplayChange, marketData = null, solo = null, extraToasts = null, accountBar = null,
 }) => {
@@ -581,16 +586,24 @@ const LiveTradingScreen: React.FC<Props> = ({
     return liveLimitLinePrices({ side: summary.side, quantity: summary.quantity, averagePrice: avg, pointValue: INSTRUMENT.pointValue, tickSize: INSTRUMENT.tickSize,
       realizedToday: limitAccount.realizedToday, ...(limitAccount.dailyLossLimit != null ? { dailyLossLimit: limitAccount.dailyLossLimit } : {}), ...(limitAccount.maxLossLeft != null ? { maxLossLeft: limitAccount.maxLossLeft } : {}) });
   }, [limitAccount, summary?.kind, summary?.side, summary?.quantity, summary?.entry, manageEntryAvgPrice]);
+  // Vlastní denní limit z pravidel dne (služba): kde by otevřená pozice vyčerpala zbytek limitu. Jen zobrazení.
+  const riskPrice = useMemo(() => {
+    const avg = manageEntryAvgPrice ?? summary?.entry ?? null;
+    if (riskLimitLeftUsd == null || summary?.kind !== 'position' || avg == null || !(summary.quantity > 0)) return null;
+    return liveLimitLinePrices({ side: summary.side, quantity: summary.quantity, averagePrice: avg, pointValue: INSTRUMENT.pointValue, tickSize: INSTRUMENT.tickSize, realizedToday: 0, dailyLossLimit: riskLimitLeftUsd }).dll;
+  }, [riskLimitLeftUsd, summary?.kind, summary?.side, summary?.quantity, summary?.entry, manageEntryAvgPrice]);
   const limitNow = tick?.price ?? null;
   const limitPrefs = useSyncExternalStore(subscribeLiveChartAutomation, getLiveChartAutomation, getLiveChartAutomation);
   useEffect(() => {
-    if (!limitPrices) { limitLines.publish(null, []); return; }
+    if (!limitPrices && !riskPrice) { limitLines.publish(null, []); return; }
     const away = (price: number) => (limitNow == null ? '' : ` · ${Math.abs(limitNow - price).toLocaleString('cs-CZ', { maximumFractionDigits: 2 })} b`);
     const lines: LivePriceLine[] = [];
+    if (riskPrice) lines.push({ id: 'risk-day', price: riskPrice.price, color: '#fb923c', style: 'dashed', title: `Limit dne −${Math.round(riskPrice.amount).toLocaleString('cs-CZ')} USD${away(riskPrice.price)}` });
+    if (!limitPrices) { limitLines.publish(position?.symbol ?? null, lines); return; }
     if (limitPrices.dll && limitPrefs.limitDll) lines.push({ id: 'dll', price: limitPrices.dll.price, color: '#f59e0b', style: 'dashed', title: `DLL −${Math.round(limitPrices.dll.amount).toLocaleString('cs-CZ')} USD${away(limitPrices.dll.price)}` });
     if (limitPrices.mll && limitPrefs.limitMll && !(limitPrefs.limitDll && limitPrices.mll.price === limitPrices.dll?.price)) lines.push({ id: 'mll', price: limitPrices.mll.price, color: '#e11d48', style: 'dashed', title: `MLL −${Math.round(limitPrices.mll.amount).toLocaleString('cs-CZ')} USD${away(limitPrices.mll.price)}` });
     limitLines.publish(position?.symbol ?? null, lines);
-  }, [limitPrices, limitNow, limitLines, position?.symbol, limitPrefs.limitDll, limitPrefs.limitMll]);
+  }, [limitPrices, riskPrice, limitNow, limitLines, position?.symbol, limitPrefs.limitDll, limitPrefs.limitMll]);
   useEffect(() => () => limitLines.publish(null, []), [limitLines]);
   // Vypnutí kopírky (INV-UI-02): jedno odeslání naráz, neověřený stav s potvrzením.
   const [disarmConfirm, setDisarmConfirm] = useState(false);
@@ -890,6 +903,7 @@ const LiveTradingScreen: React.FC<Props> = ({
     ...basePriceAlertBridge,
     renderLines: (api: Parameters<typeof basePriceAlertBridge.renderLines>[0], dark: boolean) => <>
       <LiveBoxFollowPane api={api} register={registerBoxFollow} />
+      <RiskWindowsLayer api={api} isDark={dark} />
       <LiveNewsLines api={api} groups={news.groups} isDark={dark} />
       {alertsOff ? null : basePriceAlertBridge.renderLines(api, dark)}
     </>,
@@ -1156,6 +1170,8 @@ const LiveTradingScreen: React.FC<Props> = ({
         </button>}
         <LiveNewsChip warning={news.warning} />
         {accountBar && <LiveAccountBar data={accountBar} openPnl={shownOpenPnl} isDark={isDark} />}
+        {/* Čip pravidel dne (Rithmic): kreslí ho RithmicLiveChart portálem do tohoto místa — obrazovka se kvůli jeho odpočtu nepřekresluje. */}
+        {riskSlotRef && <span ref={riskSlotRef} data-live-risk-slot style={{ display: 'contents' }} />}
         {/* S výběrem účtu v liště (21. 11.) zůstává ze štítku jen stav spojení, a to jen když je co hlásit. */}
         {marketData?.liveFeed?.carriesVolume && <FeedInspector test={marketData.quality.title.includes('Test') || solo?.label?.includes('LOCAL-SIM')} symbol={marketData.liveSource ?? ''} gaps={marketData.quality.missingMinutes} />}
         {accountBar && solo?.statusNote && <span data-solo-status title={soloAccountLabel ?? undefined}
