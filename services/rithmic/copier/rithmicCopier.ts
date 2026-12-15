@@ -830,7 +830,16 @@ export class RithmicCopier {
       if (!port || !state) { results.push({ account, outcome: 'skip', detail: 'účet není v přihlášení' }); return; }
       // Přeskočit jen PROKAZATELNĚ flat účet bez příkazů a bez zápisu na cestě (Codex 8).
       const busy = (this.inFlight.get(account) ?? 0) > 0 || (this.unseen.get(account) ?? []).length > 0;
-      if (!busy && port.executionNet(symbol) === 0 && netOf(state, symbol) === 0 && !port.hasPendingWrites(symbol) && !state.orders.some((order) => working(order) && order.symbol === symbol)) { results.push({ account, outcome: 'skip', detail: 'flat, nic na kontraktu' }); return; }
+      if (!busy && port.executionNet(symbol) === 0 && netOf(state, symbol) === 0 && !port.hasPendingWrites(symbol) && !state.orders.some((order) => working(order) && order.symbol === symbol)) {
+        // Pozice nebo příkaz na jiném kontraktu (např. dožívající měsíc po rolování): „flat“ by bylo nepravdivé
+        // a zavření sem nedosáhne (INV-DEFAULT-02, INV-BRAKE-03) → odmítnout s výslovným pokynem.
+        const other = [...new Set([
+          ...state.positions.filter((position) => position.netQuantity !== 0 && position.symbol !== symbol).map((position) => position.symbol),
+          ...state.orders.filter((order) => working(order) && order.symbol !== symbol).map((order) => order.symbol),
+        ])];
+        if (other.length) { results.push({ account, outcome: 'refused', detail: `na ${symbol} nic není, ale účet má pozici nebo příkaz na ${other.join(', ')} — služba ho nezavře, zavři u brokera` }); return; }
+        results.push({ account, outcome: 'skip', detail: 'flat, nic na kontraktu' }); return;
+      }
       if (account !== group.leader) {
         this.closing.set(account, this.now());
         // Ručně zavřený follower: jeho čekající i neviděné kopie zrušit (i když se objeví až po zavření) a nové riziko
