@@ -12,6 +12,8 @@ import {
   FirmDot, SltpValue, shownName, statusChip, type PowerState,
 } from './CopierParts';
 import { playCopierEnergy } from './copierFx';
+import { readCopierLook } from '../../lib/copierLook';
+import { PREVIEW_READ_ONLY } from '../../lib/previewReadOnly';
 
 /** Co obrazovka umí vyvolat. Volitelné akce, které nejsou napojené, se v obrazovce vůbec neukážou (nic nepředstírá). */
 export type CopierArmReply = { ok: true } | { ok: false; gate: CopierGate };
@@ -100,8 +102,38 @@ function FailNote({ gate, onClose, onFix }: { gate: CopierGate; onClose: () => v
 }
 
 // ─────────────────────────────── PC
+const STATE_LABEL = { armed: 'ARMED', disarmed: 'DISARMED', halted: 'ZASTAVENO', kill: 'KILL' } as const;
+const toneOf = (v: number | null) => (v == null ? '' : v >= 0 ? 'cp-win' : 'cp-loss');
+const PreviewChip = () => (PREVIEW_READ_ONLY ? <span className="cp-chip a" data-cp-preview title="Náhled vzhledu: žádný příkaz ani zápis odsud neodejde.">Náhled · jen čtení</span> : null);
+
+/** Skleněná varianta (PC): hlavní přehled skupiny. Jen zobrazení čísel, která už ukazuje pruh nad tabulkou. */
+function CopierHero({ group, sum, onOpenDay }: { group: CopierGroup; sum: ReturnType<typeof copierGroupSummary>; onOpenDay?: () => void }) {
+  const share = sum.enabled > 0 ? Math.min(100, Math.round((sum.copying / sum.enabled) * 100)) : 0;
+  const dllOut = sum.nearestDll != null && sum.nearestDll.left <= 0, mllOut = sum.minDd != null && sum.minDd.left <= 0;
+  const usd = (v: number) => `${Math.round(v).toLocaleString('cs-CZ')} USD`;
+  return (
+    <div className="cp-card cp-hero" data-cp-hero data-tone={sum.day == null ? 'flat' : sum.day >= 0 ? 'win' : 'loss'}>
+      <div className="hm" data-cp-day={onOpenDay ? '' : undefined} style={onOpenDay ? { cursor: 'pointer' } : undefined} title={onOpenDay ? 'Karta dne — rozpad dnešního P&L po účtech' : undefined} onClick={onOpenDay ? (e) => { e.stopPropagation(); onOpenDay(); } : undefined}>
+        <span className="hl">Skupina dnes{onOpenDay ? ' ›' : ''}</span>
+        <b className={`hv cp-num ${toneOf(sum.day)}`}>{usdText(sum.day)}</b>
+        <span className="hs"><i className={`cp-dot ${group.state}`} />{STATE_LABEL[group.state]}<em>{group.name} · 1 → {group.followerIds.length}</em></span>
+      </div>
+      <div className="hk">
+        <div><span>Otevřeno</span><b className={`cp-num ${toneOf(sum.open)}`}>{usdText(sum.open)}</b><small>{sum.inPosition ? `${sum.inPosition} účtů v pozici · ${sum.contracts} MNQ` : 'bez pozice'}</small></div>
+        <div><span>SL / TP skupiny</span><b className="cp-num">{sum.inPosition ? <><i className="cp-loss">{usdText(sum.sl)}</i><u>/</u><i className="cp-win">{usdText(sum.tp)}</i></> : '—'}</b>
+          <small className={sum.unprotectedIds.length ? 'cp-loss' : ''}>{!sum.inPosition ? 'není co chránit' : sum.unprotectedIds.length ? `SL chybí u ${sum.unprotectedIds.length}` : `chráněno ${sum.protectedCount}/${sum.inPosition}`}</small></div>
+        <div><span>Kopíruje</span><b className="cp-num">{sum.copying}<u>/</u>{sum.enabled}</b><div className="cp-trk"><i style={{ width: `${share}%`, background: 'var(--cp-win)' }} /></div></div>
+        <div><span>Nejbližší DLL</span><b className={`cp-num ${dllOut ? 'cp-loss' : ''}`}>{!sum.nearestDll ? '—' : dllOut ? 'vyčerpán' : usd(sum.nearestDll.left)}</b><small>denní limit ve skupině</small></div>
+        <div><span>Nejbližší MLL</span><b className={`cp-num ${mllOut ? 'cp-loss' : ''}`}>{!sum.minDd ? '—' : usd(sum.minDd.left)}</b><small>rezerva do likvidace</small></div>
+      </div>
+    </div>
+  );
+}
+
 export function RithmicCopierScreen({ view, actions, isDark = true, note = null, emptyNote = 'Žádná kopírovací skupina.' }: { view: CopierView; actions: CopierActions; isDark?: boolean; note?: React.ReactNode; emptyNote?: React.ReactNode }) {
   const [gi, setGiRaw] = useState(0);
+  const [look] = useState(readCopierLook);
+  const glass = look === 'glass', rootClass = `cp-root${isDark ? '' : ' cp-light'}${glass ? ' cp-glass' : ''}`;
   const group = view.groups[Math.min(gi, view.groups.length - 1)];
   const sw8 = useGroupSwitch(gi, setGiRaw);
   const setGi = sw8.select;
@@ -118,7 +150,7 @@ export function RithmicCopierScreen({ view, actions, isDark = true, note = null,
   }, []);
   // Prázdný stav (žádná skupina): poznámka služby a — když je napojené — průvodce první skupinou (Codex).
   if (!group) return (
-    <div className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ padding: 24, display: 'grid', gap: 12 }}>
+    <div className={rootClass} style={{ padding: 24, display: 'grid', gap: 12 }}>
       {note && <div className="cp-card" style={{ padding: 14, fontSize: 12.5 }}>{note}</div>}
       <div className="cp-card" style={{ padding: 18, fontSize: 13, display: 'grid', gap: 10, justifyItems: 'start' }}>{emptyNote}
         {actions.onCreateGroup && <button type="button" className="cp-btn pri" onClick={() => setWizard(true)}>＋ Nová skupina</button>}</div>
@@ -130,13 +162,15 @@ export function RithmicCopierScreen({ view, actions, isDark = true, note = null,
   const openId = panel && typeof panel === 'object' ? panel.id : null;
   const openPositions = copierGroupMembers(group).filter(id => view.accounts[id]?.position).length;
   return (
-    <div ref={root} className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: 12, padding: 16, minHeight: 640 }} onClick={() => { setPanel(null); setMenu(false); }} data-rithmic-copier>
+    <div ref={root} className={rootClass} style={{ position: 'relative', display: 'flex', flexDirection: 'column', gap: glass ? 14 : 12, padding: glass ? 20 : 16, minHeight: 640 }} onClick={() => { setPanel(null); setMenu(false); }} data-rithmic-copier>
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <h1 style={{ margin: 0, fontSize: 22, fontWeight: 850, letterSpacing: '-.02em' }}>Kopírka</h1>
+        {glass ? <><span className="cp-chip" style={{ height: 26, fontSize: 11.5 }}><i className={`cp-dot ${group.state}`} style={{ marginRight: 6 }} />{STATE_LABEL[group.state]}</span><PreviewChip /></> : <>
         {actions.onOpenDay
           ? <button type="button" className="cp-chip" data-cp-day style={{ height: 26, fontSize: 11.5, cursor: 'pointer' }} title="Karta dne — rozpad dnešního P&L po účtech" onClick={(e) => { e.stopPropagation(); actions.onOpenDay!(); }}>Skupina dnes <b className={`cp-num ${sum.day == null ? '' : sum.day >= 0 ? 'cp-win' : 'cp-loss'}`} style={{ marginLeft: 6 }}>{usdText(sum.day)}</b><span style={{ marginLeft: 6, opacity: 0.6 }}>›</span></button>
           : <span className="cp-chip" style={{ height: 26, fontSize: 11.5 }}>Skupina dnes <b className={`cp-num ${sum.day == null ? '' : sum.day >= 0 ? 'cp-win' : 'cp-loss'}`} style={{ marginLeft: 6 }}>{usdText(sum.day)}</b></span>}
         <span className="cp-chip" style={{ height: 26, fontSize: 11.5 }}>Otevřeno <b className={`cp-num ${sum.open >= 0 ? 'cp-win' : 'cp-loss'}`} style={{ marginLeft: 6 }}>{usdText(sum.open)}</b></span>
+        <PreviewChip /></>}
         <span style={{ flex: 1 }} />
         {actions.onCreateGroup
           ? <button type="button" className="cp-btn" onClick={(e) => { e.stopPropagation(); setPanel(null); setMenu(false); setWizard(true); }}>＋ Nová skupina</button>
@@ -149,6 +183,7 @@ export function RithmicCopierScreen({ view, actions, isDark = true, note = null,
       </div>
 
       {note && <div className="cp-card" style={{ padding: '10px 14px', fontSize: 12.5, borderColor: 'color-mix(in srgb,var(--cp-accent) 40%,transparent)' }}>{note}</div>}
+      {glass && <CopierHero group={group} sum={sum} onOpenDay={actions.onOpenDay} />}
       <div className="cp-card" style={{ padding: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
           <CopierGroupTabs groups={view.groups} index={Math.min(gi, view.groups.length - 1)} onSelect={(i) => { setGi(i); setPanel(null); setMenu(false); }}
@@ -190,6 +225,8 @@ export function RithmicCopierScreen({ view, actions, isDark = true, note = null,
 // ─────────────────────────────── telefon
 export function RithmicCopierPhone({ view, actions, isDark = true, note = null, emptyNote = 'Žádná kopírovací skupina.' }: { view: CopierView; actions: CopierActions; isDark?: boolean; note?: React.ReactNode; emptyNote?: React.ReactNode }) {
   const [gi, setGi] = useState(0);
+  const [look] = useState(readCopierLook);
+  const rootClass = `cp-root${isDark ? '' : ' cp-light'}${look === 'glass' ? ' cp-glass' : ''}`;
   const group = view.groups[Math.min(gi, view.groups.length - 1)];
   const [settings, setSettings] = useCopierTableSettings();
   const [sheet, setSheet] = useState<null | 'settings' | 'group' | { id: string }>(null), [filter, setFilter] = useState<'all' | 'prob'>('all');
@@ -200,7 +237,7 @@ export function RithmicCopierPhone({ view, actions, isDark = true, note = null, 
   const root = useRef<HTMLDivElement>(null), sw = useRef<HTMLButtonElement>(null);
   const arm = useArm(group, actions, root, [sw]);
   if (!group) return (
-    <div className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ padding: 16, display: 'grid', gap: 10 }}>
+    <div className={rootClass} style={{ padding: 16, display: 'grid', gap: 10 }}>
       {note && <div className="cp-card" style={{ padding: 12, fontSize: 12 }}>{note}</div>}
       <div className="cp-card" style={{ padding: 16, fontSize: 13, display: 'grid', gap: 10, justifyItems: 'start' }}>{emptyNote}
         {actions.onCreateGroup && <button type="button" className="cp-btn pri" onClick={() => setWizard(true)}>＋ Nová skupina</button>}</div>
@@ -221,9 +258,9 @@ export function RithmicCopierPhone({ view, actions, isDark = true, note = null, 
   const openPositions = copierGroupMembers(group).filter(id => view.accounts[id]?.position).length;
   const deleteBlocked = group.state === 'armed' ? 'Nejdřív kopírku skupiny vypni.' : openPositions > 0 ? `Skupina má ${openPositions} ${openPositions === 1 ? 'otevřenou pozici' : 'otevřené pozice'} — nejdřív je zavři.` : null;
   return (
-    <div ref={root} className={`cp-root${isDark ? '' : ' cp-light'}`} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '12px 14px 110px' }} data-rithmic-copier-phone>
+    <div ref={root} className={rootClass} style={{ display: 'flex', flexDirection: 'column', gap: 10, padding: '12px 14px 110px' }} data-rithmic-copier-phone>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <h2 style={{ margin: 0, fontSize: 24, fontWeight: 850, letterSpacing: '-.02em' }}>Kopírka</h2><span style={{ flex: 1 }} />
+        <h2 style={{ margin: 0, fontSize: 24, fontWeight: 850, letterSpacing: '-.02em' }}>Kopírka</h2><span style={{ flex: 1 }} /><PreviewChip />
         <span className="cp-chip" style={{ height: 26 }}><i className={`cp-dot ${group.state}`} style={{ marginRight: 6 }} />{stLabel}</span>
         <button type="button" className="cp-btn" style={{ width: 32, padding: 0, justifyContent: 'center' }} onClick={() => setSheet('settings')} aria-label="Nastavení">⚙</button>
       </div>

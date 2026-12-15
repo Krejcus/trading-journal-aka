@@ -13,6 +13,7 @@
  *
  * Nic z toho neautorizuje příkaz: služba každý příkaz ověřuje sama (rozsah zařízení, režim účtu, stav pozice).
  */
+import { PREVIEW_BLOCK_TEXT, PREVIEW_READ_ONLY } from './previewReadOnly';
 import { isNativeBuild } from '../utils/runtimeConfig';
 
 export interface RithmicDeviceLink {
@@ -191,6 +192,7 @@ export function pairRithmicDevice(input: {
   timeoutMs?: number;
   now?: () => number;
 }): Promise<RithmicPairResult> {
+  if (PREVIEW_READ_ONLY) return Promise.resolve({ ok: false, error: PREVIEW_BLOCK_TEXT });
   if (!rithmicDeviceLinkAllowed(env())) return Promise.resolve({ ok: false, error: 'Spárování s Macem tu není dostupné.' });
   const endpoint = normalizeRithmicEndpoint(input.endpoint, env().dev);
   if (!endpoint) return Promise.resolve({ ok: false, error: 'Adresa Macu není platná — čekám jméno ze sítě Tailscale, např. macbook-air.tail1234.ts.net.' });

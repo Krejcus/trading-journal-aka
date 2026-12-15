@@ -349,3 +349,101 @@
 .cp-pchip.w{color:var(--cp-warn);border-color:color-mix(in srgb,var(--cp-warn) 35%,transparent);background:color-mix(in srgb,var(--cp-warn) 10%,transparent)} .cp-pchip.w b{color:var(--cp-warn)}
 .cp-pchip.r{color:var(--cp-loss);border-color:color-mix(in srgb,var(--cp-loss) 40%,transparent);background:color-mix(in srgb,var(--cp-loss) 12%,transparent)} .cp-pchip.r b{color:var(--cp-loss)}
 .cp-pchip.mut{color:var(--cp-ink3)}
+
+/* ═══ Skleněná varianta (15. 12. 2026, `.cp-glass`, výchozí vypnutá) ═══
+   Pravidla skleněného vzhledu appky: plochy s daty jsou matné a klidné (žádné rozmazání pozadí, žádné WebGL),
+   ovládání je oblé. Hloubku dělá statické světlo za obsahem, horní odlesk a stín. Pohyb jen transform a opacity.
+   Čistě zobrazení: žádná třída tady nic neschovává ani nezamyká. */
+.cp-root.cp-glass{--cp-card:rgba(18,23,37,.62);--cp-border:rgba(255,255,255,.07);--cp-line:rgba(255,255,255,.06);--cp-bg2:rgba(255,255,255,.04);
+  --cp-hi:inset 0 1px 0 rgba(255,255,255,.08);--cp-lift:0 14px 34px -18px rgba(0,0,0,.65);isolation:isolate}
+.cp-root.cp-glass.cp-light{--cp-card:rgba(255,255,255,.78);--cp-border:rgba(15,23,42,.07);--cp-line:rgba(15,23,42,.06);--cp-bg2:rgba(255,255,255,.7);
+  --cp-hi:inset 0 1px 0 #fff;--cp-lift:0 12px 30px -16px rgba(15,23,42,.18)}
+.cp-root.cp-glass::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;border-radius:24px;
+  background:radial-gradient(620px 300px at 12% 0%,rgba(99,102,241,.2),transparent 70%),radial-gradient(520px 260px at 92% 4%,rgba(45,212,191,.11),transparent 70%)}
+.cp-root.cp-glass.cp-light::before{background:radial-gradient(620px 300px at 12% 0%,rgba(99,102,241,.11),transparent 70%),radial-gradient(520px 260px at 92% 4%,rgba(45,212,191,.09),transparent 70%)}
+.cp-glass .cp-card{border-radius:16px;border-color:var(--cp-border);box-shadow:var(--cp-hi),var(--cp-lift)}
+
+/* ovládání: oblé */
+.cp-glass .cp-btn{height:34px;padding:0 15px;border-radius:99px;background:linear-gradient(180deg,rgba(255,255,255,.09),rgba(255,255,255,.03));box-shadow:var(--cp-hi);transition:transform .18s,border-color .18s,background .18s}
+.cp-glass.cp-light .cp-btn{background:linear-gradient(180deg,#fff,#f4f6fa)}
+.cp-glass .cp-btn:active{transform:scale(.96)}
+.cp-glass .cp-btn.red{background:linear-gradient(180deg,color-mix(in srgb,var(--cp-loss) 92%,#fff 8%),color-mix(in srgb,var(--cp-loss) 82%,#000 18%));box-shadow:var(--cp-hi),0 10px 24px -12px var(--cp-loss)}
+.cp-glass .cp-btn.pri{background:linear-gradient(180deg,color-mix(in srgb,var(--cp-accent) 92%,#fff 8%),color-mix(in srgb,var(--cp-accent) 84%,#000 16%))}
+.cp-glass .cp-chip{border-radius:99px;padding:0 10px}
+.cp-glass .cp-gtabs{padding:4px;border-radius:99px;background:rgba(0,0,0,.22);box-shadow:inset 0 1px 3px rgba(0,0,0,.35)}
+.cp-glass.cp-light .cp-gtabs{background:rgba(15,23,42,.06);box-shadow:inset 0 1px 2px rgba(15,23,42,.08)}
+.cp-glass .cp-gtabs button{height:32px;padding:0 14px;border-radius:99px;transition:background .25s,color .25s}
+.cp-glass .cp-gtabs button.on{background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,.07));box-shadow:var(--cp-hi),0 6px 14px -8px rgba(0,0,0,.6)}
+.cp-glass.cp-light .cp-gtabs button.on{background:#fff;box-shadow:0 4px 12px -6px rgba(15,23,42,.25)}
+.cp-glass .cp-pwr{height:40px;box-shadow:var(--cp-hi)}
+.cp-glass .cp-pwr[data-st="on"]{box-shadow:var(--cp-hi),0 0 0 3px color-mix(in srgb,var(--cp-win) 14%,transparent),0 8px 30px -8px var(--cp-win)}
+.cp-glass .cp-gsum{height:44px;border-radius:99px;padding:0 8px 0 16px;background:rgba(0,0,0,.2);border-color:var(--cp-line);box-shadow:inset 0 1px 3px rgba(0,0,0,.3)}
+.cp-glass.cp-light .cp-gsum{background:rgba(15,23,42,.045);box-shadow:none}
+.cp-glass .cp-gsum .ic{border-radius:99px;width:30px;height:30px}
+
+/* hlavní přehled skupiny */
+.cp-hero{position:relative;display:grid;grid-template-columns:minmax(260px,auto) 1fr;align-items:stretch;overflow:hidden;padding:0}
+.cp-hero::before{content:'';position:absolute;left:-80px;top:-120px;width:460px;height:320px;pointer-events:none;border-radius:50%;opacity:.5;background:radial-gradient(closest-side,var(--cp-hero-glow,transparent),transparent)}
+.cp-hero[data-tone="win"]{--cp-hero-glow:color-mix(in srgb,var(--cp-win) 34%,transparent)}
+.cp-hero[data-tone="loss"]{--cp-hero-glow:color-mix(in srgb,var(--cp-loss) 30%,transparent)}
+.cp-hero .hm{position:relative;display:flex;flex-direction:column;justify-content:center;gap:4px;padding:20px 28px 20px 24px}
+.cp-hero .hl{font-size:11px;font-weight:800;letter-spacing:.09em;text-transform:uppercase;color:var(--cp-ink3)}
+.cp-hero .hv{font-size:44px;line-height:1.02;font-weight:850;letter-spacing:-.035em;white-space:nowrap}
+.cp-hero .hs{display:flex;align-items:center;gap:7px;margin-top:4px;font-size:11.5px;font-weight:800;color:var(--cp-ink2)}
+.cp-hero .hs em{font-style:normal;font-weight:650;color:var(--cp-ink3)}
+.cp-hero .hk{position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(max-content,1.55fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,1fr);border-left:1px solid var(--cp-line)}
+.cp-hero .hk>div{display:flex;flex-direction:column;justify-content:center;gap:3px;min-width:0;padding:16px 18px;border-left:1px solid var(--cp-line)}
+.cp-hero .hk>div:first-child{border-left:0}
+.cp-hero .hk span{font-size:10.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:var(--cp-ink3);white-space:nowrap}
+.cp-hero .hk b{font-size:18px;font-weight:850;letter-spacing:-.02em;white-space:nowrap}
+.cp-hero .hk b i{font-style:normal} .cp-hero .hk b u{text-decoration:none;margin:0 5px;font-weight:600;color:var(--cp-ink3)}
+.cp-hero .hk small{font-size:11px;font-weight:650;color:var(--cp-ink3);line-height:1.25}
+.cp-hero .hk small.cp-loss{color:var(--cp-loss)}
+.cp-hero .cp-trk{margin-top:9px;height:5px}
+@media(max-width:1320px){.cp-hero .hk b{font-size:16px}.cp-hero .hk>div{padding:16px 13px}}
+@media(max-width:1180px){.cp-hero{grid-template-columns:1fr}.cp-hero .hk{border-left:0;border-top:1px solid var(--cp-line)}.cp-hero .hk b{font-size:16px}.cp-hero .hk>div{padding:12px 14px}}
+
+/* karty účtů */
+.cp-glass .cp-flow{column-gap:64px}
+.cp-glass .cp-lead{padding:14px 16px;border-radius:14px;border-color:color-mix(in srgb,var(--cp-accent) 45%,transparent);
+  background:linear-gradient(140deg,color-mix(in srgb,var(--cp-accent) 22%,transparent),transparent 62%),var(--cp-bg2);box-shadow:var(--cp-hi),0 18px 36px -22px var(--cp-accent);transition:transform .25s cubic-bezier(.3,1.4,.5,1)}
+.cp-glass .cp-lead:hover{transform:translateY(-2px)}
+.cp-glass .cp-tiles{grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px}
+.cp-glass .cp-tile{padding:9px 11px 10px 13px;border-radius:12px;border-color:var(--cp-border);background:var(--cp-bg2);box-shadow:var(--cp-hi);overflow:hidden;cursor:pointer;
+  transition:transform .25s cubic-bezier(.3,1.4,.5,1),box-shadow .25s,border-color .25s}
+.cp-glass .cp-tile::before{content:'';position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:0 3px 3px 0;background:var(--cp-ink3);opacity:.5}
+.cp-glass .cp-tile.copy::before{background:var(--cp-win);opacity:.9} .cp-glass .cp-tile.lock::before{background:var(--cp-warn);opacity:1}
+.cp-glass .cp-tile.prob::before,.cp-glass .cp-tile.bad::before{background:var(--cp-loss);opacity:1}
+.cp-glass .cp-tile:hover{transform:translateY(-3px);box-shadow:var(--cp-hi),0 14px 24px -14px rgba(0,0,0,.7);border-color:color-mix(in srgb,var(--cp-accent) 45%,transparent)}
+.cp-glass .cp-tile b{font-size:15px;font-weight:850;letter-spacing:-.01em;margin-top:4px}
+.cp-glass .cp-tile.armed.copy{border-color:color-mix(in srgb,var(--cp-win) 30%,transparent)}
+.cp-glass .cp-tile.prob,.cp-glass .cp-tile.bad{background:color-mix(in srgb,var(--cp-loss) 11%,var(--cp-bg2))}
+.cp-glass .cp-node{border-radius:14px;padding:10px 14px 11px;box-shadow:var(--cp-hi)}
+
+/* tabulka */
+.cp-glass .cp-fr{border-radius:10px;transition:background .15s}
+.cp-glass .cp-fr:not(.hd):hover{background:var(--cp-bg2)}
+.cp-glass .cp-fr.hd{letter-spacing:.07em}
+.cp-glass .cp-side{border-radius:16px;box-shadow:var(--cp-hi),-30px 0 60px -30px rgba(0,0,0,.8)}
+
+/* telefon */
+.cp-glass[data-rithmic-copier-phone]::before{border-radius:0}
+.cp-glass .cp-grpc{position:relative;overflow:hidden;padding:16px;border-radius:20px}
+.cp-glass .cp-grpc .ga .v,.cp-glass .cp-grpc.intrade .gb .v{font-size:32px;line-height:1.05;letter-spacing:-.03em}
+.cp-glass .cp-grpc.intrade .ga .v{font-size:16px}
+.cp-glass .cp-grpc .l{font-weight:800;letter-spacing:.06em;text-transform:uppercase;font-size:10px}
+.cp-glass .cp-prow{margin:0 0 8px;padding:11px 10px 11px 15px;border:1px solid var(--cp-border);border-radius:14px;background:var(--cp-bg2);box-shadow:var(--cp-hi)}
+.cp-glass .cp-prow:last-child{border-bottom:1px solid var(--cp-border);margin-bottom:0}
+.cp-glass .cp-prow::before{left:0;top:12px;bottom:12px;border-radius:0 3px 3px 0}
+.cp-glass .cp-prow .day{font-size:17px;letter-spacing:-.02em}
+.cp-glass .cp-prow:active{transform:scale(.985)}
+.cp-glass .cp-pchip{border-radius:99px;padding:0 9px}
+.cp-glass .cp-mt{border-radius:11px}
+.cp-glass .cp-sheet{border-radius:26px 26px 0 0}
+
+/* nástup obsahu: jednou při otevření, jen transform a opacity */
+@keyframes cpRise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:no-preference){
+  .cp-glass>.cp-hero{animation:cpRise .45s cubic-bezier(.2,.8,.2,1) backwards}
+}
+@media(prefers-reduced-motion:reduce){.cp-glass .cp-tile,.cp-glass .cp-lead,.cp-glass .cp-btn,.cp-glass .cp-prow{transition:none}}

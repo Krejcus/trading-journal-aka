@@ -81,6 +81,23 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: skleněná varianta obrazovky Kopírka a náhled jen pro čtení
+
+- **Vzhled (Filip):** nová varianta LIVE → Kopírka podle pravidel skla (data matná, ovládání oblé, bez WebGL a bez
+  rozmazání pozadí). **Výchozí zůstává původní**; zapíná se `?copierLook=glass` nebo `localStorage at:copier:look`
+  (`lib/copierLook.ts`). Jen třída `cp-glass` v `copier.css` + přehled skupiny `CopierHero` (čísla z
+  `copierGroupSummary`, žádná nová data). Akce ani jejich podmínky se nezměnily (INV-UI-01/03).
+- **Náhled nad skutečnými daty:** `PORT=5273 VITE_PREVIEW_READONLY=1 VITE_COPIER_LOOK=glass npm run dev`. Původ
+  `localhost:5273` má služba už dřív povolený jen v rozsahu „čtení“, takže se služba nemění ani nerestartuje.
+  K tomu klientský zámek `lib/previewReadOnly.ts`: žádný příkaz službě (pustí jen `copier-status`, `risk-status`,
+  `lookup`), žádný zápis přes fetch/XHR kromě přihlášení, žádné párování. **V náhledu nefungují ani brzdy** (Filip
+  chtěl zablokovat vše), proto oranžový pruh přes celou appku. Zámek se nikdy nezapne v produkčním buildu ani na
+  `:3000`/produkční adrese, i kdyby proměnná prosákla (INV-UI-02).
+- copier-design-critic: „OPRAVIT PŘED COMMITEM“, opraveno (vazba na původ, pruh, jen `/auth/v1/token|otp|verify`,
+  stráž párování). Zůstává: na Rithmic Test služba rozsah nehlídá (drží jen klientský zámek); `view` z náhledu může
+  vyvolat čtení limitů účtu jako každé otevření appky.
+- Neověřeno: výkon v Safari/na iPhonu (měřeno jen v Chromiu na zkušební stránce, plynulost stejná jako dřív).
+
 ### 2026-12-15 — Claude: opravy skleněného vzhledu po kontrole od Codexu
 
 - Všech pět nálezů kontroly PR 106 v kódu sedělo. **Sklo se stahuje až zapnuté:** appka bere prvky

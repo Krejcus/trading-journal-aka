@@ -7,6 +7,8 @@
  *  - spojení se obnovuje samo, příkazy ne;
  *  - mlčení služby delší než `beatTimeoutMs` se hlásí (`onSilent`) — cena je pak stará.
  */
+import { PREVIEW_BLOCK_TEXT, PREVIEW_READ_ONLY, previewAllowsCommand } from './previewReadOnly';
+
 export interface RithmicLinkReply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; serverMs?: number }
 
 export interface RithmicLinkSocket {
@@ -271,6 +273,8 @@ export class RithmicLocalConnection {
   /** Odešle příkaz právě jednou. Bez spojení se neodešle; bez odpovědi je výsledek „unknown". */
   send(command: { op: string } & Record<string, unknown>): Promise<RithmicLinkReply> {
     return new Promise((resolve) => {
+      // Náhled vzhledu jen pro čtení: žádný příkaz neodejde, ani brzdy (ty jsou na skutečné appce). Jen ubírá.
+      if (PREVIEW_READ_ONLY && !previewAllowsCommand(command.op)) { resolve({ ok: false, sent: false, error: PREVIEW_BLOCK_TEXT }); return; }
       const socket = this.socket;
       if (!socket || socket.readyState !== OPEN || !this.authenticated) { resolve({ ok: false, sent: false, error: 'místní proces není připojený' }); return; }
       // Timers and React may still be suspended when a click arrives after sleep.
