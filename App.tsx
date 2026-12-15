@@ -131,7 +131,7 @@ import { GlassButton, GlassDock, GlassPalette, GlassToaster, toast as glassToast
 import { turnTheme, warmThemeTurn } from './components/at-glass/themeTurn';
 import { useScrollAttributes } from './components/at-glass/useScrollAttributes';
 import { dockAutoHides, useDockPrefs } from './components/at-glass/dockPrefs';
-import { setGlassSuppressed, useGlassMode } from './components/at-glass/glassMode';
+import { setGlassSuppressed, useGlassMode, useGlassStarting, whenGlassSettled } from './components/at-glass/glassMode';
 import { accountsForDashboardMode, isBacktestAccount } from './lib/dashboardModeAccounts';
 import LockedFeatureModal from './components/LockedFeatureModal';
 import { canAccess } from './utils/featureGating';
@@ -1193,6 +1193,8 @@ const App: React.FC = () => {
   if ((activePage === 'dashboard' || activePage === 'history') && !keptPages.includes(activePage)) setKeptPages(pages => pages.includes(activePage) ? pages : [...pages, activePage]);
   const glassPref = useGlassMode();
   const glass = glassPref && activePage !== 'live';
+  // Start se zapnutým sklem: appka čeká za úvodním logem (BootTransition), navigace se zatím nekreslí.
+  const glassStarting = useGlassStarting() && activePage !== 'live';
   useScrollAttributes(glass);
   // Se schovávacím dockem sahá obsah až dolů a místo pro dock má na svém konci (nemění se při zajetí).
   const dockHides = dockAutoHides(useDockPrefs(), activePage) && glass;
@@ -4048,6 +4050,7 @@ const App: React.FC = () => {
         <BootTransition
           allowFlight={!inNativeShell && typeof window !== 'undefined' && window.matchMedia?.('(min-width: 1024px)').matches === true}
           onDone={() => setBootTransitionDone(true)}
+          waitFor={glassStarting ? whenGlassSettled : undefined}
         />
       )}
 
@@ -4158,7 +4161,7 @@ const App: React.FC = () => {
         onToggleBacktest={toggleBacktestMode}
       />
       )}
-      {!inNativeShell && !glass && (
+      {!inNativeShell && !glass && !glassStarting && (
       <BottomNav
         activePage={activePage}
         onNavigate={navigateTo}

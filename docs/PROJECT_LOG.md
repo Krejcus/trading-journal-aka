@@ -88,7 +88,9 @@ ne úkoly.
   `components/liquid-glass` přímo ze stránek (hlídá `tests/glassFixes.test.ts`); výjimka je panel Risk na LIVE.
   Vstupní balík po gzipu 475 → 284 kB (před sklem 281), LIVE i se sdílenými částmi zhruba jako před sklem.
 - LIVE si engine skla stahuje dál kvůli panelu Risk, i s vypnutým vzhledem. Tak to bylo už před PR 106.
-- `useGlassMode`/`useGlassActive` jsou true až po stažení balíku, do té doby běží běžný vzhled. Nastavení má
+- `useGlassMode`/`useGlassActive` jsou true až po stažení balíku. Při startu se zapnutým sklem appka čeká za úvodním
+  logem (`BootTransition waitFor`), ať neproblikne běžný vzhled; nejvýš 3 s, pak naběhne běžný a sklo se doplní.
+  Start na LIVE na sklo nečeká. Nastavení má
   jeden zdroj a jeden posluchač `storage`; přepínač v Nastavení čte `useGlassWanted`.
 - `refreshGlass()` už neposílá `resize`, ale mění `data-theme` na skrytém prvku (engine ho v `<body>` sleduje).
 - Rychlé hledání nabízí účty podle `accountsForDashboardMode` (stejná funkce jako dashboard) a stránky podle `canAccess`.

@@ -39,4 +39,13 @@ describe('zdroj nastavení skla', () => {
     const ui = await import('../components/at-glass/glassUi');
     await vi.waitFor(() => expect(ui.GlassButton).toBe('kit:GlassButton'));
   });
+  it('start: s vypnutým sklem se na nic nečeká, se zapnutým na stažení balíku', async () => {
+    const off = await import('../components/at-glass/glassMode');
+    await off.whenGlassSettled();
+    expect(loaded).not.toHaveBeenCalled();
+    vi.resetModules(); stored = '1';
+    const on = await import('../components/at-glass/glassMode');
+    await on.whenGlassSettled();
+    expect((await import('../components/at-glass/glassUi')).GlassDock).toBe('kit:GlassDock');
+  });
 });
