@@ -116,6 +116,14 @@ const LiveChartAutomationSettings: React.FC<{ isDark: boolean }> = ({ isDark }) 
         <input type="checkbox" checked={settings.riskWindows} onChange={event => setLiveChartAutomation({ riskWindows: event.target.checked })} style={{ width: 18, height: 18 }} />
       </label>
       <label style={{ ...row, cursor: 'pointer' }}>
+        <span style={label}>Cooldown, pauza a zámek v grafu</span>
+        <input type="checkbox" checked={settings.riskState} onChange={event => setLiveChartAutomation({ riskState: event.target.checked })} style={{ width: 18, height: 18 }} />
+      </label>
+      <label style={{ ...row, cursor: 'pointer' }}>
+        <span style={label}>Pásma rizika u pozice</span>
+        <input type="checkbox" checked={settings.riskZones} onChange={event => setLiveChartAutomation({ riskZones: event.target.checked })} style={{ width: 18, height: 18 }} />
+      </label>
+      <label style={{ ...row, cursor: 'pointer' }}>
         <span style={label}>Automatický snímek obchodu</span>
         <input type="checkbox" checked={settings.autoSnapshots} onChange={event => setLiveChartAutomation({ autoSnapshots: event.target.checked })} style={{ width: 18, height: 18 }} />
       </label>

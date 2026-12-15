@@ -7,7 +7,7 @@ import LiveAccountBar, { liveLimitLinePrices, type LiveAccountBarData } from './
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import LiveRiskChip from './risk/LiveRiskChip';
 import { riskLimitLeft } from './risk/riskView';
-import { publishChartRiskWindows } from '../lib/liveRiskWindows';
+import { usePublishRiskChart } from './risk/usePublishRiskChart';
 import type { BacktestChartOrderLine } from '../services/backtestOrderLines';
 import { getLiveChartAutomation, subscribeLiveChartAutomation } from '../services/liveChartAutomation';
 import type { LiveDeskPhoneChartSlots } from './LiveDesk';
@@ -128,9 +128,14 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
   // Lišta účtu: ze zkušební stránky mock účty, jinak skutečný účet služby (jeden, bez skupin; jen zobrazení).
   // Účty přihlášení a skupiny ze služby (§27); starší služba = jeden účet jako dřív.
   const realAccountBar = useRithmicAccountBar(trading);
-  // Okna z pravidel dne pro šrafování v grafu (jen zobrazení).
-  const riskStatus = trading.risk?.status ?? null;
-  useEffect(() => { if (riskStatus) publishChartRiskWindows(riskStatus); }, [riskStatus]);
+  // Okna, cooldown / pauza / zámek a pásma pozice z pravidel dne pro vrstvy grafu (jen zobrazení).
+  const riskSummary = trading.position?.summary?.kind === 'position' ? trading.position.summary : null;
+  const riskEntry = trading.averagePrice ?? riskSummary?.entry ?? null;
+  usePublishRiskChart({
+    risk: trading.risk, account: trading.accountName ?? null, hasPosition: trading.mayHaveExposure,
+    position: riskSummary && riskEntry != null && riskSummary.quantity > 0 ? { side: riskSummary.side, quantity: riskSummary.quantity, entry: riskEntry, stop: riskSummary.stop ?? null, target: riskSummary.target ?? null } : null,
+    pointValue: trading.pointValue ?? 2, tickSize: trading.tickSize ?? 0.25,
+  });
   const accountBar = accountBarProp ?? realAccountBar;
   // Rozsah tohoto zařízení (určila ho služba při spárování a sama ho vynucuje): obrazovka podle něj jen NENABÍZÍ,
   // co by služba stejně odmítla — aby se o odmítnutí člověk nedozvěděl až po klepnutí v nouzi.

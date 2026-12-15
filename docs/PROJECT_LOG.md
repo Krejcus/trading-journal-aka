@@ -81,6 +81,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-15 — Claude: cooldown, pauza, zámek a pásma rizika v LIVE grafu
+
+- Doplněný zbytek schválené ukázky (Filip 15. 12.): `components/risk/RiskStateLayer.tsx` kreslí cooldown s odpočtem,
+  pauzu, zamčený den, pásma vstup–SL / vstup–TP / SL–denní limit a šipku, když je denní limit mimo graf. Buy/Sell
+  zešednou, když pravidla vstup nepustí a účet je bez pozice; klepnutí dál funguje a řekne důvod. Vše jen zobrazení
+  (INV-UI-01/03), přepínače v nastavení automatiky. Stav po 20 s bez zpráv služby z grafu zmizí.
+- Z ukázky záměrně chybí náhled „kam až smí SL“ před vstupem (služba vstup odmítne a napíše, kolik kusů projde).
+
 ### 2026-12-15 — Claude: skleněný vzhled (Liquid Glass UI) za přepínačem
 
 - Rozhodnutí Filipa: skleněný vzhled podle návodu knihovny Liquid Glass UI, v Nastavení →
