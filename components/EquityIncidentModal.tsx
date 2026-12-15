@@ -29,6 +29,7 @@ const EquityIncidentModal: React.FC<EquityIncidentModalProps> = ({ point, incide
         role="dialog"
         aria-modal="true"
         aria-label="Detail incidentu"
+        data-at-modal=""
         onClick={e => e.stopPropagation()}
         className={`w-full max-w-xl overflow-hidden rounded-[30px] border shadow-2xl ${isDark ? 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-white' : 'border-[var(--border-subtle)] bg-[var(--bg-card)] text-slate-900'}`}
       >

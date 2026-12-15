@@ -1,3 +1,7 @@
+import { GlassButton } from './liquid-glass/glass-button';
+import { GlassTabs } from './liquid-glass/glass-tabs';
+import { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from './liquid-glass/glass-dialog';
+import { useGlassActive } from './at-glass/glassMode';
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
 import { Account, Trade, BusinessPayout, BusinessExpense, User, DailyReview } from '../types';
 import {
@@ -207,6 +211,7 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
   onAddExpense,
   onOpenInDashboard,
 }) => {
+  const glassUi = useGlassActive();
   const [isAdding, setIsAdding] = useState(false);
   const [editingAccount, setEditingAccount] = useState<Account | null>(null);
   const [accountToDelete, setAccountToDelete] = useState<Account | null>(null);
@@ -851,7 +856,7 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
 
   return (
     <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-700">
-      <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section data-at-tiles="" className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4"><p className="text-[11px] font-semibold text-slate-500">Celková equity</p><p className="mt-1 text-2xl font-black text-[var(--text-primary)] tabular-nums">{cockpitSummary.totalEquity == null ? '—' : `$${Math.round(cockpitSummary.totalEquity).toLocaleString('en-US')}`}</p><p className="mt-1 text-xs text-[var(--text-secondary)]">{activeCockpitModels.length} OAuth účtů · {new Set(accounts.filter(account => account.status === 'Active' && account.oauth).map(firmOf)).size} firem</p></div>
         <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-card)] p-4"><p className="text-[11px] font-semibold text-slate-500">Dnes</p><p className={`mt-1 text-2xl font-black tabular-nums ${cockpitSummary.todayPnl == null ? 'text-[var(--text-primary)]' : cockpitSummary.todayPnl >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>{cockpitSummary.todayPnl == null ? '—' : `${cockpitSummary.todayPnl >= 0 ? '+' : '−'}$${Math.round(Math.abs(cockpitSummary.todayPnl)).toLocaleString('en-US')}`}</p><p className="mt-1 text-xs text-[var(--text-secondary)]">z denních snapshot ledgerů</p></div>
         <div className={`rounded-xl border p-4 ${cockpitSummary.riskCount > 0 ? 'border-rose-500/35 bg-gradient-to-b from-rose-500/10 to-[var(--bg-card)]' : 'border-[var(--border-subtle)] bg-[var(--bg-card)]'}`}><p className="text-[11px] font-semibold text-slate-500">V riziku</p><p className={`mt-1 text-2xl font-black ${cockpitSummary.riskCount ? 'text-rose-500' : 'text-emerald-500'}`}>{cockpitSummary.riskCount} {cockpitSummary.riskCount === 1 ? 'účet' : 'účtů'}</p><p className="mt-1 truncate text-xs text-[var(--text-secondary)]">{riskAccount ? riskAccount.name : 'žádný aktivní semafor'}</p></div>
@@ -860,6 +865,14 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
 
       {snapshotError && <div className="flex items-center gap-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-4 py-2 text-xs text-amber-500"><AlertTriangle size={14} />{snapshotError} Karty nezobrazují odhadované hodnoty.</div>}
 
+      {glassUi ? (
+        // Skleněný vzhled podle návodu: jedna volba ze dvou = GlassTabs, hlavní akce = tónovaný GlassButton.
+        <div className="flex justify-between items-center gap-2">
+          <GlassTabs aria-label="Účty" value={showInactive ? 'history' : 'active'} onValueChange={v => setShowInactive(v === 'history')}
+            options={[{ value: 'active', label: 'Aktivní' }, { value: 'history', label: 'Historie' }]} />
+          {!isAdding && !showInactive && <GlassButton material="tinted" className="bg-blue-600 text-white" icon={<Plus />} onClick={() => setIsAdding(true)}>Přidat účet</GlassButton>}
+        </div>
+      ) : (
       <div className="flex justify-between items-center">
         <div className="flex gap-2">
           <button onClick={() => setShowInactive(false)} className={`px-5 py-2 rounded-xl text-[11px] font-semibold transition-all ${!showInactive ? 'bg-white/10 text-white' : 'text-slate-500 hover:text-slate-300'}`}>Aktivní ({portfolioStats.activeCount})</button>
@@ -867,6 +880,7 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
         </div>
         {!isAdding && !showInactive && <button onClick={() => setIsAdding(true)} className="flex items-center gap-2 px-6 py-2.5 bg-blue-600 hover:bg-blue-500 text-white rounded-xl font-semibold text-[11px] shadow-lg shadow-blue-600/20 active:scale-95 transition-all"><Plus size={16} /> Vložit Kapitál</button>}
       </div>
+      )}
 
       {isAdding && (
         <div className={`p-8 rounded-[32px] border ${theme !== 'light' ? 'bg-[var(--bg-card)] border-[var(--border-subtle)]' : 'bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-xl'}`}>
@@ -951,7 +965,7 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
           const collapsed = collapsedFirms.has(g.firm);
           const canBuryFirm = !showInactive && g.visible.some(a => a.type !== 'Backtest');
           return (
-            <section key={g.firm} className={`rounded-xl border overflow-hidden bg-[var(--bg-page)] border-[var(--border-subtle)]`}>
+            <section key={g.firm} data-at-panel="" className={`rounded-xl border overflow-hidden bg-[var(--bg-page)] border-[var(--border-subtle)]`}>
               <button
                 onClick={() => toggleFirmCollapsed(g.firm)}
                 aria-expanded={!collapsed}
@@ -1018,7 +1032,7 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
         if (!summary) return null;
         return (
           <div className="fixed inset-0 z-[450] flex items-center justify-center p-4 bg-black/65 backdrop-blur-md" role="dialog" aria-label="Historie prop drawdownu" onClick={() => setDrawdownDetailAccountId(null)}>
-            <div className={`w-full max-w-3xl max-h-[88vh] overflow-hidden rounded-[30px] border shadow-2xl bg-[var(--bg-card)] border-[var(--border-subtle)]`} onClick={event => event.stopPropagation()}>
+            <div data-at-modal="" className={`w-full max-w-3xl max-h-[88vh] overflow-hidden rounded-[30px] border shadow-2xl bg-[var(--bg-card)] border-[var(--border-subtle)]`} onClick={event => event.stopPropagation()}>
               <div className="p-6 border-b border-white/10 flex items-start justify-between gap-4">
                 <div><p className="text-[11px] font-semibold text-rose-500">EOD Drawdown</p><h3 className="text-xl font-black">{summary.accountName}</h3><p className="text-xs text-slate-500">{summary.locked ? 'LOCKED' : 'TRAILING'} · floor ${Math.round(summary.currentFloor).toLocaleString('en-US')}</p></div>
                 <button type="button" aria-label="Zavřít drawdown" onClick={() => setDrawdownDetailAccountId(null)} className="p-2 rounded-xl text-slate-500 hover:text-rose-500 hover:bg-rose-500/10"><X size={20} /></button>
@@ -1041,7 +1055,7 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
 
       {editingAccount && (
         <div className="fixed inset-0 z-[400] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md" onClick={() => setEditingAccount(null)}>
-          <div className={`max-w-2xl w-full max-h-[90vh] overflow-y-auto p-8 rounded-[32px] border ${theme !== 'light' ? 'bg-[var(--bg-card)] border-[var(--border-subtle)]' : 'bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-2xl'}`} onClick={e => e.stopPropagation()}>
+          <div data-at-modal="" className={`max-w-2xl w-full max-h-[90vh] overflow-y-auto p-8 rounded-[32px] border ${theme !== 'light' ? 'bg-[var(--bg-card)] border-[var(--border-subtle)]' : 'bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-2xl'}`} onClick={e => e.stopPropagation()}>
             <div className="flex justify-between items-center mb-8"><div className="flex items-center gap-3"><div className="p-3 bg-blue-500/10 text-blue-500 rounded-2xl"><Settings2 size={24} /></div><h3 className="text-xl font-bold">Nastavení Účtu</h3></div><button onClick={() => setEditingAccount(null)} className="text-slate-500 hover:text-white"><X size={24} /></button></div>
             <div className="grid grid-cols-2 gap-6 mb-8">
               <div className="space-y-2"><label className="text-[11px] font-semibold text-slate-500">Název účtu</label><input type="text" value={editFormData.name || ''} onChange={e => setEditFormData({ ...editFormData, name: e.target.value })} className={inputClass} /></div>
@@ -1122,7 +1136,20 @@ const AccountsManager: React.FC<AccountsManagerProps> = ({
         </div>
       )}
 
-      {passConfirmTarget && (
+      {glassUi && (
+        // Skleněný vzhled: otázka před změnou = GlassDialog s alertem (Zrušit první, hlavní akce solid). Stejné handlery.
+        <GlassDialog alert open={!!passConfirmTarget} onOpenChange={open => { if (!open) setPassConfirmTarget(null); }}>
+          <GlassDialogContent>
+            <GlassDialogTitle>{`Povýšit účet ${passConfirmTarget?.name ?? ''} na Funded?`}</GlassDialogTitle>
+            <GlassDialogDescription>Challenge je splněná.</GlassDialogDescription>
+            <GlassDialogFooter>
+              <GlassDialogClose>Zrušit</GlassDialogClose>
+              <GlassDialogClose variant="solid" onClick={() => executePass()}>Povýšit</GlassDialogClose>
+            </GlassDialogFooter>
+          </GlassDialogContent>
+        </GlassDialog>
+      )}
+      {!glassUi && passConfirmTarget && (
         <div className="fixed inset-0 z-[300] flex items-center justify-center p-4 bg-black/60 backdrop-blur-md" onClick={() => setPassConfirmTarget(null)}>
           <div className="max-w-md w-full p-8 rounded-[32px] bg-slate-900 border border-white/10 text-center space-y-6" onClick={e => e.stopPropagation()}>
             <div className="p-4 bg-blue-500/10 text-blue-500 rounded-full inline-block"><PartyPopper size={32} /></div>

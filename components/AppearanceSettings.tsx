@@ -1,3 +1,7 @@
+import { setGlassMode, useGlassActive, useGlassMode } from './at-glass/glassMode';
+import { Switch } from './liquid-glass/controls/Switch';
+import DockSettings from './at-glass/DockSettings';
+import { isNativeShell } from '../utils/nativeShell';
 import { useEffect, useState } from 'react';
 import {
   APPEARANCE_BACKGROUNDS, APPEARANCE_PALETTES, BACKGROUND_NAMES, CARD_TRANSPARENCY_MAX, CARD_TRANSPARENCY_MIN, DEFAULT_APPEARANCE, PALETTE_NAMES,
@@ -35,7 +39,8 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
   appearance: AppearanceSettings;
   onChange: (next: AppearanceSettings) => void;
   theme: Theme;
-  onThemeChange: (theme: Theme) => void;
+  /** `control` = stisknuté tlačítko; ve skleněném vzhledu z něj vychází vlna přechodu. */
+  onThemeChange: (theme: Theme, control?: Element) => void;
 }) {
   const dark = theme !== 'light';
   const oled = theme === 'oled';
@@ -68,6 +73,8 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
     ? (dark ? 'bg-white/15 text-white shadow-sm' : 'bg-white text-slate-900 shadow-sm')
     : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`;
   const ends = 'text-[11px] font-semibold text-[var(--text-secondary)] whitespace-nowrap';
+  const glassOn = useGlassMode();
+  const glassActive = useGlassActive();
 
   return (
     <div className="w-full">
@@ -76,10 +83,27 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
           <span className={label}>Režim</span>
           <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
             {([['light', 'Světlý'], ['dark', 'Tmavý'], ['oled', 'OLED']] as const).map(([value, text]) => (
-              <button key={value} type="button" onClick={() => onThemeChange(value)} className={segBtn(theme === value)} aria-pressed={theme === value}>{text}</button>
+              <button key={value} type="button" onClick={event => onThemeChange(value, event.currentTarget)} className={segBtn(theme === value)} aria-pressed={theme === value}>{text}</button>
             ))}
           </div>
         </div>
+
+        <div className={row}>
+          <span className={label}>Skleněný vzhled<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">Pokus · jen vzhled, LIVE beze změny</small></span>
+          {glassActive ? (
+            // Ve skleněném vzhledu přepínač z knihovny (nastavení, které platí hned = Switch).
+            <span className="ml-auto"><Switch label={glassOn ? 'Zapnuto' : 'Vypnuto'} labelSide="left" theme={dark ? 'dark' : 'light'} checked={glassOn} onChange={setGlassMode} /></span>
+          ) : (
+          <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
+            {([[false, 'Vypnuto'], [true, 'Zapnuto']] as const).map(([value, text]) => (
+              <button key={text} type="button" onClick={() => setGlassMode(value)} className={segBtn(glassOn === value)} aria-pressed={glassOn === value}>{text}</button>
+            ))}
+          </div>
+          )}
+        </div>
+
+        {/* V nativní iPhone appce je dole systémová lišta, skleněný dock tam není. */}
+        {glassActive && !isNativeShell() && <DockSettings dark={dark} row={row} label={label} />}
 
         <fieldset disabled={oled} className={`contents ${oled ? '[&>*]:opacity-45' : ''}`}>
           <div className={row}>

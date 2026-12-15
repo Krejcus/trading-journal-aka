@@ -122,7 +122,7 @@ interface SettingsProps {
   /** Vzhled Aurora (Nastavení → Vzhled). */
   appearance?: AppearanceValue;
   onAppearanceChange?: (next: AppearanceValue) => void;
-  onThemeChange?: (theme: 'dark' | 'light' | 'oled') => void;
+  onThemeChange?: (theme: 'dark' | 'light' | 'oled', control?: Element) => void;
   activeTab?: SettingsTab;
   onTabChange?: (tab: SettingsTab) => void;
   /** Vytvoří účet — auto-import ho volá při zakládání účtu z detekované challenge. */

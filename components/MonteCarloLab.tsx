@@ -2,6 +2,9 @@ import { calculateTotalRR } from '../utils/tradeRisk';
 import React, { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Activity, Sparkles } from 'lucide-react';
+import { RangeSlider } from './liquid-glass/controls/RangeSlider';
+import { GlassTabs } from './liquid-glass/glass-tabs';
+import { useGlassActive } from './at-glass/glassMode';
 import { Trade } from '../types';
 import { runSim, type SimResult } from '../services/monteCarloRiskModel';
 
@@ -110,6 +113,7 @@ function drawDD(cv: HTMLCanvasElement, d: SimResult, cText: string, isDark: bool
 
 const MonteCarloLab: React.FC<Props> = ({ theme, trades, initialBalance, onClose }) => {
   const isDark = theme !== 'light';
+  const glassUi = useGlassActive();
   const [wr, setWr] = useState(50);
   const [rr, setRr] = useState(2);
   const [risk, setRisk] = useState(1);
@@ -224,7 +228,7 @@ const MonteCarloLab: React.FC<Props> = ({ theme, trades, initialBalance, onClose
   );
 
   const overlay = (
-    <div className="fixed inset-0 z-[9000] flex flex-col bg-[var(--bg-page)]/95 backdrop-blur-xl animate-in fade-in duration-200">
+    <div data-at-modal-full="" className="fixed inset-0 z-[9000] flex flex-col bg-[var(--bg-page)]/95 backdrop-blur-xl animate-in fade-in duration-200">
       {/* Header */}
       <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--border-subtle)] shrink-0">
         <div className="flex items-center gap-3">
@@ -249,11 +253,24 @@ const MonteCarloLab: React.FC<Props> = ({ theme, trades, initialBalance, onClose
         {/* Controls */}
         <div className="space-y-4">
           <div className={`rounded-2xl p-4 border bg-[var(--bg-card)] border-[var(--border-subtle)] space-y-3.5`}>
+            {glassUi ? (
+              // Skleněný vzhled: posuvníky z knihovny (RangeSlider), hodnota v popisku kvůli desetinám.
+              <>
+                <RangeSlider theme={isDark ? 'dark' : 'light'} color="#8b5cf6" showValue={false} label={`Win rate · ${wr} %`} min={10} max={90} step={1} value={wr} onChange={setWr} />
+                <RangeSlider theme={isDark ? 'dark' : 'light'} color="#8b5cf6" showValue={false} label={`Avg win / loss (R:R) · ${rr.toFixed(1)}`} min={0.3} max={5} step={0.1} value={rr} onChange={setRr} />
+                <RangeSlider theme={isDark ? 'dark' : 'light'} color="#8b5cf6" showValue={false} label={`Risk na obchod · ${risk.toFixed(1)} %`} min={0.1} max={5} step={0.1} value={risk} onChange={setRisk} />
+                <RangeSlider theme={isDark ? 'dark' : 'light'} color="#8b5cf6" showValue={false} label={`Počet obchodů · ${n}`} min={20} max={500} step={10} value={n} onChange={setN} />
+                <RangeSlider theme={isDark ? 'dark' : 'light'} color="#8b5cf6" showValue={false} label={`Ruin při poklesu o · ${ruin} %`} min={10} max={90} step={5} value={ruin} onChange={setRuin} />
+              </>
+            ) : (
+              <>
             <Slider label="Win rate" val={`${wr} %`}><input type="range" min={10} max={90} step={1} value={wr} onChange={e => setWr(+e.target.value)} className={sliderCls} /></Slider>
             <Slider label="Avg win / loss (R:R)" val={rr.toFixed(1)}><input type="range" min={0.3} max={5} step={0.1} value={rr} onChange={e => setRr(+e.target.value)} className={sliderCls} /></Slider>
             <Slider label="Risk na obchod" val={`${risk.toFixed(1)} %`}><input type="range" min={0.1} max={5} step={0.1} value={risk} onChange={e => setRisk(+e.target.value)} className={sliderCls} /></Slider>
             <Slider label="Počet obchodů" val={`${n}`}><input type="range" min={20} max={500} step={10} value={n} onChange={e => setN(+e.target.value)} className={sliderCls} /></Slider>
             <Slider label="Ruin při poklesu o" val={`${ruin} %`}><input type="range" min={10} max={90} step={5} value={ruin} onChange={e => setRuin(+e.target.value)} className={sliderCls} /></Slider>
+              </>
+            )}
           </div>
           <div className={`rounded-2xl p-4 border bg-[var(--bg-card)] border-[var(--border-subtle)] grid grid-cols-3 gap-2.5`}>
             <div className="col-span-3"><div className="text-[10px] font-bold text-slate-500 mb-1">Počáteční zůstatek</div><input type="number" step={1000} value={bal} onChange={e => setBal(+e.target.value || 0)} className={fieldCls} /></div>
@@ -357,7 +374,11 @@ const MonteCarloLab: React.FC<Props> = ({ theme, trades, initialBalance, onClose
 
           {/* Scénář toggle + per-scénář staty */}
           <div className={`rounded-2xl p-4 border bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
-            <div className="flex gap-2 mb-4">
+            {glassUi && (
+              <GlassTabs aria-label="Scénář" size="md" className="mb-4" value={scen} onValueChange={v => setScen(v)}
+                options={[{ value: 'med', label: 'Nejpravděpodobnější' }, { value: 'worst', label: 'Nejhorší' }, { value: 'best', label: 'Nejlepší' }]} />
+            )}
+            <div className={glassUi ? 'hidden' : 'flex gap-2 mb-4'}>
               {([['med', 'Nejpravděpodobnější', MOST], ['worst', 'Nejhorší', WORST], ['best', 'Nejlepší', BEST]] as const).map(([k, label, col]) => (
                 <button key={k} onClick={() => setScen(k)}
                   className={`flex-1 h-9 rounded-xl text-[11px] font-semibold transition-all border ${scen === k ? 'text-white' : (isDark ? 'border-white/10 text-slate-400 hover:bg-white/5' : 'border-slate-200 text-slate-500 hover:bg-slate-50')}`}

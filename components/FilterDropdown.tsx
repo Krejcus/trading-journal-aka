@@ -1,6 +1,7 @@
 
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import GlassFilters from './at-glass/GlassFilters';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Filter, RotateCcw, Calendar, Clock, Wallet, TrendingUp, Target, ShieldCheck, Monitor, Zap, AlertOctagon, LayoutGrid, Check, X, Layers, ChevronDown } from 'lucide-react';
 import { TradeFilters, Account, Trade, DashboardMode, PnLDisplayMode } from '../types';
@@ -24,6 +25,8 @@ interface FilterDropdownProps {
   historyLayoutMode?: 'grid' | 'table';
   setHistoryLayoutMode?: (mode: 'grid' | 'table') => void;
   grouped?: boolean;
+  /** Skleněný vzhled (B2): filtry z komponent Liquid Glass UI (GlassPopover, GlassTabs, Checkbox, RangeSlider). Stejná logika. */
+  glass?: boolean;
 }
 
 const TRADING_DAYS = ['Po', 'Út', 'St', 'Čt', 'Pá'];
@@ -47,7 +50,8 @@ const FilterDropdown: React.FC<FilterDropdownProps> = ({
   setPnlDisplayMode,
   historyLayoutMode,
   setHistoryLayoutMode,
-  grouped = false
+  grouped = false,
+  glass = false
 }) => {
   const [isOpen, setIsOpen] = useState(false);
   const [openSections, setOpenSections] = useState<Set<string>>(new Set());
@@ -269,6 +273,24 @@ const FilterDropdown: React.FC<FilterDropdownProps> = ({
     hidden: { opacity: 0, y: 5 },
     visible: { opacity: 1, y: 0 }
   };
+
+  if (glass) {
+    // Skleněný vzhled: stejný stav, stejné handlery, jen ovládání z knihovny Liquid Glass UI.
+    return (
+      <GlassFilters
+        filters={filters} setFilters={setFilters} accounts={accounts} theme={theme}
+        isDashboardEditing={isDashboardEditing} setIsDashboardEditing={setIsDashboardEditing}
+        isMobileEditing={isMobileEditing} setIsMobileEditing={setIsMobileEditing}
+        dashboardMode={dashboardMode} setDashboardMode={setDashboardMode}
+        viewMode={viewMode} setViewMode={setViewMode}
+        pnlDisplayMode={pnlDisplayMode} setPnlDisplayMode={setPnlDisplayMode}
+        availableTags={availableTags} hourRange={hourRange} setHourRange={setHourRange}
+        slicerClick={slicerClick} toggleItem={toggleItem} eqSet={eqSet}
+        resetFilters={resetFilters} activeFilterCount={activeFilterCount}
+        tradingDays={TRADING_DAYS} execAll={EXEC_ALL as unknown as string[]} execBaseline={EXEC_BASELINE as unknown as string[]}
+      />
+    );
+  }
 
   const dropdownContent = (
     <AnimatePresence>

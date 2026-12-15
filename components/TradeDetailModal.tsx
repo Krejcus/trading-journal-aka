@@ -776,7 +776,7 @@ const TradeDetailModal: React.FC<TradeDetailModalProps> = ({
                     animate={{ opacity: 1, scale: 1, y: 0 }}
                     exit={{ opacity: 0, scale: 0.97, y: 16 }}
                     style={glassVars}
-                    className="td-modal relative w-full max-w-[1600px] h-full lg:h-[85vh] rounded-none md:rounded-[14px] overflow-hidden flex flex-col border"
+                    data-at-modal="" className="td-modal relative w-full max-w-[1600px] h-full lg:h-[85vh] rounded-none md:rounded-[14px] overflow-hidden flex flex-col border"
                 >
                     {/* ── Hlavička ───────────────────────────────────────────── */}
                     <div className={`td-head-glow h-14 shrink-0 border-b flex items-center gap-2.5 px-3 md:px-5 z-20 ${glassEdge}`}>

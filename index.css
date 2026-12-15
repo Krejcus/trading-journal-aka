@@ -5585,3 +5585,125 @@ html.boot-pre [data-boot] { opacity: 0; }
 }
 @media(min-width:801px) and (max-width:1000px) { [data-bt-view=list] .bt-session-card>.bt-session-stats { grid-template-columns:repeat(3,minmax(0,1fr)); } }
 @media(max-width:480px) { [data-bt-enhanced] .bt-session-stats>div { padding:10px 8px; }[data-bt-enhanced] .bt-session-stats dt { font-size:9px; }[data-bt-enhanced] .bt-session-stats dd { font-size:13px; }.bt-resume-stats { gap:9px; } }
+
+/* ── AlphaTrade Glass (pokus B2, Nastavení → Vzhled → Skleněný vzhled) ──
+   Velké plochy s daty = matný materiál: poloprůhledná barva, jemný horní odlesk a stín.
+   Žádné rozmazání pozadí na desítkách ploch (v Safari a na iPhonu by to stálo plynulost).
+   Třídu .at-glass dává App jen mimo LIVE. */
+.at-glass .dashboard-widget-shell > * {
+  background: rgba(18, 23, 37, 0.55) !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.28) !important;
+}
+.light-theme.at-glass .dashboard-widget-shell > * {
+  background: rgba(255, 255, 255, 0.65) !important;
+  border: 1px solid rgba(255, 255, 255, 0.7) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 8px 30px rgba(15, 23, 42, 0.08) !important;
+}
+.oled-theme.at-glass .dashboard-widget-shell > * {
+  background: rgba(0, 0, 0, 0.7) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .at-glass .dashboard-widget-shell > * { transition: transform 0.25s cubic-bezier(0.3, 1.4, 0.5, 1), box-shadow 0.25s ease; }
+}
+
+/* Dialogy a panely otevírané z dashboardu: tekuté otevření (vlastnost `scale`, takže se nebije
+   s vlastní animací komponent přes transform), sjednocené rohy a jemný okraj. */
+@media (prefers-reduced-motion: no-preference) {
+  .at-glass [data-at-modal] { animation: at-liquid-in 0.62s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+  .at-glass [data-at-modal-full] { animation: at-fade-in 0.25s ease-out both; }
+}
+@keyframes at-liquid-in {
+  0% { scale: 0.9 0.84; opacity: 0.35; filter: blur(6px); }
+  55% { scale: 1.018 0.988; opacity: 1; filter: blur(0); }
+  78% { scale: 0.996 1.006; }
+  100% { scale: 1 1; }
+}
+@keyframes at-fade-in { from { opacity: 0; } to { opacity: 1; } }
+.at-glass [data-at-modal] {
+  border-radius: 14px !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 30px 80px rgba(0, 0, 0, 0.45) !important;
+}
+.light-theme.at-glass [data-at-modal] {
+  border-color: rgba(15, 23, 42, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 30px 80px rgba(15, 23, 42, 0.18) !important;
+}
+
+/* Knihovna widgetů v režimu úprav: oblé skleněné vyhledávání a karty jako matný materiál B2. */
+.at-glass .dbe-lib-search { border-radius: 999px; height: 34px; padding: 0 14px; }
+html.at-glass:not(.light-theme) .dbe-lib-search { background: rgba(255, 255, 255, 0.06); border-color: rgba(255, 255, 255, 0.08); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+.at-glass .dbe-lib-card { border-radius: 12px; }
+html.at-glass:not(.light-theme) .dbe-lib-card { background: rgba(18, 23, 37, 0.55); border-color: rgba(255, 255, 255, 0.06); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06); }
+
+/* Knihovna widgetů sedí nad skleněným dockem (dock zůstává dostupný i při úpravách). */
+.at-glass .dbe-lib { bottom: calc(env(safe-area-inset-bottom, 0px) + 92px); border-radius: 22px; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 24px 60px -20px rgba(0, 0, 0, 0.55); }
+html.at-glass:not(.light-theme) .dbe-lib { background-color: rgba(14, 19, 32, 0.94); border-color: rgba(255, 255, 255, 0.08); }
+
+/* Historie ve skleněném vzhledu: karty obchodů a tabulka jsou obyčejné matné panely (návod Liquid
+   Glass UI: datové plochy nejsou sklo). Barevný okraj výsledku zůstává, jen bez neonové záře. */
+.at-glass [data-at-card], .at-glass [data-at-panel] {
+  background: rgba(18, 23, 37, 0.55) !important;
+  -webkit-backdrop-filter: none !important; backdrop-filter: none !important;
+  border-radius: 14px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.28) !important;
+  animation: none !important;
+}
+.light-theme.at-glass [data-at-card], .light-theme.at-glass [data-at-panel] { background: rgba(255, 255, 255, 0.7) !important; box-shadow: inset 0 1px 0 #fff, 0 8px 30px rgba(15, 23, 42, 0.08) !important; }
+.oled-theme.at-glass [data-at-card], .oled-theme.at-glass [data-at-panel] { background: rgba(0, 0, 0, 0.7) !important; }
+
+/* Účty ve skleněném vzhledu: souhrnné dlaždice a sekce firem jako matné panely. */
+.at-glass [data-at-tiles] > * {
+  background: rgba(18, 23, 37, 0.55) !important; border-radius: 14px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.28);
+}
+.light-theme.at-glass [data-at-tiles] > * { background: rgba(255, 255, 255, 0.7) !important; box-shadow: inset 0 1px 0 #fff, 0 8px 30px rgba(15, 23, 42, 0.08); }
+.oled-theme.at-glass [data-at-tiles] > * { background: rgba(0, 0, 0, 0.7) !important; }
+
+/* ── Horní lišta skleněného vzhledu: pilulka ve stylu docku. Pohyb při scrollu jen přes transform
+   a opacity podle data-at-scrolled na <html> (bez překreslení Reactu). ── */
+header.at-bar {
+  top: calc(env(safe-area-inset-top, 0px) + 14px) !important;
+  border-radius: 999px !important;
+  padding: 6px 6px 6px 16px !important;
+  transition: transform 0.45s cubic-bezier(0.2, 0.9, 0.2, 1), opacity 0.3s ease, top 0.45s cubic-bezier(0.2, 0.9, 0.2, 1) !important;
+  will-change: transform;
+}
+.light-theme header.at-bar { box-shadow: inset 0 1px 0 #fff, 0 10px 30px rgba(15, 23, 42, 0.15); }
+header.at-bar img[data-boot-logo-target] + div { display: none; }
+header.at-bar h2 { font-size: 15px !important; transition: max-width 0.4s ease, opacity 0.3s ease; max-width: 320px; overflow: hidden; }
+header.at-bar h2 > span { display: none !important; }
+html[data-at-scrolled="1"] header.at-bar { transform: translateY(-8px) scale(0.95); }
+
+/* P3: zrcadlo docku v barvách ikony appky (ledově tyrkysová). */
+header.at-bar { background: rgba(10, 32, 41, 0.82); border-color: rgba(165, 243, 252, 0.25) !important; box-shadow: inset 0 1px 0 rgba(207, 250, 254, 0.18), 0 10px 30px rgba(0, 0, 0, 0.4), 0 0 24px rgba(103, 232, 249, 0.08); }
+.light-theme header.at-bar { background: rgba(236, 254, 255, 0.92); border-color: rgba(8, 47, 73, 0.12) !important; }
+.oled-theme header.at-bar { background: rgba(3, 16, 21, 0.9); }
+
+@media (prefers-reduced-motion: reduce) { header.at-bar { transition: none !important; } }
+
+/* Dock C/E: popisek se plynule roztáhne a stáhne (šířka, průhlednost, rozostření), s pružným
+   dojezdem jako tekuté sklo. Zavřený popisek si bere zpět i mezeru za ikonou (gap-2). */
+.at-dock-label {
+  display: inline-block; overflow: hidden; white-space: nowrap; vertical-align: bottom;
+  max-width: 0; opacity: 0; margin-left: -0.5rem; filter: blur(4px); transform: translateX(-8px) scaleX(0.85);
+  transform-origin: left center;
+  /* Pružina s lehkým přestřelením (jako dojezd čočky); přechody v CSS se při rychlém přejíždění
+     přeruší a navážou z aktuální hodnoty, sousední buňky se odsouvají plynule se šířkou. */
+  transition: max-width 0.6s cubic-bezier(0.32, 1.5, 0.55, 1), margin-left 0.6s cubic-bezier(0.32, 1.5, 0.55, 1),
+    transform 0.6s cubic-bezier(0.32, 1.5, 0.55, 1), opacity 0.3s ease, filter 0.4s ease, visibility 0s linear 0.6s;
+  /* Sbalený popisek je po doběhnutí skrytý úplně: čočka si dělá snímek obsahu a skrytý text tak
+     nepromítne přes ikonu. */
+  visibility: hidden;
+}
+.at-dock-label[data-snap] { transition: none; }
+.at-dock-label[data-open] { max-width: 9rem; opacity: 1; margin-left: 0; filter: blur(0); transform: none; visibility: visible; transition-delay: 0s; }
+@media (prefers-reduced-motion: reduce) { .at-dock-label { transition: none; } }
+
+/* Automatické schovávání docku: zajede pod spodní okraj (jen transform, nic se nepřepočítává). */
+.at-dock { transition: transform 0.42s cubic-bezier(0.2, 0.9, 0.25, 1); }
+.at-dock[data-hidden] { transform: translateY(calc(100% + env(safe-area-inset-bottom, 0px) + 2rem)); transition-duration: 0.3s; transition-timing-function: cubic-bezier(0.4, 0, 0.8, 0.4); }
+@media (prefers-reduced-motion: reduce) { .at-dock { transition: none; } }

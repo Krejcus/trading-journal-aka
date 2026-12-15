@@ -1,3 +1,6 @@
+import AtButton from './at-glass/AtButton';
+import { Switch } from './liquid-glass/controls/Switch';
+import { useGlassActive } from './at-glass/glassMode';
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Trade, DailyPrep, DailyReview, Account, CustomEmotion, PnLDisplayMode, User } from '../types';
@@ -378,6 +381,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
 
    // „Krajina měsíce“: stejná čísla jako plochý kalendář, jen jako sloupce. Se skrytými výsledky se nenabízí.
    const [landscape, setLandscape] = useState(false);
+   const glassUi = useGlassActive();
    const landscapeWeeks = useMemo<Array<Array<LandscapeDay | null>>>(() => gridRows.map(row => row.filter(cell => cell.type !== 'summary').map(cell => {
       if (cell.type === 'empty' || !cell.data) return null;
       const day = cell.data;
@@ -422,10 +426,13 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                   <InfoIcon text="Denní přehled výsledků v kalendářním zobrazení. Nevzaté obchody neovlivňují statistiky ani barvu." theme={theme} />
                </h3>
                <div className="flex items-center gap-3 select-none ml-0.5">
-                  <button onClick={onPrev} disabled={!canPrev} className={`p-1.5 rounded-lg transition-all ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={18} /></button>
+                  <AtButton aria-label="Předchozí měsíc" onClick={onPrev} disabled={!canPrev} className={`p-1.5 rounded-lg transition-all ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={18} /></AtButton>
                   <div className="min-w-[130px]"><h3 className={`text-xl font-extrabold capitalize leading-none tracking-tight text-[var(--text-primary)]`}>{monthName}</h3></div>
-                  <button onClick={onNext} disabled={!canNext} className={`p-1.5 rounded-lg transition-all ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={18} /></button>
-                  {!resultsHidden && (
+                  <AtButton aria-label="Další měsíc" onClick={onNext} disabled={!canNext} className={`p-1.5 rounded-lg transition-all ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={18} /></AtButton>
+                  {!resultsHidden && glassUi && (
+                     <Switch size="sm" theme={theme !== 'light' ? 'dark' : 'light'} label="3D" checked={landscape} onChange={setLandscape} />
+                  )}
+                  {!resultsHidden && !glassUi && (
                      <button type="button" onClick={() => setLandscape(value => !value)} aria-pressed={landscape} title="Krajina měsíce: dny jako sloupce podle výsledku, tažením se otáčí"
                         className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${landscape ? 'bg-blue-500 border-blue-500 text-white' : 'bg-[var(--bg-page)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>3D</button>
                   )}
@@ -642,7 +649,7 @@ const WeekDetailModal: React.FC<{ week: WeekData; monthName: string; theme: 'dar
    return (
       <>
          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-theme-page-95 backdrop-blur-xl animate-in fade-in duration-300">
-            <div className={`w-full max-w-6xl h-[85vh] rounded-[32px] overflow-hidden shadow-2xl flex flex-col border bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
+            <div data-at-modal="" className={`w-full max-w-6xl h-[85vh] rounded-[32px] overflow-hidden shadow-2xl flex flex-col border bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
                <div className={`h-20 shrink-0 border-b flex items-center justify-between px-8 border-[var(--border-subtle)] bg-[var(--bg-card)]`}>
                   <div className="flex items-center gap-4">
                      <div className="p-2.5 rounded-xl bg-blue-600 text-white shadow-lg shadow-blue-500/20"><CalendarIcon size={20} /></div>
@@ -795,7 +802,7 @@ const DayDeepDiveModal: React.FC<{ day: DayData; theme: 'dark' | 'light' | 'oled
    return (
       <>
          <div className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-theme-page-95 backdrop-blur-xl animate-in fade-in duration-300">
-            <div className={`w-full max-w-7xl h-[85vh] rounded-[32px] overflow-hidden shadow-2xl flex flex-col border bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
+            <div data-at-modal="" className={`w-full max-w-7xl h-[85vh] rounded-[32px] overflow-hidden shadow-2xl flex flex-col border bg-[var(--bg-card)] border-[var(--border-subtle)]`}>
                <div className={`h-20 shrink-0 border-b flex items-center justify-between px-8 border-[var(--border-subtle)] bg-[var(--bg-card)]`}>
                   <div className="flex items-center gap-4">
                      <div className={`p-2.5 rounded-xl text-white shadow-lg ${hasTrades && Number.isFinite(pnl) && (pnlFormat !== 'rr' || calculateTotalRR(trades) !== null) ? ((pnlFormat === 'rr' ? calculateTotalRR(trades)! : pnl) >= 0 ? 'bg-emerald-500 shadow-emerald-500/20' : 'bg-rose-500 shadow-rose-500/20') : 'bg-slate-700'}`}>

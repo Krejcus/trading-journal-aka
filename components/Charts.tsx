@@ -8,6 +8,8 @@ import {
 } from 'recharts';
 import { EquityPoint, TradeStats } from '../types';
 import { Info, Calendar, Clock, ShieldCheck, Activity } from 'lucide-react';
+import { Switch } from './liquid-glass/controls/Switch';
+import { useGlassActive } from './at-glass/glassMode';
 import { thumbSmall } from '../services/imageUrlService';
 import { downsampleEquityPoints } from '../lib/equityDownsample';
 
@@ -282,6 +284,7 @@ const CustomActiveDot = (props: CustomActiveDotProps) => {
 };
 
 const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribution, isEditing, showDisciplinedCurve, onToggleDisciplined, onTradeClick, onEventClick, pnlDisplayMode = 'usd' }) => {
+  const glassUi = useGlassActive();
   // Dojezd křivky začne, až je dashboard usazený (mimo dashboard hned).
   const motionReady = useContext(MotionReadyContext);
   const axisColor = theme !== 'light' ? '#64748b' : '#94a3b8';
@@ -407,7 +410,12 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
               </h3>
             </div>
 
-            {isEditing && (
+            {isEditing && glassUi && (
+              // Skleněný vzhled: nastavení, které platí hned = Switch z knihovny (stejný handler).
+              <Switch size="sm" theme={theme !== 'light' ? 'dark' : 'light'} color="#f59e0b" label="Disciplinovaná křivka" labelSide="left"
+                checked={!!showDisciplinedCurve} onChange={() => onToggleDisciplined?.()} />
+            )}
+            {isEditing && !glassUi && (
               <div className="flex items-center gap-3">
                 <button
                   onClick={onToggleDisciplined}

@@ -10,6 +10,9 @@ import { currencyService, ExchangeRates } from '../services/currencyService';
 import { t } from '../services/translations';
 import { getTradeEntryMinuteOfDay, getTradeEntryDate } from '../services/tradeTime';
 import Charts from './Charts';
+import AtButton from './at-glass/AtButton';
+import { GlassButton } from './liquid-glass/glass-button';
+import { useGlassActive } from './at-glass/glassMode';
 import { simulateBacktestMonteCarlo } from '../services/backtestMonteCarlo';
 import DashboardCalendar from './DashboardCalendar';
 import CountUpText, { MotionReadyContext } from './CountUpText';
@@ -581,10 +584,10 @@ const BtMonteCarloWidget: React.FC<{ stats: TradeStats; theme: any; onExpand?: (
             Monte Carlo <InfoIcon text="Simuluje stovky náhodných pořadí tvých obchodů (bootstrap) — ukáže rozptyl výsledků, drawdown a riziko. Odpoví: je edge reálná, nebo klika?" theme={theme} />
           </h3>
           {onExpand && (
-            <button onClick={onExpand} title="Otevřít Monte Carlo Lab (celá obrazovka)"
+            <AtButton onClick={onExpand} title="Otevřít Monte Carlo Lab (celá obrazovka)" aria-label="Otevřít Monte Carlo Lab"
               className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all ${isDark ? 'text-slate-400 hover:text-violet-400 hover:bg-violet-500/10' : 'text-slate-400 hover:text-violet-600 hover:bg-violet-50'}`}>
               <Maximize2 size={13} />
-            </button>
+            </AtButton>
           )}
         </div>
         <div className="flex-1 flex flex-col items-center justify-center gap-1 text-center">
@@ -625,10 +628,10 @@ const BtMonteCarloWidget: React.FC<{ stats: TradeStats; theme: any; onExpand?: (
         <div className="flex items-center gap-2 shrink-0">
           <span className="text-[9px] font-bold text-slate-500">{SIMS} sim. · {sim.len} obchodů</span>
           {onExpand && (
-            <button onClick={onExpand} title="Otevřít Monte Carlo Lab (celá obrazovka)"
+            <AtButton onClick={onExpand} title="Otevřít Monte Carlo Lab (celá obrazovka)" aria-label="Otevřít Monte Carlo Lab"
               className={`w-6 h-6 rounded-lg flex items-center justify-center transition-all ${isDark ? 'text-slate-400 hover:text-violet-400 hover:bg-violet-500/10' : 'text-slate-400 hover:text-violet-600 hover:bg-violet-50'}`}>
               <Maximize2 size={13} />
-            </button>
+            </AtButton>
           )}
         </div>
       </div>
@@ -1758,6 +1761,7 @@ const Dashboard: React.FC<DashboardProps> = ({
 
   // Úpravy: každá změna během editace jde do historie (Zpět / ⌘Z), stav při
   // otevření úprav drží „Zrušit změny“.
+  const glassUi = useGlassActive();
   const [layoutHistory, setLayoutHistory] = useState<DashboardLayouts[]>([]);
   const editSnapshotRef = useRef<DashboardLayouts | null>(null);
   const applyLayouts = useCallback((next: DashboardLayouts) => {
@@ -2362,6 +2366,16 @@ const Dashboard: React.FC<DashboardProps> = ({
             </div>
           </div>
           {isEditing && (
+            glassUi ? (
+              // Skleněný vzhled podle návodu Liquid Glass UI: jeden 40px řádek, Zpět jako ikona,
+              // tlačítka 8 px od sebe, hlavní akce tónovaná. Stejné handlery.
+              <div className="dbe-editbar !gap-2">
+                <GlassButton aria-label="Zpět" title="Zpět (⌘Z)" icon={<Undo2 />} className="w-10 !px-0" onClick={undoLayout} disabled={!layoutHistory.length} />
+                {defaultLayouts ? <GlassButton onClick={resetToDefault}>Obnovit výchozí</GlassButton> : null}
+                <GlassButton onClick={cancelEdit}>Zrušit změny</GlassButton>
+                <GlassButton material="tinted" className="bg-emerald-600 text-white" icon={<CheckCircle2 />} onClick={onCloseEdit}>Hotovo</GlassButton>
+              </div>
+            ) : (
             <div className="dbe-editbar">
               <button type="button" className="dbe-btn" onClick={undoLayout} disabled={!layoutHistory.length} title="Zpět (⌘Z)">
                 <Undo2 size={14} /> Zpět
@@ -2372,6 +2386,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                 <CheckCircle2 size={14} /> Hotovo
               </button>
             </div>
+            )
           )}
         </div>
 
