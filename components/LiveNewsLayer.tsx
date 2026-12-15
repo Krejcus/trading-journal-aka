@@ -31,7 +31,7 @@ export function useLiveNews(): { groups: NewsGroup[]; warning: NewsWarning | nul
 }
 
 /** Krok svíček = nejčastější rozestup posledních svíček (živá svíčka ani mezera po přestávce ho nezkreslí). */
-function barStep(bars: readonly { ts: number }[]): number | null {
+export function barStep(bars: readonly { ts: number }[]): number | null {
   const counts = new Map<number, number>();
   let best: number | null = null;
   for (let i = bars.length - 1; i > 0 && i > bars.length - 25; i -= 1) {
@@ -45,7 +45,7 @@ function barStep(bars: readonly { ts: number }[]): number | null {
 }
 
 /** Souřadnice času na ose — i v budoucnosti za poslední svíčkou (dopočet podle kroku svíček). */
-function timeX(api: ChartViewApi, atMs: number): number | null {
+export function timeX(api: ChartViewApi, atMs: number): number | null {
   const bars = api.controller.getBars();
   if (bars.length < 2) return null;
   const timeScale = api.controller.getChart().timeScale();
