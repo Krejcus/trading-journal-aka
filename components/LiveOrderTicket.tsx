@@ -1,5 +1,6 @@
 import { isLiveCommandNotSent, liveCommandNotSentText, liveCommandUnknownText } from '../lib/liveCommandErrors';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { getRiskChartState, subscribeRiskChartState } from '../lib/liveRiskChartState';
 import { ChevronDown, Lock, Star, X } from 'lucide-react';
 import {
   bracketDisplayValue,
@@ -892,6 +893,8 @@ const LiveOrderTicket: React.FC<Props> = ({
   bareClose = null, onBareClose, commandLockRef = null, onNewDraft, onClose, soloLabel = null, limitsLabel, quantityLimits, lastCloseLabel,
 }) => {
   const ownCommandLockRef = useRef(false);
+  // Pravidla dne vstup nepustí: strany jen zešednou, jdou dál vybrat (INV-UI-03); důvod je u odeslání.
+  const riskBlocked = useSyncExternalStore(subscribeRiskChartState, getRiskChartState, getRiskChartState).entryBlocked;
   const lockRef = commandLockRef ?? ownCommandLockRef;
   // Vstup z panelu (velké tlačítko i Náhled → Odeslat) jen pod sdíleným zámkem jednoho příkazu.
   const placeEntryLocked = onPlaceEntry
@@ -1621,7 +1624,7 @@ const LiveOrderTicket: React.FC<Props> = ({
               key={side}
               type="button"
               onClick={() => (draft ? onDraft(withSide(draft, side, quote, instrument)) : onNewDraft(side))}
-              className={`live-ticket-side ${on ? 'is-on' : ''} grid h-[52px] content-center rounded-[10px] border px-2.5 ${quoteInfo.stale ? 'opacity-60' : ''} ${side === 'buy' ? 'justify-items-end text-right' : 'justify-items-start text-left'} ${on
+              className={`live-ticket-side ${on ? 'is-on' : ''} grid h-[52px] content-center rounded-[10px] border px-2.5 ${riskBlocked ? 'opacity-45 saturate-50' : quoteInfo.stale ? 'opacity-60' : ''} ${side === 'buy' ? 'justify-items-end text-right' : 'justify-items-start text-left'} ${on
                 ? color === 'rose' ? 'border-rose-500/60 bg-rose-500/[0.14] text-rose-500' : 'border-blue-500/60 bg-blue-500/[0.14] text-blue-500'
                 : `${tone.field} ${tone.ink}`}`}
             >
