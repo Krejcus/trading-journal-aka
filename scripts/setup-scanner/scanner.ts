@@ -50,6 +50,8 @@ export interface Occurrence {
   level: string;
   levelPrice: number;
   deviationTf: number;
+  /** Začátek svíčky deviace (unix s). */
+  deviationT: number;
   deviationTicks: number;
   fvgTf: number;
   fvgLow: number;
@@ -210,13 +212,16 @@ export function scan(input: readonly Bar[], cfg: ScannerConfig = DEFAULT_CONFIG)
                 const a = fser[j - 2], c = fser[j];
                 const gap = short ? (a.l > c.h ? { low: c.h, high: a.l } : null) : (a.h < c.l ? { low: a.h, high: c.l } : null);
                 if (!gap || fser[j - 1].t < dev.t) continue;
-                const fvgDone = c.t + ftf * 60;
-                const occ = trigger(bars, minuteIndex, fvgDone, winEnd, gap, extreme, short, cfg);
+                // Bez pohledu dopředu: vstup až po uzavření deviace i FVG; zneplatnění (průchod
+                // za extrém) se hlídá už od uzavření deviace.
+                const devClose = dev.t + tf * 60;
+                const armT = Math.max(c.t + ftf * 60, devClose);
+                const occ = trigger(bars, minuteIndex, devClose, armT, winEnd, gap, extreme, short, cfg);
                 if (!occ) continue;
                 const flags = [...occ.flags];
                 if (rollDays.has(td)) flags.push('den rolu/gap');
                 candidates.push({
-                  ...occ, flags, windowName: win.name, level: level.name, levelPrice: level.price, deviationTf: tf,
+                  ...occ, flags, windowName: win.name, level: level.name, levelPrice: level.price, deviationTf: tf, deviationT: dev.t,
                   deviationTicks: Math.round(Math.abs(extreme - level.price) / cfg.tick), fvgTf: ftf, fvgLow: gap.low, fvgHigh: gap.high,
                   id: '', pragueTime: '', nyTime: '',
                 });
@@ -243,10 +248,10 @@ export function scan(input: readonly Bar[], cfg: ScannerConfig = DEFAULT_CONFIG)
   return out.sort((a, b) => a.entryT - b.entryT);
 }
 
-type Triggered = Omit<Occurrence, 'id' | 'entryT' | 'windowName' | 'pragueTime' | 'nyTime' | 'level' | 'levelPrice' | 'deviationTf' | 'deviationTicks' | 'fvgTf' | 'fvgLow' | 'fvgHigh'> & { entryT: number };
+type Triggered = Omit<Occurrence, 'id' | 'entryT' | 'windowName' | 'pragueTime' | 'nyTime' | 'level' | 'levelPrice' | 'deviationTf' | 'deviationT' | 'deviationTicks' | 'fvgTf' | 'fvgLow' | 'fvgHigh'> & { entryT: number };
 
 /** Návrat do FVG → změna struktury na 1m → vstup a vyhodnocení. */
-function trigger(bars: readonly Bar[], minuteIndex: Map<number, number>, fromT: number, winEnd: number, gap: { low: number; high: number }, extreme: number, short: boolean, cfg: ScannerConfig): (Triggered & { entryT: number }) | null {
+function trigger(bars: readonly Bar[], minuteIndex: Map<number, number>, fromT: number, armT: number, winEnd: number, gap: { low: number; high: number }, extreme: number, short: boolean, cfg: ScannerConfig): (Triggered & { entryT: number }) | null {
   let i = minuteIndex.get(fromT);
   if (i === undefined) { i = bars.findIndex(b => b.t >= fromT); if (i < 0) return null; }
   let tapped = -1;
@@ -255,6 +260,7 @@ function trigger(bars: readonly Bar[], minuteIndex: Map<number, number>, fromT: 
     const b = bars[i];
     // Deviace zneplatněná: cena prošla za extrém dřív, než přišel vstup.
     if (short ? b.h > extreme : b.l < extreme) return null;
+    if (b.t < armT) continue;
     if (tapped < 0) {
       if (short ? b.h >= gap.low : b.l <= gap.high) tapped = i;
       continue;

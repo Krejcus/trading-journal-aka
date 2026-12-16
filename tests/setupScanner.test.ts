@@ -53,4 +53,10 @@ describe('skener setupu', () => {
     expect(parsed).toHaveLength(2);
     expect(parsed[1].t).toBe(1736323260);
   });
+
+  it('nevstupuje dřív, než se uzavře deviace (bez pohledu dopředu)', () => {
+    const rows = scan(bars);
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(r.entryT).toBeGreaterThanOrEqual(r.deviationT + r.deviationTf * 60);
+  });
 });

@@ -99,7 +99,7 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1">
             <p className="text-sm font-bold flex items-center gap-2"><Target size={15} className="text-cyan-400" />Recept setupu</p>
-            <p className="mt-0.5 text-[11px] text-slate-500">Vyber, co musí obchod mít. Faktory jsou z automatických konfluencí replaye, struktura je vztažená ke směru obchodu.</p>
+            <p className="mt-0.5 text-[11px] text-slate-500">Vyber, co musí obchod mít. Faktory jsou z automatických konfluencí replaye, struktura je vztažená ke směru obchodu. Číslo u faktoru = kolik obchodů receptu ho má (recept se tím zužuje).</p>
           </div>
           {activeRecipe.length > 0 && (glass
             ? <GlassButton size="sm" icon={<RotateCcw />} onClick={() => setRecipe([])}>Vymazat recept</GlassButton>
