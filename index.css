@@ -5707,3 +5707,21 @@ header.at-bar { background: rgba(10, 32, 41, 0.82); border-color: rgba(165, 243,
 .at-dock { transition: transform 0.42s cubic-bezier(0.2, 0.9, 0.25, 1); }
 .at-dock[data-hidden] { transform: translateY(calc(100% + env(safe-area-inset-bottom, 0px) + 2rem)); transition-duration: 0.3s; transition-timing-function: cubic-bezier(0.4, 0, 0.8, 0.4); }
 @media (prefers-reduced-motion: reduce) { .at-dock { transition: none; } }
+
+/* Backtest sessions ve skleněném vzhledu: skleněné tlačítko „Pokračovat“ a dvě ikonová tlačítka
+   potřebují v řádkovém zobrazení o něco širší sloupec akcí. */
+@media(min-width:801px) { .at-glass [data-bt-view=list] .bt-session-card { grid-template-columns:minmax(0,1fr) 216px; }
+  .at-glass [data-bt-view=list] .bt-session-card>footer { gap:6px; } }
+.at-glass .bt-runs-search { border-radius:999px; }
+
+/* Lab ve skleněném vzhledu: karty s čísly a horní pás KPI jako matný materiál B2 (žádné sklo). */
+.at-glass .lab-card {
+  background: rgba(18, 23, 37, 0.55) !important; border-color: transparent !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 10px 30px rgba(0, 0, 0, 0.28);
+  border-radius: 16px !important;
+}
+.light-theme.at-glass .lab-card { background: rgba(255, 255, 255, 0.7) !important; box-shadow: inset 0 1px 0 #fff, 0 8px 30px rgba(15, 23, 42, 0.08); }
+.oled-theme.at-glass .lab-card { background: rgba(0, 0, 0, 0.7) !important; }
+.at-glass .lab-hero { gap: 0 !important; border-radius: 18px !important; }
+.at-glass .lab-hero > div { background: transparent !important; }
+.at-glass .lab-hero > div + div { box-shadow: inset 1px 0 0 rgba(255, 255, 255, 0.06); }

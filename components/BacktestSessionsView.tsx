@@ -2,6 +2,8 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { FlaskConical, RefreshCw, TrendingUp, TrendingDown, Minus, X } from 'lucide-react';
 import { Account, Trade } from '../types';
 import { storageService } from '../services/storageService';
+import AtButton from './at-glass/AtButton';
+import { useGlassActive } from './at-glass/glassMode';
 
 interface BacktestSession {
   id: string;
@@ -21,6 +23,7 @@ interface Props {
 
 const BacktestSessionsView: React.FC<Props> = ({ theme, accounts, trades }) => {
   const isDark = theme !== 'light';
+  const glass = useGlassActive();
   const [sessions, setSessions] = useState<BacktestSession[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [lightbox, setLightbox] = useState<string | null>(null);
@@ -81,13 +84,13 @@ const BacktestSessionsView: React.FC<Props> = ({ theme, accounts, trades }) => {
             <p className="text-[11px] font-bold text-slate-500 tracking-wide">{sessions.length} session{sessions.length === 1 ? '' : 's'} · pre/post poznámky</p>
           </div>
         </div>
-        <button
+        <AtButton
           onClick={load}
           className={`w-9 h-9 rounded-xl flex items-center justify-center transition-all active:scale-90 ${isDark ? 'bg-[var(--bg-page)] text-slate-400 hover:bg-white/10' : 'bg-[var(--bg-page)] text-slate-500 hover:bg-slate-200'}`}
           title="Obnovit"
         >
           <RefreshCw size={15} className={isLoading ? 'animate-spin' : ''} />
-        </button>
+        </AtButton>
       </div>
 
       {isLoading ? (
@@ -115,7 +118,7 @@ const BacktestSessionsView: React.FC<Props> = ({ theme, accounts, trades }) => {
                   const shots = st.flatMap(t => (t.screenshots && t.screenshots.length) ? t.screenshots : (t.screenshot ? [t.screenshot] : [])).filter(Boolean);
                   const pnlPos = pnl >= 0;
                   return (
-                    <div key={s.id} className={`p-4 rounded-2xl border ${cardCls}`}>
+                    <div key={s.id} data-at-card={glass || undefined} className={`p-4 rounded-2xl border ${cardCls}`}>
                       <div className="flex items-center gap-2 mb-3 flex-wrap">
                         <span className={`text-xs font-semibold ${isDark ? 'text-violet-400' : 'text-violet-600'}`}>{s.block}</span>
                         <span className={`inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full border ${b.cls}`}>{b.icon}{b.label}</span>

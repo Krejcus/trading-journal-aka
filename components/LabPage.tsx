@@ -4,7 +4,10 @@ import { listBacktestRuns } from '../services/backtestRunService';
 import type { BacktestRun } from '../services/backtestTypes';
 import { chartAppearanceUserId } from '../services/chartAppearanceScope';
 import ResearchRuleEditor from './ResearchRuleEditor';
+import SetupLabTab from './lab/SetupLabTab';
 import { appendResearchRule } from '../services/backtestResearchCases';
+import { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuTrigger, GlassTabs } from './at-glass/glassUi';
+import { useGlassActive } from './at-glass/glassMode';
 /**
  * LabPage — analytická laboratoř nad obchody.
  *
@@ -19,7 +22,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
     FlaskConical, Table2, Compass, Scale, ChevronRight, Sparkles, Database,
     Droplets, TrendingDown, TrendingUp, Minus, AlertTriangle, Brain,
-    TestTubes, Plus, Trash2, CheckCircle2, XCircle,
+    TestTubes, Plus, Trash2, CheckCircle2, XCircle, Target,
 } from 'lucide-react';
 import { Trade, Account, DailyPrep, DailyReview, LabExperiment } from '../types';
 import {
@@ -49,7 +52,7 @@ interface LabPageProps {
     onOpenTrade?: (trade: Trade) => void;
 }
 
-type LabTab = 'prehled' | 'stole' | 'bias' | 'leaky' | 'psycho' | 'experimenty' | 'odolnost' | 'obchody';
+type LabTab = 'prehled' | 'setupy' | 'stole' | 'bias' | 'leaky' | 'psycho' | 'experimenty' | 'odolnost' | 'obchody';
 
 interface ExperimentDraft { title: string; hypothesis: string; rule: string; targetTrades: string; sourceLeakId?: string; falsification?: string }
 const EMPTY_DRAFT: ExperimentDraft = { title: '', hypothesis: '', rule: '', targetTrades: '20' };
@@ -73,6 +76,8 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
     const [robustnessTimeZone, setRobustnessTimeZone] = useState('America/Chicago');
     const [robustnessDayStart, setRobustnessDayStart] = useState('17:00');
     const [tab, setTab] = useState<LabTab>('prehled');
+    // Skleněný vzhled: ovládání (výběr session, $/R, záložky) je sklo, karty s čísly matné (pravidla B2).
+    const glass = useGlassActive();
     const [accountSel, setAccountSel] = useState<string>('all');
     const [unit, setUnit] = useState<LabUnit>('$');
     const [showTrail, setShowTrail] = useState(true);
@@ -127,7 +132,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
 
 
     const isUsd = unit === '$';
-    const cardCls = isDark ? 'bg-white/[0.03] border-white/5' : 'bg-white border-slate-200';
+    const cardCls = `lab-card ${isDark ? 'bg-white/[0.03] border-white/5' : 'bg-white border-slate-200'}`;
     const eyebrow = 'text-[11px] font-semibold text-slate-500';
     const bigMono = 'font-mono font-black tracking-tighter tabular-nums';
 
@@ -216,6 +221,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
     // ── Tabs ────────────────────────────────────────────────────────────────
     const tabs: Array<{ key: LabTab; label: string; sub: string; icon: React.ElementType }> = [
         { key: 'prehled', label: 'Přehled', sub: 'souhrn & statistiky', icon: Compass },
+        { key: 'setupy', label: 'Setupy', sub: 'karta setupu v R', icon: Target },
         { key: 'stole', label: 'Na stole', sub: 'co kdyby — SL & TP', icon: Scale },
         { key: 'bias', label: 'Bias', sub: 'směr vs. výsledek', icon: FlaskConical },
         { key: 'leaky', label: 'Leaky', sub: `${leaks.length} detektorů zabralo`, icon: Droplets },
@@ -367,6 +373,22 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
         <div className="space-y-5">
             {/* ── Ovládací řádek: účet · jednotky · pokrytí ── */}
             <div className="flex items-center gap-3 flex-wrap">
+                {glass ? <>
+                    <GlassMenu>
+                        <GlassMenuTrigger aria-label={world === 'backtest' ? 'Session' : 'Účet'} className="!h-9 !px-4 !text-[13px] max-w-[260px]">
+                            <span className="truncate">{accountSel === 'all' ? (world === 'backtest' ? 'Všechny sessions' : 'Všechny účty') : (worldAccounts.find(a => String(a.id) === accountSel)?.name ?? '—')}</span><ChevronRight className="rotate-90" />
+                        </GlassMenuTrigger>
+                        <GlassMenuContent side="bottom" align="start" className="min-w-60 max-h-[60vh]">
+                            <GlassMenuGroup><GlassMenuLabel>{world === 'backtest' ? 'Session' : 'Účet'}</GlassMenuLabel>
+                                <GlassMenuRadioGroup value={accountSel} onValueChange={v => setAccountSel(String(v))}>
+                                    <GlassMenuRadioItem value="all">{world === 'backtest' ? 'Všechny sessions' : 'Všechny účty'}</GlassMenuRadioItem>
+                                    {worldAccounts.map(a => <GlassMenuRadioItem key={a.id} value={String(a.id)}>{a.name}</GlassMenuRadioItem>)}
+                                </GlassMenuRadioGroup>
+                            </GlassMenuGroup>
+                        </GlassMenuContent>
+                    </GlassMenu>
+                    <GlassTabs aria-label="Jednotky" size="md" value={unit} onValueChange={v => setUnit(v as LabUnit)} options={[{ value: '$', label: '$' }, { value: 'R', label: 'R' }]} />
+                </> : <>
                 <select
                     value={accountSel}
                     onChange={e => setAccountSel(e.target.value)}
@@ -393,6 +415,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
                         </button>
                     ))}
                 </div>
+                </>}
 
                 <div className="flex items-center gap-2 flex-wrap ml-auto">
                     {coverageChip('Counterfactual', ds.coverage.withCf, ds.coverage.total)}
@@ -402,7 +425,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
             </div>
 
             {/* ── Hero KPI strip ── */}
-            <div className={`grid grid-cols-2 md:grid-cols-4 gap-px rounded-3xl overflow-hidden border ${isDark ? 'bg-white/5 border-white/5' : 'bg-slate-200 border-slate-200'}`}>
+            <div data-at-panel={glass || undefined} className={`lab-hero grid grid-cols-2 md:grid-cols-4 gap-px rounded-3xl overflow-hidden border ${isDark ? 'bg-white/5 border-white/5' : 'bg-slate-200 border-slate-200'}`}>
                 {heroCells.map(c => (
                     <div key={c.label} className={isDark ? 'bg-[#0a0f1d] p-5' : 'bg-white p-5'}>
                         <p className={eyebrow}>{c.label}</p>
@@ -413,6 +436,12 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
             </div>
 
             {/* ── Tab pills ── */}
+            {glass ? (
+                <div className="-mx-1 overflow-x-auto no-scrollbar px-1 py-0.5">
+                    <GlassTabs aria-label="Části Labu" size="md" value={tab} onValueChange={v => setTab(v as LabTab)}
+                        options={tabs.map(tb => { const Icon = tb.icon; return { value: tb.key, label: tb.label, icon: <Icon /> }; })} />
+                </div>
+            ) : (
             <div className="flex gap-2 flex-wrap">
                 {tabs.map(tb => {
                     const active = tab === tb.key;
@@ -435,6 +464,9 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
                     );
                 })}
             </div>
+            )}
+
+            {tab === 'setupy' && <SetupLabTab trades={robustnessTrades} isDark={isDark} cardCls={cardCls} />}
 
             {tab === 'odolnost' && world === 'backtest' && <div className={`space-y-4 rounded-xl border p-5 ${cardCls}`}>
               <div className="flex flex-wrap gap-3 text-xs"><label>Časové pásmo dne <select aria-label="Časové pásmo obchodního dne" value={robustnessTimeZone} onChange={event=>setRobustnessTimeZone(event.target.value)} className="ml-2 rounded border border-slate-500/30 bg-transparent p-2"><option>America/Chicago</option><option>America/New_York</option><option>Europe/Prague</option><option>UTC</option></select></label><label>Začátek dne <input aria-label="Začátek obchodního dne" type="time" value={robustnessDayStart} onChange={event=>setRobustnessDayStart(event.target.value)} className="ml-2 rounded border border-slate-500/30 bg-transparent p-2" /></label></div>
