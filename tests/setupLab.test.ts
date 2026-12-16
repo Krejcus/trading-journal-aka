@@ -107,3 +107,13 @@ describe('factorHolds', () => {
     expect(factorHolds({ ...base, stats: { expectancyR: 1 } as never, halves: [null, 1] })).toBe('nejisté');
   });
 });
+
+describe('breakdown podle měsíce', () => {
+  it('řadí chronologicky a popisuje měsíc/rok', async () => {
+    const { breakdown } = await import('../services/setupLab');
+    const mk = (id: string, iso: string, r: number) => ({ id, ts: Date.parse(iso), r, mfeR: null, maeR: null, session: null, hourPrague: 9, factors: [] });
+    const rows = breakdown([mk('a', '2026-10-05T08:00:00Z', 1), mk('b', '2025-12-01T08:00:00Z', -1), mk('c', '2026-10-06T08:00:00Z', 2)], 'month');
+    expect(rows.map(r => r.key)).toEqual(['12/2025', '10/2026']);
+    expect(rows[1].stats.n).toBe(2);
+  });
+});

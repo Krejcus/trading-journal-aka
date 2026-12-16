@@ -75,6 +75,7 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
   const ranking = useMemo(() => rankFactors(dataset, dataset.trades, 10), [dataset]);
   const bySession = useMemo(() => breakdown(picked, 'session'), [picked]);
   const byHour = useMemo(() => breakdown(picked, 'hour'), [picked]);
+  const byMonth = useMemo(() => breakdown(picked, 'month'), [picked]);
   const toggle = (id: string) => setRecipe(activeRecipe.includes(id) ? activeRecipe.filter(x => x !== id) : [...activeRecipe, id]);
 
   if (!dataset.trades.length) {
@@ -164,6 +165,7 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <BreakdownCard title="Podle session" rows={bySession} cardCls={cardCls} />
         <BreakdownCard title="Podle hodiny vstupu (Praha)" rows={byHour} cardCls={cardCls} />
+        <div className="lg:col-span-2"><BreakdownCard title="Podle měsíce trhu (je výsledek stálý, nebo ho dělá jedno období?)" rows={byMonth} cardCls={cardCls} /></div>
       </div>
 
       {/* Žebříček faktorů */}

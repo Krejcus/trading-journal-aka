@@ -248,17 +248,21 @@ export function rankFactors(dataset: SetupLabDataset, base: readonly SetupLabTra
   return rows.sort((a, b) => (b.stats.expectancyR ?? -Infinity) - (a.stats.expectancyR ?? -Infinity));
 }
 
-/** Rozpad podle session a hodiny vstupu (Praha). */
-export function breakdown(trades: readonly SetupLabTrade[], by: 'session' | 'hour'): Array<{ key: string; stats: SetupStats }> {
+const pragueMonth = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Prague', year: 'numeric', month: '2-digit' });
+
+/** Rozpad podle session, hodiny vstupu (Praha) nebo měsíce trhu (Praha, chronologicky). */
+export function breakdown(trades: readonly SetupLabTrade[], by: 'session' | 'hour' | 'month'): Array<{ key: string; stats: SetupStats }> {
   const groups = new Map<string, SetupLabTrade[]>();
   for (const t of trades) {
-    const key = by === 'session' ? (sessionFactor(t.session)?.label.replace(/^Session /, '') ?? 'Bez session') : t.hourPrague === null ? '?' : `${t.hourPrague}:00`;
+    const key = by === 'session' ? (sessionFactor(t.session)?.label.replace(/^Session /, '') ?? 'Bez session')
+      : by === 'month' ? (t.ts > 0 ? pragueMonth.format(new Date(t.ts)).slice(0, 7) : '?')
+      : t.hourPrague === null ? '?' : `${t.hourPrague}:00`;
     const list = groups.get(key) ?? [];
     list.push(t); groups.set(key, list);
   }
-  return [...groups.entries()]
-    .map(([key, list]) => ({ key, stats: setupStats(list) }))
-    .sort((a, b) => by === 'hour' ? Number.parseInt(a.key, 10) - Number.parseInt(b.key, 10) : b.stats.n - a.stats.n);
+  const rows = [...groups.entries()].map(([key, list]) => ({ key, stats: setupStats(list) }));
+  if (by === 'month') return rows.sort((a, b) => a.key.localeCompare(b.key)).map(r => ({ ...r, key: r.key === '?' ? '?' : `${Number(r.key.slice(5, 7))}/${r.key.slice(0, 4)}` }));
+  return rows.sort((a, b) => by === 'hour' ? Number.parseInt(a.key, 10) - Number.parseInt(b.key, 10) : b.stats.n - a.stats.n);
 }
 
 export interface SetupOutlook {
