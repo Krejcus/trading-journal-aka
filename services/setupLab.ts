@@ -213,18 +213,37 @@ export function matchRecipe(trades: readonly SetupLabTrade[], recipe: readonly s
   return trades.filter(t => recipe.every(id => t.factors.includes(id)));
 }
 
-export interface FactorRow { factor: SetupFactor; stats: SetupStats; /** Rozdíl expectancy proti obchodům bez faktoru. */ edgeR: number | null }
+export interface FactorRow {
+  factor: SetupFactor; stats: SetupStats;
+  /** Rozdíl expectancy proti obchodům bez faktoru. */ edgeR: number | null;
+  /** Expectancy v první a druhé polovině obchodů (časově). Když se znaménko nebo velikost hodně liší, je to spíš náhoda. */
+  halves: [number | null, number | null];
+}
+
+/** Drží faktor v obou polovinách? 'ano' = obě kladné a ani jedna pod třetinou celku, 'ne' = znaménko se otočilo. */
+export function factorHolds(row: FactorRow): 'ano' | 'ne' | 'nejisté' {
+  const [a, b] = row.halves;
+  if (a === null || b === null) return 'nejisté';
+  if (Math.sign(a) !== Math.sign(b)) return 'ne';
+  const total = Math.abs(row.stats.expectancyR ?? 0);
+  return Math.min(Math.abs(a), Math.abs(b)) >= total / 3 ? 'ano' : 'nejisté';
+}
 
 /** Jednotlivé faktory seřazené podle expectancy (jen s alespoň `minN` obchody). */
 export function rankFactors(dataset: SetupLabDataset, base: readonly SetupLabTrade[], minN = 10): FactorRow[] {
   const rows: FactorRow[] = [];
+  const sorted = [...base].sort((a, b) => a.ts - b.ts);
+  const cut = Math.floor(sorted.length / 2);
+  const firstHalf = new Set(sorted.slice(0, cut).map(t => t.id));
   for (const factor of dataset.factors) {
     const withF = base.filter(t => t.factors.includes(factor.id));
     if (withF.length < minN) continue;
     const without = base.filter(t => !t.factors.includes(factor.id));
     const stats = setupStats(withF);
     const other = without.length ? setupStats(without).expectancyR : null;
-    rows.push({ factor, stats, edgeR: stats.expectancyR !== null && other !== null ? stats.expectancyR - other : null });
+    const a = withF.filter(t => firstHalf.has(t.id)), b = withF.filter(t => !firstHalf.has(t.id));
+    const exp = (list: SetupLabTrade[]) => list.length >= 5 ? list.reduce((sum, t) => sum + t.r, 0) / list.length : null;
+    rows.push({ factor, stats, edgeR: stats.expectancyR !== null && other !== null ? stats.expectancyR - other : null, halves: [exp(a), exp(b)] });
   }
   return rows.sort((a, b) => (b.stats.expectancyR ?? -Infinity) - (a.stats.expectancyR ?? -Infinity));
 }

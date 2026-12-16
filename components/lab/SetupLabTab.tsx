@@ -6,7 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { Target, RotateCcw, Info } from 'lucide-react';
 import type { Trade } from '../../types';
 import {
-  breakdown, buildSetupLabDataset, matchRecipe, rankFactors, setupOutlook, setupStats,
+  breakdown, buildSetupLabDataset, factorHolds, matchRecipe, rankFactors, setupOutlook, setupStats,
   SETUP_GROUP_LABEL, type SetupFactorGroup, type SetupLabTrade, type SetupStats,
 } from '../../services/setupLab';
 import { useGlassActive } from '../at-glass/glassMode';
@@ -169,12 +169,12 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
       {/* Žebříček faktorů */}
       <div className={`p-5 rounded-2xl border ${cardCls}`}>
         <p className="text-sm font-bold">Co pomáhá a co škodí</p>
-        <p className="mt-0.5 text-[11px] text-slate-500">Každý faktor zvlášť přes všechny obchody (min. 10). „Rozdíl“ = expectancy s faktorem minus bez něj. Klepnutím ho přidáš do receptu.</p>
+        <p className="mt-0.5 text-[11px] text-slate-500">Každý faktor zvlášť přes všechny obchody (min. 10). „Rozdíl“ = expectancy s faktorem minus bez něj. „1. / 2. polovina“ = drží faktor i v novějších obchodech? Zelená drží, červená se otočila. Klepnutím ho přidáš do receptu.</p>
         <div className="mt-3 overflow-x-auto">
           <table className="w-full text-[12px] tabular-nums">
             <thead><tr className="text-left text-[10px] uppercase tracking-wide text-slate-500">
               <th className="py-2 pr-3 font-semibold">Faktor</th><th className="py-2 pr-3 font-semibold text-right">Obchody</th><th className="py-2 pr-3 font-semibold text-right">Win rate</th>
-              <th className="py-2 pr-3 font-semibold text-right">Expectancy</th><th className="py-2 pr-3 font-semibold text-right">Rozdíl</th><th className="py-2 font-semibold text-right">Série ztrát</th>
+              <th className="py-2 pr-3 font-semibold text-right">Expectancy</th><th className="py-2 pr-3 font-semibold text-right">Rozdíl</th><th className="py-2 pr-3 font-semibold text-right" title="Expectancy v první a druhé polovině obchodů (časově)">1. / 2. polovina</th><th className="py-2 font-semibold text-right">Série ztrát</th>
             </tr></thead>
             <tbody>
               {ranking.map(row => (
@@ -184,6 +184,7 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
                   <td className="py-2 pr-3 text-right">{fmtPct(row.stats.winRate)}</td>
                   <td className={`py-2 pr-3 text-right font-semibold ${(row.stats.expectancyR ?? 0) >= 0 ? 'text-emerald-500' : 'text-rose-500'}`}>{fmtR(row.stats.expectancyR)}</td>
                   <td className={`py-2 pr-3 text-right ${(row.edgeR ?? 0) >= 0 ? 'text-emerald-500/80' : 'text-rose-500/80'}`}>{fmtR(row.edgeR)}</td>
+                  <td className="py-2 pr-3 text-right whitespace-nowrap">{(() => { const holds = factorHolds(row); return <span className={holds === 'ano' ? 'text-emerald-500/90' : holds === 'ne' ? 'text-rose-500/90' : 'text-slate-500'} title={holds === 'ano' ? 'Drží v obou polovinách' : holds === 'ne' ? 'V druhé polovině se otočil — spíš náhoda' : 'Nejisté'}>{fmtR(row.halves[0], 1)} / {fmtR(row.halves[1], 1)}</span>; })()}</td>
                   <td className="py-2 text-right">{row.stats.maxLossStreak}×</td>
                 </tr>
               ))}

@@ -96,3 +96,14 @@ describe('setupOutlook', () => {
     expect(setupOutlook([1])).toBeNull();
   });
 });
+
+describe('factorHolds', () => {
+  it('pozná faktor, který se v druhé polovině otočil', async () => {
+    const { factorHolds } = await import('../services/setupLab');
+    const base = { factor: { id: 'x', label: 'x', group: 'kontext' as const }, edgeR: null };
+    expect(factorHolds({ ...base, stats: { expectancyR: 1 } as never, halves: [1.2, 0.8] })).toBe('ano');
+    expect(factorHolds({ ...base, stats: { expectancyR: 0.2 } as never, halves: [0.6, -0.2] })).toBe('ne');
+    expect(factorHolds({ ...base, stats: { expectancyR: 1 } as never, halves: [1.9, 0.1] })).toBe('nejisté');
+    expect(factorHolds({ ...base, stats: { expectancyR: 1 } as never, halves: [null, 1] })).toBe('nejisté');
+  });
+});
