@@ -81,6 +81,28 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-16 — Claude: backtest ve skle, Lab → Setupy, skener setupu (PR 111, draft)
+
+- Filip od 15. 12. ~2 týdny neobchoduje živě a nechce nové funkce appky; cíl je
+  měřitelný backtest jednoho setupu (odraz od levelu / deviace → FVG 5m/15m →
+  1m CHoCH, okna Londýn 9–11 Praha a NY 9:30–11 NY). Pravidla a šablona jsou
+  v Claude Doc (odkaz v paměti projektu), 8 otázek čeká na Filipa.
+- Audit reálných dat backtestu: 413 obchodů „Bar Replay“, 411 bez setupu
+  i štítku → statistiku po setupu nejde dělat bez receptu z automatických
+  konfluencí. Proto Lab → Setupy (`services/setupLab.ts`): konfluence se
+  sjednocují (struktura vztažená ke směru, pásma VWAP σ), karta v R
+  (WR s Wilsonovým intervalem, série ztrát vč. typické pro daný WR) a
+  bootstrap „co čekat v dalších 100 obchodech“ (pevné semínko → stabilní čísla).
+  Jen čtení, nic se nezapisuje.
+- Sklo (B2) v Sessions/Deníku/Labu jen přes `at-glass/glassUi`, data matná.
+  Graf replaye beze skla (stejně jako LIVE).
+- Skener (`scripts/setup-scanner`) je záměrně mimo appku: CSV 1m svíček → CSV
+  kandidátů podle šablony; Filip pak jen potvrzuje „vzal bych / ne“.
+  Svíčky MNQ.v.0 jsou neupravené (skok při rolu) → den rolu se značí.
+- Návrhy úprav grafu replaye (artefakt) čekají na Filipův výběr; nic z nich
+  zatím není v kódu. Levely už kreslí indikátor Levely, nové by bylo jen
+  podbarvení jeho obchodních oken.
+
 ### 2026-12-15 — Claude: opravy skleněného vzhledu po kontrole od Codexu
 
 - Všech pět nálezů kontroly PR 106 v kódu sedělo. **Sklo se stahuje až zapnuté:** appka bere prvky

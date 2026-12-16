@@ -22,6 +22,9 @@ import {
 import type { BacktestRun } from '../services/backtestTypes';
 import type { TransitionRect } from './BacktestRunTransition';
 import type { ChartWorkspaceLayoutId } from '../services/chartWorkspaceLayouts';
+import { GlassButton, GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuTrigger, GlassTabs } from './at-glass/glassUi';
+import { useGlassActive } from './at-glass/glassMode';
+import AtButton from './at-glass/AtButton';
 
 const iconBtn = 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--border-subtle)] bg-[var(--bg-input)] text-[var(--text-secondary)] transition-colors hover:border-[var(--border-active)] hover:text-[var(--text-primary)] disabled:cursor-not-allowed disabled:opacity-40';
 
@@ -74,6 +77,8 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
     return () => { active = false; window.removeEventListener('alphatrade:blind-review-closed', refresh); };
   }, []);
   const isDark = theme !== 'light';
+  // Skleněný vzhled (Nastavení → Vzhled): ovládání oblé a skleněné, karty s daty matné (pravidla B2).
+  const glass = useGlassActive();
   const [name, setName] = useState('');
   const [size, setSize] = useState('50000');
   const latestHistoricalDate = useMemo(() => {
@@ -317,6 +322,12 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
         </div>
         <div className="flex items-center gap-2">
           {conflictCopies.length > 0 && <button onClick={() => downloadJSON(`backtest-lokalni-kopie-${new Date().toISOString().slice(0, 10)}.json`, conflictCopies)} title="Export lokálního postupu uchovaného při konfliktu s cloudem" className="rounded-lg border border-amber-500/30 px-3 py-2 text-[11px] font-bold text-amber-500">Lokální kopie ({conflictCopies.length})</button>}
+          {glass ? <>
+            {totalTrades > 0 && <GlassButton size="sm" disabled={exporting} icon={<Download />} title="Export všech backtest obchodů do JSON (pro AI analýzu)" onClick={() => exportSessions(sessions)}>Export vše</GlassButton>}
+            <GlassButton size="sm" material="tinted" className="bg-violet-600 text-white" aria-expanded={showCreateForm}
+              icon={<Plus className={`transition-transform ${showCreateForm ? 'rotate-45' : ''}`} />}
+              onClick={() => { setShowCreateForm(current => !current); setError(null); }}>{showCreateForm ? 'Zavřít' : 'Nová session'}</GlassButton>
+          </> : <>
           {totalTrades > 0 && (
             <button disabled={exporting} onClick={() => exportSessions(sessions)} title="Export všech backtest obchodů do JSON (pro AI analýzu)"
               className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-[11px] font-black transition-all ${isDark ? 'bg-violet-500/15 text-violet-300 hover:bg-violet-500/25' : 'bg-violet-100 text-violet-700 hover:bg-violet-200'}`}>
@@ -331,6 +342,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
             <Plus size={14} className={`transition-transform ${showCreateForm ? 'rotate-45' : ''}`} />
             {showCreateForm ? 'Zavřít' : 'Nová session'}
           </button>
+          </>}
         </div>
       </div>
 
@@ -352,7 +364,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
       {/* Nová obnovitelná session */}
       {showCreateForm && (enhanced ? (
         <section className="bt-create-shell" data-bt-create="" aria-label="Nová replay session">
-          <div className="theme-card bt-create-main">
+          <div className="theme-card bt-create-main" data-at-panel={glass || undefined}>
             <div className="bt-form-heading"><span>01</span><div><h3>Co chceš otestovat?</h3><p>Jeden setup, jasné období, vlastní tempo.</p></div></div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="sm:col-span-2">
@@ -425,15 +437,16 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
               </div>
             </details>
           </div>
-          <aside className="theme-card bt-create-summary">
+          <aside className="theme-card bt-create-summary" data-at-panel={glass || undefined}>
             <span className="bt-overline">NOVÁ REPLAY SESSION</span>
             <h3>{name.trim() || 'Tvůj další backtest'}</h3>
             <p>{strategy.trim() || 'Volný replay'}</p>
             <dl><div><dt>Instrumenty</dt><dd>MNQ{includeNq ? ' + NQ' : ''}</dd></div><div><dt>Období</dt><dd>{startDate} → {endDate}</dd></div><div><dt>Kapitál</dt><dd>${Number(size || 0).toLocaleString('en-US')}</dd></div><div><dt>Časová zóna</dt><dd>{timezone}</dd></div><div><dt>Komise MNQ</dt><dd>${Math.max(0, Number(commission) || 0).toFixed(2)} / strana</dd></div><div><dt>Skluz</dt><dd>{slippage || '0'} ticků</dd></div><div><dt>Výzkum</dt><dd>{selectedResearch?.title || 'Volný replay'}</dd></div></dl>
-          <button onClick={() => void create()} disabled={!name.trim() || !Number(size) || creating}
+          {glass ? <GlassButton size="md" material="tinted" className="w-full bg-violet-600 text-white" disabled={!name.trim() || !Number(size) || creating}
+            icon={creating ? <RefreshCw className="animate-spin" /> : <Plus />} onClick={() => void create()}>Vytvořit a otevřít</GlassButton> : <button onClick={() => void create()} disabled={!name.trim() || !Number(size) || creating}
             className="sm:col-span-2 flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-40 text-white text-[11px] font-semibold transition-all active:scale-95">
             {creating ? <RefreshCw size={14} className="animate-spin" /> : <Plus size={14} />} Vytvořit a otevřít
-          </button>
+          </button>}
             <small>Nastavení zůstává součástí této session.</small>
             {error && <p role="alert" className="text-xs font-bold text-rose-500">{error}</p>}
           </aside>
@@ -514,12 +527,32 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
 
       {error && !showCreateForm && <p role="alert" className="mb-3 text-xs font-bold text-rose-500">{error}</p>}
       {enhanced && !showCreateForm && <>
-        {lastRun && <article className="bt-resume theme-card">
+        {lastRun && <article className="bt-resume theme-card" data-at-panel={glass || undefined}>
           <div className="bt-resume-main"><span className="bt-overline">NAVÁZAT NA POSLEDNÍ SESSION</span><h3>{lastRun.name}</h3><p>{lastRun.config.instruments.join(' + ')} · {cursorLabel(lastRun)} · {lastRun.config.timezone}</p>{lastStats && <div className="bt-resume-stats"><span>Win rate <b>{percent(lastStats.winRate)}</b></span><span>Profit factor <b>{pf(lastStats)}</b></span><span><b>{lastStats.count}</b> uzavřených obchodů</span></div>}</div>
           <div className="bt-resume-result"><span>Dosavadní P&amp;L</span><strong className={lastRun.runtimeState.realizedPnl >= 0 ? 'text-emerald-500' : 'text-rose-500'}>{lastRun.runtimeState.realizedPnl >= 0 ? '+' : '−'}${Math.abs(lastRun.runtimeState.realizedPnl).toFixed(2)}</strong><div className="bt-resume-progress"><i style={{width:`${progress(lastRun)}%`}}/></div></div>
-          <button className="bt-resume-button" onClick={event=>onOpenRun(lastRun,event.currentTarget.closest('article')?.getBoundingClientRect())}><Play size={14} fill="currentColor"/>Pokračovat<ArrowRight size={15}/></button>
+          {glass
+            ? <GlassButton size="md" material="tinted" className="bg-violet-600 text-white self-center" icon={<ArrowRight />} iconPosition="end" onClick={event=>onOpenRun(lastRun,(event.currentTarget as HTMLElement).closest('article')?.getBoundingClientRect())}><Play fill="currentColor" />Pokračovat</GlassButton>
+            : <button className="bt-resume-button" onClick={event=>onOpenRun(lastRun,event.currentTarget.closest('article')?.getBoundingClientRect())}><Play size={14} fill="currentColor"/>Pokračovat<ArrowRight size={15}/></button>}
         </article>}
-        <div className="bt-runs-tools">
+        {glass ? <div className="bt-runs-tools">
+          <GlassTabs aria-label="Stav sessions" size="sm" value={runFilter} onValueChange={v => setRunFilter(v as typeof runFilter)}
+            options={([['all','Všechny',availableRuns.length],['active','Rozpracované',activeRuns.length],['completed','Dokončené',completedRuns.length]] as const).map(([value,label,count]) => ({ value, label: <>{label} <span className="opacity-60 tabular-nums">{count}</span></> }))} />
+          <div className="bt-runs-controls"><label className="bt-runs-search !rounded-full"><Search size={14}/><input value={runSearch} onChange={e=>setRunSearch(e.target.value)} aria-label="Hledat session" placeholder="Najít session…"/></label>
+            <GlassMenu>
+              <GlassMenuTrigger aria-label="Řazení sessions" className="!h-8 !px-4 !text-[13px]">{runSort === 'name' ? 'Podle názvu' : 'Naposledy otevřené'}<ChevronDown /></GlassMenuTrigger>
+              <GlassMenuContent side="bottom" align="end" className="min-w-52">
+                <GlassMenuGroup><GlassMenuLabel>Řazení</GlassMenuLabel>
+                  <GlassMenuRadioGroup value={runSort} onValueChange={v => setRunSort(v as 'recent' | 'name')}>
+                    <GlassMenuRadioItem value="recent">Naposledy otevřené</GlassMenuRadioItem>
+                    <GlassMenuRadioItem value="name">Podle názvu</GlassMenuRadioItem>
+                  </GlassMenuRadioGroup>
+                </GlassMenuGroup>
+              </GlassMenuContent>
+            </GlassMenu>
+            <GlassTabs aria-label="Zobrazení sessions" size="sm" value={runView} onValueChange={v => setRunView(v as typeof runView)}
+              options={[{ value: 'list', label: '', icon: <List />, 'aria-label': 'Seznam sessions' }, { value: 'cards', label: '', icon: <LayoutGrid />, 'aria-label': 'Karty sessions' }]} />
+          </div>
+        </div> : <div className="bt-runs-tools">
           <div className="bt-runs-tabs" role="group" aria-label="Stav sessions">
             {([['all','Všechny',availableRuns.length],['active','Rozpracované',activeRuns.length],['completed','Dokončené',completedRuns.length]] as const).map(([id,label,count])=><button key={id} aria-pressed={runFilter===id} onClick={()=>setRunFilter(id)}>{label}<span>{count}</span></button>)}
           </div>
@@ -527,7 +560,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
             <select aria-label="Řazení sessions" value={runSort} onChange={e=>setRunSort(e.target.value as 'recent'|'name')}><option value="recent">Naposledy otevřené</option><option value="name">Podle názvu</option></select>
             <div className="bt-runs-view"><button aria-label="Seznam sessions" aria-pressed={runView==='list'} onClick={()=>setRunView('list')}><List size={16}/></button><button aria-label="Karty sessions" aria-pressed={runView==='cards'} onClick={()=>setRunView('cards')}><LayoutGrid size={15}/></button></div>
           </div>
-        </div>
+        </div>}
         <p className="bt-stats-note">Statistiky z uzavřených pozic · po nákladech · partial výstupy se počítají společně</p>
       </>}
       {(!enhanced || !showCreateForm) && <>
@@ -547,6 +580,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
             const status = sessionStatus(run);
             return (
               <article key={run.id} data-backtest-run-card={run.id} aria-label={`Session ${run.name}`}
+                data-at-card={glass || undefined}
                 className="bt-session-card theme-card group flex min-h-[232px] flex-col overflow-hidden rounded-lg">
                 <header className="flex items-start gap-3 border-b border-[var(--border-subtle)] px-4 py-3">
                   <div className="bt-session-card__icon flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-violet-400">
@@ -601,15 +635,19 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
                 </div>
 
                 <footer className="mt-auto flex items-center gap-2 px-4 pb-4 pt-4">
-                  <button
+                  {glass ? <GlassButton size="sm" material="tinted" className="flex-1 bg-violet-600 text-white" icon={<Play fill="currentColor" />}
+                    onClick={event => {
+                      const card = (event.currentTarget as HTMLElement).closest<HTMLElement>('[data-backtest-run-card]');
+                      onOpenRun(run, card?.getBoundingClientRect() ?? null);
+                    }}>{run.cursorAt ? 'Pokračovat' : 'Spustit'}</GlassButton> : <button
                     onClick={event => {
                       const card = event.currentTarget.closest<HTMLElement>('[data-backtest-run-card]');
                       onOpenRun(run, card?.getBoundingClientRect() ?? null);
                     }}
                     className="bt-session-card__open inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold text-white transition-[transform,filter] active:scale-[0.98]"
-                  ><Play size={13} fill="currentColor" />{run.cursorAt ? 'Pokračovat' : 'Spustit'}</button>
-                  <button onClick={() => void duplicateRun(run)} disabled={creating} className={iconBtn} title="Duplikovat session" aria-label="Duplikovat session"><Copy size={15} /></button>
-                  <button onClick={() => void changeStatus(run, run.status === 'completed' ? 'archived' : 'completed')} className={iconBtn} title={run.status === 'completed' ? 'Archivovat' : 'Dokončit'} aria-label={run.status === 'completed' ? 'Archivovat' : 'Dokončit'}>{run.status === 'completed' ? <Archive size={15} /> : <CheckCircle2 size={15} />}</button>
+                  ><Play size={13} fill="currentColor" />{run.cursorAt ? 'Pokračovat' : 'Spustit'}</button>}
+                  <AtButton onClick={() => void duplicateRun(run)} disabled={creating} className={iconBtn} title="Duplikovat session" aria-label="Duplikovat session"><Copy size={15} /></AtButton>
+                  <AtButton onClick={() => void changeStatus(run, run.status === 'completed' ? 'archived' : 'completed')} className={iconBtn} title={run.status === 'completed' ? 'Archivovat' : 'Dokončit'} aria-label={run.status === 'completed' ? 'Archivovat' : 'Dokončit'}>{run.status === 'completed' ? <Archive size={15} /> : <CheckCircle2 size={15} />}</AtButton>
                 </footer>
               </article>
             );
