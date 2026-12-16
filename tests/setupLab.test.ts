@@ -76,3 +76,23 @@ describe('setupLab', () => {
     expect(typicalLossStreak(0, 100)).toBeNull();
   });
 });
+
+describe('setupOutlook', () => {
+  it('je deterministický a dává smysluplná pásma', async () => {
+    const { setupOutlook } = await import('../services/setupLab');
+    const rs = [...Array(42).fill(2), ...Array(58).fill(-1)];
+    const a = setupOutlook(rs, 100, 1000)!;
+    const b = setupOutlook(rs, 100, 1000)!;
+    expect(a).toEqual(b);
+    expect(a.sumP50).toBeGreaterThan(10);
+    expect(a.sumP5).toBeLessThan(a.sumP50);
+    expect(a.streakP95).toBeGreaterThanOrEqual(a.streakP50);
+    expect(a.streakP50).toBeGreaterThanOrEqual(5);
+    expect(a.drawdownP95).toBeGreaterThan(a.drawdownP50);
+    expect(a.probNegative).toBeLessThan(0.2);
+  });
+  it('vrátí null pro malý vzorek', async () => {
+    const { setupOutlook } = await import('../services/setupLab');
+    expect(setupOutlook([1])).toBeNull();
+  });
+});

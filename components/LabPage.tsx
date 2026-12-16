@@ -535,7 +535,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
                                 <p className={`text-sm mt-2 leading-relaxed ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                                     {cf.bestFixed
                                         ? <>Nejlepší varianta SL by přinesla <b className={isDark ? 'text-white' : 'text-slate-900'}>{fmtVal(unit, cf.bestFixed.r, cf.bestFixed.usd)}</b> místo tvých <b className={isDark ? 'text-white' : 'text-slate-900'}>{fmtVal(unit, cf.real.r, cf.real.usd)}</b> <ChevronRight size={12} className="inline" /></>
-                                        : 'Counterfactual data zatím chybí — sbírá je AlphaBridge při zápisu obchodu.'}
+                                        : 'Counterfactual data zatím chybí — sbírá je Bar Replay (a AlphaBridge) při zápisu obchodu.'}
                                 </p>
                             </button>
                             <button
@@ -563,7 +563,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
                             <h3 className={`text-base font-semibold tracking-tight mb-2 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Chybí counterfactual data</h3>
                             <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
                                 Žádný z {ds.trades.length} obchodů nemá counterfactual blok (varianty SL dopočítané z barů).
-                                Sbírá ho AlphaBridge extension při zápisu obchodu z grafu — manuální a importované obchody ho nemají.
+                                Sbírá ho Bar Replay (a AlphaBridge) při zápisu obchodu z grafu — manuální a importované obchody ho nemají.
                             </p>
                         </div>
                     ) : (
@@ -1274,7 +1274,7 @@ const LabPage: React.FC<LabPageProps> = ({ trades, accounts, theme, dashboardMod
                                                                     )}
                                                                 </>
                                                             ) : (
-                                                                <p className="text-[11px] text-slate-500">Tento obchod nemá counterfactual data (není z AlphaBridge).</p>
+                                                                <p className="text-[11px] text-slate-500">Tento obchod nemá counterfactual data (není z Bar Replay ani AlphaBridge).</p>
                                                             )}
                                                         </div>
 

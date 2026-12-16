@@ -241,3 +241,49 @@ export function breakdown(trades: readonly SetupLabTrade[], by: 'session' | 'hou
     .map(([key, list]) => ({ key, stats: setupStats(list) }))
     .sort((a, b) => by === 'hour' ? Number.parseInt(a.key, 10) - Number.parseInt(b.key, 10) : b.stats.n - a.stats.n);
 }
+
+export interface SetupOutlook {
+  horizon: number; runs: number;
+  /** Medián a 95. percentil max. propadu v R za `horizon` obchodů. */
+  drawdownP50: number; drawdownP95: number;
+  /** Medián a 95. percentil nejdelší série ztrát. */
+  streakP50: number; streakP95: number;
+  /** 5., 50. a 95. percentil součtu R po `horizon` obchodech. */
+  sumP5: number; sumP50: number; sumP95: number;
+  /** Podíl běhů, které po `horizon` obchodech skončí pod nulou. */
+  probNegative: number;
+}
+
+const percentile = (sorted: readonly number[], p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
+
+/**
+ * „Co čekat v dalších N obchodech“: náhodné losování s vracením z vlastních výsledků v R
+ * (bootstrap). Deterministické (pevné semínko), aby se čísla při překreslení neměnila.
+ * Předpoklad: budoucí obchody vypadají jako dosavadní vzorek — u malého vzorku je to odhad.
+ */
+export function setupOutlook(rs: readonly number[], horizon = 100, runs = 2000, seed = 12345): SetupOutlook | null {
+  if (rs.length < 2 || horizon < 1 || runs < 1) return null;
+  let s = seed >>> 0 || 1;
+  const rand = () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; };
+  const dds: number[] = [], streaks: number[] = [], sums: number[] = [];
+  let negative = 0;
+  for (let run = 0; run < runs; run++) {
+    let cum = 0, peak = 0, dd = 0, streak = 0, maxStreak = 0;
+    for (let i = 0; i < horizon; i++) {
+      const r = rs[Math.floor(rand() * rs.length)];
+      if (r <= -0.05) { streak++; if (streak > maxStreak) maxStreak = streak; } else if (r >= 0.05) streak = 0;
+      cum += r; if (cum > peak) peak = cum; if (peak - cum > dd) dd = peak - cum;
+    }
+    dds.push(dd); streaks.push(maxStreak); sums.push(cum);
+    if (cum < 0) negative++;
+  }
+  const asc = (a: number, b: number) => a - b;
+  dds.sort(asc); streaks.sort(asc); sums.sort(asc);
+  return {
+    horizon, runs,
+    drawdownP50: percentile(dds, 0.5), drawdownP95: percentile(dds, 0.95),
+    streakP50: percentile(streaks, 0.5), streakP95: percentile(streaks, 0.95),
+    sumP5: percentile(sums, 0.05), sumP50: percentile(sums, 0.5), sumP95: percentile(sums, 0.95),
+    probNegative: negative / runs,
+  };
+}

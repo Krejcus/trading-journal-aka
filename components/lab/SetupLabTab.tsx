@@ -6,7 +6,7 @@ import React, { useMemo, useState } from 'react';
 import { Target, RotateCcw, Info } from 'lucide-react';
 import type { Trade } from '../../types';
 import {
-  breakdown, buildSetupLabDataset, matchRecipe, rankFactors, setupStats,
+  breakdown, buildSetupLabDataset, matchRecipe, rankFactors, setupOutlook, setupStats,
   SETUP_GROUP_LABEL, type SetupFactorGroup, type SetupLabTrade, type SetupStats,
 } from '../../services/setupLab';
 import { useGlassActive } from '../at-glass/glassMode';
@@ -65,6 +65,7 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
   const activeRecipe = recipe.filter(id => known.has(id));
   const picked = useMemo(() => matchRecipe(dataset.trades, activeRecipe), [dataset, activeRecipe.join('|')]);
   const stats = useMemo(() => setupStats(picked), [picked]);
+  const outlook = useMemo(() => picked.length >= 10 ? setupOutlook(picked.map(t => t.r), 100) : null, [picked]);
   const allStats = useMemo(() => setupStats(dataset.trades), [dataset]);
   const counts = useMemo(() => {
     const m = new Map<string, number>();
@@ -140,6 +141,18 @@ export default function SetupLabTab({ trades, isDark, cardCls }: { trades: Trade
           <StatTile label="Výhry / ztráty" value={`${stats.wins} / ${stats.losses}`} sub={`${stats.n - stats.wins - stats.losses} BE`} />
         </div>
         <div className="px-3 pb-3"><EquityR all={dataset.trades} picked={picked} isDark={isDark} /></div>
+        {outlook && (
+          <div className="mx-5 mb-4 rounded-xl border border-white/5 bg-white/[0.02] px-4 py-3" data-setup-outlook>
+            <p className="text-[12px] font-bold">Co čekat v dalších {outlook.horizon} obchodech</p>
+            <p className="mt-0.5 text-[10px] text-slate-500">{outlook.runs.toLocaleString('cs-CZ')}× náhodně zamíchané tvoje výsledky. Platí, jen pokud budeš brát stejné obchody jako dosud.</p>
+            <div className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
+              <div><p className="text-[10px] text-slate-500">Propad, se kterým počítat</p><p className="font-mono text-[16px] font-black tabular-nums text-rose-400">{fmtR(-outlook.drawdownP50, 1)}</p><p className="text-[10px] text-slate-500">ve 5 % běhů i {fmtR(-outlook.drawdownP95, 1)}</p></div>
+              <div><p className="text-[10px] text-slate-500">Nejdelší série ztrát</p><p className="font-mono text-[16px] font-black tabular-nums text-amber-400">{outlook.streakP50}×</p><p className="text-[10px] text-slate-500">ve 5 % běhů i {outlook.streakP95}×</p></div>
+              <div><p className="text-[10px] text-slate-500">Součet po {outlook.horizon} obchodech</p><p className="font-mono text-[16px] font-black tabular-nums">{fmtR(outlook.sumP50, 0)}</p><p className="text-[10px] text-slate-500">90 % běhů {fmtR(outlook.sumP5, 0)} až {fmtR(outlook.sumP95, 0)}</p></div>
+              <div><p className="text-[10px] text-slate-500">Šance skončit v mínusu</p><p className="font-mono text-[16px] font-black tabular-nums">{outlook.probNegative > 0 && outlook.probNegative < 0.01 ? "<1" : Math.round(outlook.probNegative * 100)} %</p><p className="text-[10px] text-slate-500">po {outlook.horizon} obchodech</p></div>
+            </div>
+          </div>
+        )}
         {stats.typicalLossStreak100 !== null && stats.n > 0 && (
           <p className="mx-5 mb-5 flex items-start gap-2 rounded-xl bg-amber-500/10 px-3 py-2.5 text-[12px] leading-relaxed text-amber-200/90">
             <Info size={14} className="mt-0.5 shrink-0 text-amber-400" />
