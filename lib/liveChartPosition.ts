@@ -120,7 +120,9 @@ export const BE_PLUS_TICKS = 2;
  * Nejvýš o kolik ticků ZA trhem smí být nový SL. Takový posun znamená „ven teď“: služba ho odmítne a appka pozici zavře
  * jako tlačítkem Zavřít (`stopMoveExitReason`). Dál za trhem = spíš omyl tahu, UI ho nepustí.
  */
-export const STOP_THROUGH_CLOSE_TICKS = 8;
+export const STOP_THROUGH_CLOSE_TICKS = 20;
+/** Tlačítko BE+2 zavře pozici jen do 8 ticků za trhem (Filip 15. 12.: tažení 20 ticků, BE dál 8 — klik ve ztrátě ukáže důvod). */
+export const BE_THROUGH_CLOSE_TICKS = 8;
 
 /**
  * UI pojistka utažení SL (jen blokuje, nic neautorizuje — rozhoduje broker):
@@ -130,13 +132,14 @@ export const STOP_THROUGH_CLOSE_TICKS = 8;
  */
 export function tightenBlockReason(
   side: 'long' | 'short', currentStop: number | null, nextStop: number | null, mark: number | null, tick = MNQ_TICK,
+  throughTicks = STOP_THROUGH_CLOSE_TICKS,
 ): string | null {
   if (currentStop == null || nextStop == null) return null;
   const toward = side === 'long' ? nextStop > currentStop : nextStop < currentStop;
   if (!toward) return null;
   if (mark == null || !Number.isFinite(mark)) return 'Cena trhu od brokera není známá — utažení SL teď nejde.';
   const gap = side === 'long' ? mark - nextStop : nextStop - mark;
-  if (gap < -STOP_THROUGH_CLOSE_TICKS * tick - 1e-9) return `Nový SL je víc než ${STOP_THROUGH_CLOSE_TICKS} ticků za trhem — chceš-li ven, zavři pozici.`;
+  if (gap < -throughTicks * tick - 1e-9) return `Nový SL je víc než ${throughTicks} ticků za trhem — chceš-li ven, zavři pozici.`;
   return null;
 }
 

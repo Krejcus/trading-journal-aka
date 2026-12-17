@@ -170,8 +170,8 @@ describe('LIVE → Graf: živá pozice ve štítcích jako návrh', () => {
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28990)).toBeNull();
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28955)).toMatch(/nad TP/);
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28961)).toBeNull(); // tick před trhem (12. 12.: pojistka 8 ticků odstupu pryč)
-    expect(liveLineMoveBlockReason(summary({ mark: 28962, target: 28900 }), 'stopLoss', 28960)).toBeNull(); // 8 ticků za trhem = zavřít
-    expect(liveLineMoveBlockReason(summary({ mark: 28962.25, target: 28900 }), 'stopLoss', 28960)).toMatch(/za trhem/);
+    expect(liveLineMoveBlockReason(summary({ mark: 28965, target: 28900 }), 'stopLoss', 28960)).toBeNull(); // 20 ticků za trhem = zavřít
+    expect(liveLineMoveBlockReason(summary({ mark: 28965.25, target: 28900 }), 'stopLoss', 28960)).toMatch(/za trhem/);
     expect(liveLineMoveBlockReason(summary(), 'stopLoss', 28970)).toBeNull();
     expect(liveLineMoveBlockReason(summary({ mark: null }), 'stopLoss', 28980)).toMatch(/není známá/);
     expect(liveLineMoveBlockReason(summary({ kind: 'pending' }), 'stopLoss', 28990)).toMatch(/vyplněné/);
@@ -186,6 +186,9 @@ describe('LIVE → Graf: živá pozice ve štítcích jako návrh', () => {
     expect(liveBreakEven(summary({ stop: 28975 }), 28975.5).blocked).toMatch(/už je na BE\+2/);
     expect(liveBreakEven(summary({ stop: 28970 }), 28975.5).blocked).toMatch(/v zisku za BE\+2/);
     expect(liveBreakEven(summary(), null).blocked).toMatch(/není známý/);
+    // Tažení SL (ne BE) smí za trh až 20 ticků (15. 12.); BE zůstává na 8.
+    expect(liveLineMoveBlockReason(summary({ mark: 28980 }), 'stopLoss', 28975)).toBeNull();
+    expect(liveLineMoveBlockReason(summary({ mark: 28980 }), 'stopLoss', 28974.75)).toMatch(/20 ticků za trhem/);
   });
 
   it('graf: × a BE jdou přes pojistku čáry (backtest dál přes dvoukrok); cenové čáry se nekreslí dvakrát', () => {

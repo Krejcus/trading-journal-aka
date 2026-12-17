@@ -1,5 +1,5 @@
 import type { BacktestChartOrderLine } from '../services/backtestOrderLines';
-import { BE_PLUS_TICKS, MNQ_TICK, TIGHTEN_MIN_TICKS, breakEvenStop, liveShownOpenPnl, tightenBlockReason, type LiveChartPositionSummary } from './liveChartPosition';
+import { BE_PLUS_TICKS, BE_THROUGH_CLOSE_TICKS, MNQ_TICK, TIGHTEN_MIN_TICKS, breakEvenStop, liveShownOpenPnl, tightenBlockReason, type LiveChartPositionSummary } from './liveChartPosition';
 import { pendingLegSideProblem } from './leaderOrderManage';
 import { liveUnverifiedActionBlock } from './liveChartRiskPolicy';
 import { liveBareLineId } from './liveBareCloseUi';
@@ -94,7 +94,7 @@ export function liveLineMoveBlockReason(
    * `stopEntryMove` (jeden účet přes Rithmic): táhnout jde i čekající Stop; SL/TP při posunu vstupu ZŮSTÁVAJÍ na svých
    * cenách (služba vstup zruší a zadá znovu), takže nová cena vstupu musí ležet mezi nimi. Vstup smí mít i jen jednu nohu.
    */
-  options: { pendingLegs?: boolean; moveLimit?: boolean; groupLimitMove?: boolean; moveBareEntry?: boolean; stopEntryMove?: boolean } = {},
+  options: { pendingLegs?: boolean; moveLimit?: boolean; groupLimitMove?: boolean; moveBareEntry?: boolean; stopEntryMove?: boolean; throughTicks?: number } = {},
 ): string | null {
   // Neověřená pozice: jen utažení SL (politika `lib/liveChartRiskPolicy.ts`); pak běžné kontroly.
   const policy = liveUnverifiedActionBlock(summary, kind === 'entry' ? { kind: 'move-limit' }
@@ -132,7 +132,7 @@ export function liveLineMoveBlockReason(
     if (summary.target != null && (summary.side === 'long' ? price >= summary.target : price <= summary.target)) {
       return `SL musí zůstat ${summary.side === 'long' ? 'pod' : 'nad'} TP.`;
     }
-    return tightenBlockReason(summary.side, summary.stop, price, summary.mark);
+    return tightenBlockReason(summary.side, summary.stop, price, summary.mark, MNQ_TICK, options.throughTicks);
   }
   if (summary.target == null) return 'TP leadera není známý.';
   const toward = summary.side === 'long' ? price < summary.target : price > summary.target;
@@ -149,7 +149,7 @@ export function liveLineMoveBlockReason(
 
 /** Stav tlačítka BE na štítku pozice. */
 export function liveBreakEven(summary: LiveChartPositionSummary, entryAvg: number | null): { price: number | null; blocked: string | null } {
-  // BE+2: vstup + 2 ticky do zisku (Filip 12. 12.). Když je trh už za touto cenou (do 8 ticků), služba posun odmítne
+  // BE+2: vstup + 2 ticky do zisku (Filip 12. 12.). Když je trh už za touto cenou (do `BE_THROUGH_CLOSE_TICKS`), služba posun odmítne
   // a appka pozici zavře (`stopMoveExitReason`).
   const be = breakEvenStop(summary.side, entryAvg);
   const price = be == null ? null : Math.round((be + (summary.side === 'long' ? 1 : -1) * BE_PLUS_TICKS * MNQ_TICK) / MNQ_TICK) * MNQ_TICK;
@@ -163,7 +163,7 @@ export function liveBreakEven(summary: LiveChartPositionSummary, entryAvg: numbe
   if (summary.stop != null && price === summary.stop) return { price, blocked: 'SL už je na BE+2.' };
   // SL už je dál v zisku než BE+2: tlačítko by ochranu povolilo (kritik 12. 12.).
   if (summary.stop != null && (summary.side === 'long' ? summary.stop > price : summary.stop < price)) return { price, blocked: 'SL už je v zisku za BE+2.' };
-  return { price, blocked: tightenBlockReason(summary.side, summary.stop, price, summary.mark) };
+  return { price, blocked: tightenBlockReason(summary.side, summary.stop, price, summary.mark, MNQ_TICK, BE_THROUGH_CLOSE_TICKS) };
 }
 
 /** Štítek čar pozice z neověřené projekce workeru (bez dokladu kontinuity). */
