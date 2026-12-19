@@ -7,7 +7,7 @@
 //  2. Tekuté sklo (Liquid Glass UI, WebGL) jen na malých ovládacích prvcích, které jedou se stránkou.
 //  3. Přišpendlené lišty (horní lišta, dock) ve WebKitu (Safari, iPhone) bez WebGL, jen CSS.
 //  4. Pozadí statické, v klidu žádná animace, žádný animovaný Badge.
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { installKit } from './glassUi';
 
@@ -53,6 +53,7 @@ function loadKit(retries = 2) {
     kit => { installKit(kit); loading = false; ready = true; emit(); markStarted(); },
     error => {
       loading = false;
+      emit();
       markStarted();
       if (retries > 0 && wanted) setTimeout(() => loadKit(retries - 1), 4000);
       else console.warn('[glass] Skleněný vzhled se nepodařilo stáhnout, zůstává běžný vzhled.', error);
@@ -102,4 +103,30 @@ export function setGlassSuppressed(v: boolean) {
 /** Skleněný vzhled je opravdu aktivní: zapnutý, stažený a appka zrovna není na LIVE. */
 export function useGlassActive(): boolean {
   return useSyncExternalStore(subscribe, () => wanted && ready && !suppressed, no);
+}
+
+// Replay loads the shared kit without changing the app-wide glass preference.
+export function prepareReplayGlass() {
+  if (!suppressed) loadKit();
+}
+
+// Decide once per session. A late chunk must never remount an active chart.
+export function useReplayGlassStatus(enabled: boolean) {
+  const blocked = useSyncExternalStore(subscribe, () => suppressed, no);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'off'>(() => ready ? 'ready' : 'loading');
+  useEffect(() => {
+    if (!enabled || blocked || status !== 'loading') return;
+    let settled = false;
+    const finish = (loaded: boolean) => {
+      if (settled) return;
+      settled = true;
+      setStatus(loaded ? 'ready' : 'off');
+    };
+    const unsubscribe = subscribe(() => { if (!loading) finish(ready); });
+    const timer = setTimeout(() => finish(false), START_WAIT);
+    prepareReplayGlass();
+    if (ready) finish(true);
+    return () => { settled = true; unsubscribe(); clearTimeout(timer); };
+  }, [enabled, blocked, status]);
+  return enabled && !blocked ? status : 'off';
 }

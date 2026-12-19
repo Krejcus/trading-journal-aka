@@ -1,0 +1,239 @@
+/* Replay Look (Claude, 19. 12. 2026): vzhled celé obrazovky replaye ve skle.
+   Jen zobrazení: rozložení, materiál, barvy. Žádná logika, žádné příkazy.
+   Pravidlo appky: oblé a skleněné = ovládání, hranaté a matné = data.
+   Platí jen s replayGlass (třída .replay-look na kořeni workspace). */
+
+.replay-look {
+  --rl-gap: 10px;
+  --rl-edge: 12px;
+  --rl-radius: 22px;
+  --rl-top: 50px;
+  --rl-foot: 52px;
+  --rl-status: 30px;
+  --rl-card: rgb(8 11 20 / 78%);
+  --rl-card-line: rgb(255 255 255 / 8%);
+  --rl-card-shadow: 0 24px 60px -30px rgb(0 0 0 / 80%), 0 0 0 1px rgb(255 255 255 / 4%);
+  --rl-glass: linear-gradient(180deg, rgb(255 255 255 / 9%), rgb(255 255 255 / 3%));
+  --rl-glass-fill: rgb(14 18 32 / 46%);
+  --rl-glass-rim: inset 0 1px 0 rgb(255 255 255 / 16%), inset 0 0 0 1px rgb(255 255 255 / 9%), inset 0 -10px 24px -18px rgb(140 160 255 / 35%);
+  --rl-glass-drop: 0 18px 40px -22px rgb(0 0 0 / 75%);
+  --rl-ink: #eef1f7;
+  --rl-soft: #9aa6b8;
+  --rl-accent: #8b7bff;
+  --rl-accent-2: #38d6c4;
+  background:
+    radial-gradient(60% 55% at 8% -5%, rgb(109 76 255 / 34%), transparent 70%),
+    radial-gradient(45% 50% at 100% 0%, rgb(56 214 196 / 18%), transparent 70%),
+    radial-gradient(55% 60% at 85% 110%, rgb(64 120 255 / 24%), transparent 70%),
+    radial-gradient(40% 45% at 15% 105%, rgb(236 72 153 / 13%), transparent 70%),
+    linear-gradient(180deg, #070912, #05070d);
+  color: var(--rl-ink);
+}
+.replay-look:not(.dark) {
+  --rl-card: rgb(255 255 255 / 82%);
+  --rl-card-line: rgb(15 23 42 / 8%);
+  --rl-card-shadow: 0 24px 50px -32px rgb(30 41 80 / 45%), 0 0 0 1px rgb(15 23 42 / 5%);
+  --rl-glass: linear-gradient(180deg, rgb(255 255 255 / 72%), rgb(255 255 255 / 44%));
+  --rl-glass-fill: rgb(255 255 255 / 40%);
+  --rl-glass-rim: inset 0 1px 0 rgb(255 255 255 / 95%), inset 0 0 0 1px rgb(15 23 42 / 7%), inset 0 -10px 22px -16px rgb(120 110 255 / 22%);
+  --rl-glass-drop: 0 16px 36px -22px rgb(30 41 80 / 45%);
+  --rl-ink: #111827;
+  --rl-soft: #5b6578;
+  --rl-accent: #6d5cff;
+  background:
+    radial-gradient(60% 55% at 8% -5%, rgb(167 139 250 / 42%), transparent 70%),
+    radial-gradient(45% 50% at 100% 0%, rgb(94 234 212 / 32%), transparent 70%),
+    radial-gradient(55% 60% at 85% 110%, rgb(147 197 253 / 45%), transparent 70%),
+    radial-gradient(40% 45% at 15% 105%, rgb(249 168 212 / 30%), transparent 70%),
+    linear-gradient(180deg, #f3f5fb, #eceff7);
+}
+
+/* ── Sdílený skleněný materiál (CSS vrstva pod WebGL čočkou) ───────────── */
+.replay-look :is(.replay-top, .replay-footer).replay-strip,
+.replay-look .replay-tools .replay-drawing-lens,
+.replay-look .replay-glass.replay-transport,
+.replay-look .alphatrade-chart-favorites-toolbar.replay-favorites {
+  background: var(--rl-glass), var(--rl-glass-fill);
+  box-shadow: var(--rl-glass-rim), var(--rl-glass-drop);
+  -webkit-backdrop-filter: blur(18px) saturate(170%);
+  backdrop-filter: blur(18px) saturate(170%);
+}
+/* WebGL čočka: méně tónu, ať je vidět lom pozadí. */
+.replay-look .replay-strip > .replay-strip-lens { opacity: .55; }
+
+/* ── Horní lišta: plovoucí pilulka, data zůstávají ─────────────────────── */
+.replay-look .replay-top.replay-strip {
+  height: var(--rl-top);
+  margin: var(--rl-edge) var(--rl-edge) 0;
+  padding-inline: 4px 6px;
+  border-radius: 999px;
+  gap: 6px;
+}
+.replay-look .replay-top > div:has(> img) { padding-left: 6px; }
+.replay-look .replay-top > div:has(> img) img {
+  width: 34px; height: 34px; padding: 5px;
+  border-radius: 999px;
+  background: radial-gradient(circle at 30% 25%, rgb(255 255 255 / 30%), transparent 60%), linear-gradient(135deg, #7c6bff, #2dd4bf);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 45%), 0 6px 16px -6px rgb(124 107 255 / 70%);
+  filter: none;
+}
+.replay-look .replay-top .touch-pan-y > .w-max > :is(button, select),
+.replay-look .replay-top .touch-pan-y > .w-max > div > button,
+.replay-look .replay-top > div:last-child > button {
+  height: 34px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--rl-ink);
+  padding-inline: 11px;
+}
+.replay-look .replay-top .touch-pan-y [data-testid="chart-timeframe-picker"] {
+  padding: 3px;
+  border-radius: 999px;
+  background: rgb(127 127 160 / 10%);
+  box-shadow: inset 0 0 0 1px var(--rl-card-line);
+}
+.replay-look .replay-top .touch-pan-y [data-testid="chart-timeframe-picker"] > button {
+  height: 28px; min-width: 34px; border-radius: 999px; padding-inline: 9px; font-size: 11.5px;
+}
+.replay-look .replay-top .touch-pan-y [data-testid="chart-timeframe-picker"] > button[aria-pressed=true] {
+  background: linear-gradient(180deg, rgb(255 255 255 / 22%), rgb(255 255 255 / 8%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 30%), inset 0 0 0 1px rgb(255 255 255 / 10%), 0 4px 12px -6px rgb(0 0 0 / 60%);
+  color: #fff;
+}
+.replay-look:not(.dark) .replay-top .touch-pan-y [data-testid="chart-timeframe-picker"] > button[aria-pressed=true] {
+  background: #fff; color: #111827;
+  box-shadow: 0 1px 0 rgb(255 255 255), 0 4px 12px -6px rgb(30 41 80 / 45%), inset 0 0 0 1px rgb(15 23 42 / 6%);
+}
+.replay-look .replay-top .touch-pan-y > .w-max > button[aria-pressed=true] {
+  color: #fff;
+  background: linear-gradient(135deg, rgb(124 107 255 / 85%), rgb(79 70 229 / 85%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%), 0 6px 16px -8px rgb(124 107 255 / 90%);
+}
+.replay-look .replay-top .w-max > span.w-px,
+.replay-look .replay-top > div > span.w-px { height: 20px; opacity: .6; }
+
+/* ── Pracovní plocha: karta s grafem, kolem pozadí ─────────────────────── */
+.replay-look .replay-work-area {
+  padding: var(--rl-gap) var(--rl-edge) var(--rl-edge);
+  gap: 0;
+}
+.replay-look .replay-viewport { background: transparent; }
+.replay-look .replay-card {
+  display: none;
+  position: absolute;
+  inset: 0 0 calc(var(--rl-foot) + var(--rl-gap)) 0;
+  border-radius: var(--rl-radius);
+  background: var(--rl-card);
+  box-shadow: var(--rl-card-shadow);
+  pointer-events: none;
+}
+.replay-look .alphatrade-candlekit-workspace {
+  inset: 0 0 calc(var(--rl-foot) + var(--rl-gap) + var(--rl-status)) 0;
+}
+/* Každý graf je vlastní matná karta, mezi nimi pozadí. */
+.replay-look .flexlayout__layout, .replay-look .flexlayout__tabset { background: transparent !important; }
+.replay-look .flexlayout__splitter { background: transparent !important; }
+.replay-look .flexlayout__splitter_handle { border-radius: 999px; background: rgb(255 255 255 / 18%) !important; }
+.replay-look .alphatrade-workspace-panel {
+  inset: 0 4px !important;
+  border-radius: var(--rl-radius);
+  overflow: hidden;
+  box-shadow: var(--rl-card-shadow);
+}
+.replay-look .flexlayout__tab:first-of-type .alphatrade-workspace-panel,
+.replay-look .alphatrade-workspace-panel[data-left-edge] { left: 0 !important; }
+.replay-look .alphatrade-workspace-panel::after { border-radius: inherit; border-width: 1px; border-color: var(--rl-card-line); }
+.replay-look .alphatrade-workspace-panel.is-active::after,
+.replay-look .alphatrade-workspace-panel.is-active.is-dark::after {
+  border-color: rgb(139 123 255 / 55%);
+  box-shadow: inset 0 0 0 1px rgb(139 123 255 / 18%), inset 0 0 40px -20px rgb(139 123 255 / 45%);
+}
+.replay-look .replay-status {
+  bottom: calc(var(--rl-foot) + var(--rl-gap));
+  height: var(--rl-status);
+  padding-inline: 8px;
+}
+.replay-look .replay-status > * { height: 100%; background: transparent !important; border: 0 !important; }
+.replay-look .replay-status button { border-radius: 999px; }
+
+/* ── Spodní lišta s účtem: plovoucí pilulka ────────────────────────────── */
+.replay-look .replay-footer.replay-strip {
+  inset-inline: 0;
+  bottom: 0;
+  height: var(--rl-foot);
+  border-radius: 999px;
+}
+.replay-look .replay-footer [data-bt-metrics] { padding-inline: 6px 8px; gap: 12px; }
+.replay-look .replay-footer [data-bt-metrics] > div:first-child > button:first-child {
+  height: 38px;
+  border-radius: 999px;
+  padding-inline: 14px 16px;
+  font-size: 12px;
+}
+.replay-look .replay-footer [data-bt-metrics] > div:first-child > button:first-child:not([aria-expanded=true]) {
+  background: linear-gradient(135deg, #7c6bff, #4f46e5);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 35%), 0 10px 22px -10px rgb(124 107 255 / 95%);
+}
+.replay-look .replay-footer [data-bt-metric] {
+  padding: 5px 12px;
+  border-radius: 14px;
+  background: rgb(127 127 160 / 8%);
+  box-shadow: inset 0 0 0 1px var(--rl-card-line);
+}
+.replay-look .replay-footer [data-bt-metric] > span { font-size: 8.5px; letter-spacing: .1em; color: var(--rl-soft); }
+.replay-look .replay-footer [data-bt-metric] > b { font-size: 13px; margin-top: 4px; }
+.replay-look .replay-footer [data-bt-metrics] > div:last-child button,
+.replay-look .replay-footer [data-backtest-notes-controls] button { height: 34px; border-radius: 999px; padding-inline: 12px; }
+
+/* ── Boční zajížděcí lišta kreslení: plovoucí skleněná pilulka ─────────── */
+.replay-look .replay-rail-host { top: 10px; left: 10px; bottom: calc(var(--rl-foot) + var(--rl-gap) + var(--rl-status) + 10px); }
+.replay-look .replay-tools .replay-drawing-lens { width: 48px; border-radius: 24px; }
+.replay-look .replay-drawing-items { padding: 7px; gap: 4px; }
+.replay-look .replay-tools.is-docked .replay-drawing-lens .alphatrade-chart-tool { border-radius: 999px; }
+.replay-look .replay-tools .replay-marker {
+  border-radius: 999px;
+  background: linear-gradient(135deg, rgb(124 107 255 / 90%), rgb(79 70 229 / 90%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 40%), 0 6px 14px -6px rgb(124 107 255 / 90%);
+}
+.replay-look .replay-tools.is-docked .alphatrade-chart-tool-group .alphatrade-chart-tool.is-active { color: #fff; }
+.replay-look .alphatrade-chart-rail-toggle.replay-drawing-toggle {
+  border-radius: 999px;
+  background: var(--rl-glass), var(--rl-glass-fill);
+  box-shadow: var(--rl-glass-rim), var(--rl-glass-drop);
+}
+
+/* ── Přehrávač: kompaktní pilulka nad stavem ───────────────────────────── */
+.replay-look .replay-glass.replay-transport {
+  border-radius: 999px;
+  padding: 5px;
+  bottom: calc(var(--rl-foot) + var(--rl-gap) + var(--rl-status) + 14px) !important;
+}
+.replay-look .replay-transport .replay-key,
+.replay-look .replay-transport :is(.replay-command, .replay-choice) { border-radius: 999px !important; }
+.replay-look .replay-transport .replay-key[data-replay-play] {
+  flex-basis: 36px; width: 36px; height: 36px;
+  color: #fff;
+  background: linear-gradient(135deg, #7c6bff, #4f46e5);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 40%), 0 8px 18px -8px rgb(124 107 255 / 95%);
+}
+.replay-look.dark .replay-transport .replay-key[data-replay-play="playing"] { background: linear-gradient(135deg, #2dd4bf, #0ea5e9); color: #04131a; }
+
+/* ── Oblíbené nástroje ─────────────────────────────────────────────────── */
+.replay-look .alphatrade-chart-favorites-toolbar.replay-favorites { border-radius: 999px; padding: 4px 6px; }
+.replay-look .alphatrade-chart-favorites-toolbar.replay-favorites > button { border-radius: 999px; }
+
+/* ── Panel Objednávka a Deník vpravo: skleněné karty se stejnými okraji ─ */
+.replay-look .live-chart-ticket-dock { margin-bottom: calc(var(--rl-foot) + var(--rl-gap)); }
+.replay-look .live-chart-ticket-dock.is-open { width: calc(304px + var(--rl-gap)); }
+.replay-look [data-replay-fold] { border-radius: var(--rl-radius); }
+.replay-look [data-replay-fold=order] { right: 0; top: 0; bottom: 0; width: min(304px, calc(100vw - 26px)); }
+body:has(.replay-look) [data-replay-fold=journal] { right: 12px; top: 72px; bottom: 74px; border-radius: 22px; }
+body:has(.replay-look) [data-backtest-notes-layer] .fixed.bottom-\[58px\] { bottom: 74px; }
+.replay-look .replay-top [data-replay-fold] { top: calc(100% + 12px); }
+.replay-look .alphatrade-workspace-panel[data-left-edge] { --chart-left-inset: calc(var(--drawing-rail-inset, 8px) + 8px); }
+/* Otevřený panel vyrostl z tlačítka; tlačítko i tak ukazuje, co dělá. */
+.replay-look .replay-footer button[data-glass-anchor][aria-expanded=true] > :not(canvas) { filter: none !important; }
+.replay-look .replay-footer button[data-glass-anchor][aria-expanded=true] :is([data-glass-char], svg) { opacity: 1 !important; }
+body:has(.replay-look .live-chart-ticket-dock.is-open) .rm-anchor { right: calc(304px + 36px); }
+body:has([data-replay-fold=journal][data-open]) .rm-anchor { right: 348px; }

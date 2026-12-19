@@ -1,3 +1,7 @@
+import { boxDraft } from '../services/replayBox';
+import { FoldAnchor, ReplayFold } from './ReplayFold';
+import { GlassMenuItem, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator } from './at-glass/glassUi';
+import { DrawingFlyout, DrawingGlassGroup, ReplayPrism } from './ReplayGlassSurfaces';
 import { createEntryOrdersPrimitive } from '../services/journalEntryOrdersPrimitive';
 import { attachChartTouchGestures } from '../services/chartTouchPriceAxis';
 import { readInteractivePriceScale, resetInteractivePriceScale, restoreInteractiveTimeRange, zoomInteractivePriceScale } from '../services/chartPriceScaleInteraction';
@@ -394,6 +398,7 @@ interface CandleKitTradeChartProps {
   /** Počet kontraktů z obchodního panelu pro objednávku z pravého kliku. */
   chartOrderQuantity?: number;
   /** Rychlá objednávka z vybraného position boxu — totéž co tlačítko s bleskem. */
+  onSkipBox?: (box: import('../services/replayBox').BoxDraft) => void;
   onPositionQuickOrder?: () => void;
   positionQuickOrderDisabledReason?: string | null;
   /** Text položky v pravém menu (LIVE: box jen vyplní panel objednávky). */
@@ -837,9 +842,10 @@ export const WorkspaceIndicatorMenu: React.FC<{
         className={`${inline ? 'h-8 border-transparent shadow-none bg-transparent' : 'h-7 shadow-sm'} inline-flex items-center gap-1.5 px-2.5 rounded-md border text-[9px] font-black ${isDark ? inline ? 'text-slate-300 hover:bg-white/5 hover:text-white' : 'bg-[#111821] border-white/10 text-slate-200' : inline ? 'text-slate-600 hover:bg-slate-100 hover:text-slate-950' : 'bg-white border-slate-200 text-slate-700'}`}
         aria-expanded={open}
       >
+        <FoldAnchor place="indicators" />
         ƒ Indikátory <ChevronDown size={11} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
       </button>
-      {open && (
+      <ReplayFold place="indicators" open={open} dismiss={() => setOpen(false)}>
         <div ref={popupRef} data-toolbar-popup className={`absolute ${inline ? 'left-0 top-8' : 'right-0 top-9'} w-[290px] max-h-[420px] overflow-hidden rounded-xl border shadow-2xl ${isDark ? 'bg-[#111821] border-white/10' : 'bg-white border-slate-200'}`}>
           <div className={`grid ${templates ? 'grid-cols-3' : 'grid-cols-2'} p-1 border-b ${isDark ? 'border-white/10' : 'border-slate-100'}`}>
             <button type="button" onClick={() => setTab('custom')} className={`h-8 rounded-lg text-[9px] font-black uppercase tracking-wider ${tab === 'custom' ? 'bg-blue-500 text-white' : 'text-slate-500'}`}>Vlastní</button>
@@ -943,7 +949,7 @@ export const WorkspaceIndicatorMenu: React.FC<{
             })}
           </div>
         </div>
-      )}
+      </ReplayFold>
     </div>
   );
 };
@@ -1278,9 +1284,12 @@ const loadDrawingToolSelections = () => {
   return defaults;
 };
 
-const loadDrawingToolFavorites = (): DrawingToolId[] => {
-  try { return normalizeChartDrawingFavorites(JSON.parse(window.localStorage.getItem(DRAWING_TOOL_FAVORITES_STORAGE_KEY) || '[]')); }
-  catch { return []; }
+const loadDrawingToolFavorites = (replay: boolean): DrawingToolId[] => {
+  const defaults: DrawingToolId[] = replay ? ['TrendLine', 'HorizontalLine', 'Rectangle', 'LongPosition', 'ShortPosition'] : [];
+  try {
+    const saved = window.localStorage.getItem(DRAWING_TOOL_FAVORITES_STORAGE_KEY);
+    return saved === null ? defaults : normalizeChartDrawingFavorites(JSON.parse(saved));
+  } catch { return defaults; }
 };
 
 const loadDrawingFavoritesVisible = (): boolean => {
@@ -1288,8 +1297,8 @@ const loadDrawingFavoritesVisible = (): boolean => {
   catch { return true; }
 };
 
-const loadDrawingFavoritesPosition = () => {
-  const fallback = { left: Math.max(64, Math.round(window.innerWidth / 2 - 130)), top: 56 };
+const loadDrawingFavoritesPosition = (centered = false) => {
+  const fallback = { left: centered ? Number.NaN : Math.max(64, Math.round(window.innerWidth / 2 - 130)), top: 56 };
   try {
     const parsed = JSON.parse(window.localStorage.getItem(DRAWING_TOOL_FAVORITES_POSITION_STORAGE_KEY) || '{}') as { left?: unknown; top?: unknown };
     return {
@@ -1313,6 +1322,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   indicatorCount?: number;
   onRemoveIndicators?: () => void;
   docked?: boolean;
+  liquidGlass?: boolean;
   /** Sbalená lišta: jen ouško u okraje, plovoucí oblíbené zůstávají. */
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
@@ -1323,6 +1333,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   indicatorCount = 0,
   onRemoveIndicators,
   docked = false,
+  liquidGlass = false,
   collapsed = false,
   onCollapsedChange,
 }) => {
@@ -1338,9 +1349,9 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   const [removeMenuOpen, setRemoveMenuOpen] = useState(false);
   const [removeMenuPosition, setRemoveMenuPosition] = useState({ left: 58, top: 0 });
   const [toolSelections, setToolSelections] = useState(loadDrawingToolSelections);
-  const [favoriteTools, setFavoriteTools] = useState(loadDrawingToolFavorites);
+  const [favoriteTools, setFavoriteTools] = useState(() => loadDrawingToolFavorites(liquidGlass));
   const [favoritesVisible, setFavoritesVisible] = useState(loadDrawingFavoritesVisible);
-  const [favoritesPosition, setFavoritesPosition] = useState(loadDrawingFavoritesPosition);
+  const [favoritesPosition, setFavoritesPosition] = useState(() => loadDrawingFavoritesPosition(liquidGlass));
   const [favoritesLeaving, setFavoritesLeaving] = useState(false);
   const favoritesLeaveTimerRef = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(favoritesLeaveTimerRef.current), []);
@@ -1379,6 +1390,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   // na scrollující stránce) a nikdy ji neopustí. Uložená je pozice, kterou si
   // člověk přetáhl; zobrazená je ta, která se do aktuálního grafu vejde.
   const railRef = useRef<HTMLElement>(null);
+  const railId = React.useId();
   const [favoritesHost, setFavoritesHost] = useState<HTMLElement | null>(null);
   const favoritesDesiredRef = useRef(favoritesPosition);
   const favoritesArea = useCallback(() => favoritesHost
@@ -1392,11 +1404,14 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     const width = favoritesToolbarRef.current?.offsetWidth ?? 260;
     const height = favoritesToolbarRef.current?.offsetHeight ?? 32;
     const minLeft = areaRect.left - hostRect.left + 4;
+    // Keep an untouched tray centered as its contents or the chart width change.
+    const desiredLeft = Number.isFinite(position.left)
+      ? position.left : areaRect.left - hostRect.left + (areaRect.width - width) / 2;
     const minTop = areaRect.top - hostRect.top + 4;
     const maxLeft = Math.max(minLeft, areaRect.right - hostRect.left - width - 4);
     const maxTop = Math.max(minTop, areaRect.bottom - hostRect.top - height - 4);
     return {
-      left: Math.round(Math.min(maxLeft, Math.max(minLeft, position.left))),
+      left: Math.round(Math.min(maxLeft, Math.max(minLeft, desiredLeft))),
       top: Math.round(Math.min(maxTop, Math.max(minTop, position.top))),
     };
   }, [favoritesArea, favoritesHost]);
@@ -1529,7 +1544,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   useEffect(() => {
     if (!toolGroupMenu) return;
     const focusFrame = window.requestAnimationFrame(() => {
-      toolGroupMenuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitemradio"]')?.focus();
+      toolGroupMenuRef.current?.querySelector<HTMLButtonElement>('button[role="menuitemradio"]')?.focus({ preventScroll: liquidGlass });
     });
     const close = (event: PointerEvent) => {
       const target = event.target as Element | null;
@@ -1545,7 +1560,10 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       event.stopPropagation();
       setToolGroupMenu(null);
     };
-    const closeMenu = () => setToolGroupMenu(null);
+    const closeMenu = (event: Event) => {
+      if (liquidGlass && event.target instanceof Node && toolGroupMenuRef.current?.contains(event.target)) return;
+      setToolGroupMenu(null);
+    };
     window.addEventListener('pointerdown', close);
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('resize', closeMenu);
@@ -1557,13 +1575,13 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       window.removeEventListener('resize', closeMenu);
       window.removeEventListener('scroll', closeMenu, true);
     };
-  }, [toolGroupMenu]);
+  }, [toolGroupMenu, liquidGlass]);
 
   useEffect(() => {
     if (!magnetMenuOpen) return;
     const position = () => {
       const rect = magnetControlRef.current?.getBoundingClientRect();
-      if (rect) setMagnetMenuPosition({ left: rect.right + 6, top: Math.min(window.innerHeight - 164, rect.top) });
+      if (rect) setMagnetMenuPosition({ left: rect.right + (liquidGlass ? 13 : 6), top: Math.min(window.innerHeight - 164, rect.top) });
     };
     const close = (event: PointerEvent) => {
       const target = event.target as HTMLElement;
@@ -1591,7 +1609,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('scroll', closeMenu, true);
     };
-  }, [magnetMenuOpen]);
+  }, [magnetMenuOpen, liquidGlass]);
 
   useEffect(() => {
     if (!removeMenuOpen) return;
@@ -1599,7 +1617,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       const rect = removeControlRef.current?.getBoundingClientRect();
       if (!rect) return;
       setRemoveMenuPosition({
-        left: Math.max(6, Math.min(window.innerWidth - 250, rect.right + 6)),
+        left: Math.max(6, Math.min(window.innerWidth - 250, rect.right + (liquidGlass ? 13 : 6))),
         top: Math.max(6, Math.min(rect.top, window.innerHeight - 136)),
       });
     };
@@ -1630,7 +1648,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('scroll', position, true);
     };
-  }, [removeMenuOpen]);
+  }, [removeMenuOpen, liquidGlass]);
 
   if (!engine) return null;
 
@@ -1647,10 +1665,10 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   };
   const openToolGroupMenu = (id: ChartDrawingToolGroupId | 'cursor', target: HTMLElement, itemCount: number) => {
     const rect = target.getBoundingClientRect();
-    const menuHeight = 36 + itemCount * 40 + 8;
+    const menuHeight = id === 'emoji' && liquidGlass ? 520 : 36 + itemCount * 40 + 8;
     setToolGroupMenu(current => current?.id === id ? null : {
       id,
-      left: Math.max(6, Math.min(window.innerWidth - 268, rect.right + 6)),
+      left: Math.max(6, Math.min(window.innerWidth - (liquidGlass && id === 'emoji' ? 300 : 268), rect.right + (liquidGlass ? 13 : 6))),
       top: Math.max(6, Math.min(rect.top, window.innerHeight - menuHeight - 6)),
     });
   };
@@ -1723,11 +1741,14 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   const favoritesPortal = docked && favoritesHost && favoritesVisible && favoriteTools.length > 0 && createPortal(
         <div
           ref={favoritesToolbarRef}
-          className={`alphatrade-chart-favorites-toolbar ${isDark ? 'is-dark' : ''} ${favoritesLeaving ? 'is-leaving' : ''}`}
-          style={{ left: favoritesPosition.left, top: favoritesPosition.top }}
+          data-glass-host={liquidGlass ? '' : undefined}
+          data-glass-skip={liquidGlass ? '' : undefined}
+          className={`alphatrade-chart-favorites-toolbar ${liquidGlass ? 'replay-glass replay-favorites' : ''} ${isDark ? 'is-dark' : ''} ${favoritesLeaving ? 'is-leaving' : ''}`}
+          style={{ left: Number.isFinite(favoritesPosition.left) ? favoritesPosition.left : 64, top: favoritesPosition.top }}
           role="toolbar"
           aria-label="Oblíbené kreslicí nástroje"
         >
+          {liquidGlass && <ReplayPrism />}
           <button
             type="button"
             className="alphatrade-chart-favorites-grip"
@@ -1757,10 +1778,31 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     <>
     <aside
       ref={railRef}
-      className={`alphatrade-chart-drawing-bar ${docked ? 'is-docked' : ''} ${docked && collapsed ? 'is-collapsed' : ''} ${isDark ? 'is-dark' : ''}`}
+      id={railId}
+      data-glass-skip={liquidGlass ? '' : undefined}
+      className={`alphatrade-chart-drawing-bar ${liquidGlass ? 'replay-tools' : ''} ${docked ? 'is-docked' : ''} ${docked && collapsed ? 'is-collapsed' : ''} ${isDark ? 'is-dark' : ''}`}
       aria-label="Kreslicí nástroje"
       inert={docked && collapsed}
     >
+      <DrawingGlassGroup enabled={liquidGlass} dark={isDark} selection={activeTool}>
+      {liquidGlass ? (
+        <DrawingFlyout label="Kurzory" heading="Kurzory" icon={null} collapsed={collapsed} active={!activeTool}
+          quickAction={<button type="button" className={buttonClass(!activeTool)} onClick={selectPointer}
+            title="Kurzor / výběr" aria-label="Kurzor / výběr" aria-pressed={!activeTool}>
+            {React.createElement(CURSOR_MODE_ICONS[cursorMode], { size: 20 })}
+          </button>}>
+          <GlassMenuRadioGroup value={activeTool ? '' : cursorMode} onValueChange={value => {
+            const next = CHART_CURSOR_MODES.find(mode => mode.id === value);
+            if (next) { setChartCursorMode(next.id); selectPointer(); }
+          }}>
+            {CHART_CURSOR_MODES.map(mode => (
+              <GlassMenuRadioItem key={mode.id} value={mode.id} closeOnSelect>
+                {React.createElement(CURSOR_MODE_ICONS[mode.id], { size: 18 })}{mode.title}
+              </GlassMenuRadioItem>
+            ))}
+          </GlassMenuRadioGroup>
+        </DrawingFlyout>
+      ) : (
       <div className="alphatrade-chart-tool-group">
         <button
           type="button"
@@ -1782,6 +1824,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
           aria-expanded={toolGroupMenu?.id === 'cursor'}
         ><ChevronDown size={8} /></button>
       </div>
+      )}
       {CHART_DRAWING_TOOL_GROUPS.map(group => {
         const selectedTool = ALPHATRADE_DRAWING_TOOL_MAP.get(
           group.tools.includes(activeTool as DrawingToolId) ? activeTool as DrawingToolId : toolSelections[group.id],
@@ -1790,6 +1833,48 @@ export const AlphaTradeDrawingToolbar: React.FC<{
         const Icon = selectedTool.icon;
         const isEmojiGroup = group.id === 'emoji';
         const hasMenu = group.tools.length > 1 || isEmojiGroup;
+        if (liquidGlass && hasMenu) return (
+          <React.Fragment key={group.id}>
+            {group.dividerBefore && <span className="alphatrade-chart-tool-divider" />}
+            <DrawingFlyout label={`Další nástroje: ${group.title}`} heading={group.title}
+              active={activeTool === selectedTool.id} collapsed={collapsed}
+              icon={isEmojiGroup ? <span className="text-[18px] leading-none" style={{ fontFamily: CHART_EMOJI_FONT }} aria-hidden>{chartEmoji}</span> : <Icon size={20} />}>
+              {isEmojiGroup ? dismiss => (
+                <ChartEmojiPicker value={chartEmoji} isDark={isDark} onPick={emoji => {
+                  setChartEmoji(emoji);
+                  selectToolFromGroup('Emoji');
+                  dismiss();
+                }} />
+              ) : (
+                <GlassMenuRadioGroup value={activeTool ?? ''} onValueChange={value => {
+                  const tool = group.tools.find(id => id === value);
+                  if (tool) selectToolFromGroup(tool);
+                }}>
+                  {group.tools.map(toolId => {
+                    const tool = ALPHATRADE_DRAWING_TOOL_MAP.get(toolId);
+                    if (!tool) return null;
+                    const MenuIcon = tool.icon;
+                    const favorite = favoriteTools.includes(toolId);
+                    const action = favorite ? 'Odebrat z oblíbených' : 'Přidat do oblíbených';
+                    return (
+                      <div key={toolId} className="replay-drawing-row">
+                        <GlassMenuRadioItem value={toolId} closeOnSelect>
+                          <MenuIcon size={18} /><span>{tool.title}</span>
+                          {tool.shortcut && <kbd>{tool.shortcut.replace('Alt', '⌥')}</kbd>}
+                        </GlassMenuRadioItem>
+                        <GlassMenuItem closeOnSelect={false} aria-label={`${action}: ${tool.title}`} title={action}
+                          className={`replay-star ${favorite ? 'is-favorite' : ''}`}
+                          onSelect={() => toggleFavoriteTool(toolId)}>
+                          <Star size={15} fill={favorite ? 'currentColor' : 'none'} />
+                        </GlassMenuItem>
+                      </div>
+                    );
+                  })}
+                </GlassMenuRadioGroup>
+              )}
+            </DrawingFlyout>
+          </React.Fragment>
+        );
         return (
           <React.Fragment key={group.id}>
             {group.dividerBefore && <span className="alphatrade-chart-tool-divider" />}
@@ -1823,7 +1908,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       {toolGroupMenu?.id === 'cursor' && createPortal(<div
         ref={toolGroupMenuRef}
         data-chart-overlay-menu
-        className={`alphatrade-chart-tool-menu ${isDark ? 'is-dark' : ''}`}
+        className={`alphatrade-chart-tool-menu ${liquidGlass ? 'replay-popout' : ''} ${isDark ? 'is-dark' : ''}`}
         style={{ left: toolGroupMenu.left, top: toolGroupMenu.top }}
         role="menu"
         aria-label="Kurzory"
@@ -1853,7 +1938,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       {toolGroupMenu?.id === 'emoji' && createPortal(<div
         ref={toolGroupMenuRef}
         data-chart-overlay-menu
-        className={`alphatrade-chart-tool-menu is-emoji ${isDark ? 'is-dark' : ''}`}
+        className={`alphatrade-chart-tool-menu ${liquidGlass ? 'replay-popout' : ''} is-emoji ${isDark ? 'is-dark' : ''}`}
         style={{ left: toolGroupMenu.left, top: toolGroupMenu.top }}
         role="menu"
         aria-label="Emoji"
@@ -1877,7 +1962,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
         return <div
           ref={toolGroupMenuRef}
           data-chart-overlay-menu
-          className={`alphatrade-chart-tool-menu ${isDark ? 'is-dark' : ''}`}
+          className={`alphatrade-chart-tool-menu ${liquidGlass ? 'replay-popout' : ''} ${isDark ? 'is-dark' : ''}`}
           style={{ left: toolGroupMenu.left, top: toolGroupMenu.top }}
           role="menu"
           aria-label={group.title}
@@ -1924,6 +2009,34 @@ export const AlphaTradeDrawingToolbar: React.FC<{
         </div>;
       })(), document.body)}
       <span className="alphatrade-chart-tool-divider" />
+      {liquidGlass ? (
+        <DrawingFlyout label="Nastavení magnetu" heading="Magnet" icon={null} collapsed={collapsed}
+          quickAction={<button
+          type="button"
+          className={`${buttonClass()} ${magnet.mode !== 'off' ? 'is-magnet-active' : ''}`}
+          onClick={() => setDrawingMagnetSettings({ mode: magnet.mode === 'off' ? magnet.lastEnabledMode : 'off' })}
+          title={magnet.mode === 'off' ? 'Zapnout magnet' : 'Vypnout magnet'}
+          aria-label={magnet.mode === 'off' ? 'Zapnout magnet' : 'Vypnout magnet'}
+          aria-pressed={magnet.mode !== 'off'}
+        >
+          <MagnetToolIcon size={20} strong={magnet.mode === 'strong'} />
+        </button>}>
+          <GlassMenuRadioGroup value={magnet.mode} onValueChange={mode => {
+            if (mode === 'weak' || mode === 'strong') setDrawingMagnetSettings({ mode, lastEnabledMode: mode });
+          }}>
+            {(['weak', 'strong'] as const).map(mode => (
+              <GlassMenuRadioItem key={mode} value={mode}>
+                <MagnetToolIcon size={18} strong={mode === 'strong'} />{mode === 'weak' ? 'Slabý magnet' : 'Silný magnet'}
+              </GlassMenuRadioItem>
+            ))}
+          </GlassMenuRadioGroup>
+          <GlassMenuSeparator />
+          <GlassMenuItem closeOnSelect={false} onSelect={() => setDrawingMagnetSettings({ snapToIndicators: !magnet.snapToIndicators })}>
+            Přichytit k indikátorům
+            <span className={`alphatrade-chart-magnet-switch ${magnet.snapToIndicators ? 'is-on' : ''}`}><i /></span>
+          </GlassMenuItem>
+        </DrawingFlyout>
+      ) : (
       <div ref={magnetControlRef} className="alphatrade-chart-magnet-control">
         <button
           type="button"
@@ -1944,12 +2057,13 @@ export const AlphaTradeDrawingToolbar: React.FC<{
           aria-expanded={magnetMenuOpen}
         ><ChevronDown size={9} /></button>
       </div>
+      )}
       {magnetMenuOpen && createPortal(
         <div
           ref={magnetMenuRef}
           data-chart-magnet-menu
           data-chart-overlay-menu
-          className={`alphatrade-chart-magnet-menu ${isDark ? 'is-dark' : ''}`}
+          className={`alphatrade-chart-magnet-menu ${liquidGlass ? 'replay-popout' : ''} ${isDark ? 'is-dark' : ''}`}
           style={{ left: magnetMenuPosition.left, top: magnetMenuPosition.top }}
           role="menu"
           aria-label="Nastavení magnetu"
@@ -2014,6 +2128,18 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       <button type="button" className={buttonClass()} onClick={() => engine.removeSelected()} title="Smazat vybranou kresbu" aria-label="Smazat vybranou kresbu" disabled={!hasSelection || locked}>
         <Eraser size={19} strokeWidth={1.5} />
       </button>
+      {liquidGlass && <span className="alphatrade-chart-tool-divider" />}
+      {liquidGlass ? (
+        <DrawingFlyout label="Odstranit objekty" heading="Odstranit objekty" icon={<Trash2 size={19} strokeWidth={1.5} />}
+          collapsed={collapsed} disabled={!drawingCount && !indicatorCount}>
+          <GlassMenuItem onSelect={removeAllDrawings} disabled={!drawingCount || locked}>Kresby ({drawingCount})</GlassMenuItem>
+          <GlassMenuItem onSelect={removeAllIndicators} disabled={!indicatorCount || !onRemoveIndicators}>Indikátory ({indicatorCount})</GlassMenuItem>
+          <GlassMenuSeparator />
+          <GlassMenuItem onSelect={removeAllObjects} destructive disabled={(!drawingCount || locked) && (!indicatorCount || !onRemoveIndicators)}>
+            Kresby i indikátory
+          </GlassMenuItem>
+        </DrawingFlyout>
+      ) : (
       <div ref={removeControlRef} className="alphatrade-chart-remove-control">
         <button
           type="button"
@@ -2038,11 +2164,12 @@ export const AlphaTradeDrawingToolbar: React.FC<{
           disabled={drawingCount === 0 && indicatorCount === 0}
         ><ChevronDown size={9} /></button>
       </div>
+      )}
       {removeMenuOpen && createPortal(
         <div
           ref={removeMenuRef}
           data-chart-overlay-menu
-          className={`alphatrade-chart-remove-menu ${isDark ? 'is-dark' : ''}`}
+          className={`alphatrade-chart-remove-menu ${liquidGlass ? 'replay-popout' : ''} ${isDark ? 'is-dark' : ''}`}
           style={{ left: removeMenuPosition.left, top: removeMenuPosition.top }}
           role="menu"
           aria-label="Odstranit objekty"
@@ -2083,19 +2210,23 @@ export const AlphaTradeDrawingToolbar: React.FC<{
         aria-pressed={favoritesVisible && favoriteTools.length > 0}
         disabled={!favoriteTools.length}
       ><Star size={19} strokeWidth={1.5} fill={favoritesVisible && favoriteTools.length ? 'currentColor' : 'none'} /></button>
+      </DrawingGlassGroup>
       <div data-rithmic-halt-rail-slot className="contents" />
     </aside>
-    {/* Buňka na pravém boku lišty: sbalí ji (lišta odjede, buňka sjede k okraji)
-        a zase rozbalí; plovoucí oblíbené zůstávají. */}
+    {/* Šipka i její rozšířená plocha zůstávají mimo inertní lištu. */}
     {docked && onCollapsedChange && (
       <button
         type="button"
-        className={`alphatrade-chart-rail-toggle ${collapsed ? 'is-collapsed' : ''} ${isDark ? 'is-dark' : ''}`}
+        className={`alphatrade-chart-rail-toggle ${liquidGlass ? 'replay-drawing-toggle' : ''} ${collapsed ? 'is-collapsed' : ''} ${isDark ? 'is-dark' : ''}`}
+        aria-controls={railId}
+        data-snapshot-hide={liquidGlass ? '' : undefined}
         onClick={() => onCollapsedChange(!collapsed)}
         title={collapsed ? 'Zobrazit lištu kreslení' : 'Sbalit lištu kreslení (zůstanou oblíbené)'}
         aria-label={collapsed ? 'Zobrazit lištu kreslení' : 'Sbalit lištu kreslení'}
         aria-expanded={!collapsed}
-      ><ChevronLeft size={13} strokeWidth={2} /></button>
+      >
+        <ChevronLeft size={liquidGlass ? 15 : 13} strokeWidth={2} />
+      </button>
     )}
     {favoritesPortal}
     </>
@@ -2364,6 +2495,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   chartOrderQuantity,
   onQuickPriceAlert,
   onChartOrder,
+  onSkipBox,
   onPositionQuickOrder,
   positionQuickOrderDisabledReason,
   positionQuickOrderLabel = 'Rychlá objednávka z position boxu',
@@ -2533,6 +2665,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     drawingCount: number;
     price: number | null;
     /** Je vybraný position box, ze kterého jde poslat rychlá objednávka? */
+    skipBox?: import('../services/replayBox').BoxDraft;
     positionSelected: boolean;
     clientX: number;
     clientY: number;
@@ -2732,10 +2865,34 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     if (target.closest('button, input, select, textarea, [role="dialog"], [role="menu"]')) return;
     event.preventDefault();
     event.stopPropagation();
+    const api = apiRef.current;
+    const rect = api?.controller.getChart().chartElement().getBoundingClientRect();
+    const visibleCandles=visibleCandlesRef.current;
+    let skipBox: import('../services/replayBox').BoxDraft | undefined;
+    if (onSkipBox && api && rect && visibleCandles.length) {
+      const scale=api.controller.getChart().timeScale();
+      const last=visibleCandles.at(-1)!.time;
+      const x=(t:number)=>scale.logicalToCoordinate((t>last ? visibleCandles.length-1+(t-last)/(timeframeMinutes(timeframe)*60) : nearestCandleIndex(visibleCandles,t)) as Logical);
+      const px=event.clientX-rect.left, py=event.clientY-rect.top;
+      const engine=api.drawing?.engine;
+      const boxes=(engine?.getDrawings()??[]).filter(isPositionDrawing).reverse();
+      const selected=engine?.getSelectedId();
+      boxes.sort((a,b)=>Number(b.id===selected)-Number(a.id===selected));
+      for(const d of boxes){
+        const draft=boxDraft(d);
+        if(!draft || (d as {hidden?:boolean}).hidden)continue;
+        const left=x(d.points[0].time),right=x(Math.max(d.points[1].time,d.points[2].time));
+        const top=api.controller.getSeries().priceToCoordinate(Math.max(draft.stopLoss,draft.takeProfit));
+        const bottom=api.controller.getSeries().priceToCoordinate(Math.min(draft.stopLoss,draft.takeProfit));
+        if(left!=null&&right!=null&&top!=null&&bottom!=null&&px>=Math.min(left,right)-5&&px<=Math.max(left,right)+5&&py>=Math.min(top,bottom)-5&&py<=Math.max(top,bottom)+5){
+          skipBox=draft;break;
+        }
+      }
+    }
     const menuWidth = 236;
     // Dvě položky s objednávkami menu prodlouží — bez toho by se u spodního
     // okraje ořízlo.
-    const menuHeight = (onChartOrder ? 240 : 160) + (onQuickPriceAlert ? 37 : 0);
+    const menuHeight = (skipBox?50:0) + (onChartOrder ? 285 : 160) + (onQuickPriceAlert ? 37 : 0);
     setContextMenu({
       left: Math.max(6, Math.min(event.clientX, window.innerWidth - menuWidth - 6)),
       top: Math.max(6, Math.min(event.clientY, window.innerHeight - menuHeight - 6)),
@@ -2744,11 +2901,12 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       // otevře jinde, než kam uživatel klikl, a objednávka musí mířit na
       // úroveň, kterou si vybral.
       price: priceAtClientY(event.clientY),
+      skipBox,
       positionSelected: isPositionDrawing(selectedPositionDrawing(apiRef.current?.drawing?.engine)),
       clientX: event.clientX,
       clientY: event.clientY,
     });
-  }, [onChartOrder, onQuickPriceAlert, priceAtClientY]);
+  }, [onChartOrder, onQuickPriceAlert, priceAtClientY, timeframe, onSkipBox]);
 
   const removeDrawings = useCallback(() => {
     removeManualChartDrawings(apiRef.current?.drawing?.engine);
@@ -6896,6 +7054,9 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
           onContextMenu={event => event.preventDefault()}
           onKeyDown={handleContextMenuKeyDown}
         >
+          {contextMenu.skipBox && onSkipBox && <button type="button" role="menuitem" aria-label="Nevzal" className="flex items-center justify-between w-full px-3 h-10 font-semibold text-blue-500 hover:bg-blue-500/10 focus-visible:bg-blue-500/10" onClick={()=>{const box=contextMenu.skipBox!; setContextMenu(null);onSkipBox(box)}}>
+            Nevzal <span className="font-mono text-[10px]">{contextMenu.skipBox.side==='buy'?'Long':'Short'} · {contextMenu.skipBox.price.toFixed(2)}</span>
+          </button>}
           <button
             type="button"
             role="menuitem"

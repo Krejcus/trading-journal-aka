@@ -1,3 +1,4 @@
+import { FoldAnchor, ReplayFold } from './ReplayFold';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, ChevronDown, Plus, Star, X } from 'lucide-react';
 import {
@@ -226,10 +227,11 @@ export const ChartTimeframePicker: React.FC<{
         aria-label="Vybrat timeframe"
         aria-expanded={open}
       >
+        <FoldAnchor place="time" />
         {!selectedIsFavorite && selectedOption?.label}
         <ChevronDown size={13} />
       </button>
-      {open && (
+      <ReplayFold place="time" open={open} dismiss={() => setOpen(false)}>
         <div ref={popupRef} data-toolbar-popup className={`absolute top-9 left-0 w-[260px] max-h-[470px] overflow-y-auto rounded-lg border py-1 shadow-2xl ${isDark ? 'bg-[#1e222d] border-white/10 text-slate-200' : 'bg-white border-slate-200 text-slate-800'}`}>
           <div className="px-3 py-2 text-[9px] font-black uppercase tracking-[0.16em] text-slate-500">Timeframe</div>
           {groups.map(group => {
@@ -323,7 +325,7 @@ export const ChartTimeframePicker: React.FC<{
             );
           })}
         </div>
-      )}
+      </ReplayFold>
     </div>
   );
 };

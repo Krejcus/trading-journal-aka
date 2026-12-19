@@ -1,3 +1,5 @@
+import { ReplayContents } from './ReplayFold';
+import { GlassMenu, GlassMenuContent, GlassMenuItem, GlassMenuSeparator, GlassMenuTrigger, OVER_EDGE } from './at-glass/glassUi';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { chartGlassMenu, chartGlassRow } from '../services/chartGlass';
@@ -58,12 +60,13 @@ export const ReplayGoToMenu: React.FC<{
   /** Lidský název pásma do popisku dialogu ("Praha"). */
   timeZoneLabel: string;
   buttonClassName: string;
+  liquidGlass?: boolean;
   /** Skoky na události obchodu (fullscreen obchodu) — fungují i před spuštěním replaye. */
   tradeTargets?: readonly ReplayTradeGoTo[];
   onTradeTarget?: (id: string) => void;
   /** Session / Silver Bullet / cena: jen když replay běží. */
   standardTargets?: boolean;
-}> = ({ settings, onSettingsChange, onGoTo, disabled, isDark, cursorTime, timeZone, timeZoneLabel, buttonClassName, tradeTargets = [], onTradeTarget, standardTargets = true }) => {
+}> = ({ liquidGlass = false, settings, onSettingsChange, onGoTo, disabled, isDark, cursorTime, timeZone, timeZoneLabel, buttonClassName, tradeTargets = [], onTradeTarget, standardTargets = true }) => {
   const rootRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -98,12 +101,42 @@ export const ReplayGoToMenu: React.FC<{
     ? ` ${Math.min(lastUsedIndex, favorites.length)}/${favorites.length}`
     : '';
 
+  const glassMenu = liquidGlass && tradeTargets.length === 0;
   const menuSurface = chartGlassMenu(isDark);
   const rowHover = chartGlassRow(isDark);
 
   return (
     <div ref={rootRef} className="relative flex items-center shrink-0">
-      <button
+      {glassMenu ? (
+        <GlassMenu modal={false} tempo="default">
+          <GlassMenuTrigger className="replay-command" disabled={disabled}
+            title="Skočit na začátek session, otevření dne nebo cenu" aria-label="Go To — skok replaye">
+            <ChevronRight size={14} />
+            <span>Go To{counter}</span>
+          </GlassMenuTrigger>
+          <GlassMenuContent data-chart-overlay-menu="" side="top" align="center" sideOffset={0}
+            className={OVER_EDGE + ' replay-options !z-[800] !min-w-[220px]'}>
+            {favorites.length === 0 && (
+              <p className="px-3 py-2 text-xs opacity-70">Přidej si oblíbený cíl v nastavení.</p>
+            )}
+            {favorites.map((target, index) => (
+              <GlassMenuItem key={target.id} className="!h-9 !px-3 !text-xs" onSelect={() => runTarget(target.id, index)}>
+                {target.shortLabel}
+                {target.group !== 'manual' && (
+                  <span className="ml-auto pl-2 text-[11px] tabular-nums opacity-75">
+                    {formatClockTime(settings.times[target.id as keyof ReplayGoToSettings['times']])}
+                  </span>
+                )}
+              </GlassMenuItem>
+            ))}
+            <GlassMenuSeparator />
+            <GlassMenuItem className="!h-9 !px-3 !text-xs" onSelect={() => setSettingsOpen(true)}>
+              Vlastní nastavení
+            </GlassMenuItem>
+            <ReplayContents />
+          </GlassMenuContent>
+        </GlassMenu>
+      ) : <button
         type="button"
         className={`${buttonClassName} gap-1 px-2 disabled:opacity-30`}
         disabled={disabled}
@@ -114,9 +147,9 @@ export const ReplayGoToMenu: React.FC<{
       >
         <ChevronRight size={14} />
         <span className="text-[10px] font-bold whitespace-nowrap">Go To{counter}</span>
-      </button>
+      </button>}
 
-      {open && (
+      {!glassMenu && open && (
         <div data-chart-overlay-menu className={`absolute bottom-10 left-0 z-[700] w-[230px] overflow-hidden rounded-xl py-1 ${menuSurface}`}>
           {tradeTargets.length > 0 && onTradeTarget && (
             <>

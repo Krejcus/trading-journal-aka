@@ -37,6 +37,9 @@ interface BacktestNoteBase {
   recordedAt: number;
   /** Doplněno zpětně — ne v okamžiku rozhodnutí. */
   late?: boolean;
+  /** Odkrytý horizont při ručním zápisu. U starších poznámek není znám. */
+  notedAtCursor?: number;
+  replayed?: boolean;
 }
 
 /** Plán jedné obchodní session (Londýn / New York) v jednom dni. */
@@ -48,6 +51,8 @@ export interface BacktestPlanNote extends BacktestNoteBase {
   bias: BacktestNoteBias;
   dayType: BacktestNoteDayType;
   expectation: string;
+  rationale?: string;
+  rule?: import('./replayCloseRule').CloseRule;
   invalidation: string;
   /** Vyplněno jen u změny už existujícího plánu. */
   previousBias?: BacktestNoteBias;
@@ -87,6 +92,9 @@ export interface BacktestSkipOutcome {
   result: 'tp' | 'sl' | 'cutoff' | 'open';
   /** Nejdál ve prospěch před SL / koncem dne, v R. */
   mfeR: number | null;
+  /** Nezaokrouhlený pohyb pro test alternativních cílů. */
+  favorablePoints?: number;
+  ambiguous?: boolean;
   tpR: number | null;
   /** Nejvzdálenější dosažená pojmenovaná úroveň. */
   top: { label: string; r: number } | null;
@@ -125,6 +133,8 @@ export interface BacktestSkipContext {
 
 /** Obchod, který uživatel viděl a nevzal. */
 export interface BacktestSkipNote extends BacktestNoteBase {
+  boxId?: string;
+  boxStart?: number;
   kind: 'skip';
   side: BacktestOrderSide;
   price: number;
@@ -192,10 +202,14 @@ export const backtestSessionPlan = (
   notes: readonly BacktestNote[] | undefined,
   day: string,
   session: BacktestNoteSession,
+  cursor = Infinity,
 ): BacktestPlanNote | null => {
   let found: BacktestPlanNote | null = null;
   notes?.forEach(note => {
-    if (note.kind === 'plan' && note.day === day && note.session === session) found = note;
+    if (note.kind === 'plan' && note.day === day && note.session === session && !note.late
+      && !note.replayed && (note.notedAtCursor ?? note.marketTime) <= cursor
+      && note.marketTime <= cursor && (!found || note.marketTime > found.marketTime
+        || (note.marketTime === found.marketTime && note.recordedAt >= found.recordedAt))) found = note;
   });
   return found;
 };
@@ -272,7 +286,7 @@ const skipHasRisk = (note: BacktestSkipNote): boolean => Number.isFinite(note.st
 /** Nevzaté obchody, kterým chybí kontext vstupu nebo hotový dopočet dosahu. */
 export const pendingBacktestSkips = (notes: readonly BacktestNote[] | undefined): BacktestSkipNote[] => (notes ?? [])
   .filter((note): note is BacktestSkipNote => note.kind === 'skip'
-    && (note.context === undefined || (skipHasRisk(note) && !note.outcome?.complete)));
+    && !note.boxId && (note.context === undefined || (skipHasRisk(note) && !note.outcome?.complete)));
 
 /** Výběr mechanických čtení z namapovaného obchodu (entryContext + entryMap). */
 export const backtestSkipContextFromTrade = (trade: { entryContext?: unknown; entryMap?: unknown }): BacktestSkipContext => {
@@ -310,6 +324,7 @@ export const backtestSkipAsClosedTrade = (note: BacktestSkipNote, runId: string,
 
 interface ExcursionLike {
   available?: boolean; complete?: boolean; stopReason?: 'cutoff' | 'sl' | 'end';
+  mfePotential?: number; ambiguous?: boolean;
   mfePotentialR?: number | null; tpR?: number; topReached?: { label: string; r: number } | null;
 }
 
@@ -323,7 +338,7 @@ export const backtestReachFromExcursion = (excursion: unknown, horizonTime: numb
   // Dosah se měří jen do zásahu původního SL, takže cíl uvnitř dosahu padl dřív než SL.
   const result = tpR !== null && mfeR !== null && mfeR >= tpR ? 'tp'
     : data.stopReason === 'sl' ? 'sl' : data.stopReason === 'cutoff' ? 'cutoff' : 'open';
-  return { horizonTime, complete, result, mfeR, tpR, top: data.topReached ?? null };
+  return { horizonTime, complete, result, mfeR, tpR, favorablePoints: data.mfePotential, ambiguous: data.ambiguous, top: data.topReached ?? null };
 };
 
 /** Posuny SL/TP provedené uživatelem, ke kterým chybí důvod. */
