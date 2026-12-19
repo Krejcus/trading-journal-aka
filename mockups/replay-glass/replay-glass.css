@@ -75,3 +75,21 @@ html.light-theme .pick-hint { color: #0369a1; }
 .eq-fill { transition: d .6s cubic-bezier(.22,1,.36,1); }
 .replay-chip { transition: filter .2s; }
 .replay-chip:active { filter: brightness(1.1); }
+
+/* Verze 2: lišta nad grafem, legenda, panel. */
+.chart-toolbar { box-shadow: inset 0 -1px 0 rgba(255,255,255,.06); scrollbar-width: none; }
+.chart-toolbar::-webkit-scrollbar { display: none; }
+.chart-toolbar-light { box-shadow: inset 0 -1px 0 rgba(15,23,42,.07); }
+.legend-row { background: rgba(6, 9, 20, .55); box-shadow: inset 0 0 0 1px rgba(255,255,255,.06); backdrop-filter: blur(6px); }
+html.light-theme .legend-row { background: rgba(255,255,255,.75); box-shadow: inset 0 0 0 1px rgba(15,23,42,.07); }
+.legend-btn { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 9999px; opacity: .75; }
+.legend-btn:hover { opacity: 1; background: rgba(127,127,127,.2); }
+.legend-btn svg { width: 12px; height: 12px; }
+.ind-item { transition: background .2s, box-shadow .2s; }
+.ind-item:hover { background: rgba(255,255,255,.06); }
+.ind-item.is-on { background: rgba(139,92,246,.14); box-shadow: inset 0 0 0 1px rgba(139,92,246,.35); }
+.ind-item-light:hover { background: rgba(15,23,42,.04); }
+.search-field { background: rgba(0,0,0,.25); box-shadow: inset 0 0 0 1px rgba(255,255,255,.08); }
+.search-field-light { background: rgba(15,23,42,.05); box-shadow: inset 0 0 0 1px rgba(15,23,42,.08); }
+.rail-scroll { scrollbar-width: none; }
+.rail-scroll::-webkit-scrollbar { display: none; }

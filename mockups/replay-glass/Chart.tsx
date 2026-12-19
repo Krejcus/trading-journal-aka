@@ -5,15 +5,23 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
-  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
+  CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPrimitivePaneRenderer, type IPrimitivePaneView, type ISeriesApi, type ISeriesMarkersPluginApi,
   type ISeriesPrimitive, type SeriesAttachedParameter, type Time, type UTCTimestamp, type IPriceLine, type SeriesMarker,
 } from 'lightweight-charts';
+import {
+  BUILTIN_INDICATORS, DrawingController, EventBus, IndicatorController, createBuiltinRegistry, darkTheme, lightTheme,
+  type Bar as CkBar, type ChartPlugin, type DrawingEngine, type PluginContext,
+} from '@getcandlekit/charts';
 import { GlassLayer } from '../../components/liquid-glass/glass-layer';
 import { fmtPrice, fmtR, fmtUsd, minuteOfDay, POINT_VALUE, type Bar } from './data';
 import type { Replay } from './engine';
 
-export type Overlays = { volume: boolean; ema: boolean; vwap: boolean; sessions: boolean; asia: boolean; fvg: boolean };
+export type Overlays = { volume: boolean; sessions: boolean; asia: boolean; pdhl: boolean; fvg: boolean };
+/** Zapnutý indikátor z knihovny grafu (stejná sada jako v appce). */
+export type ActiveInd = { name: string; params: Record<string, unknown>; hidden?: boolean };
+export type LegendRow = { name: string; label: string; pane: number; values: { color: string; text: string }[]; hidden?: boolean };
+export const INDICATOR_DEFS = BUILTIN_INDICATORS;
 export type Hover = { bar: Bar; prev?: Bar } | null;
 
 type Zone = { from: number; to: number; top: number; bottom: number; bull: boolean };
@@ -103,26 +111,7 @@ class SceneLayer implements ISeriesPrimitive<Time> {
   }
 }
 
-// ── Indikátory ──────────────────────────────────────────────────────────────
-const EMA_LEN = 20;
-function emaOf(bars: Bar[]) {
-  const k = 2 / (EMA_LEN + 1);
-  const out: number[] = [];
-  bars.forEach((b, i) => out.push(i === 0 ? b.close : b.close * k + out[i - 1] * (1 - k)));
-  return out;
-}
-function vwapOf(bars: Bar[]) {
-  const out: number[] = [];
-  let pv = 0, v = 0, day = -1;
-  for (const b of bars) {
-    const d = Math.floor(b.time / 86400);
-    if (d !== day) { day = d; pv = 0; v = 0; }
-    const tp = (b.high + b.low + b.close) / 3;
-    pv += tp * b.volume; v += b.volume;
-    out.push(pv / Math.max(1, v));
-  }
-  return out;
-}
+// ── Vrstvy setupu ───────────────────────────────────────────────────────────
 function fvgsOf(bars: Bar[], minSize: number): Zone[] {
   const out: Zone[] = [];
   const from = Math.max(2, bars.length - 400);
@@ -143,6 +132,7 @@ function fvgsOf(bars: Bar[], minSize: number): Zone[] {
 function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: number): Scene {
   const bands: Band[] = [];
   const lines: HLine[] = [];
+  const dayStartTime = replay.day.bars[replay.day.dayStart].time;
   if (ov.sessions) {
     const windows = [
       { a: 9 * 60, b: 11 * 60, label: 'Londýn', color: light ? 'rgba(59,130,246,.07)' : 'rgba(96,165,250,.06)' },
@@ -159,18 +149,23 @@ function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: nu
       });
     }
   }
-  if (ov.asia) {
-    const dayStartTime = replay.day.bars[replay.day.dayStart].time;
-    let hi = -Infinity, lo = Infinity, first = -1, last = -1;
-    bars.forEach((b, i) => {
-      const m = minuteOfDay(b.time);
-      if (b.time >= dayStartTime && m >= 60 && m < 9 * 60) { hi = Math.max(hi, b.high); lo = Math.min(lo, b.low); if (first < 0) first = i; last = i; }
-    });
+  const lineAcross = (from: (b: Bar) => boolean, label: [string, string], color: string) => {
+    let hi = -Infinity, lo = Infinity, first = -1;
+    bars.forEach((b, i) => { if (from(b)) { hi = Math.max(hi, b.high); lo = Math.min(lo, b.low); if (first < 0) first = i; } });
+    if (first < 0) return;
+    const to = bars.length - 1 + 8;
+    lines.push({ from: first, to, price: hi, color, label: label[0] });
+    lines.push({ from: first, to, price: lo, color, label: label[1] });
+  };
+  if (ov.asia) lineAcross(b => b.time >= dayStartTime && minuteOfDay(b.time) >= 60 && minuteOfDay(b.time) < 9 * 60, ['Asie high', 'Asie low'], light ? 'rgba(180,83,9,.85)' : 'rgba(251,191,36,.8)');
+  if (ov.pdhl) {
+    let hi = -Infinity, lo = Infinity;
+    for (const b of replay.day.bars) if (b.time < dayStartTime) { hi = Math.max(hi, b.high); lo = Math.min(lo, b.low); }
+    const first = bars.findIndex(b => b.time >= dayStartTime);
     if (first >= 0) {
-      const to = bars.length - 1 + 8;
-      lines.push({ from: first, to, price: hi, color: light ? 'rgba(180,83,9,.85)' : 'rgba(251,191,36,.8)', label: 'Asie high' });
-      lines.push({ from: first, to, price: lo, color: light ? 'rgba(180,83,9,.85)' : 'rgba(251,191,36,.8)', label: 'Asie low' });
-      void last;
+      const c = light ? 'rgba(2,132,199,.85)' : 'rgba(125,211,252,.75)';
+      lines.push({ from: first, to: bars.length - 1 + 8, price: hi, color: c, label: 'PDH' });
+      lines.push({ from: first, to: bars.length - 1 + 8, price: lo, color: c, label: 'PDL' });
     }
   }
   const zones = ov.fvg ? fvgsOf(bars, tf === 1 ? 3 : tf === 5 ? 5 : 8) : [];
@@ -185,112 +180,143 @@ function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: nu
   return { zones, bands, lines, risk, light };
 }
 
+const fmtInd = (v: number) => (Math.abs(v) >= 1000 ? fmtPrice(v) : v.toLocaleString('cs-CZ', { maximumFractionDigits: 2, minimumFractionDigits: 2 }));
+const toCk = (b: Bar): CkBar => ({ ts: b.time * 1000, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
+const volColor = (b: Bar, lt: boolean) => (b.close >= b.open ? (lt ? 'rgba(5,150,105,.22)' : 'rgba(45,212,191,.2)') : (lt ? 'rgba(225,29,72,.2)' : 'rgba(251,113,133,.18)'));
+
 // ── Komponenta ──────────────────────────────────────────────────────────────
 type Chip = { key: string; kind: 'sl' | 'tp' | 'entry' | 'pending'; price: number; label: ReactNode; onMove?: (p: number) => void; onRemove?: () => void };
+export type ChartHandle = { drawing: DrawingController; fit: () => void; snapshot: () => string | null };
 
-export function ReplayChart({ replay, tf, overlays, light, lens, pickPrice, onPick, onHover, children }: {
-  replay: Replay; tf: number; overlays: Overlays; light: boolean; lens: boolean;
-  pickPrice: boolean; onPick: (price: number) => void; onHover: (h: Hover) => void; children?: ReactNode;
+export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pickPrice, onPick, onHover, onLegend, drawEngine, onReady, children }: {
+  replay: Replay; tf: number; overlays: Overlays; indicators: ActiveInd[]; light: boolean; lens: boolean;
+  pickPrice: boolean; onPick: (price: number) => void; onHover: (h: Hover) => void; onLegend: (rows: LegendRow[], paneTops: number[]) => void;
+  drawEngine: DrawingEngine; onReady?: (h: ChartHandle) => void; children?: ReactNode;
 }) {
   const host = useRef<HTMLDivElement>(null);
   const api = useRef<{
-    chart: IChartApi; candles: ISeriesApi<'Candlestick'>; vol: ISeriesApi<'Histogram'>; ema: ISeriesApi<'Line'>; vwap: ISeriesApi<'Line'>;
-    layer: SceneLayer; markers: ISeriesMarkersPluginApi<Time>; lines: IPriceLine[]; bars: Bar[]; lastIdx: number; lastTrades: number;
+    chart: IChartApi; candles: ISeriesApi<'Candlestick'>; vol: ISeriesApi<'Histogram'>;
+    layer: SceneLayer; markers: ISeriesMarkersPluginApi<Time>; lines: IPriceLine[]; bars: Bar[]; ck: CkBar[]; lastIdx: number; lastTrades: number;
+    ind: IndicatorController; draw: DrawingController; hoverTime: number | null;
   } | null>(null);
   const [chips, setChips] = useState<Chip[]>([]);
   const chipEls = useRef(new Map<string, HTMLDivElement>());
   const lensEl = useRef<HTMLDivElement>(null);
-  const props = useRef({ overlays, light, tf, onHover, onPick, pickPrice });
-  props.current = { overlays, light, tf, onHover, onPick, pickPrice };
+  const props = useRef({ overlays, light, tf, onHover, onPick, pickPrice, indicators, onLegend });
+  props.current = { overlays, light, tf, onHover, onPick, pickPrice, indicators, onLegend };
 
-  // Vytvoření grafu (a znovu při změně motivu, ať sedí barvy).
+  // Graf vzniká jednou; motiv, data i indikátory se do něj jen propisují.
   useEffect(() => {
     const el = host.current!;
-    const text = light ? '#475569' : '#94a3b8';
-    const grid = light ? 'rgba(15,23,42,.06)' : 'rgba(148,163,184,.07)';
     const chart = createChart(el, {
       autoSize: true,
-      layout: { background: { type: ColorType.Solid, color: 'transparent' }, textColor: text, fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11, attributionLogo: false },
-      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-      crosshair: { mode: CrosshairMode.Normal, vertLine: { color: light ? 'rgba(15,23,42,.35)' : 'rgba(226,232,240,.35)', labelBackgroundColor: light ? '#334155' : '#1e293b' }, horzLine: { color: light ? 'rgba(15,23,42,.35)' : 'rgba(226,232,240,.35)', labelBackgroundColor: light ? '#334155' : '#1e293b' } },
-      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.2 } },
+      layout: { background: { type: ColorType.Solid, color: 'transparent' }, fontFamily: 'Inter, system-ui, sans-serif', fontSize: 11, attributionLogo: false, panes: { separatorColor: 'rgba(148,163,184,.14)', separatorHoverColor: 'rgba(139,92,246,.35)', enableResize: true } },
+      crosshair: { mode: CrosshairMode.Normal },
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.08, bottom: 0.14 } },
       timeScale: { borderVisible: false, timeVisible: true, secondsVisible: false, rightOffset: 14, barSpacing: 9, minBarSpacing: 2 },
       localization: { locale: 'cs-CZ', priceFormatter: (p: number) => fmtPrice(p) },
     });
-    const up = light ? '#059669' : '#2dd4bf', down = light ? '#e11d48' : '#fb7185';
-    const candles = chart.addSeries(CandlestickSeries, { upColor: up, downColor: down, borderVisible: false, wickUpColor: up, wickDownColor: down, priceFormat: { type: 'price', precision: 2, minMove: 0.25 } });
+    const candles = chart.addSeries(CandlestickSeries, { borderVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.25 } });
     const vol = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
-    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.84, bottom: 0 } });
-    const ema = chart.addSeries(LineSeries, { color: light ? '#6366f1' : '#a5b4fc', lineWidth: 2, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
-    const vwap = chart.addSeries(LineSeries, { color: light ? '#d97706' : '#fbbf24', lineWidth: 1, lineStyle: LineStyle.Dashed, lastValueVisible: false, priceLineVisible: false, crosshairMarkerVisible: false });
+    chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
     const layer = new SceneLayer();
     candles.attachPrimitive(layer);
     const markers = createSeriesMarkers(candles, []);
-    api.current = { chart, candles, vol, ema, vwap, layer, markers, lines: [], bars: [], lastIdx: -1, lastTrades: -1 };
+    const a = { chart, candles, vol, layer, markers, lines: [] as IPriceLine[], bars: [] as Bar[], ck: [] as CkBar[], lastIdx: -1, lastTrades: -1, hoverTime: null as number | null } as NonNullable<typeof api.current>;
+    // Kreslení a indikátory: stejné ovladače @getcandlekit/charts jako graf v appce.
+    const ctx: PluginContext = { chart, series: candles, bus: new EventBus(), theme: props.current.light ? lightTheme : darkTheme, getBars: () => a.ck };
+    a.draw = new DrawingController({ engine: drawEngine, storageKey: null });
+    a.draw.init(ctx);
+    a.ind = new IndicatorController(createBuiltinRegistry());
+    a.ind.init(ctx);
+    api.current = a;
 
     chart.subscribeCrosshairMove(param => {
-      const a = api.current;
-      if (!a) return;
-      if (param.time === undefined || !param.point) { props.current.onHover(null); return; }
-      const i = a.bars.findIndex(b => b.time === param.time);
-      props.current.onHover(i >= 0 ? { bar: a.bars[i], prev: a.bars[i - 1] } : null);
+      const cur = api.current;
+      if (!cur) return;
+      if (param.time === undefined || !param.point) { cur.hoverTime = null; props.current.onHover(null); return; }
+      cur.hoverTime = param.time as number;
+      const i = cur.bars.findIndex(b => b.time === param.time);
+      props.current.onHover(i >= 0 ? { bar: cur.bars[i], prev: cur.bars[i - 1] } : null);
     });
     chart.subscribeClick(param => {
-      const a = api.current;
-      if (!a || !param.point || !props.current.pickPrice) return;
-      const price = a.candles.coordinateToPrice(param.point.y);
+      const cur = api.current;
+      if (!cur || !param.point || !props.current.pickPrice || drawEngine.getActiveTool()) return;
+      const price = cur.candles.coordinateToPrice(param.point.y);
       if (price !== null) props.current.onPick(price);
     });
-    return () => { api.current = null; chart.remove(); };
-  }, [light]);
+    onReady?.({
+      drawing: a.draw,
+      fit: () => { chart.timeScale().scrollToRealTime(); chart.priceScale('right').applyOptions({ autoScale: true }); },
+      snapshot: () => { try { return chart.takeScreenshot().toDataURL('image/png'); } catch { return null; } },
+    });
+    return () => { api.current = null; a.ind.destroy(); a.draw.destroy(); chart.remove(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Motiv.
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const text = light ? '#475569' : '#94a3b8';
+    const grid = light ? 'rgba(15,23,42,.06)' : 'rgba(148,163,184,.06)';
+    const cross = light ? 'rgba(15,23,42,.35)' : 'rgba(226,232,240,.35)';
+    a.chart.applyOptions({
+      layout: { textColor: text, panes: { separatorColor: light ? 'rgba(15,23,42,.1)' : 'rgba(148,163,184,.14)' } },
+      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
+      crosshair: { vertLine: { color: cross, labelBackgroundColor: light ? '#334155' : '#1e293b' }, horzLine: { color: cross, labelBackgroundColor: light ? '#334155' : '#1e293b' } },
+    });
+    const up = light ? '#059669' : '#2dd4bf', down = light ? '#e11d48' : '#fb7185';
+    a.candles.applyOptions({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down });
+    for (const plugin of [a.ind, a.draw] as ChartPlugin[]) plugin.onThemeChange?.(light ? lightTheme : darkTheme);
+    drawEngine.setDefaultStyle({ color: light ? '#4f46e5' : '#a78bfa' });
+  }, [light, drawEngine]);
+
+  // Indikátory: zapnout, přenastavit, vypnout.
+  useEffect(() => {
+    const a = api.current;
+    if (!a) return;
+    const want = new Map(indicators.filter(i => !i.hidden).map(i => [i.name, i.params]));
+    for (const name of a.ind.activeNames()) if (!want.has(name)) a.ind.remove(name);
+    for (const [name, params] of want) {
+      const cur = a.ind.getActive(name);
+      if (!cur || JSON.stringify(cur.params) !== JSON.stringify({ ...cur.params, ...params })) a.ind.add(name, params);
+    }
+    // Oscilátory dole: hlavní graf drží většinu výšky.
+    const panes = a.chart.panes();
+    panes.forEach((p, i) => p.setStretchFactor(i === 0 ? 4 : 1));
+  }, [indicators]);
 
   // Data: plné načtení při změně rámce, zpětném kroku nebo skoku; jinak jen poslední svíčka.
   useEffect(() => {
     const full = () => {
       const a = api.current;
       if (!a) return;
-      const { tf: f } = props.current;
-      a.bars = replay.barsFor(f);
+      a.bars = replay.barsFor(props.current.tf);
+      a.ck = a.bars.map(toCk);
       a.lastIdx = replay.idx;
-      paintAll();
-    };
-    const paintAll = () => {
-      const a = api.current!;
-      const { overlays: ov, light: lt } = props.current;
       const t = (b: Bar) => b.time as UTCTimestamp;
+      const lt = props.current.light;
       a.candles.setData(a.bars.map(b => ({ time: t(b), open: b.open, high: b.high, low: b.low, close: b.close })));
-      a.vol.setData(ov.volume ? a.bars.map(b => ({ time: t(b), value: b.volume, color: b.close >= b.open ? (lt ? 'rgba(5,150,105,.25)' : 'rgba(45,212,191,.22)') : (lt ? 'rgba(225,29,72,.22)' : 'rgba(251,113,133,.2)') })) : []);
-      const e = emaOf(a.bars), v = vwapOf(a.bars);
-      a.ema.setData(ov.ema ? a.bars.map((b, i) => ({ time: t(b), value: e[i] })) : []);
-      a.vwap.setData(ov.vwap ? a.bars.map((b, i) => ({ time: t(b), value: v[i] })) : []);
+      a.vol.setData(props.current.overlays.volume ? a.bars.map(b => ({ time: t(b), value: b.volume, color: volColor(b, lt) })) : []);
+      a.ind.onData();
       decorate();
     };
     const tick = () => {
       const a = api.current;
       if (!a) return;
-      const { tf: f, overlays: ov, light: lt } = props.current;
+      const f = props.current.tf;
       if (replay.idx < a.lastIdx || replay.idx - a.lastIdx > 60) { full(); return; }
       a.lastIdx = replay.idx;
       const bar = replay.lastBarFor(f);
       const last = a.bars[a.bars.length - 1];
-      // Mezera (skok o víc svíček): celé znovu, jinak by v grafu chyběly svíčky.
       if (last && bar.time > last.time + f * 60) { full(); return; }
       const isNew = !last || bar.time > last.time;
-      if (isNew) a.bars.push(bar); else a.bars[a.bars.length - 1] = bar;
+      if (isNew) { a.bars.push(bar); a.ck.push(toCk(bar)); } else { a.bars[a.bars.length - 1] = bar; a.ck[a.ck.length - 1] = toCk(bar); }
       const t = bar.time as UTCTimestamp;
       a.candles.update({ time: t, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
-      if (ov.volume) a.vol.update({ time: t, value: bar.volume, color: bar.close >= bar.open ? (lt ? 'rgba(5,150,105,.25)' : 'rgba(45,212,191,.22)') : (lt ? 'rgba(225,29,72,.22)' : 'rgba(251,113,133,.2)') });
-      const n = a.bars.length;
-      if (ov.ema) {
-        const tail = emaOf(a.bars.slice(Math.max(0, n - 120)));
-        a.ema.update({ time: t, value: tail[tail.length - 1] });
-      }
-      if (ov.vwap) {
-        const day = Math.floor(bar.time / 86400);
-        let s = n - 1; while (s > 0 && Math.floor(a.bars[s - 1].time / 86400) === day) s--;
-        const w = vwapOf(a.bars.slice(s));
-        a.vwap.update({ time: t, value: w[w.length - 1] });
-      }
+      if (props.current.overlays.volume) a.vol.update({ time: t, value: bar.volume, color: volColor(bar, props.current.light) });
+      a.ind.onBar();
       decorate(isNew);
     };
     let lastSceneLen = -1;
@@ -313,7 +339,6 @@ export function ReplayChart({ replay, tf, overlays, light, lens, pickPrice, onPi
         ms.sort((x, y) => (x.time as number) - (y.time as number));
         a.markers.setMarkers(ms);
       }
-      // Cenové čáry otevřené pozice a čekajících příkazů.
       for (const l of a.lines) a.candles.removePriceLine(l);
       a.lines = [];
       const p = replay.position;
@@ -325,9 +350,42 @@ export function ReplayChart({ replay, tf, overlays, light, lens, pickPrice, onPi
       for (const o of replay.pending) a.lines.push(a.candles.createPriceLine({ price: o.price, color: '#60a5fa', lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, title: '' }));
     };
     full();
-    const off = replay.subscribe(tick);
-    return off;
+    return replay.subscribe(tick);
   }, [replay, tf, overlays, light]);
+
+  // Legenda indikátorů (hodnoty pod kurzorem nebo poslední), 8× za sekundu.
+  useEffect(() => {
+    const t = setInterval(() => {
+      const a = api.current;
+      if (!a || !a.ck.length) return;
+      const rows: LegendRow[] = [];
+      const panes = a.chart.panes();
+      const tops: number[] = [];
+      let y = 0;
+      for (const p of panes) { tops.push(y); y += p.getHeight() + 1; }
+      const ib = a.ck.slice(-600).map(b => ({ time: b.ts / 1000, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume ?? 0 }));
+      let osc = 0;
+      for (const it of props.current.indicators) {
+        const def = INDICATOR_DEFS.find(d => d.name === it.name);
+        if (!def) continue;
+        const params = { ...def.defaultInputs, ...it.params };
+        const pane = def.category === 'oscillator' && !it.hidden ? ++osc : 0;
+        const label = `${def.shortTitle} ${Object.values(params).join(' ')}`.trim();
+        if (it.hidden) { rows.push({ name: it.name, label, pane: 0, values: [], hidden: true }); continue; }
+        const res = def.calculate(ib, params);
+        const at = a.hoverTime ?? ib[ib.length - 1].time;
+        const values = def.plotConfig.map(pc => {
+          const pts = res.plots[pc.id] ?? [];
+          let v = pts.length ? pts[pts.length - 1] : undefined;
+          for (let k = pts.length - 1; k >= 0; k--) if (pts[k].time <= at) { v = pts[k]; break; }
+          return { color: pc.color ?? '#94a3b8', text: v && Number.isFinite(v.value) ? fmtInd(v.value) : '—' };
+        });
+        rows.push({ name: it.name, label, pane, values });
+      }
+      props.current.onLegend(rows, tops);
+    }, 125);
+    return () => clearInterval(t);
+  }, []);
 
   // Štítky nad čarami (React jen obsah, polohu píše smyčka níže).
   useEffect(() => {
@@ -363,7 +421,7 @@ export function ReplayChart({ replay, tf, overlays, light, lens, pickPrice, onPi
           if (!el) continue;
           const price = dragging.current?.key === c.key ? dragging.current.price : c.price;
           const y = a.candles.priceToCoordinate(price);
-          const next = `translate3d(0, ${(y ?? -100) - 14}px, 0)`;
+          const next = `translate3d(0, ${(y ?? -100) - 13}px, 0)`;
           if (el.style.transform !== next) { el.style.transform = next; el.querySelector('[data-glass-host]')?.dispatchEvent(new Event('glass-measure')); }
           el.style.opacity = y === null ? '0' : '1';
         }
@@ -422,7 +480,7 @@ export function ReplayChart({ replay, tf, overlays, light, lens, pickPrice, onPi
           <div key={c.key} ref={el => { if (el) chipEls.current.set(c.key, el); else chipEls.current.delete(c.key); }}
             className="pointer-events-auto absolute right-0 top-0 will-change-transform" style={{ transform: 'translate3d(0,-100px,0)' }}>
             <div data-glass-host="" onPointerDown={e => startDrag(c, e)} onPointerMove={onDragMove} onPointerUp={endDrag} onPointerCancel={endDrag}
-              className={`replay-chip relative inline-flex h-7 select-none items-center gap-2 whitespace-nowrap rounded-full px-3 text-[11px] font-bold tabular-nums shadow-lg ${chipTone[c.kind]} ${c.onMove ? 'cursor-ns-resize' : ''}`}>
+              className={`replay-chip relative inline-flex h-[26px] select-none items-center gap-2 whitespace-nowrap rounded-full px-3 text-[11px] font-bold tabular-nums shadow-lg ${chipTone[c.kind]} ${c.onMove ? 'cursor-ns-resize' : ''}`}>
               <GlassLayer material="tinted" swell={!!c.onMove} pull={false} />
               <span className="relative z-10">{c.label}</span>
               {c.onRemove && (
@@ -434,7 +492,7 @@ export function ReplayChart({ replay, tf, overlays, light, lens, pickPrice, onPi
         ))}
       </div>
       {lens && (
-        <div ref={lensEl} className="pointer-events-none absolute left-0 top-0 z-20" style={{ transform: 'translate3d(calc(50cqw - 80px), 30%, 0)' }}>
+        <div ref={lensEl} className="pointer-events-none absolute left-0 top-0 z-20" style={{ transform: 'translate3d(40%, 30%, 0)' }}>
           <div data-glass-host="" className="relative size-40 rounded-full">
             <GlassLayer live swell={false} pull={false}
               optics={{ bendMode: 'bezel', bendDepth: 0.55, refraction: 1.6, zoom: 1.5, dispersion: 0.5, light: 0.5, shadow: 0.6 }} />
