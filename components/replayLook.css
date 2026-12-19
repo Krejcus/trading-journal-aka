@@ -207,7 +207,7 @@
 .replay-look .replay-glass.replay-transport {
   border-radius: 999px;
   padding: 5px;
-  bottom: calc(var(--rl-foot) + var(--rl-gap) + var(--rl-status) + 14px) !important;
+  bottom: calc(var(--rl-foot) + var(--rl-gap) + var(--rl-status) + 38px) !important;
 }
 .replay-look .replay-transport .replay-key,
 .replay-look .replay-transport :is(.replay-command, .replay-choice) { border-radius: 999px !important; }
@@ -235,5 +235,6 @@ body:has(.replay-look) [data-backtest-notes-layer] .fixed.bottom-\[58px\] { bott
 /* Otevřený panel vyrostl z tlačítka; tlačítko i tak ukazuje, co dělá. */
 .replay-look .replay-footer button[data-glass-anchor][aria-expanded=true] > :not(canvas) { filter: none !important; }
 .replay-look .replay-footer button[data-glass-anchor][aria-expanded=true] :is([data-glass-char], svg) { opacity: 1 !important; }
-body:has(.replay-look .live-chart-ticket-dock.is-open) .rm-anchor { right: calc(304px + 36px); }
-body:has([data-replay-fold=journal][data-open]) .rm-anchor { right: 348px; }
+body:has(.replay-look) .rm-anchor { right: 84px !important; bottom: 138px !important; }
+body:has(.replay-look .live-chart-ticket-dock.is-open) .rm-anchor { right: calc(304px + 96px) !important; }
+body:has([data-replay-fold=journal][data-open]) .rm-anchor { right: 408px !important; }
