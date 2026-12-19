@@ -49,3 +49,30 @@ describe('zdroj nastavení skla', () => {
     expect((await import('../components/at-glass/glassUi')).GlassDock).toBe('kit:GlassDock');
   });
 });
+
+describe('samostatné sklo Replaye', () => {
+  it('načte knihovnu jednou bez zápisu do globální volby vzhledu', async () => {
+    const ui = await import('../components/at-glass/glassUi');
+    const install = vi.spyOn(ui, 'installKit');
+    const { prepareReplayGlass } = await import('../components/at-glass/glassMode');
+    prepareReplayGlass();
+    prepareReplayGlass();
+    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
+    expect(ui.GlassPopupSurface).toBe('kit:GlassPopupSurface');
+    expect(localStorage.setItem).not.toHaveBeenCalled();
+    expect(stored).toBeNull();
+  });
+
+  it('respektuje blokování skla na LIVE', async () => {
+    const ui = await import('../components/at-glass/glassUi');
+    const install = vi.spyOn(ui, 'installKit');
+    const { prepareReplayGlass, setGlassSuppressed } = await import('../components/at-glass/glassMode');
+    setGlassSuppressed(true);
+    prepareReplayGlass();
+    await vi.dynamicImportSettled();
+    expect(install).not.toHaveBeenCalled();
+    setGlassSuppressed(false);
+    prepareReplayGlass();
+    await vi.waitFor(() => expect(install).toHaveBeenCalledTimes(1));
+  });
+});
