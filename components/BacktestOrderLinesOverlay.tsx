@@ -402,19 +402,22 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
   useEffect(() => {
     let frame = 0;
     const chart = api.controller.getChart();
+    const chartElement = chart.chartElement();
     const series = api.controller.getSeries();
     const update = () => {
       frame = 0;
+      // Při změně intervalu se starý graf odpojí dřív, než React odhlásí tento snímek.
+      if (!chartElement.isConnected) return;
       const next: Record<string, number> = {};
       linesRef.current.forEach(line => {
         const coordinate = series.priceToCoordinate(livePriceRef.current(line));
         if (coordinate !== null) next[line.id] = Math.round(coordinate * 2) / 2;
       });
+      // React může odloženou aktualizaci stavu zpracovat až po zániku grafu
+      // při přepnutí intervalu. Šířku proto čteme ve stejném snímku jako ceny.
+      const nextWidth = Math.max(54, chart.priceScale('right').width());
       setCoordinates(current => sameCoordinates(current, next) ? current : next);
-      setPriceScaleWidth(current => {
-        const nextWidth = Math.max(54, chart.priceScale('right').width());
-        return current === nextWidth ? current : nextWidth;
-      });
+      setPriceScaleWidth(nextWidth);
     };
     const schedule = () => {
       if (!frame) frame = window.requestAnimationFrame(update);
@@ -424,6 +427,7 @@ const BacktestOrderLinesOverlay: React.FC<Props> = ({ api, lines, showPriceLabel
     // nastaví přímo na DOM hned v handleru a React stav jen dorovná stejné
     // hodnoty.
     const positionNow = () => {
+      if (!chartElement.isConnected) return;
       linesRef.current.forEach(line => {
         if (dragRef.current && !dragRef.current.bracketKind && dragRef.current.id === line.id) return;
         const element = lineElementsRef.current.get(line.id);

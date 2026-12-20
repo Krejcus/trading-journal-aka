@@ -198,6 +198,8 @@ export type BacktestOrderEventKind =
  * v replay se dá nad jednou svíčkou strávit vteřina i deset minut.
  */
 export interface BacktestOrderEvent {
+  /** Immutable intent at placement. Later edits and fills must not rewrite this. */
+  submitted?: { type: BacktestOrderType; stopLoss?: number; takeProfit?: number };
   positionId?: string;
   closedPositionId?: string;
   id: string;

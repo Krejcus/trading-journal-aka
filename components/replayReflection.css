@@ -1,0 +1,117 @@
+.at-reflect {
+  position: absolute;
+  bottom: 76px;
+  right: 0;
+  width: max-content;
+  max-width: min(360px, calc(100vw - 32px));
+  max-height: calc(100dvh - 218px);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+  background: #f7fafff5;
+  color: #182641;
+  border: 1px solid #8da7ce59;
+  box-shadow:
+    0 10px 38px #091a3b24,
+    inset 0 1px 1px #ffffff38;
+  backdrop-filter: blur(20px);
+  border-radius: 18px;
+  font-size: 13px;
+}
+.at-reflect.dark-card {
+  background: #121c2bf2;
+  color: #edf4ff;
+}
+.at-reflect > div {
+  padding: 14px;
+  width: min(356px, calc(100vw - 34px));
+}
+.at-reflect > span {
+  display: block;
+  padding: 12px;
+}
+.at-reflect header,
+.at-reflect footer,
+.rm-anchor .at-reflect button,
+.at-reflect label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.at-reflect header {
+  color: #2861c4;
+  font-weight: 650;
+}
+.at-reflect.dark-card header {
+  color: #a7c7ff;
+}
+.at-reflect header button {
+  margin-left: auto;
+}
+.at-reflect h3 {
+  margin: 12px 0 5px;
+  font-weight: 680;
+  font-size: 15px;
+}
+.at-reflect small,
+.at-reflect summary {
+  opacity: 0.79;
+  font-size: 12px;
+}
+.at-reflect p,
+.at-reflect details,
+.at-reflect label {
+  margin: 8px 0;
+}
+.at-reflect summary {
+  cursor: pointer;
+}
+.at-reflect textarea {
+  width: 100%;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: #7692ba15;
+  color: inherit;
+  padding: 9px;
+  border: 1px solid #7396c875;
+  resize: vertical;
+  font: inherit;
+}
+.at-reflect footer {
+  margin-top: 12px;
+}
+.rm-anchor .at-reflect button {
+  padding: 8px 10px;
+  background: #7392cd1a;
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  color: inherit;
+  font-size: 12px;
+}
+.rm-anchor .at-reflect button.accept {
+  background: #2263cb;
+  color: white;
+}
+.rm-anchor .at-reflect button:disabled {
+  opacity: 0.55;
+}
+.rm-anchor .at-reflect button:hover {
+  filter: brightness(1.13);
+}
+.rm-panel .rm-decision {
+  width: 100%;
+  background: var(--wash);
+  color: inherit;
+  border-radius: 12px;
+  padding: 8px;
+  border: 1px solid #8195bd50;
+  font-size: 13px;
+}
+.rm-panel .rm-decision-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}

@@ -1,0 +1,165 @@
+html body [data-glass-host][data-prism] {
+  --fog: rgb(6 12 22 / 40%);
+  --shine: #ffffff5c;
+  --under: #00071466;
+  --edge: #e6f4ff4a;
+  background:
+    linear-gradient(160deg, #ffffff16, transparent 36%, transparent 73%, #b4ddff0d), var(--fog) !important;
+  border-color: transparent !important;
+  -webkit-backdrop-filter: blur(1px) saturate(155%) !important;
+  backdrop-filter: var(--prism) blur(1.05px) saturate(152%) !important;
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    inset 1px 1.4px 1px -0.6px var(--shine),
+    inset -1px -1.6px 1px -0.7px var(--shine),
+    inset 0 -3px 6px -2px var(--under),
+    inset 0 4px 9px -5px var(--shine),
+    0 4px 13px -4px #04132847 !important;
+}
+html.light-theme body [data-glass-host][data-prism] {
+  --fog: rgb(238 245 255 / 36%);
+  --shine: #ffffffef;
+  --edge: #7084a757;
+  --under: #37558136;
+}
+html [data-glass-host][data-prism] > canvas,
+html .replay-transport[data-prism] .replay-choice > canvas {
+  opacity: 0 !important;
+}
+html [data-glass-host][data-prism] svg {
+  filter: drop-shadow(0 0 1.3px #010817bb);
+}
+html.light-theme [data-glass-host][data-prism] svg {
+  filter: drop-shadow(0 0 1.4px white);
+}
+html .rm-anchor [data-glass-host][data-prism] {
+  border-radius: 50% !important;
+  color: white !important;
+}
+html.light-theme .rm-anchor [data-glass-host][data-prism] {
+  color: #152237 !important;
+}
+html [data-glass-host][data-prism].replay-transport .replay-choice {
+  background: transparent !important;
+}
+html.light-theme [data-glass-host][data-prism].replay-transport .replay-choice::after {
+  background: #d6e8ff80 !important;
+}
+html .replay-transport[data-prism] .replay-command {
+  background: rgb(120 144 172 / 9%) !important;
+}
+
+html .replay-transport[data-prism] button {
+  text-shadow:
+    0 1px 2px #030816,
+    0 0 4px #030816;
+}
+html.light-theme .replay-transport[data-prism] button {
+  text-shadow:
+    0 1px 2px white,
+    0 0 4px white;
+}
+
+.prism-veil,
+.prism-veil * {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.prism-veil {
+  z-index: 8;
+  overflow: hidden;
+  opacity: 0;
+  background: radial-gradient(ellipse 66px 54px at var(--beam-x) var(--beam-y), #dbf2ff24, transparent);
+  transition: opacity 0.2s;
+}
+html [data-lit] > .prism-veil {
+  opacity: 1;
+}
+.prism-veil i {
+  background: linear-gradient(
+    112deg,
+    transparent 33%,
+    #cff0ff14 44%,
+    #fff5 50%,
+    #e0f6ff18 55%,
+    transparent 68%
+  );
+  transform: translateX(-105%);
+}
+.replay-drawing-lens .prism-veil i {
+  background: linear-gradient(
+    164deg,
+    transparent 40%,
+    #cbeaff1c 47%,
+    #fff5 50%,
+    #cbeaff12 53%,
+    transparent 60%
+  );
+}
+.prism-veil b {
+  inset: 0 auto auto 0;
+  opacity: 0;
+  border-radius: 11px;
+  background: linear-gradient(150deg, #ffffff36, transparent 45%, #bedcff24);
+  box-shadow:
+    inset 0 0 0 1px #e6f4ff4a,
+    inset 1px 1.5px 1px -1px #fffd,
+    inset -1px -2px 2px -1px #e6f5ff63,
+    0 2px 6px #030e2430;
+  transition:
+    transform 0.23s cubic-bezier(0.16, 0.85, 0.27, 1.12),
+    scale 0.2s,
+    opacity 0.14s,
+    box-shadow 0.2s;
+  transform-origin: 0 0;
+}
+.replay-favorites .prism-veil b {
+  border-radius: 9px;
+}
+.light-theme .prism-veil b {
+  background: linear-gradient(150deg, #fff5, transparent 48%, #5993dc25);
+  box-shadow:
+    inset 0 0 0 1px #5285ae47,
+    inset 1px 2px 2px -1px white,
+    inset -1px -2px 3px -1px #7696ba55,
+    0 2px 6px #31517726;
+}
+.light-theme .prism-veil {
+  background: radial-gradient(ellipse 60px 48px at var(--beam-x) var(--beam-y), #619ce621, transparent);
+}
+[data-held] .prism-veil b {
+  transition-duration: 0.085s;
+  background: linear-gradient(145deg, #fff5, transparent 49%, #73bdff47);
+  outline: 1px solid #8ccaff85;
+  outline-offset: 1px;
+}
+html [data-glass-host][data-prism] [data-focused-glass]:not(.is-active) {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+html [data-glass-host][data-prism] [data-focused-glass] {
+  scale: 1.07 !important;
+  transition: scale 0.18s ease-out;
+}
+html [data-glass-host][data-held] [data-focused-glass] {
+  scale: 1.12 !important;
+}
+html [data-glass-host][data-prism] .replay-flyout-button:not([data-glass-morphing]):not([aria-expanded='true']) > canvas {
+  opacity: 0;
+}
+html .replay-transport[data-prism] :is(.replay-choice, .replay-key):enabled:hover,
+html .rm-anchor [data-glass-host][data-prism]:hover {
+  box-shadow:
+    inset 0 0 0 1px var(--edge),
+    inset 1px 1.5px 2px -0.5px var(--shine),
+    inset -1px -2px 2px -0.8px var(--shine),
+    0 2px 6px #10264829 !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .prism-veil,
+  .prism-veil b {
+    transition: none !important;
+  }
+}

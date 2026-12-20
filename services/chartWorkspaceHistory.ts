@@ -141,6 +141,16 @@ export class ChartWorkspaceHistory {
   private panels = new Map<string, WorkspaceHistoryPanel>();
   private subscriptions = new Map<string, () => void>();
   private current: WorkspaceSnapshot = {};
+  private operations = new Set<(before:WorkspaceSnapshot,after:WorkspaceSnapshot,action:'edit'|'undo'|'redo')=>void>();
+  observeChanges = (listener:(before:WorkspaceSnapshot,after:WorkspaceSnapshot,action:'edit'|'undo'|'redo')=>void) => {
+    this.operations.add(listener);
+    return () => {this.operations.delete(listener);};
+  };
+  private notifyChange(before:WorkspaceSnapshot,action:'edit'|'undo'|'redo') {
+    for(const listener of this.operations) {
+      try {listener(before,this.current,action);} catch { /* Analytics must never interrupt chart history. */ }
+    }
+  }
   private pending: PendingGesture | null = null;
   private undoStack: HistoryEntry[] = [];
   private redoStack: HistoryEntry[] = [];
@@ -232,7 +242,9 @@ export class ChartWorkspaceHistory {
     const entry = this.undoStack.pop();
     if (!entry) return;
     this.redoStack.push({ snapshot: cloneSnapshot(this.current), label: entry.label });
+    const before = this.current;
     this.apply(entry.snapshot);
+    this.notifyChange(before, 'undo');
   };
 
   redo = () => {
@@ -240,7 +252,9 @@ export class ChartWorkspaceHistory {
     const entry = this.redoStack.pop();
     if (!entry) return;
     this.undoStack.push({ snapshot: cloneSnapshot(this.current), label: entry.label });
+    const before = this.current;
     this.apply(entry.snapshot);
+    this.notifyChange(before, 'redo');
   };
 
   private snapshot = (): WorkspaceSnapshot => Object.fromEntries(
@@ -358,8 +372,10 @@ export class ChartWorkspaceHistory {
         label: this.labelFromDiff(next, entry.label),
       });
       if (this.undoStack.length > MAX_HISTORY) this.undoStack.shift();
+      const before = this.current;
       this.current = cloneSnapshot(next);
       this.redoStack = [];
+      this.notifyChange(before, 'edit');
     }
     this.emit();
   };

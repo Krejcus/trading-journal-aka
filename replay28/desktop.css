@@ -1,0 +1,119 @@
+.lobby.mac28 article {
+  max-width: 680px;
+  padding: 24px clamp(16px, 5vw, 36px) 44px;
+}
+.lobby.mac28 details {
+  margin-top: 24px;
+  padding-top: 14px;
+  border-top: 1px solid color-mix(in srgb, var(--dim) 23%, transparent);
+}
+.lobby.mac28 summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+}
+.lobby.mac28 header {
+  margin-bottom: 34px;
+}
+.lobby.mac28 h1 {
+  font-size: clamp(24px, 5vw, 30px);
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  font-weight: 720;
+  margin-bottom: 20px;
+}
+.lobby.mac28 p {
+  line-height: 1.6;
+  margin: 16px 0;
+  color: var(--dim);
+  font-size: 14px;
+  max-width: 64ch;
+  overflow-wrap: anywhere;
+}
+.lobby.mac28 p strong {
+  display: inline;
+  color: var(--text);
+  font-size: inherit;
+}
+.lobby.mac28 p.mac-state {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+}
+.lobby.mac28 a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lobby.mac28 .primary {
+  background: #6246d3;
+  border-color: transparent;
+  color: #fff;
+  min-height: 42px;
+}
+.lobby.mac28 .primary:enabled:hover {
+  background: #5437c5;
+}
+.lobby.mac28 button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.lobby.mac28 button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.lobby.mac28 .verify-result {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.lobby.mac28 .verify-result strong {
+  font-size: 14px;
+}
+.lobby.mac28 .desktop-chart {
+  display: grid;
+  height: clamp(320px, 49vh, 420px);
+  margin-top: 12px;
+  border-radius: 12px;
+  background: var(--ink-bg);
+  overflow: hidden;
+}
+.lobby.mac28 .desktop-chart .ai28-chart {
+  margin-top: 44px;
+  overflow: visible;
+}
+.lobby.mac28 .desktop-chart .ai28-ohlc {
+  top: -31px;
+  left: 12px;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.lobby.mac28 .desktop-chart button.ai28-eye {
+  position: absolute;
+  right: 10px;
+  top: -36px;
+  height: 28px;
+  padding: 0 10px;
+  gap: 6px;
+  font-size: 12px;
+  border: 1px solid var(--ink-edge);
+  color: var(--ink-violet);
+  background: var(--ink-card);
+}
+.lobby.mac28 .desktop-chart .ai28-zoom {
+  display: none;
+}
+@media (max-width: 430px) {
+  .lobby.mac28 .desktop-chart .ai28-ohlc span:nth-child(-n + 2) {
+    display: none;
+  }
+}
+.lobby.mac28 .desktop-chart .ai28-chart > svg {
+  width: 100%;
+  height: 100%;
+}
+.lobby.mac28 .desktop-chart button svg {
+  width: 15px;
+  height: 15px;
+}

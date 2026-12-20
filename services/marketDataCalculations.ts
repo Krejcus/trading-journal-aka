@@ -19,8 +19,8 @@ export interface MarketCandle {
 
 export interface MarketCandleResponse {
   /** `tradingview` = předběžné svíčky z workeru, jen pro graf hodnocení do příchodu Databenta. */
-  provider: 'databento' | 'tradingview';
-  dataset: 'GLBX.MDP3' | 'tradingview';
+  provider: 'databento' | 'tradingview' | 'archive';
+  dataset: 'GLBX.MDP3' | 'tradingview' | 'archive';
   schema: MarketDataSchema;
   symbol: string;
   sourceSymbol?: string;

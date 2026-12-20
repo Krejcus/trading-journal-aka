@@ -1,4 +1,11 @@
+import { validBox, boxText, boxResult } from '../services/replayBox';
+import { closeFrames, ruleLabel, rulePrice, type CloseRule } from '../services/replayCloseRule';
+import { FoldAnchor, ReplayFold } from './ReplayFold';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ReplayDecisions } from './ReplayDecisions';
+import { StudyPrompt } from './ReplayStudy';
+import type { StudyBook, StudyDraft } from '../hooks/useReplayStudy';
+import { visibleReach } from '../services/replayDecisions';
 import { BookOpen, X } from 'lucide-react';
 import type { BacktestOrderSide, BacktestRuntimeState } from '../services/backtestTypes';
 import {
@@ -23,6 +30,7 @@ import {
   type BacktestEntryReaction,
   type BacktestJournalRow,
   type BacktestSkipOutcome,
+  type BacktestSkipNote,
   type BacktestMoveReason,
   type BacktestNote,
   type BacktestNoteBias,
@@ -33,6 +41,7 @@ import {
 export interface BacktestNotesUiState {
   plan: boolean;
   skip: boolean;
+  box?: import('../services/replayBox').BoxDraft;
   journal: boolean;
   /** Otevřený dotaz na popis vstupu; `late` = doplňuje se zpětně z deníku. */
   entry: { orderId: string; late: boolean } | null;
@@ -89,6 +98,7 @@ const useTheme = (isDark: boolean) => useMemo(() => ({
 const trapKeys = (onEscape: () => void, onEnter?: () => void) => (event: React.KeyboardEvent) => {
   event.stopPropagation();
   if (event.key === 'Escape') { event.preventDefault(); onEscape(); }
+  if (event.target instanceof HTMLButtonElement) return;
   if (event.key === 'Enter' && onEnter && !(event.target instanceof HTMLTextAreaElement && event.shiftKey)) {
     event.preventDefault(); onEnter();
   }
@@ -105,7 +115,7 @@ interface ControlsProps {
 export const BacktestNotesBarControls: React.FC<ControlsProps> = ({ runtime, isDark, ui, onUi }) => {
   const cursor = runtime.replay.cursorTime;
   const scope = cursor === null ? null : backtestNoteSessionAt(cursor);
-  const plan = scope ? backtestSessionPlan(runtime.notes, scope.day, scope.session) : null;
+  const plan = scope ? backtestSessionPlan(runtime.notes, scope.day, scope.session, cursor ?? -Infinity) : null;
   const summary = useMemo(() => summarizeBacktestNotes(runtime), [runtime]);
   const missing = summary.entries - summary.entriesDescribed + summary.moves - summary.movesExplained;
   const base = `flex h-7 shrink-0 items-center gap-1.5 rounded-md border px-2 text-[10.5px] font-bold transition-colors disabled:opacity-40 ${isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'}`;
@@ -130,10 +140,10 @@ export const BacktestNotesBarControls: React.FC<ControlsProps> = ({ runtime, isD
         title="Viděl jsem obchod a nevzal ho (klávesa N)" className={`${base} ${ui.skip ? active : idle}`}
       >Nevzal</button>
       <button
-        type="button" onClick={() => onUi({ journal: !ui.journal })}
+        type="button" aria-expanded={ui.journal} onClick={() => onUi({ journal: !ui.journal })}
         title="Deník session: plány, vstupy, posuny a nevzaté obchody" className={`${base} ${ui.journal ? active : idle}`}
       >
-        <BookOpen size={12} />Deník
+        <FoldAnchor place="journal" /><BookOpen size={12} />Deník
         {missing > 0 && <span className="rounded bg-amber-500/20 px-1 text-[9.5px] text-amber-500">{missing}</span>}
       </button>
     </div>
@@ -141,6 +151,10 @@ export const BacktestNotesBarControls: React.FC<ControlsProps> = ({ runtime, isD
 };
 
 interface LayerProps extends ControlsProps {
+  boxBars?: readonly import('../services/replayMentor').MentorBar[];
+  boxResults?: Record<string,import('../services/replayBox').BoxResult>;
+  study?: StudyBook;
+  onFocusDecision?: (seconds: number) => void;
   timeZone: string;
   /** Poslední odkrytá cena exekučního trhu. */
   price?: number;
@@ -157,7 +171,7 @@ interface LayerProps extends ControlsProps {
 }
 
 export const BacktestSessionNotesLayer: React.FC<LayerProps> = props => {
-  const { runtime, isDark, ui, onUi, prefs } = props;
+  const { runtime, ui, onUi, prefs } = props;
   const cursor = runtime.replay.cursorTime;
   const [dismissedMoves, setDismissedMoves] = useState<ReadonlySet<string>>(() => new Set());
   const [, setTick] = useState(0);
@@ -198,7 +212,7 @@ export const BacktestSessionNotesLayer: React.FC<LayerProps> = props => {
   const side = ui.journal ? 'right-[332px]' : 'right-3';
   return (
     <div data-backtest-notes-layer>
-      {ui.journal && <JournalPanel {...props} />}
+      <ReplayFold place="journal" open={ui.journal}><JournalPanel {...props} /></ReplayFold>
       {ui.plan && cursor !== null && (
         <div className={`fixed bottom-[58px] z-[520] w-[340px] max-w-[calc(100vw-24px)] ${side}`}>
           <PlanCard {...props} cursor={cursor} onClose={() => onUi({ plan: false })} />
@@ -236,32 +250,45 @@ const PlanCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
   const theme = useTheme(isDark);
   const scope = backtestNoteSessionAt(cursor);
   const [session, setSession] = useState<BacktestNoteSession>(scope.session);
-  const existing = backtestSessionPlan(runtime.notes, scope.day, session);
+  const existing = backtestSessionPlan(runtime.notes, scope.day, session, cursor);
   const [bias, setBias] = useState<BacktestNoteBias | null>(existing?.bias ?? null);
   const [dayType, setDayType] = useState<BacktestNoteDayType>(existing?.dayType ?? 'unknown');
   const [expectation, setExpectation] = useState(existing?.expectation ?? '');
   const [invalidation, setInvalidation] = useState(existing?.invalidation ?? '');
+  const [rationale, setRationale] = useState(existing?.rationale ?? '');
   const [changeReason, setChangeReason] = useState('');
+  const [rule, setRule] = useState<CloseRule | undefined>(existing?.rule);
+  const review = (runtime.maxRevealedTime ?? cursor) > cursor;
+  const fromReview = useRef(review);
+  const lastCursor = useRef(cursor);
   // Přepnutí LON/NY načte plán té druhé session.
-  const loadedFor = useRef(session);
-  if (loadedFor.current !== session) {
-    loadedFor.current = session;
+  const origin = [scope.day, session, existing?.id].join('|');
+  const loadedFor = useRef(origin);
+  if (loadedFor.current !== origin || cursor < lastCursor.current) {
+    loadedFor.current = origin;
+    fromReview.current = review;
+    setRule(existing?.rule);
     setBias(existing?.bias ?? null); setDayType(existing?.dayType ?? 'unknown');
+    setRationale(existing?.rationale ?? '');
     setExpectation(existing?.expectation ?? ''); setInvalidation(existing?.invalidation ?? ''); setChangeReason('');
   }
+  lastCursor.current = cursor;
+  const badPrice = rule && rulePrice(rule.price) == null;
   const flipped = Boolean(existing && bias && existing.bias !== bias);
-  const canSave = bias !== null && (!flipped || changeReason.trim().length > 0);
+  const canSave = bias !== null && !badPrice && (!flipped || changeReason.trim().length > 0);
   const save = () => {
     if (!bias || !canSave) return;
     onAdd({
       id: createBacktestNoteId(), kind: 'plan', marketTime: cursor, recordedAt: Date.now(), day: scope.day, session,
-      bias, dayType, expectation: expectation.trim(), invalidation: invalidation.trim(),
+      rule: rule ? { ...rule, price: String(rulePrice(rule.price)) } : undefined,
+      replayed: fromReview.current || review,
+      bias, dayType, rationale: rationale.trim() || undefined, expectation: expectation.trim(), invalidation: invalidation.trim(),
       ...(existing ? { previousBias: existing.bias, changeReason: changeReason.trim() || undefined } : {}),
     });
     onClose();
   };
   return (
-    <section role="dialog" aria-label="Plán session" className={theme.card} onKeyDown={trapKeys(onClose)}>
+    <section role="dialog" aria-label="Plán session" className={`${theme.card} max-h-[calc(100dvh-120px)] overflow-y-auto overscroll-contain`} onKeyDown={trapKeys(onClose)}>
       <header className="flex items-center gap-2">
         <h3 className="text-[13px] font-bold">{existing ? 'Plán session — změna' : 'Plán session'}</h3>
         <span className="text-[11px] text-slate-500">{dayText(scope.day)}</span>
@@ -290,8 +317,33 @@ const PlanCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
       </div>
       <div className={theme.label}>Co čekám</div>
       <textarea rows={2} value={expectation} onChange={event => setExpectation(event.target.value)} placeholder="Kam by cena měla jít a proč" className={`${theme.input} resize-none`} />
+      <label className={theme.label}>Důvod plánu
+        <input value={rationale} onChange={event => setRationale(event.target.value)} placeholder="Co podporuje můj scénář" className={theme.input} />
+      </label>
       <div className={theme.label}>Co by můj názor změnilo</div>
       <input value={invalidation} onChange={event => setInvalidation(event.target.value)} placeholder="Např. close pod −2σ" className={theme.input} />
+      <div className="mt-2">
+        <button type="button" className={theme.chip(!!rule)} aria-expanded={!!rule}
+          onClick={() => setRule(rule ? undefined : { minutes: 2, relation: 'above', price: '' })}>
+          {rule ? 'Odebrat podmínku pro close' : '＋ Podmínka pro close'}
+        </button>
+        {rule && <>
+          <div className="mt-1.5 grid grid-cols-[68px_68px_1fr] gap-1">
+            <select aria-label="Časový rámec pro close" className={theme.input} value={rule.minutes}
+              onChange={event => setRule({...rule, minutes: Number(event.target.value) as CloseRule['minutes']})}>
+              {closeFrames.map(frame => <option key={frame} value={frame}>{frame}m</option>)}
+            </select>
+            <select aria-label="Podmínka pro close" className={theme.input} value={rule.relation}
+              onChange={event => setRule({...rule, relation: event.target.value as CloseRule['relation']})}>
+              <option value="above">Nad</option><option value="below">Pod</option>
+            </select>
+            <input aria-label="Cena pro close" inputMode="decimal" maxLength={11} placeholder="Cena" value={rule.price} className={theme.input}
+              onChange={event => setRule({...rule, price: event.target.value})} />
+          </div>
+          {badPrice && <div role="status" className="mt-1 text-[11px] text-amber-500">Zadej cenu po 0,25 bodu.</div>}
+        </>}
+        {(review || fromReview.current) && <p className="mt-1 text-[11px]">Opakovaný průchod · původní plán zůstane beze změny.</p>}
+      </div>
       {flipped && <>
         <div className={`${theme.label} !text-amber-500`}>Proč měním názor</div>
         <input value={changeReason} onChange={event => setChangeReason(event.target.value)} placeholder="Povinné při změně biasu" className={theme.input} />
@@ -304,8 +356,10 @@ const PlanCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
   );
 };
 
-const EntryCard: React.FC<LayerProps & { orderId: string; late: boolean; onClose: () => void }> = ({ runtime, isDark, orderId, late, prefs, onAdd, onClose }) => {
+const EntryCard: React.FC<LayerProps & { orderId: string; late: boolean; onClose: () => void }> = ({ runtime, isDark, orderId, late, prefs, onAdd, onClose, study }) => {
   const theme = useTheme(isDark);
+  const [studyDraft, setStudyDraft] = useState<StudyDraft>();
+  const reasonInput = useRef<HTMLInputElement>(null);
   const order = runtime.orders.find(candidate => candidate.id === orderId);
   const existing = backtestEntryNote(runtime.notes, orderId);
   const [reaction, setReaction] = useState<BacktestEntryReaction | undefined>(existing?.reaction);
@@ -319,11 +373,12 @@ const EntryCard: React.FC<LayerProps & { orderId: string; late: boolean; onClose
       id: existing?.id ?? createBacktestNoteId(), kind: 'entry', marketTime: order.createdAt, recordedAt: Date.now(),
       orderId, side: order.side, price, reaction, level, text: text.trim(), ...(late || existing?.late ? { late: true } : {}),
     });
+    if (studyDraft && studyDraft.setup.orderId === orderId && !late && text.trim()) study?.remember(studyDraft,text);
     onClose();
   };
   const typeLabel = order.type === 'market' ? 'Market' : order.type === 'limit' ? 'Limit' : 'Stop';
   return (
-    <section role="dialog" aria-label="Popis vstupu" className={theme.card} onKeyDown={trapKeys(onClose, save)}>
+    <section role="dialog" aria-label="Popis vstupu" className={theme.card+' rs-entry-card'} onKeyDown={trapKeys(onClose, save)}>
       <header className="flex items-center gap-2">
         <h3 className="text-[13px] font-bold">Proč vstupuju?</h3>
         <span className={`rounded px-1.5 py-0.5 text-[10.5px] font-black ${order.side === 'buy' ? 'bg-emerald-500/15 text-emerald-500' : 'bg-rose-500/15 text-rose-500'}`}>
@@ -332,6 +387,9 @@ const EntryCard: React.FC<LayerProps & { orderId: string; late: boolean; onClose
         {late && <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-500">doplněno zpětně</span>}
         {!late && prefs.pauseOnEntry && <span className="ml-auto text-[10.5px] font-semibold text-amber-500">Replay stojí</span>}
       </header>
+      {study && !late && !existing && !order.reduceOnly && order.status !== 'rejected' &&
+        <StudyPrompt book={study} target={{orderId,side:order.side}} text={text} setText={setText} onDraft={setStudyDraft}
+          dark={isDark} focus={()=>reasonInput.current?.focus()} />}
       <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         {(Object.keys(BACKTEST_ENTRY_REACTION_LABELS) as BacktestEntryReaction[]).map(option => (
           <button key={option} type="button" onClick={() => setReaction(current => current === option ? undefined : option)} className={theme.chip(reaction === option)}>{BACKTEST_ENTRY_REACTION_LABELS[option]}</button>
@@ -341,7 +399,7 @@ const EntryCard: React.FC<LayerProps & { orderId: string; late: boolean; onClose
           <button key={option} type="button" onClick={() => setLevel(current => current === option ? undefined : option)} className={theme.chip(level === option, 'amber')}>{option}</button>
         ))}
       </div>
-      <input autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="Nepovinné: co vidím a kam mířím…" className={`${theme.input} mt-2`} />
+      <input ref={reasonInput} autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="Nepovinné: co vidím a kam mířím…" className={`${theme.input} mt-2`} />
       <div className="mt-2.5 flex items-center gap-2">
         <span className={theme.hint}><kbd className={theme.kbd}>Enter</kbd> uložit a pokračovat · <kbd className={theme.kbd}>Esc</kbd> přeskočit</span>
         <button type="button" onClick={onClose} className={theme.ghost}>Přeskočit</button>
@@ -388,7 +446,8 @@ const numberOrUndefined = (value: string): number | undefined => {
   return value.trim() && Number.isFinite(parsed) ? parsed : undefined;
 };
 
-const SkipCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> = ({ isDark, cursor, price, draft, timeZone, onAdd, onClose }) => {
+const SkipCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> = ({ isDark, cursor, price, draft: pendingDraft, ui, boxBars, timeZone, onAdd, onClose, study, runtime }) => {
+  const draft=ui.box ?? pendingDraft;
   const theme = useTheme(isDark);
   const [side, setSide] = useState<BacktestOrderSide | null>(() => {
     if (draft?.side) return draft.side;
@@ -400,14 +459,28 @@ const SkipCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
   const [takeProfit, setTakeProfit] = useState(draft?.takeProfit === undefined ? '' : String(draft.takeProfit));
   const [reasons, setReasons] = useState<string[]>([]);
   const [text, setText] = useState('');
+  const [historic,setHistoric]=useState(false);
+  const [includeSkip, setIncludeSkip] = useState(Boolean(ui.box));
+  const [observed, setObserved] = useState<ReturnType<StudyBook['read']>>();
+  const read = study?.read;
+  const retrospective = (runtime.maxRevealedTime ?? cursor) > cursor;
+  const canRecord = study?.playbook.ready && !study.playing && !retrospective;
+  useEffect(() => {
+    setObserved(side && read && canRecord ? read({side}) : undefined);
+  }, [side, read, canRecord, cursor]);
+  const mayInclude = !historic && canRecord && !!observed && observed.anchor.time === cursor && observed.side === side && (reasons.length > 0 || !!text.trim());
   const entryPrice = numberOrUndefined(entry);
-  const canSave = side !== null && entryPrice !== undefined;
+  const canSave = side !== null && entryPrice !== undefined && (!ui.box || validBox(side,entryPrice,numberOrUndefined(stopLoss),numberOrUndefined(takeProfit)));
+  const sample:BacktestSkipNote = {
+    boxId:ui.box?.boxId, boxStart:historic?ui.box?.start:cursor, late:historic||undefined,
+    id:'',kind:'skip', marketTime:cursor,recordedAt:0,side:side??'buy',price:entryPrice??0,
+    stopLoss:numberOrUndefined(stopLoss),takeProfit:numberOrUndefined(takeProfit), reasons, text:text.trim(),
+  };
   const save = () => {
-    if (!side || entryPrice === undefined) return;
-    onAdd({
-      id: createBacktestNoteId(), kind: 'skip', marketTime: cursor, recordedAt: Date.now(), side, price: entryPrice,
-      stopLoss: numberOrUndefined(stopLoss), takeProfit: numberOrUndefined(takeProfit), reasons, text: text.trim(),
-    });
+    if (!canSave) return;
+    const skipped={...sample,id:createBacktestNoteId(),recordedAt:Date.now()};
+    onAdd(skipped);
+    if (includeSkip && mayInclude && observed) void study?.playbook.submitSkip(skipped,observed);
     onClose();
   };
   const field = `${theme.input} font-mono tabular-nums`;
@@ -428,7 +501,9 @@ const SkipCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
         <label><span className={`${theme.label} !mt-0 block`}>SL</span><input inputMode="decimal" value={stopLoss} onChange={event => setStopLoss(event.target.value)} placeholder="cena" className={field} /></label>
         <label><span className={`${theme.label} !mt-0 block`}>Cíl</span><input inputMode="decimal" value={takeProfit} onChange={event => setTakeProfit(event.target.value)} placeholder="cena" className={field} /></label>
       </div>
-      <p className="mt-1 text-[10.5px] text-slate-500">{draft ? 'Směr a ceny převzaté z rozpracované objednávky.' : 'SL a cíl jsou potřeba, aby šlo dopočítat, jak by obchod dopadl.'}</p>
+      <p className="mt-1 text-[10.5px] text-slate-500">{ui.box ? historic?'Pouze odkryté minuty. Zpětný rozbor je mimo statistiku.':(canSave?'Z boxu · Sleduji dotyk vstupu od tohoto okamžiku a potom první SL nebo TP.':'Zkontroluj směr, SL, cíl a krok ceny 0,25.') : draft ? 'Směr a ceny převzaté z rozpracované objednávky.' : 'SL a cíl jsou potřeba, aby šlo dopočítat, jak by obchod dopadl.'}</p>
+      {ui.box&&ui.box.start<cursor&&<label className="mt-2 flex gap-2 text-[11px]"><input type="checkbox" checked={historic} onChange={e=>setHistoric(e.target.checked)}/>Zpětně od levého okraje · {clock(ui.box.start,timeZone)} · mimo učení</label>}
+      {ui.box&&canSave&&<strong className="text-xs">{boxText(boxResult(sample,boxBars??[],cursor))}</strong>}
       <div className={theme.label}>Proč ne</div>
       <div className="flex flex-wrap gap-1.5">
         {BACKTEST_SKIP_REASONS.map(reason => (
@@ -436,6 +511,10 @@ const SkipCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
         ))}
       </div>
       <input value={text} onChange={event => setText(event.target.value)} placeholder="Nepovinné" className={`${theme.input} mt-2`} />
+      {mayInclude && <label className="mt-2.5 flex cursor-pointer items-center gap-2 text-[11.5px] font-medium">
+        <input type="checkbox" checked={includeSkip} onChange={e => setIncludeSkip(e.target.checked)} className="accent-violet-500" />
+        <BookOpen size={14} /> Přidat důvod vynechání do Playbooku
+      </label>}
       <div className="mt-3 flex items-center gap-2">
         <span className={theme.hint}>{side === null ? 'Zvol směr' : <><kbd className={theme.kbd}>Enter</kbd> uloží</>}</span>
         <button type="button" disabled={!canSave} onClick={save} className={theme.primary}>Uložit</button>
@@ -444,7 +523,8 @@ const SkipCard: React.FC<LayerProps & { cursor: number; onClose: () => void }> =
   );
 };
 
-const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, onPrefs, onUi, onRemove, tradeReach, skipReach }) => {
+const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, onPrefs, onUi, onRemove, tradeReach, skipReach, onFocusDecision, study, boxResults }) => {
+  const [review, setReview] = useState(false);
   const rows = useMemo(() => buildBacktestJournal(runtime), [runtime]);
   const summary = useMemo(() => summarizeBacktestNotes(runtime), [runtime]);
   const listRef = useRef<HTMLDivElement>(null);
@@ -476,7 +556,10 @@ const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, 
           ? <>Změna názoru {tag(`${BACKTEST_BIAS_LABELS[row.note.previousBias]} → ${BACKTEST_BIAS_LABELS[row.note.bias]}`, amber)}</>
           : <>{row.note.previousBias ? 'Plán upraven' : 'Plán session'} {tag(BACKTEST_BIAS_LABELS[row.note.bias], row.note.bias === 'long' ? long : row.note.bias === 'short' ? short : '')}</>}
         {tag(BACKTEST_DAY_TYPE_LABELS[row.note.dayType])}
+        {row.note.replayed && tag('Opakování', amber)}
+        {row.note.rule && tag(ruleLabel(row.note.rule))}
       </div>
+      {quote(row.note.rationale ?? '')}
       {quote(row.note.changeReason ?? '')}
       {quote([row.note.expectation, row.note.invalidation && `Změním názor: ${row.note.invalidation}`].filter(Boolean).join(' · '))}
     </>;
@@ -484,12 +567,17 @@ const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, 
       <div className="flex flex-wrap items-center gap-1.5 font-semibold">
         Nevzal {tag(sideLabel(row.note.side), row.note.side === 'buy' ? long : short)}
         <span className="font-mono text-[11px] font-normal text-slate-500">@ {priceText(row.note.price)}</span>
-        <button type="button" aria-label="Smazat nevzatý obchod" title="Smazat" onClick={() => onRemove(row.note.id)} className="ml-auto text-slate-500 hover:text-rose-500"><X size={13} /></button>
+        {study?.playbook.sourceIds.has(row.note.id) && <span className="inline-flex items-center gap-1 text-[10px]"><BookOpen size={12}/> Playbook</span>}
+        <button type="button" aria-label="Smazat nevzatý obchod" title="Smazat" onClick={() => {
+          if (study?.playbook.sourceIds.has(row.note.id)) void study.playbook.omit({run:study.playbook.run,note:row.note.id});
+          onRemove(row.note.id);
+        }} className="ml-auto text-slate-500 hover:text-rose-500"><X size={13} /></button>
       </div>
       <div className="mt-1 flex flex-wrap gap-1">{row.note.reasons.map(reason => tag(reason, amber))}</div>
       {(row.note.stopLoss !== undefined || row.note.takeProfit !== undefined) && <p className="mt-1 font-mono text-[10.5px] text-slate-500">SL {priceText(row.note.stopLoss)} · cíl {priceText(row.note.takeProfit)}</p>}
       {quote(row.note.text)}
-      {reachLine(row.note.outcome ?? skipReach?.[row.note.id], true)}
+      {row.note.boxId && boxResults?.[row.note.id] && <strong className="text-[12px]">{row.note.late?'Zpětně · ':''}Box · {boxText(boxResults[row.note.id])}{boxResults[row.note.id].at ? ' · '+clock(boxResults[row.note.id].at!,timeZone):''}</strong>}
+      {!row.note.boxId && reachLine(visibleReach(row.note, runtime.replay.cursorTime, skipReach?.[row.note.id]), true)}
       {row.note.stopLoss === undefined && <p className="mt-1 text-[11px] text-slate-500">Bez SL nejde dopočítat, jak by dopadl.</p>}
     </>;
     if (row.type === 'entry') return <>
@@ -535,11 +623,16 @@ const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, 
     >
       <header className={`flex items-center gap-2 border-b px-3.5 py-2.5 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
         <h3 className="text-[12.5px] font-bold">Deník session</h3>
+        <button type="button" aria-pressed={review} onClick={() => setReview(value => !value)}
+          className={`rounded-full px-3 py-1.5 text-[11px] font-semibold ${review ? 'bg-blue-600 text-white' : 'bg-blue-500/15'}`}>
+          {review ? 'Zpět na zápisy' : 'Mentor · Nevzaté'}
+        </button>
         <button type="button" aria-label="Zavřít deník" onClick={() => onUi({ journal: false })} className="ml-auto text-slate-500 hover:text-slate-300"><X size={15} /></button>
       </header>
       <p className={`border-b px-3.5 py-1.5 text-[10.5px] text-slate-500 ${isDark ? 'border-white/10' : 'border-slate-200'}`}>
         Popsáno {summary.entriesDescribed}/{summary.entries} vstupů · {summary.movesExplained}/{summary.moves} posunů · {summary.skips} nevzatých
       </p>
+      {review ? <ReplayDecisions boxResults={boxResults} runtime={runtime} timeZone={timeZone} skipReach={skipReach} onFocusDecision={onFocusDecision} /> :
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
         {rows.length === 0 && <p className="px-3.5 py-4 text-slate-500">Zatím prázdný. Začni plánem session.</p>}
         {rows.map(row => row.type === 'header' ? (
@@ -553,7 +646,7 @@ const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, 
             <div className="min-w-0">{body(row)}</div>
           </div>
         ))}
-      </div>
+      </div>}
       <footer className={`space-y-1 border-t px-3.5 py-2 text-[11px] ${isDark ? 'border-white/10 text-slate-400' : 'border-slate-200 text-slate-500'}`}>
         <label className="flex items-center gap-2"><input type="checkbox" checked={prefs.ask} onChange={event => onPrefs({ ...prefs, ask: event.target.checked })} />Ptát se na popis při vstupu a posunu</label>
         <label className="flex items-center gap-2"><input type="checkbox" disabled={!prefs.ask} checked={prefs.pauseOnEntry} onChange={event => onPrefs({ ...prefs, pauseOnEntry: event.target.checked })} />Při popisu vstupu zastavit replay</label>

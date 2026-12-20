@@ -3,10 +3,26 @@
 // useGlassMode / useGlassActive vrací true: ty jsou true až po stažení balíku.
 import type * as Kit from './kit';
 
+export let GlassLayer: typeof Kit.GlassLayer;
 export let GlassDock: typeof Kit.GlassDock;
 export let GlassPalette: typeof Kit.GlassPalette;
 export let GlassFilters: typeof Kit.GlassFilters;
 export let DockSettings: typeof Kit.DockSettings;
+export let GlassPopoverRoot: typeof Kit.GlassPopoverRoot;
+export let GlassPopoverContent: typeof Kit.GlassPopoverContent;
+export let GlassPopoverTrigger: typeof Kit.GlassPopoverTrigger;
+export let GlassPopupAnchor: typeof Kit.GlassPopupAnchor;
+export let GlassPopupSurface: typeof Kit.GlassPopupSurface;
+export let GlassPopupContext: typeof Kit.GlassPopupContext;
+export let OVER_EDGE: typeof Kit.OVER_EDGE;
+export let useGlassPopup: typeof Kit.useGlassPopup;
+export let GlassButtonGroup: typeof Kit.GlassButtonGroup;
+export let GlassButtonGroupItem: typeof Kit.GlassButtonGroupItem;
+export let GlassButtonGroupSeparator: typeof Kit.GlassButtonGroupSeparator;
+export let GlassDropdownMenu: typeof Kit.GlassDropdownMenu;
+export let GlassDropdownMenuTrigger: typeof Kit.GlassDropdownMenuTrigger;
+export let GlassDropdownMenuContent: typeof Kit.GlassDropdownMenuContent;
+export let GlassDropdownMenuItem: typeof Kit.GlassDropdownMenuItem;
 export let GlassButton: typeof Kit.GlassButton;
 export let GlassTabs: typeof Kit.GlassTabs;
 export let GlassDialog: typeof Kit.GlassDialog;
@@ -32,10 +48,26 @@ export let Switch: typeof Kit.Switch;
 
 export function installKit(kit: typeof Kit) {
   ({
+    GlassLayer,
     GlassDock,
     GlassPalette,
     GlassFilters,
     DockSettings,
+    GlassPopoverRoot,
+    GlassPopoverContent,
+    GlassPopoverTrigger,
+    GlassPopupAnchor,
+    GlassPopupSurface,
+    GlassPopupContext,
+    OVER_EDGE,
+    useGlassPopup,
+    GlassButtonGroup,
+    GlassButtonGroupItem,
+    GlassButtonGroupSeparator,
+    GlassDropdownMenu,
+    GlassDropdownMenuTrigger,
+    GlassDropdownMenuContent,
+    GlassDropdownMenuItem,
     GlassButton,
     GlassTabs,
     GlassDialog,

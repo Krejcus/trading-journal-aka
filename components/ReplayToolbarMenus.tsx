@@ -1,3 +1,5 @@
+import { ReplayContents } from './ReplayFold';
+import { GlassMenu, GlassMenuTrigger, GlassMenuContent, GlassMenuLabel, GlassMenuItem, GlassMenuRadioGroup, GlassMenuRadioItem, OVER_EDGE } from './at-glass/glassUi';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { CalendarDays, Check, ChevronDown, ChevronUp, Flag, MousePointerClick, Shuffle } from 'lucide-react';
 import type { ReplayStartPreset } from '../services/chartReplay';
@@ -67,6 +69,7 @@ export const ReplayChoiceMenu = <T extends string | number>({
   isDark,
   buttonClassName,
   ariaLabel,
+  liquidGlass = false,
   title,
 }: {
   value: T;
@@ -76,11 +79,45 @@ export const ReplayChoiceMenu = <T extends string | number>({
   isDark: boolean;
   buttonClassName: string;
   ariaLabel: string;
+  liquidGlass?: boolean;
   title: string;
 }) => {
   const [open, setOpen] = useState(false);
   const { rootRef, menuRef, openUp } = useReplayMenu(open, setOpen);
   const current = options.find(option => option.value === value);
+
+  if (liquidGlass) return (
+    <GlassMenu modal={false} tempo="default">
+      <GlassMenuTrigger className="replay-choice" aria-label={ariaLabel} title={title}>
+        {current?.label ?? String(value)}
+      </GlassMenuTrigger>
+      <GlassMenuContent
+        data-chart-overlay-menu=""
+        side="top"
+        align="center"
+        sideOffset={0}
+        aria-label={heading}
+        className={OVER_EDGE + ' replay-options !z-[800]'}
+      >
+        <GlassMenuRadioGroup
+          value={String(value)}
+          onValueChange={key => {
+            const option = options.find(item => String(item.value) === key);
+            if (option) onChange(option.value);
+          }}
+        >
+          <GlassMenuLabel className="!px-3 !text-xs">{heading}</GlassMenuLabel>
+          {options.map(option => (
+            <GlassMenuRadioItem key={String(option.value)} value={String(option.value)} closeOnSelect className="!h-9 !px-3 !text-xs">
+              <span className="min-w-8 font-bold tabular-nums">{option.label}</span>
+              {option.description && <span className="text-[11px] opacity-75">{option.description}</span>}
+            </GlassMenuRadioItem>
+          ))}
+        </GlassMenuRadioGroup>
+        <ReplayContents />
+      </GlassMenuContent>
+    </GlassMenu>
+  );
 
   return (
     <div ref={rootRef} className="relative flex shrink-0 items-center">
@@ -151,6 +188,7 @@ export const ReplayStartMenu: React.FC<{
   onSelectPreset: (preset: ReplayStartPreset) => void;
   /** Backtest hlídá zpracované obchody — tam jde start vybrat jen svíčkou. */
   allowJumps: boolean;
+  liquidGlass?: boolean;
   /** V režimu výběru svítí tlačítko jako aktivní, stejně jako v TradingView. */
   selecting: boolean;
   /** Předvyplněný čas pole „Datum…“ — musí ležet v načtených datech grafu. */
@@ -159,7 +197,7 @@ export const ReplayStartMenu: React.FC<{
   timeZoneLabel: string;
   isDark: boolean;
   buttonClassName: string;
-}> = ({ onSelectBar, onSelectDate, onSelectPreset, allowJumps, selecting, defaultDateTime, timeZone, timeZoneLabel, isDark, buttonClassName }) => {
+}> = ({ liquidGlass = false, onSelectBar, onSelectDate, onSelectPreset, allowJumps, selecting, defaultDateTime, timeZone, timeZoneLabel, isDark, buttonClassName }) => {
   const [open, setOpen] = useState(false);
   const [dateOpen, setDateOpen] = useState(false);
   const [dateValue, setDateValue] = useState('');
@@ -178,6 +216,29 @@ export const ReplayStartMenu: React.FC<{
     close();
   };
   const row = `flex h-9 w-full items-center gap-2.5 px-3 text-left text-[11px] font-bold disabled:opacity-40 ${rowHover(isDark)}`;
+  if (liquidGlass && !allowJumps) {
+    return (
+      <GlassMenu modal={false} tempo="default">
+        <GlassMenuTrigger
+          className="replay-command"
+          aria-label="Vybrat start replaye"
+          title="Vybrat start replaye"
+          data-selecting={selecting || undefined}
+        >
+          <CalendarDays size={14} />
+          <span className="hidden sm:inline">Start</span>
+          <ChevronDown size={12} />
+        </GlassMenuTrigger>
+        <GlassMenuContent data-chart-overlay-menu="" side="top" align="start" sideOffset={0}
+          className={OVER_EDGE + ' replay-options !z-[800]'}>
+          <GlassMenuItem onSelect={onSelectBar} className="!px-3 !text-xs">
+            <MousePointerClick size={15} /> Vybrat svíčku v grafu
+          </GlassMenuItem>
+          <ReplayContents />
+        </GlassMenuContent>
+      </GlassMenu>
+    );
+  }
   const inputStyle = isDark ? 'bg-white/5 border-white/10 text-slate-100' : 'bg-white border-slate-200 text-slate-900';
 
   return (
