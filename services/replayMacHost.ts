@@ -5,6 +5,7 @@ import { acceptsMacRequest, personalOrigin } from './replayMac';
 export function runMacSession(port: MessagePort, onClose: () => void, onActivity: (text: string) => void) {
   if (location.origin !== personalOrigin) throw Error('Spusť místní Astru na portu 4721.');
   const requests = new Map<string, AbortController>();
+  const working = new Set<string>();
   let open = true;
   function stop() {
     if (!open) return;
@@ -34,9 +35,13 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
     const controller = new AbortController();
     requests.set(id, controller);
     const { signal } = controller;
+    const mode = msg.data.mode;
+    let completed = false;
     try {
-      const mode = msg.data.mode;
-      if (mode !== 'status') onActivity('Zpracovávám dotaz z Replaye…');
+      if (mode !== 'status') {
+        working.add(id);
+        onActivity('Zpracovávám dotaz z Replaye…');
+      }
       const response = await fetch('/api/ai/replay-mentor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -67,7 +72,12 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
         port.postMessage({ type: 'chunk', id, bytes: new TextEncoder().encode(JSON.stringify(safe)) });
       } else {
         const reader = response.body!.getReader();
-        let size = 0;
+        // The chart can cancel its reader as soon as it receives the final
+        // NDJSON frame, before the HTTP stream closes. Acknowledge that frame
+        // even across arbitrary packet boundaries. Never infer success from EOF.
+        const decoder = new TextDecoder();
+        let pending = '',
+          size = 0;
         try {
           while (!signal.aborted) {
             const next = await reader.read();
@@ -75,18 +85,31 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
             size += next.value.length;
             if (size > 1500000) throw Error('size');
             port.postMessage({ type: 'chunk', id, bytes: next.value });
+            const frames = (pending + decoder.decode(next.value, { stream: true })).split('\n');
+            pending = frames.pop()!;
+            if (frames.some((frame) => frame.trim() === '{"done":true}')) {
+              completed = true;
+              break;
+            }
           }
         } finally {
           await reader.cancel().catch(() => {});
         }
       }
       if (!signal.aborted) port.postMessage({ type: 'end', id });
-      if (mode !== 'status')
-        onActivity(response.ok ? 'Odpověď se vrátila do Replaye.' : 'Dotaz neprošel. Zkontroluj připojení.');
     } catch {
       if (!signal.aborted) port.postMessage({ type: 'fail', id });
     } finally {
       requests.delete(id);
+      if (working.delete(id) && open && !working.size) {
+        onActivity(
+          completed
+            ? 'Odpověď se vrátila do Replaye.'
+            : signal.aborted
+              ? 'Dotaz byl zrušen.'
+              : 'Dotaz neprošel. Zkontroluj připojení.',
+        );
+      }
     }
   };
   port.postMessage({ type: 'mentor' });
