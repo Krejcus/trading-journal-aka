@@ -185,7 +185,7 @@ export const createDrawingMagnetResolver = (
     currentSources.indicatorSeries?.forEach(series => {
       if (!series.length) return;
       const item = series[nearestIndex(series, point.time)];
-      if (item) candidates.push({ time: item.time, price: item.value });
+      if (item && item.value != null && Number.isFinite(item.value)) candidates.push({ time: item.time, price: item.value });
     });
     currentSources.indicatorSegments?.forEach(segment => {
       if (point.time < segment.startTime || point.time > segment.endTime) return;

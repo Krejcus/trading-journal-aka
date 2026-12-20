@@ -699,13 +699,15 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
     candleSeriesRef.current = candleSeries;
     candleSeries.setData(candles.map(candle => ({ ...candle, time: candle.time as UTCTimestamp })));
 
-    const addLine = (data: Array<{ time: number; value: number }>, color: string, width: 1 | 2 = 1, style = LineStyle.Solid) => {
+    const addLine = (data: Array<{ time: number; value: number | null }>, color: string, width: 1 | 2 = 1, style = LineStyle.Solid) => {
       const series = chart.addSeries(LineSeries, {
         color, lineWidth: width, lineStyle: style, priceLineVisible: false,
         lastValueVisible: false, crosshairMarkerVisible: false,
         autoscaleInfoProvider: () => null,
       });
-      series.setData(data.map(item => ({ time: item.time as UTCTimestamp, value: item.value })));
+      series.setData(data.map(item => item.value == null
+        ? { time: item.time as UTCTimestamp }
+        : { time: item.time as UTCTimestamp, value: item.value }));
       return series;
     };
     addLine(indicators.vwap, chartStyle.vwap, 2);

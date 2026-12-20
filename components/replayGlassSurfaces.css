@@ -635,6 +635,12 @@
 .replay-strip button[data-glass-anchor] { position:relative; isolation:isolate; }
 .replay-strip button[data-glass-anchor] > canvas { opacity:0 }
 .replay-strip button[data-glass-anchor][data-glass-morphing] > canvas { opacity:1 }
+/* Unlike a transient menu the dock can remain open throughout a session.
+   Keep the action that closes it readable while the glass is over the dock. */
+.replay-footer [data-order-toggle][aria-expanded=true][data-glass-morphing] > :is(svg,span) {
+  filter: none;
+  opacity: 1;
+}
 [data-replay-fold] { border-radius:18px; }
 [data-replay-fold] > [data-glass-list] { border-radius:inherit; }
 [data-replay-fold][data-ending-style] { pointer-events:none; }

@@ -1,3 +1,4 @@
+import { useReplayGrip } from '../hooks/useReplayGrip';
 import { boxDraft } from '../services/replayBox';
 import { FoldAnchor, ReplayFold } from './ReplayFold';
 import { GlassMenuItem, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator } from './at-glass/glassUi';
@@ -11,7 +12,7 @@ import { updateVerifiedFvg, updateVerifiedStructure, type VerifiedFvgState, type
 import { calculateHtfFairValueGaps, htfFairValueGapsWithFormingBars, htfFvgApplies, htfLastCandleClosed, type HtfFairValueGap } from '../services/htfFairValueGaps';
 import { createJournalArrowStacks, createJournalChartPrimitive, createReviewPoint, createReviewPriceFocus, journalTradePriceRange, type JournalChartPrimitive } from '../services/journalChartPrimitive';
 import { createJournalPositionPrimitive } from '../services/journalPositionDrawing';
-import { retainEqualNumbers, uniqueStructureEvents } from '../services/chartReplayPaint';
+import { matchesReplayBar, replayAxisBuffer, type ReplayAxisBuffer, replayLegendLookup, retainEqualNumbers, uniqueStructureEvents } from '../services/chartReplayPaint';
 import { createPrimitiveUpdateBinding, sameRenderedFvgSnapshot, sameRenderedStructure } from '../services/chartIndicatorPaint';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -284,15 +285,24 @@ import {
 } from '../services/chartContextMenu';
 import { sameCandleSeries } from '../lib/candleSeries';
 import { structureDrawing, syncStructureDrawings } from '../lib/structureDrawings';
-import { armOlderHistory, createOlderHistoryGate, markOlderHistoryRequested, olderHistoryDue, settleOlderHistory } from '../lib/olderHistoryGate';
+import { armOlderHistory, isTradeSelection, createOlderHistoryGate, markOlderHistoryRequested, olderHistoryDue, settleOlderHistory } from '../lib/olderHistoryGate';
 import {
   futureAxisTimes,
   nearestReplayCandleTime,
   retainReplayChartDataSeed,
   replayLogicalRangeAfterPrepend,
   replayViewportAfterBarsUpdate,
+  pendingReplayViewport,
   replayViewportAfterStepBack,
 } from '../services/chartReplay';
+
+// One formatter per module, shared across panels and pointer events.
+const formatLegendPrice = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2, maximumFractionDigits: 2,
+}).format;
+const formatLegendVolume = new Intl.NumberFormat('cs-CZ').format;
+const volumeLabel = (volume: number | undefined) =>
+  volume != null && Number.isFinite(volume) ? 'V ' + formatLegendVolume(Math.round(volume)) : 'V —';
 
 interface CandleKitTradeChartProps {
   trade: Trade;
@@ -450,7 +460,7 @@ interface CandleKitBar {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  volume: number | undefined;
 }
 
 /**
@@ -643,6 +653,7 @@ const ChartIndicatorLegend: React.FC<{
         type="button"
         onClick={() => { setOpen(value => !value); setSettingsFor(null); }}
         className={`flex h-5 items-center gap-0.5 rounded border px-1 transition-colors ${isDark ? 'border-white/10 bg-[#111821]/90 text-slate-300 hover:bg-[#18212d]' : 'border-slate-200 bg-white/90 text-slate-700 hover:bg-slate-50'}`}
+        data-replay-indicators=""
         aria-label="Zobrazit aktivní indikátory"
         aria-expanded={open}
       >
@@ -1350,6 +1361,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   const [removeMenuPosition, setRemoveMenuPosition] = useState({ left: 58, top: 0 });
   const [toolSelections, setToolSelections] = useState(loadDrawingToolSelections);
   const [favoriteTools, setFavoriteTools] = useState(() => loadDrawingToolFavorites(liquidGlass));
+  const beginFavoritesGrip = useReplayGrip();
   const [favoritesVisible, setFavoritesVisible] = useState(loadDrawingFavoritesVisible);
   const [favoritesPosition, setFavoritesPosition] = useState(() => loadDrawingFavoritesPosition(liquidGlass));
   const [favoritesLeaving, setFavoritesLeaving] = useState(false);
@@ -1529,8 +1541,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   useEffect(() => {
     if (!engine) return;
     const handleShortcut = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"]')) return;
       const tool = chartDrawingToolForShortcut(event);
       if (!tool) return;
       event.preventDefault();
@@ -1706,17 +1718,33 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     const rect = favoritesToolbarRef.current.getBoundingClientRect();
     const offsetX = event.clientX - rect.left;
     const offsetY = event.clientY - rect.top;
+    const before = favoritesDesiredRef.current;
+    let last = favoritesPositionRef.current;
     const move = (moveEvent: PointerEvent) => {
       const hostRect = host.getBoundingClientRect();
       const desired = { left: moveEvent.clientX - offsetX - hostRect.left, top: moveEvent.clientY - offsetY - hostRect.top };
       favoritesDesiredRef.current = desired;
-      setFavoritesPosition(clampFavoritesPosition(desired));
+      last = clampFavoritesPosition(desired);
+      setFavoritesPosition(last);
     };
+    const persist = (position: typeof last) => {
+      favoritesDesiredRef.current = position;
+      try { window.localStorage.setItem(DRAWING_TOOL_FAVORITES_POSITION_STORAGE_KEY, JSON.stringify(position)); } catch { /* private storage */ }
+    };
+    if (liquidGlass) {
+      beginFavoritesGrip(event, move, commit => {
+        if (commit) persist(last);
+        else {
+          favoritesDesiredRef.current = before;
+          setFavoritesPosition(clampFavoritesPosition(before));
+        }
+      });
+      return;
+    }
     const stop = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', stop);
-      favoritesDesiredRef.current = favoritesPositionRef.current;
-      try { window.localStorage.setItem(DRAWING_TOOL_FAVORITES_POSITION_STORAGE_KEY, JSON.stringify(favoritesPositionRef.current)); } catch { /* private storage */ }
+      persist(favoritesPositionRef.current);
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', stop, { once: true });
@@ -1741,6 +1769,7 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   const favoritesPortal = docked && favoritesHost && favoritesVisible && favoriteTools.length > 0 && createPortal(
         <div
           ref={favoritesToolbarRef}
+          data-replay-auto-favorites={liquidGlass && !Number.isFinite(favoritesDesiredRef.current.left) ? '' : undefined}
           data-glass-host={liquidGlass ? '' : undefined}
           data-glass-skip={liquidGlass ? '' : undefined}
           className={`alphatrade-chart-favorites-toolbar ${liquidGlass ? 'replay-glass replay-favorites' : ''} ${isDark ? 'is-dark' : ''} ${favoritesLeaving ? 'is-leaving' : ''}`}
@@ -2511,6 +2540,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   const lastHistoryRange = useRef({ at: 0, from: 0 });
   const olderHistoryGateRef = useRef(createOlderHistoryGate());
   const olderHistoryCheckFrameRef = useRef<number | null>(null);
+  const deferredTradePointerRef = useRef<{ id: number; x: number; y: number } | null>(null);
   const levelViewportTimerRef = useRef<number | null>(null);
   const [levelViewport, setLevelViewport] = useState<{ from: number; to: number } | null>(null);
   const olderHistoryWasLoadingRef = useRef(false);
@@ -2547,12 +2577,57 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   const ohlcChangeRef = useRef<HTMLSpanElement>(null);
   const legendFollowsCrosshairRef = useRef(false);
   const volumeValueRef = useRef<HTMLSpanElement>(null);
+  const hoveredReplayTimeRef = useRef<number | null>(null);
+  const lastLegendRef = useRef<{
+    values: HTMLSpanElement | null; changeLabel: HTMLSpanElement | null; volume: HTMLSpanElement | null;
+    dark: boolean; previousClose?: number; bar: MarketCandle;
+  } | null>(null);
+  const updateOhlcLegend = useCallback((candle: MarketCandle, previousClose?: number) => {
+    const values = ohlcValuesRef.current;
+    const changeLabel = ohlcChangeRef.current;
+    const volume = volumeValueRef.current;
+    const last = lastLegendRef.current;
+    // The chart can dispatch the same crosshair sample many times per
+    // frame. Keep a value snapshot as a forming bar may change in place.
+    if (last && last.values === values && last.changeLabel === changeLabel && last.volume === volume
+      && last.dark === isDark && last.previousClose === previousClose
+      && last.bar.open === candle.open && last.bar.high === candle.high && last.bar.low === candle.low
+      && last.bar.close === candle.close && Object.is(last.bar.volume, candle.volume)) return;
+    lastLegendRef.current = { values, changeLabel, volume, dark: isDark, previousClose, bar: { ...candle } };
+    if (values) {
+      values.textContent = `O ${formatLegendPrice(candle.open)}  H ${formatLegendPrice(candle.high)}\nL ${formatLegendPrice(candle.low)}  C ${formatLegendPrice(candle.close)}`;
+    }
+    if (volume) {
+      volume.textContent = volumeLabel(candle.volume);
+    }
+    if (!changeLabel) return;
+    if (!Number.isFinite(previousClose)) {
+      changeLabel.textContent = '';
+      return;
+    }
+    const change = candle.close - Number(previousClose);
+    const percent = Number(previousClose) !== 0 ? change / Number(previousClose) * 100 : 0;
+    const sign = change > 0 ? '+' : change < 0 ? '−' : '';
+    changeLabel.textContent = `${sign}${formatLegendPrice(Math.abs(change))} (${sign}${Math.abs(percent).toFixed(2)}%)`;
+    changeLabel.style.color = change > 0
+      ? chartStyle.bullishStructure
+      : change < 0 ? chartStyle.bearishStructure : (isDark ? '#94a3b8' : '#64748b');
+  }, [isDark]);
+  // Poslední svíčka grafu i s tou živou (`updateBar`), kterou React data neznají.
+  const showPaintedBarInLegend = useCallback((api: ChartViewApi, expectedTime?: number) => {
+    const bars = api.controller.getBars();
+    const bar = bars.at(-1);
+    if (!bar || (expectedTime != null && bar.ts !== expectedTime * 1_000)) return false;
+    updateOhlcLegend({ time: Math.floor(bar.ts / 1_000), open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume }, bars.at(-2)?.close);
+    return true;
+  }, [updateOhlcLegend]);
   const pendingVisibleRangeRef = useRef<{ from: Time; to: Time } | null>(null);
   const expandingWindowRef = useRef(false);
   const priceWheelFrameRef = useRef<number | null>(null);
   const priceWheelDeltaRef = useRef(0);
   const fvgPrimitiveRequestUpdateRef = useRef<(() => void) | null>(null);
   const shortPriceLinesRequestUpdateRef = useRef<(() => void) | null>(null);
+  const futureBufferRef = useRef<ReplayAxisBuffer | null>(null);
   const futureAxisSeriesRef = useRef<ISeriesApi<'Line'> | null>(null);
   const levelsPrimitiveRequestUpdateRef = useRef<(() => void) | null>(null);
   const structurePrimitiveRequestUpdateRef = useRef<(() => void) | null>(null);
@@ -2787,8 +2862,8 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   useEffect(() => {
     if (!keyboardShortcutsActive) return;
     const handleShortcut = (event: KeyboardEvent) => {
-      const target = event.target as HTMLElement | null;
-      if (target?.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
+      const target = event.target;
+      if (target instanceof Element && target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], [role="menu"]')) return;
       if (!isResetChartViewShortcut(event)) return;
       event.preventDefault();
       event.stopPropagation();
@@ -3399,10 +3474,10 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     // Na PC leží přes levý okraj grafu lišta kreslení (i ta společná z workspace) — přichycený profil začíná za ní.
     candlesRef: visibleCandlesRef, isDark, phone: phoneLayout, leftInset: phoneLayout ? 0 : 56,
   });
-  // Legend lookup is rebuilt only when the rendered candle series changes,
-  // never on unrelated toolbar/hover renders. Value copies preserve provider
-  // corrections even if an upstream array is mutated in place.
+  // Replay candles are ordered. Search only the hovered timestamp instead
+  // of copying every revealed bar at each tick. Keep live snapshots as before.
   const visibleCandleLookup = useMemo(() => {
+    if (replayActive) return replayLegendLookup(visibleCandles);
     const lookup = new Map<number, { candle: MarketCandle; previousClose?: number }>();
     for (let index = 0; index < visibleCandles.length; index += 1) {
       lookup.set(visibleCandles[index].time, {
@@ -3411,7 +3486,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       });
     }
     return lookup;
-  }, [visibleCandles]);
+  }, [replayActive, visibleCandles]);
   const visibleCandleLookupRef = useRef(visibleCandleLookup);
   visibleCandleLookupRef.current = visibleCandleLookup;
 
@@ -4142,13 +4217,15 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       return;
     }
 
-    const firstUpdateIndex = lastControllerTime === undefined
+    let firstUpdateIndex = lastControllerTime === undefined
       ? 0
       : candleIndexAtOrAfter(visibleCandles, lastControllerTime / 1000);
     if (firstUpdateIndex >= visibleCandles.length) return;
 
-    // Include the matching last bar: on higher timeframes a replay step often
-    // changes OHLC of the still-open candle without increasing bar count.
+    // Higher timeframes can change the matching candle in place. Skip only
+    // an exact match, including its volume.
+    if (matchesReplayBar(controllerBars.at(-1), visibleCandles[firstUpdateIndex])) firstUpdateIndex += 1;
+    if (firstUpdateIndex >= visibleCandles.length) return;
     // Velký skok (Go To na další seanci, krok o hodiny): přidávat stovky barů po
     // jednom stálo ~4 ms na bar a graf na vteřiny zamrzl. Od pár barů výš dostane
     // graf data naráz; pohled a cenové měřítko se níže obnoví stejně jako dosud.
@@ -4193,6 +4270,13 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       }
     }
 
+    // A logical range request is queued until the chart paints. Reapplying
+    // an already correct target on the next frame used to overwrite a wheel
+    // or drag arriving between the step and that frame. Keep the explicit
+    // correction for bulk changes, fractional edges and restored views.
+    replayViewportTargetRef.current = pendingReplayViewport(
+      replayViewportTargetRef.current, chart.timeScale().getVisibleLogicalRange(),
+    );
     const applyLatestReplayView = () => {
       if (apiRef.current?.controller !== controller) return;
       try {
@@ -4210,15 +4294,17 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         // timeframe switch. Never let it trip the workspace error boundary.
       }
     };
-    applyLatestReplayView();
-    queueMicrotask(applyLatestReplayView);
-    if (replayViewportFrameRef.current === null) {
-      replayViewportFrameRef.current = window.requestAnimationFrame(() => {
-        replayViewportFrameRef.current = null;
-        applyLatestReplayView();
-        replayViewportTargetRef.current = null;
-        replayPriceRangeTargetRef.current = null;
-      });
+    if (replayViewportTargetRef.current || replayPriceRangeTargetRef.current) {
+      applyLatestReplayView();
+      queueMicrotask(applyLatestReplayView);
+      if (replayViewportFrameRef.current === null) {
+        replayViewportFrameRef.current = window.requestAnimationFrame(() => {
+          replayViewportFrameRef.current = null;
+          applyLatestReplayView();
+          replayViewportTargetRef.current = null;
+          replayPriceRangeTargetRef.current = null;
+        });
+      }
     }
     if (priceRangeBeforeUpdate) {
       chartRootRef.current?.setAttribute(
@@ -4511,7 +4597,10 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     positionProgressUnsubscribeRef.current = null;
     positionProgressPrimitiveRequestUpdateRef.current = null;
     apiRef.current = api;
-    if (chartChanged) legendFollowsCrosshairRef.current = false;
+    if (chartChanged) {
+      legendFollowsCrosshairRef.current = false;
+      hoveredReplayTimeRef.current = null;
+    }
     onChartApiReady?.(api);
     const chart = api.controller.getChart();
     const series = api.controller.getSeries() as ISeriesApi<'Candlestick'>;
@@ -4545,40 +4634,9 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       window.requestAnimationFrame(applyTradingViewCandleStyle);
     });
 
-    const formatOhlcPrice = (value: number) => value.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    const updateOhlcLegend = (candle: MarketCandle, previousClose?: number) => {
-      if (ohlcValuesRef.current) {
-        ohlcValuesRef.current.textContent = `O ${formatOhlcPrice(candle.open)}  H ${formatOhlcPrice(candle.high)}  L ${formatOhlcPrice(candle.low)}  C ${formatOhlcPrice(candle.close)}`;
-      }
-      if (volumeValueRef.current) {
-        volumeValueRef.current.textContent = `V ${Math.round(candle.volume).toLocaleString('cs-CZ')}`;
-      }
-      if (!ohlcChangeRef.current) return;
-      if (!Number.isFinite(previousClose)) {
-        ohlcChangeRef.current.textContent = '';
-        return;
-      }
-      const change = candle.close - Number(previousClose);
-      const percent = Number(previousClose) !== 0 ? change / Number(previousClose) * 100 : 0;
-      const sign = change > 0 ? '+' : change < 0 ? '−' : '';
-      ohlcChangeRef.current.textContent = `${sign}${formatOhlcPrice(Math.abs(change))} (${sign}${Math.abs(percent).toFixed(2)}%)`;
-      ohlcChangeRef.current.style.color = change > 0
-        ? chartStyle.bullishStructure
-        : change < 0 ? chartStyle.bearishStructure : (isDark ? '#94a3b8' : '#64748b');
-    };
     const latest = visibleCandles[visibleCandles.length - 1];
     const latestPreviousClose = visibleCandles[visibleCandles.length - 2]?.close;
-    // Poslední svíčka grafu i s tou živou (`updateBar`), kterou React data neznají.
-    const showLatestBarInLegend = () => {
-      const bars = api.controller.getBars();
-      const bar = bars.at(-1);
-      if (!bar) return false;
-      updateOhlcLegend({ time: Math.floor(bar.ts / 1_000), open: bar.open, high: bar.high, low: bar.low, close: bar.close, volume: bar.volume ?? 0 }, bars.at(-2)?.close);
-      return true;
-    };
+    const showLatestBarInLegend = () => showPaintedBarInLegend(api);
     if (!showLatestBarInLegend() && latest) updateOhlcLegend(latest, latestPreviousClose);
     registerLiveLegend(api.controller, () => { if (!legendFollowsCrosshairRef.current) showLatestBarInLegend(); });
     unsubscribeCrosshairSafely(crosshairSubscriptionRef.current);
@@ -4695,9 +4753,14 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         }
       }
       const selected = param.time === undefined ? undefined : visibleCandleLookupRef.current.get(Number(param.time));
-      const cursorActive = !liveSeries || phoneLayoutRef.current || pointerClientRef.current !== null;
-      const followsLast = liveSeries && selected && selected.candle.time * 1000 === api.controller.getBars().at(-1)?.ts;
+      // Mounting a pane under a stationary mouse fires mouseover, even on
+      // both panels while their sizes settle. Only a real pointer or touch
+      // inside this replay pane may replace the latest bar in the legend.
+      const cursorActive = replayActive ? pointerClientRef.current !== null
+        : !liveSeries || phoneLayoutRef.current || pointerClientRef.current !== null;
+      const followsLast = (liveSeries || replayActive) && selected && selected.candle.time * 1000 === api.controller.getBars().at(-1)?.ts;
       legendFollowsCrosshairRef.current = !!selected && !!cursorActive && !followsLast;
+      hoveredReplayTimeRef.current = replayActive && selected && legendFollowsCrosshairRef.current ? selected.candle.time : null;
       if (selected && legendFollowsCrosshairRef.current) updateOhlcLegend(selected.candle, selected.previousClose);
       else if (!showLatestBarInLegend()) {
         const current = visibleCandlesRef.current;
@@ -4779,7 +4842,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         const result = liquidityLevelsRef.current;
         const style = indicatorSettingsRef.current.levels;
         const labels = result.levels.filter(level => rightTime === undefined || level.startTime <= rightTime);
-        const pointAt = (points: Array<{ time: number; value: number }>) => {
+        const pointAt = (points: Array<{ time: number; value: number | null }>) => {
           if (rightTime === undefined) return points.at(-1);
           let low = 0;
           let high = points.length;
@@ -4817,7 +4880,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
             const x = (time: number) => chart.timeScale().timeToCoordinate(time as UTCTimestamp);
             const y = (price: number) => series.priceToCoordinate(price);
             const dash = (lineStyle: string) => lineStyle === 'dashed' ? [7, 5] : lineStyle === 'dotted' ? [2, 4] : [];
-            const drawCurve = (points: Array<{ time: number; value: number }>, color: string, width: number) => {
+            const drawCurve = (points: Array<{ time: number; value: number | null }>, color: string, width: number) => {
               if (points.length === 0) return;
               const firstVisible = visibleTimeRange ? Number(visibleTimeRange.from) : Number.NEGATIVE_INFINITY;
               const lastVisible = visibleTimeRange ? Number(visibleTimeRange.to) : Number.POSITIVE_INFINITY;
@@ -4836,18 +4899,26 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
               // was the dominant cost while panning and during 10x replay.
               const startIndex = Math.max(0, lowerBoundPoint(firstVisible) - 1);
               const endIndex = Math.min(points.length, lowerBoundPoint(lastVisible) + 2);
-              context.beginPath(); let started = false;
+              context.beginPath(); let started = false, drawn = false;
               // Oddálený graf: na pixel připadá víc bodů — kreslí se nejvýš
               // ~1 bod na pixel (vzhled stejný, snímek při tisících svíček
               // v záběru jinak trval desítky ms).
               const step = Math.max(1, Math.floor((endIndex - startIndex) / Math.max(1, mediaSize.width)));
               for (let index = startIndex; index < endIndex; index = index + step < endIndex || index === endIndex - 1 ? index + step : endIndex - 1) {
                 const point = points[index];
+                if (point.value == null || !Number.isFinite(point.value)) { started = false; continue; }
+                // Do not bridge a missing-volume interval skipped at low zoom.
+                if (started && step > 1) {
+                  for (let gap = Math.max(startIndex, index - step + 1); gap < index; gap++) {
+                    if (points[gap].value == null) { started = false; break; }
+                  }
+                }
                 const px = x(point.time); const py = y(point.value);
                 if (px === null || py === null || px < -2 || px > mediaSize.width + 2) continue;
-                if (!started) { context.moveTo(px, py); started = true; } else context.lineTo(px, py);
+                if (!started) { context.moveTo(px, py); started = true; }
+                else { context.lineTo(px, py); drawn = true; }
               }
-              if (started) { context.strokeStyle = color; context.lineWidth = width; context.setLineDash([]); context.stroke(); }
+              if (drawn) { context.strokeStyle = color; context.lineWidth = width; context.setLineDash([]); context.stroke(); }
             };
             context.save();
             if (style.showSessionBoxes) result.sessionBoxes.forEach(box => {
@@ -5484,8 +5555,11 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         const visibleRange = chart.timeScale().getVisibleRange();
         if (visibleRange) pendingVisibleRangeRef.current = visibleRange;
       }
-      expandingWindowRef.current = true;
+      // A replay doesn't expand a local window. Its external read already
+      // has a gate until settlement. A fixed timer would discard the user's
+      // next wheel/click after a fast failure even though the read finished.
       if (!replayActive) {
+        expandingWindowRef.current = true;
         const chunk = (compactMode ? COMPACT_WINDOW_BARS : INITIAL_WINDOW_BARS)[nearestBuiltinTimeframe(timeframe)].chunk;
         setCandleWindow(current => ({
           start: nearLeftEdge ? Math.max(0, current.start - chunk) : current.start,
@@ -5496,7 +5570,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         markOlderHistoryRequested(olderHistoryGateRef.current, currentCandles[0].time);
         Promise.resolve().then(() => olderHistoryLoaderRef.current?.(currentCandles[0].time)).catch(() => undefined)
           .finally(() => settleOlderHistory(olderHistoryGateRef.current));
-        window.setTimeout(() => { expandingWindowRef.current = false; }, 250);
+        if (!replayActive) window.setTimeout(() => { expandingWindowRef.current = false; }, 250);
       }
     };
     chart.timeScale().subscribeVisibleLogicalRangeChange(handleVisibleRangeChange);
@@ -5976,30 +6050,23 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     positionProgressPrimitiveRequestUpdateRef.current?.();
   }, [chartApiEpoch, chartSettings.trading.orderPriceLabels, chartSettings.trading.pendingBoxDimPercent, chartSettings.trading.pendingBoxAnchor, managedPositionBoxes, replayActive, replayCursorTime, timeframe, trade, visibleCandles]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!replayActive) return;
+    const hoverTime = hoveredReplayTimeRef.current;
+    const hovered = hoverTime != null ? visibleCandleLookup.get(hoverTime) : undefined;
+    if (hovered) {
+      updateOhlcLegend(hovered.candle, hovered.previousClose);
+      return;
+    }
+    hoveredReplayTimeRef.current = null;
+    legendFollowsCrosshairRef.current = false;
     const latest = visibleCandles.at(-1);
-    if (!latest) return;
-    const format = (value: number) => value.toLocaleString('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    });
-    if (ohlcValuesRef.current) {
-      ohlcValuesRef.current.textContent = `O ${format(latest.open)}  H ${format(latest.high)}  L ${format(latest.low)}  C ${format(latest.close)}`;
+    // Update before paint even on fast steps. If the smooth animator
+    // starts in the parent layout effect, its first frame updates again.
+    if (latest && !(apiRef.current && showPaintedBarInLegend(apiRef.current, latest.time))) {
+      updateOhlcLegend(latest, visibleCandles.at(-2)?.close);
     }
-    if (volumeValueRef.current) {
-      volumeValueRef.current.textContent = `V ${Math.round(latest.volume).toLocaleString('cs-CZ')}`;
-    }
-    const previousClose = visibleCandles.at(-2)?.close;
-    if (!ohlcChangeRef.current || !Number.isFinite(previousClose)) return;
-    const change = latest.close - Number(previousClose);
-    const percent = Number(previousClose) !== 0 ? change / Number(previousClose) * 100 : 0;
-    const sign = change > 0 ? '+' : change < 0 ? '−' : '';
-    ohlcChangeRef.current.textContent = `${sign}${format(Math.abs(change))} (${sign}${Math.abs(percent).toFixed(2)}%)`;
-    ohlcChangeRef.current.style.color = change > 0
-      ? chartStyle.bullishStructure
-      : change < 0 ? chartStyle.bearishStructure : (isDark ? '#94a3b8' : '#64748b');
-  }, [isDark, replayActive, replayCursorTime, visibleCandles]);
+  }, [chartSettings.statusLine.volume, replayActive, replayCursorTime, showPaintedBarInLegend, updateOhlcLegend, visibleCandleLookup, visibleCandles]);
 
   // --- Promítnutí nastavení grafu do plátna ---------------------------------
   const chartSettingsOptions = useMemo(() => {
@@ -6021,6 +6088,10 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         timeVisible: true,
         secondsVisible: false,
         lockVisibleTimeRangeOnResize: true,
+        // Let the chart shift the current bar atomically with the series.
+        // Replacing a reserved whitespace slot is also a real replay step.
+        shiftVisibleRangeOnNewBar: replayActive && !centeredTradeView && !liveSeries,
+        allowShiftVisibleRangeOnWhitespaceReplacement: replayActive && !centeredTradeView && !liveSeries,
         tickMarkFormatter: (time: Time, tickMarkType: number) => chartAxisTickLabel(
           Number(time),
           tickMarkType,
@@ -6040,7 +6111,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         priceFormatter: chartPriceFormatter(symbol.precision, formatNqMnqTickPrice),
       },
     };
-  }, [canvasBackground, chartSettings, timeframe]);
+  }, [canvasBackground, centeredTradeView, chartSettings, liveSeries, replayActive, timeframe]);
 
   const appliedMarginRightRef = useRef<number | null>(null);
   useEffect(() => {
@@ -6198,6 +6269,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
     });
     futureAxisSeriesRef.current = series;
     return () => {
+      futureBufferRef.current = null;
       futureAxisSeriesRef.current = null;
       try { chart.removeSeries(series); } catch { /* graf už zmizel */ }
     };
@@ -6207,20 +6279,27 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   useEffect(() => {
     const series = futureAxisSeriesRef.current;
     if (!series) return;
-    const times = futureAxisTimes(
-      futureAxisLastTime,
-      timeframeMinutes(timeframe) * 60,
-      FUTURE_AXIS_BARS,
-    );
+    const interval = timeframeMinutes(timeframe) * 60;
+    const previous = futureBufferRef.current;
+    const next = replayActive && futureAxisLastTime !== undefined && interval > 0
+      ? replayAxisBuffer(previous, futureAxisLastTime, interval, FUTURE_AXIS_BARS) : null;
+    if (previous && next && next.end === previous.end && next.interval === previous.interval
+      && (next.last === previous.last || next.last === previous.last + interval)) {
+      futureBufferRef.current = next;
+      return;
+    }
+    const count = next ? (next.end - next.last) / interval : FUTURE_AXIS_BARS;
+    const times = futureAxisTimes(futureAxisLastTime, interval, count);
     try {
       series.setData(times.map(time => ({ time: time as UTCTimestamp })));
+      futureBufferRef.current = next;
     } catch {
       // Ref může na jeden commit ukazovat na sérii právě rušeného grafu
       // (remount při přepnutí timeframe/layoutu). Neošetřený throw tady
       // shazoval celý panel do error boundary; nový graf si osu budoucnosti
       // založí sám v efektu nad tím.
     }
-  }, [chartApiEpoch, futureAxisLastTime, timeframe]);
+  }, [chartApiEpoch, futureAxisLastTime, replayActive, timeframe]);
 
   /**
    * Pozice zrcadlené z jiného panelu si nesou jeho `intervalSeconds`, takže se
@@ -6465,6 +6544,14 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   const armOlderHistoryFromGesture = useCallback((event?: { target: EventTarget | null }) => {
     const target = event?.target;
     if (target instanceof Element && target.closest('button, input, select, textarea, [role="menu"], [role="dialog"], [role="checkbox"]')) return;
+    if (replayStartAnimationFrameRef.current !== null) {
+      window.cancelAnimationFrame(replayStartAnimationFrameRef.current);
+      replayStartAnimationFrameRef.current = null;
+      replayViewportTargetRef.current = null;
+      chartRootRef.current?.setAttribute('data-replay-start-transition', 'interrupted');
+    }
+    // A price-axis gesture supersedes the pending restoration after a step.
+    replayPriceRangeTargetRef.current = null;
     if (!olderHistoryLoadingRef.current) armOlderHistory(olderHistoryGateRef.current, candlesRef.current[0]?.time);
     pendingDataViewportRef.current = null;
     pendingVisibleRangeRef.current = null;
@@ -6502,8 +6589,26 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       data-htf-fvg-count={visibleHtfFvg ? renderedFvgs.htf.length : undefined}
       data-replay-structure-count={replayActive ? structureOverlayEvents.length : undefined}
       data-trade-box-locked="true"
-      onPointerDownCapture={armOlderHistoryFromGesture}
-      onPointerMoveCapture={handleManagedPositionPointerMove}
+      onPointerDownCapture={event => {
+        // Only a primary contact can start a chart gesture. Another finger
+        // may belong to a canceled drag on a floating control.
+        if (replayActive && event.pointerType === 'touch' && !event.isPrimary) return;
+        const choosing = replayActive && isTradeSelection(event.nativeEvent);
+        deferredTradePointerRef.current = choosing ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
+        if (!choosing) armOlderHistoryFromGesture(event);
+        if (replayActive && event.pointerType === 'touch') pointerClientRef.current = { x: event.clientX, y: event.clientY };
+      }}
+      onPointerMoveCapture={event => {
+        const start = deferredTradePointerRef.current;
+        if (start && event.buttons && event.pointerId === start.id
+          && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 5) {
+          deferredTradePointerRef.current = null;
+          armOlderHistoryFromGesture(event);
+        }
+        handleManagedPositionPointerMove(event);
+      }}
+      onPointerUpCapture={() => { deferredTradePointerRef.current = null; }}
+      onPointerCancelCapture={() => { deferredTradePointerRef.current = null; }}
       onPointerMove={event => {
         pointerClientRef.current = { x: event.clientX, y: event.clientY };
         if (event.pointerType !== 'touch') exactPointerClientRef.current = { x: event.clientX, y: event.clientY };
@@ -6516,7 +6621,8 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         // (crosshairMove bez bodu = konec sledování).
         if (event.pointerType === 'touch') return;
         pointerClientRef.current = null;
-        if (liveSeries && apiRef.current) {
+        if ((liveSeries || replayActive) && apiRef.current) {
+          hoveredReplayTimeRef.current = null;
           legendFollowsCrosshairRef.current = false;
           notifyLiveLegend(apiRef.current.controller);
         }
@@ -6814,7 +6920,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         isDark={isDark}
         onOpenSettings={() => setDrawingSettingsOpen(true)}
       />}
-      <div style={{ left: 'var(--chart-left-inset, 8px)', maxWidth: `calc(100% - ${phoneLayout ? 88 : 64}px - var(--chart-left-inset, 8px))`, transition: 'left 260ms cubic-bezier(.22,.61,.36,1)' }} className={`pointer-events-none absolute top-1.5 z-20 whitespace-nowrap text-[10px] ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+      <div data-chart-legend="" style={{ left: 'var(--chart-left-inset, 8px)', maxWidth: `calc(100% - ${phoneLayout ? 88 : 64}px - var(--chart-left-inset, 8px))`, transition: 'left 260ms cubic-bezier(.22,.61,.36,1)' }} className={`pointer-events-none absolute top-1.5 z-20 whitespace-nowrap text-[10px] ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
         <div className="flex h-4 min-w-0 items-center gap-1.5" aria-label="Instrument a timeframe grafu">
           {chartSettings.statusLine.symbolTitle && (
             <>
@@ -6825,9 +6931,13 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
             </>
           )}
           {chartSettings.statusLine.symbolDescription && !phoneLayout && (
-            <span className="truncate font-semibold">{instrumentLegend.name}</span>
+            <span data-instrument-name="" className="truncate font-semibold">{instrumentLegend.name}</span>
           )}
           <span className={`shrink-0 font-semibold ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>· {instrumentLegend.timeframe}</span>
+          {replayActive && visibleLevels && indicatorSettings.levels.showVwap
+            && liquidityLevels.vwap.length > 0 && liquidityLevels.vwap.at(-1)?.value == null && (
+              <span className="truncate text-[9px] font-medium" data-vwap-missing="">VWAP · chybí objem</span>
+            )}
           {(replayActive || replaySelecting) && (
             // Jako v TradingView: modrá ikona u symbolu, aby bylo vidět, že
             // graf neukazuje živá data, i když je replay panel odtažený jinam.
@@ -6840,7 +6950,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
           )}
         </div>
         {/* Malý graf na telefonu (deník dne, ~250 px): řádek OHLC by se tloukl se štítky úrovní. */}
-        <div hidden={hideOhlcLegend} className={`flex h-4 items-center gap-2 font-medium ${phoneLayout ? 'overflow-hidden' : ''} ${isDark ? 'text-slate-300' : 'text-slate-600'}`} aria-label="OHLC označené svíčky">
+        <div data-chart-ohlc="" hidden={hideOhlcLegend} className={`flex h-4 items-center gap-2 font-medium ${phoneLayout ? 'overflow-hidden' : ''} ${isDark ? 'text-slate-300' : 'text-slate-600'}`} aria-label="OHLC označené svíčky">
           <span ref={ohlcValuesRef} hidden={!chartSettings.statusLine.chartValues} />
           <span ref={ohlcChangeRef} hidden={!chartSettings.statusLine.barChangeValues} />
           {chartSettings.statusLine.volume && <span ref={volumeValueRef} />}

@@ -84,6 +84,9 @@ import {
   updatePositionBracket,
 } from '../services/backtestEngine';
 import { createBacktestCandleStore } from '../services/backtestCandleStore';
+import { executionTimeline } from '../services/backtestExecutionWindow';
+import { replayCutoff } from '../services/backtestRealizations';
+import { matchingReplayJournal } from '../services/backtestJournalScope';
 import { applyBacktestRewind, planBacktestRewind, type BacktestRewindPlan } from '../services/backtestRewind';
 import { createBacktestAnalyticsWorkerClient } from '../services/backtestAnalyticsWorkerClient';
 import { createBacktestClosedTradeEmitter } from '../services/backtestClosedTradeEmission';
@@ -602,6 +605,10 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     const ids = new Set(run.runtimeState.closedTrades.map(trade => trade.id));
     return journalTrades.filter(trade => trade.accountId === run.accountId && (trade.backtestRunId === run.id || ids.has(String(trade.id))));
   }, [journalTrades, run.accountId, run.id, run.runtimeState.closedTrades]);
+  const journalThrough = useMemo(() => matchingReplayJournal(run, run.runtimeState.closedTrades, journalTrades),
+    [journalTrades, run.accountId, run.id, run.executionSymbol, run.runtimeState.closedTrades]);
+  const chartHorizon = replayCutoff(run);
+  const chartJournalTrades = journalThrough(chartHorizon);
   const refreshInputsRef = useRef({ journalTrades: sessionJournalTrades, analyticsPreview, onTradeAnalyticsRefresh });
   refreshInputsRef.current = { journalTrades: sessionJournalTrades, analyticsPreview, onTradeAnalyticsRefresh };
   const refreshBusyRef = useRef(false);
@@ -646,7 +653,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     return () => { disposed = true; controller.abort(); window.clearTimeout(first); window.clearInterval(timer); };
   }, [analyticsWorker, loading]);
 
-  const revealedJournalTrades = useMemo(() => sessionJournalTrades.map(trade => {
+  const revealedJournalTrades = useMemo(() => chartJournalTrades.map(trade => {
     const preview = analyticsPreview[trade.id];
     const horizon = run.runtimeState.replay.cursorTime;
     if (preview && horizon !== null && preview.stamp.horizonTime <= horizon) {
@@ -659,7 +666,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         excursionAvailable: false, excursionComplete: false, executionPathComplete: false };
     }
     return trade;
-  }), [sessionJournalTrades, analyticsPreview, run.id, run.runtimeState.replay.cursorTime]);
+  }), [chartJournalTrades, analyticsPreview, run.id, run.runtimeState.replay.cursorTime]);
 
   // Kam by obchod došel s původním SL do konce dne — u vzatých z jejich analytiky,
   // u nevzatých stejným výpočtem nad odkrytými svíčkami.
@@ -862,6 +869,13 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const [toastSeen] = useState(() => seedBacktestToastSeen(initialRun.runtimeState));
   const [toasts, setToasts] = useState<TradeToast[]>([]);
   const { orders: runtimeOrders, fills: runtimeFills, closedTrades: runtimeClosedTrades } = run.runtimeState;
+  // Keep the execution index stable during replay, hover and ticket edits.
+  const fillsThrough = useMemo(() => executionTimeline(runtimeFills, run.id, run.executionSymbol, fill => fill.filledAt),
+    [runtimeFills, run.id, run.executionSymbol]);
+  const tradesThrough = useMemo(() => executionTimeline(runtimeClosedTrades, run.id, run.executionSymbol, trade => trade.exitTime),
+    [runtimeClosedTrades, run.id, run.executionSymbol]);
+  const chartFills = fillsThrough(chartHorizon);
+  const chartTrades = tradesThrough(chartHorizon);
   useEffect(() => {
     const fresh = backtestRuntimeToasts({ orders: runtimeOrders, fills: runtimeFills, closedTrades: runtimeClosedTrades }, toastSeen);
     if (fresh.length) setToasts(fresh);
@@ -1375,13 +1389,10 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     onChartOrder: input => startDraft(input.side, input.type, input.price, input.quantity),
     orderLines,
     managedPositionBoxes: managedBoxes,
-    fills: run.runtimeState.fills.filter(fill => fill.instrument === run.executionSymbol),
-    closedTrades: run.runtimeState.closedTrades.filter(trade => trade.instrument === run.executionSymbol),
+    fills: chartFills,
+    closedTrades: chartTrades,
     tagSuggestions,
-    journalTrades: revealedJournalTrades.filter(trade => (
-      trade.backtestRunId === run.id
-      || run.runtimeState.closedTrades.some(closed => closed.id === String(trade.id))
-    )),
+    journalTrades: revealedJournalTrades,
     onTradeRecalculate: recalculateTrade,
     onTradeReviewSave,
     onOrderLineChange: changeOrderLine,
@@ -1442,7 +1453,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         <LiveTradeToasts events={undefined} copierArmed={false} isDark={isDark} extra={toasts} placement={{ left: 68, bottom: 84 }} />
       </>
     ),
-  }), [astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
+  }), [chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
 
   const syntheticTrade = useMemo<Trade>(() => ({
     id: `backtest-${run.id}`,
@@ -1558,7 +1569,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         embedded={Boolean(scratch)}
       />
       {astra.surface}
-      {!scratch && <ReplayMentor priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
+      {!scratch && <ReplayMentor orderDockOpen={ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
         study={study}
         readCurrent={readMentorRun} interrupt={interruptMentor}
         mentorChart={mentorChart} sketchSink={sketchSink} point={point} clearPoint={clearMentorPoint} picking={picking}
@@ -1567,7 +1578,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         bars={mentorBars} minuteSources={candlesByRoot} open={mentorOpen} toggle={setMentorOpen}
         focus={(time, anchor) => decisionFocus.current?.(time, anchor)}
         skip={() => patchNotesUi({skip:true,plan:false,journal:false})} />}
-      {lastBox && !notesUi.journal && !notesUi.skip && !mentorOpen && <button title="Otevřít deník nevzatých obchodů" onClick={()=>patchNotesUi({journal:true})} className="fixed right-5 bottom-[150px] z-[120] rounded-xl border border-blue-400/30 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md" role="status">Nevzal · <span style={{color:lastBox.status==='tp'?'#65edc2':lastBox.status==='sl'?'#ff9b9b':'#bddcff'}}>{boxText(lastBox)}</span></button>}
+      {lastBox && !notesUi.journal && !notesUi.skip && !mentorOpen && <button data-replay-last-box="" data-order-docked={ticketOpen || undefined} title="Otevřít deník nevzatých obchodů" onClick={()=>patchNotesUi({journal:true})} className="fixed right-5 bottom-[150px] z-[120] rounded-xl border border-blue-400/30 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md" role="status">Nevzal · <span style={{color:lastBox.status==='tp'?'#65edc2':lastBox.status==='sl'?'#ff9b9b':'#bddcff'}}>{boxText(lastBox)}</span></button>}
       <BacktestSessionNotesLayer
         boxBars={candlesByRoot[run.executionSymbol]}
         boxResults={boxResults}
@@ -1709,10 +1720,13 @@ const BacktestTradingPanel: React.FC<TradingPanelProps> = ({ run, candle, isDark
         onClick={onToggleTicket}
         aria-label={ticketOpen ? 'Skrýt objednávku' : undefined}
         aria-expanded={ticketOpen}
+        data-order-toggle=""
         className={`flex h-[30px] shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[11px] font-extrabold ${ticketOpen
           ? isDark ? 'bg-white/10 text-white' : 'bg-slate-900/[0.06] text-slate-900'
           : 'bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-[0_6px_16px_-8px_#2563eb]'}`}
-      ><FoldAnchor place="order" />{ticketOpen ? <><PanelRightClose size={13} /><span>Skrýt<span data-ticket-detail> objednávku</span></span></> : <><PanelRightOpen size={13} />Objednávka</>}
+      >
+        <FoldAnchor place="order" />
+        {ticketOpen ? <><PanelRightClose size={13} /><span>Skrýt<span data-ticket-detail> objednávku</span></span></> : <><PanelRightOpen size={13} />Objednávka</>}
         {/* Se zavřeným panelem ukazuje tlačítko běžící pozici (jako LIVE). */}
         {!ticketOpen && position && <span className="rounded-[5px] bg-white/[0.18] px-1.5 py-px font-mono text-[10px] font-extrabold">
           {position.side === 'long' ? 'LONG' : 'SHORT'} {position.quantity}{position.openPnl != null ? ` · ${formatUsd(position.openPnl)}` : ''}

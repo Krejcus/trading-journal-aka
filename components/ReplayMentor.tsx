@@ -96,6 +96,7 @@ type Props = {
   owner: string | null;
   bars: readonly MentorBar[];
   minuteSources?: MinuteSources;
+  orderDockOpen?: boolean;
   dark: boolean;
   open: boolean;
   toggle: (value: boolean) => void;
@@ -348,6 +349,7 @@ export function ReplayMentor({
   owner,
   bars,
   minuteSources,
+  orderDockOpen,
   dark,
   open,
   toggle,
@@ -2430,7 +2432,7 @@ export function ReplayMentor({
   );
   if (picking)
     return (
-      <div className="rm-anchor">
+      <div className="rm-anchor" data-order-docked={orderDockOpen || undefined}>
         {callControls}
         <button
           className="rounded-full bg-blue-700 px-4 py-2 text-sm text-white shadow-xl"
@@ -2441,7 +2443,7 @@ export function ReplayMentor({
       </div>
     );
   return (
-    <div className="rm-anchor">
+    <div className="rm-anchor" data-order-docked={orderDockOpen || undefined}>
       <ReplayReflection
         suggest={(question) => {
           changeTab('chat');

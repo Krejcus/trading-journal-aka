@@ -1,4 +1,7 @@
 /** Pure market calculations shared by charts and analytics workers. No transport, auth or storage. */
+import { newYorkSessionHour } from './sessionCalendar';
+import { accumulateVwap, sessionVolume, sumMarketVolume } from './sessionVolume';
+
 /** Pevné timeframy (tabulky kontextu a okna grafu jsou laděné na ně). */
 export type BuiltinMarketTimeframe = '1m' | '5m' | '15m' | '30m' | '1h' | '4h' | '1d';
 /**
@@ -14,8 +17,17 @@ export interface MarketCandle {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** Price-only histories have no measured volume. Zero is a valid observation. */
+  volume: number | undefined;
 }
+
+// Some historical archives carry prices only. Unknown volume may be absent,
+// but a provided reading must be finite and non-negative.
+export const isValidMarketCandle = (bar: MarketCandle): boolean =>
+  !!bar && Number.isSafeInteger(bar.time) && Number.isFinite(bar.open) && Number.isFinite(bar.close)
+  && Number.isFinite(bar.high) && Number.isFinite(bar.low)
+  && bar.low <= Math.min(bar.open, bar.close) && bar.high >= Math.max(bar.open, bar.close)
+  && (bar.volume == null || (Number.isFinite(bar.volume) && bar.volume >= 0));
 
 export interface MarketCandleResponse {
   /** `tradingview` = předběžné svíčky z workeru, jen pro graf hodnocení do příchodu Databenta. */
@@ -32,7 +44,8 @@ export interface MarketCandleResponse {
 
 export interface IndicatorPoint {
   time: number;
-  value: number;
+  /** A gap in a curve, never a tradable price. */
+  value: number | null;
 }
 
 export interface MarketIndicators {
@@ -300,7 +313,7 @@ const appendAggregatedCandle = (
     high: Math.max(current.high, candle.high),
     low: Math.min(current.low, candle.low),
     close: candle.close,
-    volume: current.volume + candle.volume,
+    volume: sumMarketVolume(current.volume, candle.volume),
   };
 };
 
@@ -364,7 +377,7 @@ export function updateReplayAnalysisAccumulator(
         high: Math.max(prefixLast.high, previousFirst.high),
         low: Math.min(prefixLast.low, previousFirst.low),
         close: previousFirst.close,
-        volume: prefixLast.volume + previousFirst.volume,
+        volume: sumMarketVolume(prefixLast.volume, previousFirst.volume),
       };
       return {
         ...previous,
@@ -535,16 +548,10 @@ export function aggregateCandles(candles: MarketCandle[], timeframe: MarketTimef
     current.high = Math.max(current.high, candle.high);
     current.low = Math.min(current.low, candle.low);
     current.close = candle.close;
-    current.volume += candle.volume;
+    current.volume = sumMarketVolume(current.volume, candle.volume);
   }
   return result;
 }
-
-const nyParts = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York',
-  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit',
-  hourCycle: 'h23',
-});
 
 /**
  * Začátek svíčky timeframe pro čas v sekundách. Minuty, hodiny a den od otevření
@@ -556,18 +563,14 @@ export function timeframeBucketStart(unixSeconds: number, timeframe: MarketTimef
   const parsed = parseMarketTimeframe(timeframe);
   if (!parsed) return unixSeconds;
   if (parsed.unit === 'W' || parsed.unit === 'M') {
-    const day = tradingDayKey(unixSeconds);
-    const anchor = parsed.unit === 'W' ? weekKey(day) : `${day.slice(0, 7)}-01`;
+    const { day, week } = newYorkSessionHour(unixSeconds);
+    const anchor = parsed.unit === 'W' ? week : `${day.slice(0, 7)}-01`;
     return Date.parse(`${anchor}T00:00:00Z`) / 1_000 - 6 * 60 * 60;
   }
   return cmeBucketStart(unixSeconds, timeframeMinutes(timeframe));
 }
 
 /** Align intraday and daily bars to the CME equity-index session opening at 18:00 New York. */
-// Modern New York DST transitions coincide with UTC hour boundaries.
-// Cache the wall-clock hour, not every timestamp. Keep two bounded generations.
-let hours = new Map<number, number>();
-let previousHours = new Map<number, number>();
 function cmeBucketStart(unixSeconds: number, minutes: number): number {
   // New York has whole-hour offsets throughout modern CME history. These
   // intervals align identically in UTC even on a DST transition.
@@ -576,12 +579,7 @@ function cmeBucketStart(unixSeconds: number, minutes: number): number {
     return Math.floor(unixSeconds / span) * span;
   }
   const utcHour = Math.floor(unixSeconds / 3600);
-  let hour = hours.get(utcHour) ?? previousHours.get(utcHour);
-  if (hour === undefined) {
-    hour = Number(nyParts.formatToParts(new Date(utcHour * 3600000)).find(part => part.type === 'hour')!.value);
-    if (hours.size >= 32768) { previousHours = hours; hours = new Map(); }
-    hours.set(utcHour, hour);
-  }
+  const { hour } = newYorkSessionHour(unixSeconds);
   const elapsed = Math.floor(unixSeconds - utcHour * 3600);
   const minute = Math.floor(elapsed / 60);
   const second = elapsed % 60;
@@ -589,24 +587,6 @@ function cmeBucketStart(unixSeconds: number, minutes: number): number {
   const secondsIntoBucket = (minutesSinceSessionOpen % minutes) * 60 + second;
   return unixSeconds - secondsIntoBucket;
 }
-
-const tradingDayKey = (unixSeconds: number): string => {
-  const parts = Object.fromEntries(nyParts.formatToParts(new Date(unixSeconds * 1000)).map(p => [p.type, p.value]));
-  const year = Number(parts.year);
-  const month = Number(parts.month);
-  const day = Number(parts.day);
-  const hour = Number(parts.hour);
-  const shifted = new Date(Date.UTC(year, month - 1, day + (hour >= 18 ? 1 : 0)));
-  return shifted.toISOString().slice(0, 10);
-};
-
-const weekKey = (dayKey: string): string => {
-  const date = new Date(`${dayKey}T00:00:00Z`);
-  const day = date.getUTCDay();
-  const mondayOffset = day === 0 ? -6 : 1 - day;
-  date.setUTCDate(date.getUTCDate() + mondayOffset);
-  return date.toISOString().slice(0, 10);
-};
 
 type PeriodStats = { open: number; high: number; low: number };
 
@@ -626,21 +606,16 @@ export function calculateIndicators(candles: MarketCandle[]): MarketIndicators {
   let weekStats: PeriodStats | null = null;
   let previousDay: PeriodStats | undefined;
   let previousWeek: PeriodStats | undefined;
-  let weightedPrice = 0;
-  let weightedPriceSquared = 0;
-  let volume = 0;
+  let totals = sessionVolume();
 
   for (const candle of candles) {
-    const day = tradingDayKey(candle.time);
-    const week = weekKey(day);
+    const { day, week } = newYorkSessionHour(candle.time);
     if (day !== currentDay) {
       if (dayStats && currentDay) completedDays.set(currentDay, dayStats);
       previousDay = completedDays.get(Array.from(completedDays.keys()).at(-1) || '');
       currentDay = day;
       dayStats = { open: candle.open, high: candle.high, low: candle.low };
-      weightedPrice = 0;
-      weightedPriceSquared = 0;
-      volume = 0;
+      totals = sessionVolume();
     }
     if (week !== currentWeek) {
       if (weekStats && currentWeek) completedWeeks.set(currentWeek, weekStats);
@@ -654,18 +629,10 @@ export function calculateIndicators(candles: MarketCandle[]): MarketIndicators {
     weekStats!.high = Math.max(weekStats!.high, candle.high);
     weekStats!.low = Math.min(weekStats!.low, candle.low);
 
-    const typical = (candle.high + candle.low + candle.close) / 3;
-    const barVolume = Math.max(0, candle.volume);
-    weightedPrice += typical * barVolume;
-    weightedPriceSquared += typical * typical * barVolume;
-    volume += barVolume;
-    const vwap = volume > 0 ? weightedPrice / volume : typical;
-    const variance = volume > 0 ? Math.max(0, weightedPriceSquared / volume - vwap * vwap) : 0;
-    const deviation = Math.sqrt(variance);
-
-    output.vwap.push({ time: candle.time, value: vwap });
-    output.upperDeviation.push({ time: candle.time, value: vwap + deviation });
-    output.lowerDeviation.push({ time: candle.time, value: vwap - deviation });
+    const vwap = accumulateVwap(totals, candle);
+    output.vwap.push({ time: candle.time, value: vwap?.mean ?? null });
+    output.upperDeviation.push({ time: candle.time, value: vwap ? vwap.mean + vwap.deviation : null });
+    output.lowerDeviation.push({ time: candle.time, value: vwap ? vwap.mean - vwap.deviation : null });
     output.dayOpen.push({ time: candle.time, value: dayStats!.open });
     output.weekOpen.push({ time: candle.time, value: weekStats!.open });
     output.sessionHigh.push({ time: candle.time, value: dayStats!.high });

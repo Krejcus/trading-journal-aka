@@ -1,3 +1,6 @@
+import { replayCandleCountAt } from './chartReplay';
+import { timeframeBucketStart } from './marketDataCalculations';
+import { sumMarketVolume } from './sessionVolume';
 import { aggregateCandles, timeframeMinutes, type MarketCandle, type MarketTimeframe } from './marketData';
 
 /**
@@ -20,9 +23,8 @@ export const formingReplayBase = (
   if (!Number.isFinite(minutes) || minutes <= 1) return null;
   // Celý interval aktuálního baru se vejde do posledních `minutes` 1m svíček.
   const tail: MarketCandle[] = [];
-  for (let index = rawCandles.length - 1; index >= 0; index -= 1) {
+  for (let index = replayCandleCountAt(rawCandles, cursorTime) - 1; index >= 0; index -= 1) {
     const candle = rawCandles[index];
-    if (candle.time > cursorTime) continue;
     if (candle.time <= cursorTime - minutes * 60) break;
     tail.push(candle);
   }
@@ -34,15 +36,15 @@ export const formingReplayBar = (
   base: MarketCandle | null,
   partial: MarketCandle,
   timeframe: MarketTimeframe,
+  bucket = timeframeBucketStart(partial.time, timeframe),
 ): MarketCandle => {
-  const own = aggregateCandles([partial], timeframe)[0] ?? partial;
-  if (!base || base.time !== own.time) return own;
+  if (!base || base.time !== bucket) return partial.time === bucket ? partial : { ...partial, time: bucket };
   return {
     time: base.time,
     open: base.open,
     high: Math.max(base.high, partial.high),
     low: Math.min(base.low, partial.low),
     close: partial.close,
-    volume: base.volume + partial.volume,
+    volume: sumMarketVolume(base.volume, partial.volume),
   };
 };

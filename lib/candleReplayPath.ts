@@ -8,7 +8,7 @@
  * medvědí naopak). Konec je vždy skutečná svíčka.
  */
 
-export interface ReplayCandle { time: number; open: number; high: number; low: number; close: number; volume: number }
+export interface ReplayCandle { time: number; open: number; high: number; low: number; close: number; volume: number | undefined }
 /** Bod cesty: `at` = zlomek minuty 0–1, `price` = cena. */
 export interface PathPoint { at: number; price: number }
 
@@ -65,7 +65,7 @@ export function partialReplayCandle(candle: ReplayCandle, path: readonly PathPoi
     high = Math.max(high, price); low = Math.min(low, price);
     break;
   }
-  return { time: candle.time, open: candle.open, high, low, close: price, volume: candle.volume * t };
+  return { time: candle.time, open: candle.open, high, low, close: price, volume: candle.volume == null ? undefined : candle.volume * t };
 }
 
 /**

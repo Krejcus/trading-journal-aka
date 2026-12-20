@@ -5,6 +5,20 @@
   bottom: calc(65px + env(safe-area-inset-bottom));
   font-family: inherit;
 }
+/* The ticket has its own scroll surface. Read the already-known React flag.
+   A descendant :has() on the entire workspace forces layout on cursor moves. */
+@media (min-width: 760px) {
+  [data-order-docked]:is(.rm-anchor, [data-replay-last-box]) {
+    right: 320px;
+  }
+}
+/* The floating order ticket fills the phone viewport. Keep a pending
+   reflection mounted and reveal it again when the ticket closes. */
+@media (max-width: 759px) {
+  .rm-anchor[data-order-docked] :is(.at-reflect, .rs-following, .rm-hint) {
+    display: none;
+  }
+}
 .rm-stage,
 .rm-panel {
   height: min(542px, calc(100dvh - 138px - env(safe-area-inset-bottom)));

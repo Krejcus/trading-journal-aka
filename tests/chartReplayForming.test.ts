@@ -36,3 +36,24 @@ describe('formingReplayBar — rozpracovaný bar plynulého replaye', () => {
     expect(formingReplayBar(null, partial, '1m')).toEqual(partial);
   });
 });
+
+describe('smooth replay clock', () => {
+  it('finds the revealed prefix without reading every prefetched minute', () => {
+    const source = Array.from({ length: 100_000 }, (_, i) => minute(i, 100 + i));
+    let reads = 0;
+    const tracked = new Proxy(source, { get(target, prop, receiver) {
+      if (typeof prop === 'string' && /^\d+$/.test(prop)) reads++;
+      return Reflect.get(target, prop, receiver);
+    } });
+    const bar = formingReplayBase(tracked, source[52].time, '5m');
+    expect(bar).toEqual(aggregateCandles(source.slice(0, 53), '5m').at(-1));
+    expect(reads).toBeLessThan(32);
+    expect(formingReplayBase(tracked, START - 60, '5m')).toBeNull();
+  });
+
+  it('keeps missing volume unknown while drawing the current minute', () => {
+    const start = { ...minute(0, 100), volume: undefined };
+    expect(formingReplayBar(start, minute(1, 101), '5m').volume).toBeUndefined();
+    expect(formingReplayBar(start, minute(5, 102), '5m').volume).toBe(10);
+  });
+});

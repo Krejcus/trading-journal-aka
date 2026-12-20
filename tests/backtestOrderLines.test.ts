@@ -45,7 +45,9 @@ describe('backtest chart order lines', () => {
     // hned. Počítají se ale mimo `update` — uvnitř se při každé změně rozsahu
     // přepočítávaly celé znovu, což při scrollu zamrzlo hlavní vlákno.
     expect(source).toContain('useMemo(() => backtestExecutionMarkers(fills), [fills])');
-    expect(source).toContain('executionMarkersRef.current.flatMap');
+    expect(source).toContain('executionWindow(executionMarkers, timeframe');
+    expect(source).toContain('projection.markers(start, end');
+    expect(source).not.toContain('executionMarkersRef.current.flatMap');
     expect(source).toContain('context.setLineDash([2, 4])');
     expect(source).toContain('context.lineWidth = 0.75');
     expect(source).toContain('context.closePath()');

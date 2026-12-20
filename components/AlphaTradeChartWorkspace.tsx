@@ -1437,6 +1437,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
           {(context.tradingSettings.tradeLines || context.tradingSettings.executionMarkers) && chartApi && config.root === context.backtestSession?.executionInstrument && (context.backtestSession.fills?.length || context.backtestSession.closedTrades?.length) ? (
             <BacktestTradeExecutionsOverlay
               api={chartApi}
+              timeframe={config.timeframe}
               trades={context.backtestSession.closedTrades ?? []}
               fills={context.backtestSession.fills ?? []}
               isDark={context.isDark}
@@ -3572,7 +3573,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       {review && <div ref={reviewHeaderRef} className="shrink-0" />}
       <div data-glass-skip={replayGlass ? '' : undefined}
         className={`relative z-[660] shrink-0 flex items-center gap-1 ${replayGlass ? 'replay-top replay-strip' : `h-10 border-b ${toolbarSurface}`}`}>
-        {replayGlass && <ReplayStrip dark={isDark} height={38} />}
+        {replayGlass && <ReplayStrip />}
         <div className={`relative z-[120] flex h-full items-center gap-2 pl-2 pr-1 min-w-0 ${toolbarSurface}`}>
           <img
             src="/logos/at_logo_light_clean.png"
@@ -3861,7 +3862,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           {tradingPanel && (
             <div data-glass-skip={replayGlass ? '' : undefined}
               className={`absolute bottom-0 left-0 right-0 z-40 h-[44px] ${replayGlass ? 'replay-footer replay-strip' : `border-t ${isDark ? 'border-white/10 bg-[#0d1219]' : 'border-slate-200 bg-white'}`}`}>
-              {replayGlass && <ReplayStrip dark={isDark} height={39} />}
+              {replayGlass && <ReplayStrip />}
               {tradingPanel}
             </div>
           )}

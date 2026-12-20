@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-20 · Codex · Plynulost grafů Backtestu
+
+- Oddělené webové vydání na žádost uživatele. U tří panelů při přehrávání 10× trávil WebKit čas snímáním grafu pro průhledné ovládací prvky. Pevné pásy používají stávající CSS, kreslicí menu se aktivují až při použití.
+- Graf vyhledává svíčku pod kurzorem a viditelné obchody podle času. Nemá vracet hotový posun osy při dalším gestu. Časy svíček pro více intervalů sdílejí omezenou mezipaměť s testy přechodu letního času. Chybějící objem se liší od nuly.
+- Měření používá lokální testovací relace. Vydání nezahrnuje databázi, konfiguraci, brokera, soukromé archivy ani zápis do deníku. Výchozí verze pro případ návratu je `fa70cd3f`.
+
 ### 2026-12-20 — Codex · Replay Mentor v28 v běžném Backtestu
 
 - Schválený rozbor **Kresby Astry** běží ve workspace Replaye ve světlém i tmavém motivu. Pracuje nad odkrytou částí grafu k okamžiku rozhodnutí. K připnutí a opravám používá jen ověřené kandidáty. Při převinutí zpět se vrstva skryje. Objednávky, kopírka a služba Rithmic zůstávají oddělené.

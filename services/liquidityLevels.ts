@@ -1,3 +1,5 @@
+import { newYorkSessionHour, tradingDayKey } from './sessionCalendar';
+import { accumulateVwap, sessionVolume, type VolumeTotals } from './sessionVolume';
 import type { LevelsIndicatorSettings } from './chartIndicatorSettings';
 import type { IndicatorPoint, MarketCandle } from './marketData';
 
@@ -71,14 +73,10 @@ export interface LiquidityLevelsResult {
   dayContext: LiquidityDayContext;
 }
 
-const nyParts = new Intl.DateTimeFormat('en-US', {
-  timeZone: 'America/New_York', year: 'numeric', month: '2-digit', day: '2-digit',
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-});
+export { tradingDayKey };
 
 const formatters = new Map<string, Intl.DateTimeFormat>();
 const zonedPartsCache = new Map<string, ReturnType<typeof uncachedZonedParts>>();
-const tradingDayKeyCache = new Map<number, string>();
 const MAX_TIMEZONE_CACHE_ENTRIES = 200_000;
 
 function uncachedZonedParts(time: number, timeZone: string) {
@@ -111,24 +109,6 @@ const zonedParts = (time: number, timeZone: string) => {
   return value;
 };
 
-export const tradingDayKey = (time: number) => {
-  const cached = tradingDayKeyCache.get(time);
-  if (cached) return cached;
-  const value = Object.fromEntries(nyParts.formatToParts(new Date(time * 1000)).map(part => [part.type, part.value]));
-  const shifted = new Date(Date.UTC(+value.year, +value.month - 1, +value.day + (+value.hour >= 18 ? 1 : 0)));
-  const key = shifted.toISOString().slice(0, 10);
-  if (tradingDayKeyCache.size >= MAX_TIMEZONE_CACHE_ENTRIES) tradingDayKeyCache.clear();
-  tradingDayKeyCache.set(time, key);
-  return key;
-};
-
-const weekKey = (dayKey: string) => {
-  const date = new Date(`${dayKey}T00:00:00Z`);
-  const weekday = date.getUTCDay();
-  date.setUTCDate(date.getUTCDate() + (weekday === 0 ? -6 : 1 - weekday));
-  return date.toISOString().slice(0, 10);
-};
-
 const inSession = (hour: number, start: number, end: number) => start < end
   ? hour >= start && hour < end
   : hour >= start || hour < end;
@@ -159,7 +139,7 @@ const line = (
   };
 };
 
-type Period = { open: number; high: number; low: number; close: number; start: number; end: number; volume: number; pv: number; pv2: number };
+type Period = VolumeTotals & { open: number; high: number; low: number; close: number; start: number; end: number };
 
 const wilderAverage = (values: readonly number[], length: number): number | null => {
   if (values.length < length) return null;
@@ -216,16 +196,25 @@ const widthInAtr = (high: number | undefined, low: number | undefined, atr: numb
 
 export type SessionVwapBands = Pick<LiquidityLevelsResult, 'vwap' | 'upper1' | 'lower1' | 'upper2' | 'lower2'>;
 type VwapSettings = Pick<LevelsIndicatorSettings, 'dev1Multiplier' | 'dev2Multiplier'>;
+const appendBands = (bands: SessionVwapBands, sums: VolumeTotals, bar: MarketCandle, settings: VwapSettings) => {
+  const point = accumulateVwap(sums, bar);
+  const time = bar.time;
+  bands.vwap.push({ time, value: point?.mean ?? null });
+  bands.upper1.push({ time, value: point ? point.mean + point.deviation * settings.dev1Multiplier : null });
+  bands.lower1.push({ time, value: point ? point.mean - point.deviation * settings.dev1Multiplier : null });
+  bands.upper2.push({ time, value: point ? point.mean + point.deviation * settings.dev2Multiplier : null });
+  bands.lower2.push({ time, value: point ? point.mean - point.deviation * settings.dev2Multiplier : null });
+};
 // `prefix` = kopie hodnot barů před posledním dnem (ne odkazy): oprava baru na místě se pozná.
 export type SessionVwapState = { prefix: Float64Array; lastDayStart: number; dev1: number; dev2: number; bands: SessionVwapBands };
 const BAR_FIELDS = 6;
 const writeBar = (target: Float64Array, index: number, bar: MarketCandle) => {
   const at = index * BAR_FIELDS;
-  target[at] = bar.time; target[at + 1] = bar.open; target[at + 2] = bar.high; target[at + 3] = bar.low; target[at + 4] = bar.close; target[at + 5] = bar.volume;
+  target[at] = bar.time; target[at + 1] = bar.open; target[at + 2] = bar.high; target[at + 3] = bar.low; target[at + 4] = bar.close; target[at + 5] = bar.volume ?? NaN;
 };
 const sameBar = (source: Float64Array, index: number, bar: MarketCandle) => {
   const at = index * BAR_FIELDS;
-  return source[at] === bar.time && source[at + 1] === bar.open && source[at + 2] === bar.high && source[at + 3] === bar.low && source[at + 4] === bar.close && source[at + 5] === bar.volume;
+  return source[at] === bar.time && source[at + 1] === bar.open && source[at + 2] === bar.high && source[at + 3] === bar.low && source[at + 4] === bar.close && Object.is(source[at + 5], bar.volume ?? NaN);
 };
 
 /**
@@ -249,21 +238,12 @@ export function updateSessionVwap(previous: SessionVwapState | null, candles: re
     : { vwap: [], upper1: [], lower1: [], upper2: [], lower2: [] };
   let dayKey = from > 0 ? tradingDayKey(candles[from]?.time ?? 0) : '';
   let lastDayStart = from;
-  let volume = 0, pv = 0, pv2 = 0;
+  let totals = sessionVolume();
   for (let index = from; index < candles.length; index += 1) {
     const candle = candles[index]!;
     const nextDay = tradingDayKey(candle.time);
-    if (nextDay !== dayKey) { dayKey = nextDay; volume = 0; pv = 0; pv2 = 0; lastDayStart = index; }
-    const typical = (candle.high + candle.low + candle.close) / 3;
-    const v = Math.max(0, candle.volume);
-    volume += v; pv += typical * v; pv2 += typical * typical * v;
-    const mean = volume > 0 ? pv / volume : typical;
-    const deviation = Math.sqrt(volume > 0 ? Math.max(0, pv2 / volume - mean * mean) : 0);
-    bands.vwap.push({ time: candle.time, value: mean });
-    bands.upper1.push({ time: candle.time, value: mean + deviation * settings.dev1Multiplier });
-    bands.lower1.push({ time: candle.time, value: mean - deviation * settings.dev1Multiplier });
-    bands.upper2.push({ time: candle.time, value: mean + deviation * settings.dev2Multiplier });
-    bands.lower2.push({ time: candle.time, value: mean - deviation * settings.dev2Multiplier });
+    if (nextDay !== dayKey) { dayKey = nextDay; totals = sessionVolume(); lastDayStart = index; }
+    appendBands(bands, totals, candle, settings);
   }
   const prefix = new Float64Array(lastDayStart * BAR_FIELDS);
   for (let index = 0; index < lastDayStart; index += 1) writeBar(prefix, index, candles[index]!);
@@ -290,13 +270,11 @@ export function calculateLiquidityLevels(candles: MarketCandle[], settings: Leve
   const lower1: IndicatorPoint[] = [];
   const upper2: IndicatorPoint[] = [];
   const lower2: IndicatorPoint[] = [];
+  const bands = { vwap, upper1, lower1, upper2, lower2 };
   const dayStartIndices: number[] = [];
 
-  // weekKey (Date + ISO text) jen při změně obchodního dne, ne pro každou svíčku.
-  let nextWeek = '';
   candles.forEach((candle, index) => {
-    const nextDay = tradingDayKey(candle.time);
-    if (nextDay !== dayKey) nextWeek = weekKey(nextDay);
+    const { day: nextDay, week: nextWeek } = newYorkSessionHour(candle.time);
     if (nextDay !== dayKey) {
       if (day) days.push(day);
       dayKey = nextDay;
@@ -308,19 +286,9 @@ export function calculateLiquidityLevels(candles: MarketCandle[], settings: Leve
       week = nextWeek;
       weekPeriod = { open: candle.open, high: candle.high, low: candle.low, close: candle.close, start: index, end: index, volume: 0, pv: 0, pv2: 0 };
     }
-    const typical = (candle.high + candle.low + candle.close) / 3;
-    const volume = Math.max(0, candle.volume);
     day!.high = Math.max(day!.high, candle.high); day!.low = Math.min(day!.low, candle.low); day!.close = candle.close; day!.end = index;
-    day!.volume += volume; day!.pv += typical * volume; day!.pv2 += typical * typical * volume;
+    appendBands(bands, day!, candle, settings);
     weekPeriod!.high = Math.max(weekPeriod!.high, candle.high); weekPeriod!.low = Math.min(weekPeriod!.low, candle.low); weekPeriod!.close = candle.close; weekPeriod!.end = index;
-    const mean = day!.volume > 0 ? day!.pv / day!.volume : typical;
-    const variance = day!.volume > 0 ? Math.max(0, day!.pv2 / day!.volume - mean * mean) : 0;
-    const deviation = Math.sqrt(variance);
-    vwap.push({ time: candle.time, value: mean });
-    upper1.push({ time: candle.time, value: mean + deviation * settings.dev1Multiplier });
-    lower1.push({ time: candle.time, value: mean - deviation * settings.dev1Multiplier });
-    upper2.push({ time: candle.time, value: mean + deviation * settings.dev2Multiplier });
-    lower2.push({ time: candle.time, value: mean - deviation * settings.dev2Multiplier });
   });
   if (day) days.push(day);
   if (weekPeriod) weeks.push(weekPeriod);
@@ -427,7 +395,7 @@ export function calculateLiquidityLevels(candles: MarketCandle[], settings: Leve
     }
   }
 
-  const previousVwap = previousDay && previousDay.volume > 0 ? previousDay.pv / previousDay.volume : undefined;
+  const previousVwap = previousDay && previousDay.volume !== null && previousDay.volume > 0 ? previousDay.pv / previousDay.volume : undefined;
   if (settings.showPrevVwap) {
     const previousVwapLevel = line('pdVWAP', previousVwap, settings.vwapColor, settings.prevVwapWidth, settings.prevVwapStyle, currentDay.start, candles);
     if (previousVwapLevel && (previousVwapLevel.hits ?? 0) > 0) previousVwapLevel.swept = true;
@@ -474,7 +442,7 @@ export function calculateLiquidityLevels(candles: MarketCandle[], settings: Leve
     const gapAbs = Math.abs(gap ?? 0);
     const gapClass = gapAbs < .3 ? 'drobný' : gapAbs < .7 ? 'malý' : gapAbs < 1.2 ? 'střední' : 'VELKÝ';
     biasRows.push({ label: `Gap${rthIndex >= 0 ? '' : ' ~'}`, value: gap === undefined ? '—' : `${gap > 0 ? '▲ +' : '▼ '}${gap.toFixed(2)} ATR (${gapClass})`, tone: gap === undefined ? 'muted' : gap > 0 ? 'bull' : 'bear' });
-    const anchors: Array<[string, number | undefined]> = [['PDC', pdClose], ['ON MID', onHigh !== undefined && onLow !== undefined ? (onHigh + onLow) / 2 : undefined], ['PD MID', previousDay ? (previousDay.high + previousDay.low) / 2 : undefined], ['RTH Open', rthIndex >= 0 ? candles[rthIndex].open : undefined], ['pdVWAP', previousVwap], ['VWAP', vwap.at(-1)?.value]];
+    const anchors: Array<[string, number | undefined]> = [['PDC', pdClose], ['ON MID', onHigh !== undefined && onLow !== undefined ? (onHigh + onLow) / 2 : undefined], ['PD MID', previousDay ? (previousDay.high + previousDay.low) / 2 : undefined], ['RTH Open', rthIndex >= 0 ? candles[rthIndex].open : undefined], ['pdVWAP', previousVwap], ['VWAP', vwap.at(-1)?.value ?? undefined]];
     let bull = 0; let valid = 0;
     anchors.forEach(([label, price]) => {
       const above = price !== undefined && latest.close > price;
