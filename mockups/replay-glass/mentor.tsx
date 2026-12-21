@@ -215,14 +215,21 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     const leg = activeLeg(k);
     const m = mod(day.bars[cut()]);
     const inWin = (m >= 540 && m < 660) || (m >= 930 && m < 1020);
-    const p = replay.price;
-    const inFvg = leg.fvg ? p <= Math.max(leg.fvg.top, leg.fvg.bottom) + 2 && p >= Math.min(leg.fvg.top, leg.fvg.bottom) - 2 : false;
+    // Návrat do FVG = kterákoli svíčka po uzavření FVG na ni sáhla (ne jen „cena je ve FVG právě teď“).
+    let inFvg = false;
+    if (leg.fvg) {
+      const hi = Math.max(leg.fvg.top, leg.fvg.bottom), lo = Math.min(leg.fvg.top, leg.fvg.bottom);
+      for (let i = cut(); i >= day.dayStart && day.bars[i].time >= leg.fvg.c + 300; i--) {
+        const bar = day.bars[i];
+        if (bar.low <= hi + 1 && bar.high >= lo - 1) { inFvg = true; break; }
+      }
+    }
     const rows: [boolean, string][] = [
       [inWin, inWin ? 'Jsi v obchodním okně.' : 'Jsi mimo okno Londýn/NY.'],
       [!!leg.sweep, leg.sweep ? `Deviace ${leg.levelName} v ${clock(leg.sweep.time)}.` : `Deviace ${leg.levelName} zatím nebyla.`],
       [!!leg.back, leg.back ? `Návrat zpět přes level v ${clock(leg.back.time)}.` : 'Cena se ještě nevrátila zpět přes level.'],
       [!!leg.fvg, leg.fvg ? `5m FVG ${fmtPrice(leg.fvg.bottom)}–${fmtPrice(leg.fvg.top)}.` : 'FVG po deviaci zatím nevznikla.'],
-      [inFvg, inFvg ? 'Cena je teď ve FVG.' : 'Cena teď není ve FVG.'],
+      [inFvg, inFvg ? 'Cena se do FVG vrátila.' : 'Cena se do FVG ještě nevrátila.'],
       [!!leg.mss, leg.mss ? `Změna struktury na 1m v ${clock(leg.mss.time)}.` : 'Změna struktury na 1m zatím chybí.'],
     ];
     return { rows, ok: rows.every(r => r[0]), leg };
@@ -283,7 +290,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     }
     if (/vstup|vstoupit|beru|brat|\blong\b|\bshort\b|koupit|prodat|mam jit/.test(w)) {
       const c = checklist(k);
-      say({ text: <>Projela jsem tvůj checklist{c.ok ? '' : ' a něco chybí'}:{checklistText(c.rows)}<div className="mt-1.5">{c.ok ? 'Všechno sedí. Rozhodnutí je tvoje. Kde dáš SL?' : 'Podle tvých pravidel bych ještě čekala. Co tě láká vstoupit právě teď?'}</div></> }, 900);
+      say({ text: <>{c.ok ? 'Projela jsem tvůj checklist, všechno je splněné:' : `Projela jsem tvůj checklist. Chybí ${c.rows.filter(r => !r[0]).length} z ${c.rows.length}:`}{checklistText(c.rows)}<div className="mt-1.5">{c.ok ? 'Všechno sedí. Rozhodnutí je tvoje. Kde dáš SL?' : 'Podle tvých pravidel bych ještě čekala. Co tě láká vstoupit právě teď?'}</div></> }, 900);
       return;
     }
     if (/asi|level|range/.test(w)) {
