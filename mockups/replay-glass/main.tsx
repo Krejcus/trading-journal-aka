@@ -35,6 +35,7 @@ import { clock, fmtPrice, fmtR, fmtUsd, generateDay, POINT_VALUE, SUB, type Bar 
 import { DAILY_STOP_R, Replay, START_BALANCE, type OrderType, type Side, type Trade } from './engine';
 import { INDICATOR_DEFS, ReplayChart, type ActiveInd, type ChartHandle, type Hover, type LegendRow, type Overlays } from './Chart';
 import * as Icons from './toolIcons';
+import { MentorLayer, MentorPanel, useMentor } from './mentor';
 import '../../index.css';
 import './replay-glass.css';
 
@@ -113,12 +114,16 @@ function App() {
   const [now, setNow] = useState(Date.now());
   const [endOpen, setEndOpen] = useState(false);
   const [indOpen, setIndOpen] = useState(false);
-  const [tab, setTab] = useState<'trade' | 'session' | 'trades' | 'notes'>('trade');
+  const [tab, setTab] = useState<'astra' | 'trade' | 'session' | 'trades' | 'notes'>((params.get('tab') as never) || 'astra');
+  const hoverRef = useRef<Hover>(null);
+  const [picking, setPicking] = useState(false);
+  const [attach, setAttach] = useState<Bar | null>(null);
   const [panel, setPanel] = useState(true);
   const [tool, setTool] = useState<DrawingToolId | null>(null);
   const [locked, setLocked] = useState(false);
   const chartRef = useRef<ChartHandle | null>(null);
   const themeBtn = useRef<HTMLSpanElement>(null);
+  const mentor = useMentor({ replay, day, drawEngine, chart: chartRef, tf, setTf, setPlaying: p => setPlaying(p), hoverRef, light });
 
   useEffect(() => { document.documentElement.classList.toggle('light-theme', light); }, [light]);
   useEffect(() => { if (coolUntil <= Date.now()) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [coolUntil]);
@@ -310,10 +315,11 @@ function App() {
             overlays={overlays} setOverlays={setOverlays} lens={lens} setLens={setLens} onFit={() => chartRef.current?.fit()}
             onSnap={() => { chartRef.current?.snapshot(); toast.success('Snímek grafu uložen k obchodu', { description: 'Jen náhled: nic se nezapsalo.' }); }}
             panel={panel} setPanel={setPanel} wide={wide} />
-          <div className="relative min-h-0 flex-1">
+          <div className={`relative min-h-0 flex-1 ${picking ? 'astra-picking' : ''}`}
+            onClickCapture={e => { if (!picking) return; const h = hoverRef.current; if (h) { e.stopPropagation(); setAttach(h.bar); setPicking(false); setTab('astra'); setPanel(true); } }}>
             <ReplayChart replay={replay} tf={tfNum} overlays={overlays} indicators={indicators} light={light} lens={lens} drawEngine={drawEngine}
               onReady={h => { chartRef.current = h; }} onLegend={(rows, tops) => setLegend({ rows, tops })}
-              pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={setHover}>
+              pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHover(h); }}>
               <Legend bar={bar} prev={prevBar} hovering={!!hover} tf={tfLabel(tf)} rows={legend.rows} tops={legend.tops} light={light}
                 onToggle={name => setIndicators(l => l.map(i => (i.name === name ? { ...i, hidden: !i.hidden } : i)))}
                 onRemove={name => setIndicators(l => l.filter(i => i.name !== name))}
@@ -326,6 +332,8 @@ function App() {
                   <div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni do grafu: cena {ticket.type === 'limit' ? 'limitu' : 'stopu'}</div>
                 </div>
               )}
+              <MentorLayer api={mentor} chart={chartRef} light={light} />
+              {picking && <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
               <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum}
                 pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />
             </ReplayChart>
@@ -335,16 +343,17 @@ function App() {
         {/* ── Pravý panel ─────────────────────────────────────────────── */}
         <AnimatePresence initial={false}>
           {panelOpen && (
-            <motion.aside key="panel" initial={{ opacity: 0, x: 30, width: 0 }} animate={{ opacity: 1, x: 0, width: wide ? 352 : 'auto' }} exit={{ opacity: 0, x: 30, width: 0 }}
+            <motion.aside key="panel" initial={{ opacity: 0, x: 30, width: 0 }} animate={{ opacity: 1, x: 0, width: wide ? (tab === 'astra' ? 392 : 352) : 'auto' }} exit={{ opacity: 0, x: 30, width: 0 }}
               transition={{ type: 'spring', stiffness: 300, damping: 34 }} className="rail flex min-h-0 shrink-0 flex-col gap-3 lg:overflow-hidden">
               <GlassTabs aria-label="Panel" size="sm" value={tab} onValueChange={v => setTab(v)} className="w-full shrink-0 [&>*]:flex-1"
                 options={[
+                  { value: 'astra', label: <span className="inline-flex items-center gap-1">Astra{tab !== 'astra' && mentor.unread > 0 && <span className="astra-badge">{mentor.unread}</span>}</span> },
                   { value: 'trade', label: 'Obchod' },
                   { value: 'session', label: 'Session' },
                   { value: 'trades', label: <>Obchody{replay.trades.length ? <span className="ml-1 opacity-60">{replay.trades.length}</span> : null}</> },
                   { value: 'notes', label: <>Plán<span className={`ml-1 ${checks.every(Boolean) ? 'text-emerald-400' : 'opacity-60'}`}>{checks.filter(Boolean).length}/{RULES.length}</span></> },
                 ]} />
-              <div className="rail-scroll flex min-h-0 flex-1 flex-col gap-3 lg:overflow-y-auto lg:pb-2 lg:pr-0.5">
+              <div className={`rail-scroll flex min-h-0 flex-1 flex-col gap-3 lg:pb-2 lg:pr-0.5 ${tab === 'astra' ? '' : 'lg:overflow-y-auto'}`}>
                 <AnimatePresence initial={false}>
                   {guard && (
                     <motion.div key="guard" layout initial={{ opacity: 0, y: -12, scale: .97 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -12, scale: .97 }}>
@@ -355,7 +364,10 @@ function App() {
                 </AnimatePresence>
                 <AnimatePresence mode="popLayout" initial={false}>
                   <motion.div key={tab} initial={{ opacity: 0, y: 10, filter: 'blur(6px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(6px)' }}
-                    transition={{ duration: .22 }} className="flex flex-col gap-3">
+                    transition={{ duration: .22 }} className={`flex flex-col gap-3 ${tab === 'astra' ? 'min-h-0 flex-1' : ''}`}>
+                    {tab === 'astra' && <MentorPanel api={mentor} light={light} tf={tf} time={replay.time} hovering={hover ? clock(hover.bar.time) : null}
+                      drawings={drawEngine.getDrawings().length} position={replay.position ? `${replay.position.side} ${replay.position.qty}×` : 'bez pozice'}
+                      picking={picking} setPicking={setPicking} attach={attach} setAttach={setAttach} />}
                     {tab === 'trade' && (<>
                       <AnimatePresence mode="popLayout" initial={false}>
                         {replay.position ? (

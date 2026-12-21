@@ -186,7 +186,15 @@ const volColor = (b: Bar, lt: boolean) => (b.close >= b.open ? (lt ? 'rgba(5,150
 
 // ── Komponenta ──────────────────────────────────────────────────────────────
 type Chip = { key: string; kind: 'sl' | 'tp' | 'entry' | 'pending'; price: number; label: ReactNode; onMove?: (p: number) => void; onRemove?: () => void };
-export type ChartHandle = { drawing: DrawingController; fit: () => void; snapshot: () => string | null };
+export type ChartHandle = {
+  drawing: DrawingController; fit: () => void; snapshot: () => string | null;
+  /** Pro mentora: čas + cena → pixely v ploše grafu (null mimo obraz). */
+  toXY: (time: number, price: number) => { x: number; y: number } | null;
+  /** Pro mentora: přiblížit časový úsek (čas v sekundách, svíčky aktuálního rámce). */
+  zoom: (from: number, to: number) => void;
+  /** Změna výřezu (posun, zoom, nová data) → mentor přepočítá své značky. */
+  onView: (cb: () => void) => () => void;
+};
 
 export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pickPrice, onPick, onHover, onLegend, drawEngine, onReady, children }: {
   replay: Replay; tf: number; overlays: Overlays; indicators: ActiveInd[]; light: boolean; lens: boolean;
@@ -249,6 +257,30 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       drawing: a.draw,
       fit: () => { chart.timeScale().scrollToRealTime(); chart.priceScale('right').applyOptions({ autoScale: true }); },
       snapshot: () => { try { return chart.takeScreenshot().toDataURL('image/png'); } catch { return null; } },
+      toXY: (time, price) => {
+        const step = props.current.tf * 60;
+        const t = Math.floor(time / step) * step;
+        let x = chart.timeScale().timeToCoordinate(t as UTCTimestamp);
+        const bars = a.bars;
+        if (x === null && bars.length && t > bars[bars.length - 1].time) {
+          const lx = chart.timeScale().timeToCoordinate(bars[bars.length - 1].time as UTCTimestamp);
+          if (lx !== null) x = (lx + ((t - bars[bars.length - 1].time) / step) * chart.timeScale().options().barSpacing) as never;
+        }
+        const y = candles.priceToCoordinate(price);
+        return x === null || y === null ? null : { x, y };
+      },
+      zoom: (from, to) => {
+        const step = props.current.tf * 60;
+        const bars = a.bars;
+        if (!bars.length) return;
+        const last = bars[bars.length - 1].time;
+        chart.priceScale('right').applyOptions({ autoScale: true });
+        chart.timeScale().setVisibleRange({ from: Math.floor(from / step) * step as UTCTimestamp, to: Math.min(last, Math.floor(to / step) * step) as UTCTimestamp });
+      },
+      onView: cb => {
+        chart.timeScale().subscribeVisibleLogicalRangeChange(cb);
+        return () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(cb);
+      },
     });
     return () => { api.current = null; a.ind.destroy(); a.draw.destroy(); chart.remove(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps

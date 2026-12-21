@@ -93,3 +93,32 @@ html.light-theme .legend-row { background: rgba(255,255,255,.75); box-shadow: in
 .search-field-light { background: rgba(15,23,42,.05); box-shadow: inset 0 0 0 1px rgba(15,23,42,.08); }
 .rail-scroll { scrollbar-width: none; }
 .rail-scroll::-webkit-scrollbar { display: none; }
+
+/* ── Astra (mentor) ──────────────────────────────────────────────────── */
+.astra-orb { background: conic-gradient(from 210deg, #38bdf8, #a78bfa, #d946ef, #38bdf8); box-shadow: 0 6px 22px rgba(217,70,239,.45), inset 0 1px 0 rgba(255,255,255,.45); animation: astra-spin 9s linear infinite; }
+@keyframes astra-spin { to { filter: hue-rotate(40deg); } }
+.astra-live { width: 7px; height: 7px; border-radius: 9999px; background: #34d399; box-shadow: 0 0 0 3px rgba(52,211,153,.2); animation: guard 2s ease-in-out infinite; }
+.astra-me { background: linear-gradient(135deg, #6366f1, #a855f7 55%, #d946ef); box-shadow: 0 6px 18px rgba(168,85,247,.35); }
+.astra-chip { background: rgba(217,70,239,.12); color: #f0abfc; box-shadow: inset 0 0 0 1px rgba(217,70,239,.35); transition: background .2s, transform .15s; }
+.astra-chip:hover { background: rgba(217,70,239,.22); }
+.astra-chip:active { transform: scale(.96); }
+html.light-theme .astra-chip { color: #a21caf; background: rgba(217,70,239,.08); }
+.astra-tagline { background: linear-gradient(90deg, #38bdf8, #d946ef); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.astra-fresh { background: rgba(217,70,239,.14); box-shadow: inset 0 0 0 1px rgba(217,70,239,.4); animation: astra-in 1.2s ease-out; }
+@keyframes astra-in { from { box-shadow: inset 0 0 0 1px rgba(217,70,239,.9), 0 0 24px rgba(217,70,239,.5); } }
+.astra-badge { display: inline-grid; place-items: center; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 9999px; font-size: 10px; font-weight: 800; color: white; background: linear-gradient(135deg, #a855f7, #d946ef); animation: guard 1.6s ease-in-out infinite; }
+.astra-dot { width: 6px; height: 6px; border-radius: 9999px; background: #d946ef; animation: astra-bounce 1s ease-in-out infinite; }
+@keyframes astra-bounce { 0%, 80%, 100% { transform: translateY(0); opacity: .5; } 40% { transform: translateY(-4px); opacity: 1; } }
+.astra-picking, .astra-picking * { cursor: crosshair !important; }
+
+/* Značky Astry v grafu: vlastní barva, ať je jasné, co kreslila ona. */
+.astra-mark { position: absolute; border-radius: 6px; transform-origin: center; }
+.astra-zone { background: color-mix(in srgb, var(--astra) 10%, transparent); box-shadow: inset 0 0 0 1.5px var(--astra), 0 0 22px color-mix(in srgb, var(--astra) 35%, transparent); animation: astra-glow 2.4s ease-in-out infinite; }
+.astra-candle { box-shadow: 0 0 0 2px var(--astra), 0 0 18px color-mix(in srgb, var(--astra) 55%, transparent); border-radius: 5px; animation: astra-glow 1.6s ease-in-out infinite; }
+.astra-line { border-top: 2px dashed var(--astra); border-radius: 0; filter: drop-shadow(0 0 6px var(--astra)); }
+@keyframes astra-glow { 50% { opacity: .7; } }
+.astra-mark-label { position: absolute; left: 0; top: -22px; white-space: nowrap; padding: 2px 8px; border-radius: 9999px; font: 700 10.5px/16px Inter, system-ui, sans-serif; color: white; background: linear-gradient(135deg, #8b5cf6, #d946ef); box-shadow: 0 4px 12px rgba(0,0,0,.3); }
+.astra-line .astra-mark-label { top: -20px; }
+.astra-tag { position: absolute; left: 16px; top: 16px; padding: 1px 7px; border-radius: 9999px; font: 800 10px/15px Inter, system-ui, sans-serif; color: white; background: linear-gradient(135deg, #38bdf8, #d946ef); white-space: nowrap; box-shadow: 0 3px 10px rgba(0,0,0,.35); }
+.astra-bubble { position: absolute; left: 16px; top: 36px; max-width: 220px; width: max-content; padding: 6px 10px; border-radius: 12px; border-top-left-radius: 4px; font: 600 12px/1.35 Inter, system-ui, sans-serif; color: #fff; background: rgba(20, 16, 40, .82); backdrop-filter: blur(10px); box-shadow: inset 0 0 0 1px rgba(240,171,252,.45), 0 10px 30px rgba(0,0,0,.4); }
+html.light-theme .astra-bubble { background: rgba(255,255,255,.92); color: #1e1b4b; box-shadow: inset 0 0 0 1px rgba(192,38,211,.35), 0 10px 30px rgba(15,23,42,.18); }
