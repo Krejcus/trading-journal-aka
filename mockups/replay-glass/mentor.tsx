@@ -101,7 +101,9 @@ export function know(day: Day, cut: number): Know {
 }
 
 // ── Typy chatu a značek ─────────────────────────────────────────────────────
-export type Mark = { id: string; kind: 'zone' | 'candle' | 'line'; from: number; to: number; top: number; bottom: number; label?: string };
+export type Mark = { id: string; kind: 'zone' | 'candle' | 'line' | 'path'; from: number; to: number; top: number; bottom: number; label?: string; pts?: { time: number; price: number; label?: string }[] };
+/** Bublina přímo v grafu u vstupu nebo u levelu. Filip do ní může odpovědět. */
+export type Note = { id: string; time: number; price: number; tag: string; body: ReactNode; question?: ReactNode; topic: string; reply?: string; answer?: ReactNode };
 type Chip = { label: string; q: string };
 type Msg = { id: string; who: 'astra' | 'me'; text: ReactNode; at: number; chips?: Chip[]; tag?: string; attach?: string; card?: { plan: boolean; good: string; next: string; r: number } };
 type MemItem = { text: string; src: string; fresh?: boolean };
@@ -139,6 +141,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
   const [thinking, setThinking] = useState(false);
   const [memory, setMemory] = useState(MEMORY);
   const [memOpen, setMemOpen] = useState(false);
+  const [notes, setNotes] = useState<Note[]>([]);
   const [mayPause, setMayPause] = useState(true);
   const [unread, setUnread] = useState(0);
   const flags = useRef(new Set<string>());
@@ -169,8 +172,11 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
   }, [replay]);
 
   /** Ukázat v grafu: rámec, přiblížení, značky a kurzor. */
-  const show = useCallback((o: { tf?: string; from: number; to: number; marks: Mark[]; point?: { time: number; price: number }; bubble?: string }) => {
+  const hold = useRef(0); // vysvětlení vstupu má v grafu přednost před dalšími značkami
+  const show = useCallback((o: { tf?: string; from: number; to: number; marks: Mark[]; point?: { time: number; price: number }; bubble?: string; force?: boolean }) => {
+    if (!o.force && Date.now() < hold.current) return;
     const go = () => {
+      if (!o.force && Date.now() < hold.current) return;
       chart.current?.zoom(o.from, o.to);
       setMarks(o.marks);
       if (o.point) setCursor({ ...o.point, say: o.bubble, key: uid() });
@@ -238,6 +244,91 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
   const checklistText = (rows: [boolean, string][]) => (
     <ul className="mt-1.5 space-y-1">{rows.map(([ok, t]) => <li key={t} className="flex gap-2"><span className={ok ? 'text-emerald-400' : 'text-rose-400'}>{ok ? '✓' : '✗'}</span><span>{t}</span></li>)}</ul>
   );
+
+  /** Pojmenované úrovně do kurzoru (tvoje názvy: dHigh/dLow = dnešní extrémy). */
+  const levelsOf = (k: Know) => {
+    let dh = -Infinity, dl = Infinity;
+    for (let i = day.dayStart; i <= cut(); i++) { dh = Math.max(dh, day.bars[i].high); dl = Math.min(dl, day.bars[i].low); }
+    const raw: [string, number][] = [['Asie high', k.asia.hi], ['Asie low', k.asia.lo], ['PDH', k.pdh], ['PDL', k.pdl]];
+    if (k.london) raw.push(['high Londýna', k.london.hi], ['low Londýna', k.london.lo]);
+    raw.push(['dHigh', dh], ['dLow', dl]);
+    const out: [string, number][] = [];
+    for (const r of raw) if (Number.isFinite(r[1]) && !out.some(o => Math.abs(o[1] - r[1]) < 1)) out.push(r);
+    return out;
+  };
+
+  /** Bublina u vstupu: proč je obchod (ne)validní, co se mi nezdá a otázka. Vizuálně kroky v grafu. */
+  const pendSeen = useRef(new Map<number, 'long' | 'short'>());
+  const explainEntry = (o: { side: 'long' | 'short'; type: string; entry: number; sl: number; tp: number | null }) => {
+    const k = K();
+    const c = checklist(k);
+    const leg = c.leg;
+    const long = o.side === 'long';
+    const dirOk = leg.side === o.side;
+    const typ = o.type === 'limit' ? 'limit' : o.type === 'stop' ? 'stop příkaz' : 'vstup za market';
+    const now = day.bars[cut()].time;
+    const lv = levelsOf(k);
+    const ctx = leg.sweep && leg.extreme && dirOk
+      ? <>Vidím, že jsi dal {typ} {o.side} poté, co se odrážíme z první deviace <b>{leg.levelName}</b> ({pts(leg.extreme.depth)} {long ? 'pod' : 'nad'} levelem).</>
+      : leg.sweep ? <>Dáváš {typ} {o.side}, ale deviace {leg.levelName} ukazuje spíš na {leg.side}. Jdeš proti ní.</>
+      : <>Dáváš {typ} {o.side}, ale deviace {leg.levelName} ještě nebyla.</>;
+    const struct = leg.mss && dirOk
+      ? <> Změnili jsme strukturu (close přes {fmtPrice(leg.mss.level)} v {clock(leg.mss.time)}), takže je to <b className="text-emerald-400">validní obchod</b>.</>
+      : leg.back && dirOk ? <> Cena je zpět přes level, ale změna struktury na 1m ještě chybí. Zatím je to <b className="text-amber-400">předčasné</b>.</>
+      : <> Podle tvého setupu to <b className="text-rose-400">validní obchod není</b>.</>;
+    const nm = mod(day.bars[cut()]);
+    const outWin = !((nm >= 540 && nm < 660) || (nm >= 930 && nm < 1020));
+    const slBad = leg.extreme && dirOk && (long ? o.sl >= leg.extreme.price : o.sl <= leg.extreme.price);
+    const ahead = lv.filter(([, v]) => (long ? v > o.entry + 2 : v < o.entry - 2)).sort((a, b) => (long ? a[1] - b[1] : b[1] - a[1]));
+    const nearest = ahead[0];
+    const tpName = o.tp !== null ? lv.find(([, v]) => Math.abs(v - o.tp!) <= 3) : undefined;
+    const tpLabel = o.tp === null ? '' : tpName ? tpName[0] : fmtPrice(o.tp);
+    let question: ReactNode | undefined, topic = 'entry', tpOk: ReactNode = null;
+    if (o.tp === null) { question = <>Nemáš TP. Kde bys bral zisk a proč?</>; topic = 'tp-none'; }
+    else if (nearest && (long ? o.tp > nearest[1] + 3 : o.tp < nearest[1] - 3)) { question = <>Jenom proč dáváš TP na <b>{tpLabel}</b> a ne jen na nejbližší úroveň <b>{nearest[0]}</b> ({fmtPrice(nearest[1])})?</>; topic = 'tp-far'; }
+    else if (nearest && Math.abs(o.tp - nearest[1]) <= 3) tpOk = <> TP na {nearest[0]}, nejbližší likvidita. Sedí.</>;
+    else if (nearest) { question = <>TP máš ještě před nejbližší úrovní {nearest[0]} ({fmtPrice(nearest[1])}). Bereš jistotu dřív, nebo tam vidíš odpor?</>; topic = 'tp-early'; }
+    else { question = <>{long ? 'Nad' : 'Pod'} tebou nemám žádný level. Na co tvůj TP míří?</>; topic = 'tp-open'; }
+    if (!question && slBad) { question = <>SL máš před extrémem deviace ({fmtPrice(leg.extreme!.price)}). Proč ne za něj?</>; topic = 'sl'; }
+    const marks: Mark[] = [];
+    const candle = (t: number, label: string, id: string) => { const b = day.bars.find(x => x.time === t)!; marks.push({ id, kind: 'candle', from: t, to: t, top: b.high, bottom: b.low, label }); };
+    if (dirOk && leg.extreme) candle(leg.extreme.time, '1 deviace', 'e1');
+    if (dirOk && leg.back) candle(leg.back.time, '2 návrat', 'e2');
+    if (dirOk && leg.mss) candle(leg.mss.time, '3 změna struktury', 'e3');
+    if (o.tp !== null) marks.push({ id: 'tp', kind: 'line', from: now - 40 * 60, to: now + 50 * 60, top: o.tp, bottom: o.tp, label: `TP · ${tpLabel}` });
+    if (nearest && topic.startsWith('tp')) marks.push({ id: 'near', kind: 'line', from: now - 40 * 60, to: now + 50 * 60, top: nearest[1], bottom: nearest[1], label: `nejbližší · ${nearest[0]}` });
+    hold.current = Date.now() + 10000;
+    show({ force: true, tf: '1', from: Math.min(now - 30 * 60, (dirOk && leg.extreme ? leg.extreme.time : now) - 15 * 60), to: now + 25 * 60, marks, point: { time: now, price: o.entry } });
+    setNotes(list => [...list.filter(x => x.topic === 'done'), {
+      id: uid(), time: now, price: o.entry, tag: o.type === 'limit' ? 'Tvůj limit' : 'Tvůj vstup', topic,
+      body: <>{ctx}{struct}{outWin ? <> Jen pozor, jsi <b className="text-amber-400">mimo svoje okno</b> (Londýn 9–11, NY 15:30–17).</> : null}{slBad && topic !== 'sl' ? <> SL je ale před extrémem deviace, může tě vyhodit knot.</> : null}{tpOk}</>, question,
+    }]);
+    push({ who: 'astra', tag: o.type === 'limit' ? 'Tvůj limit' : 'Vstup', text: <>{ctx}{struct}{question ? <> {question}</> : tpOk}</> });
+    if (question) pause('Otázka k tvému vstupu');
+  };
+
+  const replyNote = useCallback((id: string, text: string) => {
+    if (!text.trim()) return;
+    const n = notes.find(x => x.id === id);
+    setNotes(list => list.map(x => (x.id === id ? { ...x, reply: text } : x)));
+    push({ who: 'me', text });
+    const lesson: Record<string, string> = {
+      'tp-far': 'TP za nejbližší úroveň', 'tp-early': 'TP před nejbližší úrovní', 'tp-none': 'Vstup bez TP', 'tp-open': 'TP bez levelu', sl: 'SL před extrémem deviace', scenario: 'Vstup u levelu', entry: 'Vstup',
+    };
+    const what = lesson[n?.topic ?? 'entry'] ?? 'Vstup';
+    setMemory(mem => {
+      const title = 'Struktura trhu (učím se od tebe)';
+      const item = { text: `${what}: „${text.trim()}“`, src: `replay 12. 11. · ${clock(n?.time ?? replay.time)}`, fresh: true };
+      return mem.some(s => s.title === title) ? mem.map(s => (s.title === title ? { ...s, items: [...s.items, item] } : s)) : [...mem, { title, items: [item] }];
+    });
+    setTimeout(() => {
+      const vs = n?.topic === 'tp-far' ? 'TP na nejbližší úrovni' : n?.topic === 'scenario' ? 'vstup podle šipky' : n?.topic === 'sl' ? 'SL za extrémem' : 'tvoje základní pravidlo';
+      const answer = <>Rozumím. Zapisuju si to jako tvoje pravidlo pro <b>{what.toLowerCase()}</b> a připínám k tomuhle místu v grafu. Příště ho v podobné situaci použiju sama. Po pár takových obchodech ti ukážu, jestli ti vychází líp než {vs}.</>;
+      setNotes(list => list.map(x => (x.id === id ? { ...x, answer } : x)));
+      push({ who: 'astra', tag: 'Uloženo do paměti', text: answer });
+    }, 900);
+  }, [notes, push, replay]);
+  const closeNote = (id: string) => (hold.current = 0, setNotes(list => list.filter(x => x.id !== id)));
 
   // ── Otázky v chatu ───────────────────────────────────────────────────────
   const answer = useCallback((q: string, attach?: Bar) => {
@@ -339,6 +430,29 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     for (const leg of [k.L, k.N]) {
       if (!leg) continue;
       const p = leg.side;
+      // Blížíme se k levelu: šipkou nakreslím, co musí cena udělat, aby byl vstup podle tebe validní.
+      const inWin = leg.side === 'long' ? m >= 540 && m < 660 : m >= 930 && m < 1020;
+      const ref = day.bars[i - 1]?.close ?? replay.price;
+      const dist = leg.side === 'long' ? ref - leg.level : leg.level - ref;
+      if (!leg.sweep && inWin && dist >= 0 && dist <= 30) once('near' + p, () => {
+        const t0 = day.bars[i].time, sgn = leg.side === 'long' ? -1 : 1, L0 = leg.level;
+        pause('Blížíme se k levelu');
+        setMarks([
+          { id: 'lvl', kind: 'line', from: t0 - 30 * 60, to: t0 + 30 * 60, top: L0, bottom: L0, label: leg.levelName },
+          { id: 'path', kind: 'path', from: t0, to: t0 + 24 * 60, top: L0, bottom: L0, pts: [
+            { time: t0, price: replay.price },
+            { time: t0 + 5 * 60, price: L0 + sgn * 7, label: `1 sebrat ${leg.levelName}` },
+            { time: t0 + 9 * 60, price: L0 - sgn * 3, label: `2 close zpět ${leg.side === 'long' ? 'nad' : 'pod'}` },
+            { time: t0 + 15 * 60, price: L0 - sgn * 14, label: '3 FVG + změna struktury' },
+            { time: t0 + 24 * 60, price: L0 - sgn * 32, label: `vstup ${leg.side}` },
+          ] },
+        ]);
+        setCursor({ time: t0 + 5 * 60, price: L0 + sgn * 7, key: uid() });
+        const body = <>Cena je {pts(dist)} od <b>{leg.levelName}</b> ({fmtPrice(L0)}). Aby byl {leg.side} podle tebe validní, potřebuju vidět: <b>1</b> sebrat level aspoň o pár bodů, <b>2</b> close zpět {leg.side === 'long' ? 'nad' : 'pod'} něj, <b>3</b> 5m FVG a změnu struktury na 1m. Teprve pak vstup. Nakreslila jsem ti to šipkou.</>;
+        setNotes(list => [...list.filter(x => x.topic === 'done'), { id: uid(), time: t0, price: L0, tag: 'Blížíme se k levelu', topic: 'scenario', body, question: <>Souhlasíš, nebo bys tady vstupoval jinak?</> }]);
+        push({ who: 'astra', tag: 'Blížíme se k levelu', text: body });
+      }, day.bars[i].time);
+      if (leg.sweep && flags.current.has('near' + p) && !flags.current.has('nearDone' + p)) { flags.current.add('nearDone' + p); setNotes(list => list.filter(x => x.topic !== 'scenario')); }
       if (leg.extreme && leg.sweep) once('sweep' + p, () => {
         pause('Deviace');
         showSweep(leg, 'Deviace');
@@ -383,15 +497,30 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
       }
       return true;
     });
+  }), [replay, day]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Obchody: kontroluje se při každé změně, i když replay stojí (vstup v pauze).
+  useEffect(() => replay.subscribe(() => {
     // Obchody: vstup, revenge, uzavření.
+    for (const pd of replay.pending) {
+      if (flags.current.has('pd' + pd.id)) continue;
+      flags.current.add('pd' + pd.id);
+      pendSeen.current.set(pd.id, pd.side);
+      const d = pd.side === 'long' ? 1 : -1;
+      explainEntry({ side: pd.side, type: pd.type, entry: pd.price, sl: pd.price - d * pd.slPts, tp: pd.tpPts ? pd.price + d * pd.tpPts : null });
+    }
     const pos = replay.position;
     if (pos && !flags.current.has('pos' + pos.openTime)) {
       flags.current.add('pos' + pos.openTime);
-      const c = checklist(k);
       const revenge = replay.time - lastLoss.current < 3 * 60;
-      const slOk = c.leg.extreme && (pos.side === 'long' ? pos.sl < c.leg.extreme.price : pos.sl > c.leg.extreme.price);
+      // Vyplněný limit/stop: příkaz, který jsme už vysvětlili a teď zmizel z čekajících.
+      const live = new Set(replay.pending.map(p => p.id));
+      const filled = [...pendSeen.current.entries()].find(([id, p]) => !live.has(id) && p === pos.side);
+      if (filled) pendSeen.current.delete(filled[0]);
+      const fromPending = !!filled;
       if (revenge) say({ tag: 'Revenge?', text: <>Vstoupil jsi necelé 3 minuty po ztrátě. V tvých datech jsou takové vstupy výrazně horší. Je to tvůj setup, nebo chceš ztrátu hned vrátit? Klidně si dej minutu, pozici hlídám.</>, chips: [{ label: 'Je to setup', q: 'Mám teď vstoupit?' }] }, 400);
-      else say({ tag: 'Vstup', text: <>Vidím {pos.side === 'long' ? 'long' : 'short'} {pos.qty}× za {fmtPrice(pos.entry)}. {c.ok ? 'Checklist je celý splněný.' : `Z checklistu chybí ${c.rows.filter(r => !r[0]).length} ${c.rows.filter(r => !r[0]).length === 1 ? 'bod' : 'body'}, označím obchod jako mimo plán.`} {slOk ? 'SL je za extrémem deviace, správně.' : c.leg.extreme ? 'SL není za extrémem deviace. Je to záměr?' : ''}</> }, 400);
+      else if (fromPending) say({ tag: 'Vyplněno', text: <>Tvůj limit se vyplnil za {fmtPrice(pos.entry)}. Pozici hlídám.</> }, 300);
+      else explainEntry({ side: pos.side, type: 'market', entry: pos.entry, sl: pos.sl, tp: pos.tp });
     }
     const n = replay.trades.length;
     if (n && !flags.current.has('tr' + n)) {
@@ -515,8 +644,8 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     return () => clearInterval(t);
   }, [hoverRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const clearMarks = () => { setMarks([]); setCursor(null); };
-  return { msgs, marks, cursor, thinking, memory, setMemory, memOpen, setMemOpen, mayPause, setMayPause, ask, chip, clearMarks, unread, setUnread, light };
+  const clearMarks = () => { setMarks([]); setCursor(null); setNotes([]); };
+  return { msgs, marks, cursor, thinking, memory, setMemory, memOpen, setMemOpen, mayPause, setMayPause, ask, chip, clearMarks, unread, setUnread, light, notes, replyNote, closeNote };
 }
 export type MentorApi = ReturnType<typeof useMentor>;
 
@@ -525,12 +654,12 @@ export function MentorLayer({ api, chart, light }: { api: MentorApi; chart: Reac
   const [, force] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!api.marks.length && !api.cursor) return;
+    if (!api.marks.length && !api.cursor && !api.notes.length) return;
     let raf = 0;
     const loop = () => { force(n => n + 1); raf = requestAnimationFrame(loop); };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [api.marks, api.cursor]);
+  }, [api.marks, api.cursor, api.notes]);
   const h = chart.current;
   const [bubble, setBubble] = useState<string | undefined>();
   useEffect(() => {
@@ -545,7 +674,33 @@ export function MentorLayer({ api, chart, light }: { api: MentorApi; chart: Reac
   const cur = api.cursor && h.toXY(api.cursor.time, api.cursor.price);
   return (
     <div ref={box} className="pointer-events-none absolute inset-0 z-[6] overflow-hidden">
-      {api.marks.map(m => {
+      {api.marks.some(m => m.kind === 'path') && (
+        <svg className="absolute inset-0 h-full w-full overflow-visible">
+          <defs><marker id="astra-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill={stroke} /></marker></defs>
+          {api.marks.filter(m => m.kind === 'path' && m.pts).map(m => {
+            const xy = m.pts!.map(p => ({ ...p, ...(h.toXY(p.time, p.price) ?? { x: NaN, y: NaN }) })).filter(p => Number.isFinite(p.x));
+            if (xy.length < 2) return null;
+            const d = xy.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+            return (
+              <g key={m.id}>
+                <motion.path d={d} fill="none" stroke={stroke} strokeWidth={2.2} strokeDasharray="7 5" strokeLinecap="round" strokeLinejoin="round" markerEnd="url(#astra-arrow)"
+                  initial={{ pathLength: 0, opacity: 0 }} animate={{ pathLength: 1, opacity: 1 }} transition={{ duration: 1.6, ease: 'easeInOut' }} className="astra-path" />
+                {xy.map((p, i) => <motion.circle key={i} cx={p.x} cy={p.y} r={i === xy.length - 1 ? 0 : 3.5} fill={stroke} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .3 + i * .3 }} />)}
+              </g>
+            );
+          })}
+        </svg>
+      )}
+      {api.marks.filter(m => m.kind === 'path' && m.pts).flatMap(m => m.pts!.map((p, i) => {
+        const q = h.toXY(p.time, p.price);
+        if (!q || !p.label) return null;
+        const left = q.x + 150 > W;
+        return (
+          <motion.span key={m.id + i} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .3 + i * .3 }}
+            className="astra-step" style={{ left: left ? undefined : q.x + 8, right: left ? W - q.x + 8 : undefined, top: q.y - 22, ['--astra' as never]: stroke }}>{p.label}</motion.span>
+        );
+      }))}
+      {api.marks.filter(m => m.kind !== 'path').map(m => {
         const a = h.toXY(m.from, m.top), b = h.toXY(m.to, m.bottom);
         if (!a || !b) return null;
         const pad = m.kind === 'candle' ? 7 : 0;
@@ -558,6 +713,22 @@ export function MentorLayer({ api, chart, light }: { api: MentorApi; chart: Reac
           </motion.div>
         );
       })}
+      <AnimatePresence>
+        {api.notes.map(n => {
+          const q = h.toXY(n.time, n.price);
+          if (!q) return null;
+          const Hh = box.current?.clientHeight ?? 600;
+          const w = Math.min(330, W - 24);
+          const x = api.marks.some(m => m.kind === 'candle') ? 12 : Math.max(12, Math.min(q.x - w - 26 < 12 ? q.x + 26 : q.x - w - 26, W - w - 12));
+          // Ve spodní půlce roste bublina nahoru, ať nezakryje přehrávač ani nevyleze z grafu.
+          // Bublina jde do té půlky grafu, kde nejsou značky příběhu (svíčky deviace, návratu…).
+          const ys = api.marks.filter(m => m.kind === 'candle').map(m => h.toXY(m.from, (m.top + m.bottom) / 2)?.y).filter((v): v is number => v !== undefined);
+          const low = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length < Hh / 2 : q.y > Hh / 2;
+          const story = ys.length > 0;
+          const y = low ? Math.max(96, Hh - q.y + 18) : story ? 96 : Math.max(12, q.y - 40);
+          return <NoteBubble key={n.id} n={n} x={x} y={y} low={low} w={w} anchor={q} light={light} api={api} />;
+        })}
+      </AnimatePresence>
       {cur && (
         <motion.div className="absolute left-0 top-0" initial={false} animate={{ x: cur.x - 3, y: cur.y - 2 }} transition={{ type: 'spring', stiffness: 120, damping: 18, mass: 0.9 }}>
           <svg width="22" height="22" viewBox="0 0 24 24" className="astra-pointer drop-shadow-lg"><path d="M3 2l7.5 19 2.6-7.9L21 10.5z" fill="url(#ag)" stroke="white" strokeWidth="1.4" strokeLinejoin="round" /><defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#38bdf8" /><stop offset="1" stopColor="#d946ef" /></linearGradient></defs></svg>
@@ -570,6 +741,50 @@ export function MentorLayer({ api, chart, light }: { api: MentorApi; chart: Reac
         </motion.div>
       )}
     </div>
+  );
+}
+
+function NoteBubble({ n, x, y, low, w, anchor, light, api }: { n: Note; x: number; y: number; low: boolean; w: number; anchor: { x: number; y: number }; light: boolean; api: MentorApi }) {
+  const [draft, setDraft] = useState('');
+  const [min, setMin] = useState(false);
+  const send = () => { if (!draft.trim()) return; api.replyNote(n.id, draft.trim()); setDraft(''); };
+  const ax = anchor.x < x ? x : x + w;
+  const el = useRef<HTMLDivElement>(null);
+  const [hgt, setHgt] = useState(200);
+  useEffect(() => { if (el.current) setHgt(el.current.offsetHeight); });
+  const Hh = (el.current?.parentElement?.clientHeight ?? 600);
+  const ly = low ? Hh - y - Math.min(hgt, 60) / 2 : y + 22;
+  return (
+    <>
+      <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"><line x1={anchor.x} y1={anchor.y} x2={ax} y2={ly} stroke={light ? '#c026d3' : '#f0abfc'} strokeWidth={1.4} strokeDasharray="3 4" /><circle cx={anchor.x} cy={anchor.y} r={4} fill={light ? '#c026d3' : '#f0abfc'} /></svg>
+      <motion.div initial={{ opacity: 0, scale: .92, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .95 }} transition={{ type: 'spring', stiffness: 260, damping: 24 }}
+        className={`astra-note pointer-events-auto absolute ${light ? 'astra-note-light' : ''}`} ref={el} style={low ? { left: x, bottom: y, width: w } : { left: x, top: y, width: w }} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
+        <div className="flex items-center gap-2">
+          <div className="astra-orb grid size-6 shrink-0 place-items-center rounded-full"><Sparkles className="size-3 text-white" /></div>
+          <span className="astra-note-tag">{n.tag}</span>
+          <span className="flex-1" />
+          <button aria-label={min ? 'Rozbalit' : 'Sbalit'} onClick={() => setMin(!min)} className="opacity-60 hover:opacity-100 text-[11px] font-bold">{min ? '▾' : '▴'}</button>
+          <button aria-label="Zavřít" onClick={() => api.closeNote(n.id)} className="opacity-60 hover:opacity-100"><X className="size-3.5" /></button>
+        </div>
+        {!min && (
+          <>
+            <div className="mt-1.5 text-[12.5px] leading-snug">{n.body}</div>
+            {n.question && <div className="astra-note-q mt-2 text-[12.5px] font-semibold leading-snug">{n.question}</div>}
+            {n.reply && <div className="astra-note-me mt-2 text-[12px]">{n.reply}</div>}
+            {n.answer && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 text-[12px] leading-snug">{n.answer}</motion.div>}
+            {n.reply && !n.answer && <div className="mt-2 flex gap-1"><span className="astra-dot" /><span className="astra-dot" /><span className="astra-dot" /></div>}
+            {n.question && !n.reply && (
+              <div className="mt-2 flex items-end gap-1.5">
+                <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={2} placeholder="Vysvětli mu to… (učí se z toho)"
+                  onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
+                  className="astra-note-input min-w-0 flex-1 resize-none" />
+                <button onClick={send} disabled={!draft.trim()} className="astra-note-send" aria-label="Odeslat">↑</button>
+              </div>
+            )}
+          </>
+        )}
+      </motion.div>
+    </>
   );
 }
 
