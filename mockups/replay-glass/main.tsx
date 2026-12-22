@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, Star, Target, Trash2, X, Rewind } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, GripVertical, Star, Target, Trash2, X, Rewind } from 'lucide-react';
 import { DrawingEngine, type DrawingToolId } from '@getcandlekit/charts';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassButtonGroupText } from '../../components/liquid-glass/glass-button-group';
@@ -101,6 +101,8 @@ function App() {
   const light = theme === 'light';
   const [tf, setTf] = useState<string>(params.get('tf') || '5');
   const [speed, setSpeed] = useState<string>('5');
+  // Interval přehrávání: o kolik se posune šipka i jedna „vteřina“ přehrávání. Auto = timeframe grafu.
+  const [stepTf, setStepTf] = useState<string>('auto');
   const [playing, setPlaying] = useState(false);
   const [lens, setLens] = useState(false);
   const [pauseOnFill, setPauseOnFill] = useState(true);
@@ -156,7 +158,7 @@ function App() {
     if (!playing) return;
     let raf = 0, last = performance.now(), acc = 0;
     const loop = (t: number) => {
-      acc += ((t - last) / 1000) * Number(speed) * SUB;
+      acc += ((t - last) / 1000) * Number(speed) * SUB * Number(stepTf === 'auto' ? tf : stepTf);
       last = t;
       const n = Math.floor(acc);
       if (n > 0) { acc -= n; if (!replay.advance(n)) { setPlaying(false); return; } }
@@ -164,9 +166,10 @@ function App() {
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, replay]);
+  }, [playing, speed, stepTf, tf, replay]);
 
   const tfNum = Number(tf);
+  const stepNum = stepTf === 'auto' ? tfNum : Number(stepTf);
   const cooling = coolUntil > now;
   const submit = useCallback((side?: Side, type?: OrderType) => {
     const t = { ...ticket, side: side ?? ticket.side, type: type ?? ticket.type };
@@ -196,8 +199,8 @@ function App() {
       }
       if (e.metaKey || e.ctrlKey) return;
       if (e.key === ' ') { e.preventDefault(); setPlaying(p => !p); }
-      else if (e.key === 'ArrowRight') { e.preventDefault(); replay.stepBar(tfNum); }
-      else if (e.key === 'ArrowLeft') { e.preventDefault(); replay.back(tfNum); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); replay.stepBar(stepNum); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); replay.back(stepNum); }
       else if (k === 'b') submit('long', 'market');
       else if (k === 's') submit('short', 'market');
       else if (k === 'x') replay.flatten();
@@ -373,9 +376,9 @@ function App() {
               <MentorLayer api={mentor} chart={chartRef} />
               {picking && <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
             </ReplayChart>
-          </div>
-          <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum}
+          <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum} stepTf={stepTf} setStepTf={setStepTf}
               pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />
+          </div>
         </section>
 
         {/* ── Pravý panel ─────────────────────────────────────────────── */}
@@ -465,7 +468,7 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
 }) {
   const sep = <div className="mx-0.5 h-5 w-px shrink-0 bg-current opacity-15" />;
   return (
-    <div className={`chart-toolbar relative z-20 flex items-center gap-1.5 ${inline ? 'min-w-0 flex-1 !shadow-none' : `h-12 shrink-0 flex-wrap px-2 ${light ? 'chart-toolbar-light' : ''}`}`}>
+    <div className={`chart-toolbar relative z-20 flex items-center gap-1.5 ${inline ? 'min-w-0 flex-1 !shadow-none' : `min-h-12 shrink-0 flex-wrap px-2 py-1.5 ${light ? 'chart-toolbar-light' : ''}`}`}>
       <GlassMenu>
         <GlassMenuTrigger aria-label="Instrument" className="!h-8 !px-3 text-[13px] font-bold">MNQ<ChevronDown className="size-3.5 opacity-60" /></GlassMenuTrigger>
         <GlassMenuContent align="start" className="min-w-64">
@@ -634,8 +637,8 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
 }
 
 // ── Replay lišta (kompaktní, dole v grafu) ──────────────────────────────────
-function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, pauseOnFill, setPauseOnFill }: {
-  replay: Replay; light: boolean; playing: boolean; setPlaying: (f: (p: boolean) => boolean) => void; speed: string; setSpeed: (s: string) => void; tf: number;
+function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, stepTf, setStepTf, pauseOnFill, setPauseOnFill }: {
+  replay: Replay; light: boolean; playing: boolean; setPlaying: (f: (p: boolean) => boolean) => void; speed: string; setSpeed: (s: string) => void; tf: number; stepTf: string; setStepTf: (s: string) => void;
   pauseOnFill: boolean; setPauseOnFill: (v: boolean) => void;
 }) {
   const t = replay.time;
@@ -643,13 +646,38 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, pa
   const start = replay.day.replayStart - 1, end = replay.day.bars.length - 1;
   const pct = ((replay.idx - start) / (end - start)) * 100;
   const go = (h: number, m: number) => jumpTo(replay, h, m);
+  const step = stepTf === 'auto' ? tf : Number(stepTf);
+  // Panel jde přetáhnout za úchyt; drží se uvnitř grafu a pozici si pamatuje.
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ x: number; y: number }>(() => { try { return JSON.parse(localStorage.getItem('replay-preview:bar') ?? '') as { x: number; y: number }; } catch { return { x: 0, y: 0 }; } });
+  const clamp = (x: number, y: number) => {
+    const el = box.current, host = el?.offsetParent as HTMLElement | null;
+    if (!el || !host) return { x, y };
+    const mx = Math.max(0, (host.clientWidth - el.offsetWidth) / 2 - 4), up = Math.max(0, host.clientHeight - el.offsetHeight - 40);
+    return { x: Math.min(mx, Math.max(-mx, x)), y: Math.min(32, Math.max(-up, y)) };
+  };
+  const drag = (e: React.PointerEvent) => {
+    e.preventDefault();
+    const from = { x: e.clientX - pos.x, y: e.clientY - pos.y };
+    let last = pos;
+    const move = (ev: PointerEvent) => { last = clamp(ev.clientX - from.x, ev.clientY - from.y); setPos(last); box.current?.querySelector('[data-glass-host]')?.dispatchEvent(new Event('glass-measure')); };
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); try { localStorage.setItem('replay-preview:bar', JSON.stringify(last)); } catch { /* jen pohodlí */ } };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+  };
+  useEffect(() => {
+    const fit = () => setPos(p => clamp(p.x, p.y));
+    fit(); addEventListener('resize', fit);
+    return () => removeEventListener('resize', fit);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className={`chart-foot relative z-10 flex flex-none justify-center px-2 py-1.5 ${light ? 'chart-foot-light' : ''}`}>
-      <GlassCard live tint={light ? 0.74 : 0.62} blur={14} className="replay-bar pointer-events-auto relative !rounded-full px-1 py-1">
+    <div ref={box} className="pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto w-fit max-w-full" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
+      <GlassCard live tint={light ? 0.74 : 0.62} blur={14} className="replay-bar pointer-events-auto relative !rounded-full px-1 py-0.5">
         <div className="absolute inset-x-5 top-0 h-[2px] overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full bg-violet-400 transition-[width] duration-200" style={{ width: `${pct}%` }} /></div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-0.5 [&_button]:!h-7">
+          <button type="button" aria-label="Přesunout přehrávač" title="Přetáhni panel" onPointerDown={drag} className="grid w-5 shrink-0 cursor-grab touch-none place-items-center opacity-45 hover:opacity-90 active:cursor-grabbing"><GripVertical className="size-3.5" /></button>
           <GlassMenu>
-            <GlassMenuTrigger aria-label="Přejít na" className="!h-8 !px-2.5 text-[12px]"><SkipForward className="size-3.5 rotate-180" /><span className="hidden sm:inline">Přejít</span></GlassMenuTrigger>
+            <GlassMenuTrigger aria-label="Go to" className="!h-7 !px-2 text-[11.5px]"><SkipForward className="size-3.5" /><span className="hidden sm:inline">Go to</span></GlassMenuTrigger>
             <GlassMenuContent side="top" align="start" className="min-w-56">
               <GlassMenuGroup>
                 <GlassMenuLabel>Přejít na</GlassMenuLabel>
@@ -661,14 +689,14 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, pa
             </GlassMenuContent>
           </GlassMenu>
           <GlassButtonGroup aria-label="Přehrávání" size="sm" material="clear">
-            <GlassButtonGroupItem aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(tf)}><ChevronLeft /></GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(step)}><ChevronLeft /></GlassButtonGroupItem>
             <GlassButtonGroupItem aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} onClick={() => setPlaying(p => !p)} className="!px-3.5">
               <span className="play-icon" data-playing={playing ? '' : undefined}>{playing ? <Pause /> : <Play />}</span>
             </GlassButtonGroupItem>
-            <GlassButtonGroupItem aria-label="Svíčka dopředu (→)" onClick={() => replay.stepBar(tf)}><ChevronRight /></GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-label="Svíčka dopředu (→)" onClick={() => replay.stepBar(step)}><ChevronRight /></GlassButtonGroupItem>
           </GlassButtonGroup>
           <GlassMenu>
-            <GlassMenuTrigger aria-label="Rychlost" className="!h-8 !px-2.5 font-mono text-[12px] font-bold">{speed}×</GlassMenuTrigger>
+            <GlassMenuTrigger aria-label="Rychlost" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{speed}×</GlassMenuTrigger>
             <GlassMenuContent side="top" align="center" className="min-w-52">
               <GlassMenuGroup>
                 <GlassMenuLabel>Rychlost (1× = 1m svíčka za sekundu)</GlassMenuLabel>
@@ -680,8 +708,19 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, pa
               <GlassMenuCheckboxItem value="pause" checked={pauseOnFill} onCheckedChange={v => setPauseOnFill(!!v)}>Pauza při vyplnění a SL/TP</GlassMenuCheckboxItem>
             </GlassMenuContent>
           </GlassMenu>
-          <div className="clock flex items-baseline gap-1.5 pl-1 pr-3 font-mono text-[14px] font-bold tabular-nums" aria-label="Čas replaye">
-            <span className="hidden text-[11px] font-semibold opacity-55 sm:inline">St 12. 11.</span>
+          <GlassMenu>
+            <GlassMenuTrigger aria-label="Interval přehrávání" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{tfLabel(String(step))}</GlassMenuTrigger>
+            <GlassMenuContent side="top" align="center" className="min-w-48">
+              <GlassMenuGroup>
+                <GlassMenuLabel>Interval přehrávání</GlassMenuLabel>
+                <GlassMenuRadioGroup value={stepTf} onValueChange={v => setStepTf(v as string)}>
+                  <GlassMenuRadioItem value="auto">Jako graf</GlassMenuRadioItem>
+                  {TFS.map(t => <GlassMenuRadioItem key={t} value={t}>{tfLabel(t)}</GlassMenuRadioItem>)}
+                </GlassMenuRadioGroup>
+              </GlassMenuGroup>
+            </GlassMenuContent>
+          </GlassMenu>
+          <div className="clock flex items-baseline pl-1 pr-2.5 font-mono text-[12px] font-bold tabular-nums" aria-label="Čas replaye">
             <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
           </div>
         </div>
