@@ -693,22 +693,22 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
     <div ref={box} className="pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto w-fit max-w-full" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
       <GlassCard live tint={light ? 0.74 : 0.62} blur={14} className="replay-bar pointer-events-auto relative !rounded-full px-1 py-0.5">
         <div className="absolute inset-x-5 top-0 h-[2px] overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full bg-violet-400 transition-[width] duration-200" style={{ width: `${pct}%` }} /></div>
-        <div className="flex items-center gap-0.5 [&_button]:!h-6">
-          <button type="button" aria-label="Přesunout přehrávač" title="Přetáhni panel" onPointerDown={drag} className="grid w-4 shrink-0 cursor-grab touch-none place-items-center opacity-45 hover:opacity-90 active:cursor-grabbing"><GripVertical className="size-3" /></button>
+        <div className="flex items-center gap-0.5 [&_button]:!h-7">
+          <button type="button" aria-label="Přesunout přehrávač" title="Přetáhni panel" onPointerDown={drag} className="grid w-5 shrink-0 cursor-grab touch-none place-items-center opacity-45 hover:opacity-90 active:cursor-grabbing"><GripVertical className="size-3.5" /></button>
           <div className="replay-goto"><ReplayGoToMenu liquidGlass isDark={!light} settings={goSettings} onSettingsChange={setGoSettings} onGoTo={goTo} disabled={false}
             cursorTime={replay.time} timeZone="UTC" timeZoneLabel="Praha" buttonClassName="replay-command" /></div>
-          <div role="group" aria-label="Přehrávání" className="replay-transport flex items-center">
-            <button type="button" aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(step)}><ChevronLeft /></button>
-            <button type="button" aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} onClick={() => setPlaying(p => !p)}>
+          <GlassButtonGroup aria-label="Přehrávání" size="sm" material="clear">
+            <GlassButtonGroupItem aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(step)}><ChevronLeft /></GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} onClick={() => setPlaying(p => !p)} className="!px-3.5">
               <span className="play-icon" data-playing={playing ? '' : undefined}>{playing ? <Pause /> : <Play />}</span>
-            </button>
-            <button type="button" aria-label="Svíčka dopředu (→)" onClick={() => replay.stepBar(step)}><ChevronRight /></button>
-          </div>
+            </GlassButtonGroupItem>
+            <GlassButtonGroupItem aria-label="Svíčka dopředu (→)" onClick={() => replay.stepBar(step)}><ChevronRight /></GlassButtonGroupItem>
+          </GlassButtonGroup>
           {SPEEDS.filter(v => favSpeeds.includes(v)).map(v => (
             <button key={v} type="button" className={`replay-fav ${speed === v ? 'is-on' : ''}`} aria-label={`Rychlost ${v}×`} onClick={() => setSpeed(v)}>{v}×</button>
           ))}
           <GlassMenu>
-            <GlassMenuTrigger aria-label="Rychlost" className="!h-6 !px-1.5 !font-mono !text-[10.5px] font-bold">{speed}×</GlassMenuTrigger>
+            <GlassMenuTrigger aria-label="Rychlost" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{speed}×</GlassMenuTrigger>
             <GlassMenuContent side="top" align="center" className="min-w-52">
               <GlassMenuGroup>
                 <GlassMenuLabel>Rychlost (1× = 1m svíčka za sekundu)</GlassMenuLabel>
@@ -729,7 +729,7 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
             <button key={t} type="button" className={`replay-fav ${stepTf === t ? 'is-on' : ''}`} aria-label={`Interval ${tfLabel(t)}`} onClick={() => setStepTf(stepTf === t ? 'auto' : t)}>{tfLabel(t)}</button>
           ))}
           <GlassMenu>
-            <GlassMenuTrigger aria-label="Interval přehrávání" className="!h-6 !px-1.5 !font-mono !text-[10.5px] font-bold">{tfLabel(String(step))}</GlassMenuTrigger>
+            <GlassMenuTrigger aria-label="Interval přehrávání" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{tfLabel(String(step))}</GlassMenuTrigger>
             <GlassMenuContent side="top" align="center" className="min-w-48">
               <GlassMenuGroup>
                 <GlassMenuLabel>Interval přehrávání</GlassMenuLabel>
@@ -745,7 +745,7 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
               </GlassMenuGroup>
             </GlassMenuContent>
           </GlassMenu>
-          <div className="clock flex items-baseline pl-0.5 pr-2 font-mono text-[11px] font-bold tabular-nums" aria-label="Čas replaye">
+          <div className="clock flex items-baseline pl-1 pr-2.5 font-mono text-[12px] font-bold tabular-nums" aria-label="Čas replaye">
             <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
           </div>
         </div>
