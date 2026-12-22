@@ -675,11 +675,20 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
     const mx = Math.max(0, (host.clientWidth - el.offsetWidth) / 2 - 4), up = Math.max(0, host.clientHeight - el.offsetHeight - 40);
     return { x: Math.min(mx, Math.max(-mx, x)), y: Math.min(32, Math.max(-up, y)) };
   };
+  // Kapky lámou graf pod sebou: po nové svíčce, posunu grafu i přehrávače si ho musí načíst znovu.
+  const remeasure = () => box.current?.querySelectorAll('[data-glass-host]').forEach(el => el.dispatchEvent(new Event('glass-measure')));
+  useEffect(() => { const id = requestAnimationFrame(remeasure); return () => cancelAnimationFrame(id); }, [replay.idx, pos.x, pos.y, tf, light]);
+  useEffect(() => {
+    let id = 0;
+    const later = (e: Event) => { if (e.type === 'pointermove' && !(e as PointerEvent).buttons) return; clearTimeout(id); id = window.setTimeout(remeasure, 60); };
+    addEventListener('wheel', later, { passive: true }); addEventListener('pointermove', later);
+    return () => { clearTimeout(id); removeEventListener('wheel', later); removeEventListener('pointermove', later); };
+  }, []);
   const drag = (e: React.PointerEvent) => {
     e.preventDefault();
     const from = { x: e.clientX - pos.x, y: e.clientY - pos.y };
     let last = pos;
-    const move = (ev: PointerEvent) => { last = clamp(ev.clientX - from.x, ev.clientY - from.y); setPos(last); box.current?.querySelector('[data-glass-host]')?.dispatchEvent(new Event('glass-measure')); };
+    const move = (ev: PointerEvent) => { last = clamp(ev.clientX - from.x, ev.clientY - from.y); setPos(last); remeasure(); };
     const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); try { localStorage.setItem('replay-preview:bar', JSON.stringify(last)); } catch { /* jen pohodlí */ } };
     addEventListener('pointermove', move);
     addEventListener('pointerup', up);
@@ -690,66 +699,71 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
     return () => removeEventListener('resize', fit);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div ref={box} className="pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto w-fit max-w-full" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
-      <GlassCard live tint={light ? 0.74 : 0.62} blur={14} className="replay-bar pointer-events-auto relative !rounded-full px-1 py-0.5">
-        <div className="absolute inset-x-5 top-0 h-[2px] overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full bg-violet-400 transition-[width] duration-200" style={{ width: `${pct}%` }} /></div>
-        <div className="flex items-center gap-0.5 [&_button]:!h-7">
-          <button type="button" aria-label="Přesunout přehrávač" title="Přetáhni panel" onPointerDown={drag} className="grid w-5 shrink-0 cursor-grab touch-none place-items-center opacity-45 hover:opacity-90 active:cursor-grabbing"><GripVertical className="size-3.5" /></button>
-          <div className="replay-goto"><ReplayGoToMenu liquidGlass isDark={!light} settings={goSettings} onSettingsChange={setGoSettings} onGoTo={goTo} disabled={false}
-            cursorTime={replay.time} timeZone="UTC" timeZoneLabel="Praha" buttonClassName="replay-command" /></div>
-          <GlassButtonGroup aria-label="Přehrávání" size="sm" material="clear">
-            <GlassButtonGroupItem aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(step)}><ChevronLeft /></GlassButtonGroupItem>
-            <GlassButtonGroupItem aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} onClick={() => setPlaying(p => !p)} className="!px-3.5">
-              <span className="play-icon" data-playing={playing ? '' : undefined}>{playing ? <Pause /> : <Play />}</span>
-            </GlassButtonGroupItem>
-            <GlassButtonGroupItem aria-label="Svíčka dopředu (→)" onClick={() => replay.stepBar(step)}><ChevronRight /></GlassButtonGroupItem>
-          </GlassButtonGroup>
+    <div ref={box} className="replay-drops pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 [&>*]:pointer-events-auto" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
+      {/* Každá část je vlastní kapka skla, žádný rám kolem. Za čas se přehrávač chytá a posouvá. */}
+      <GlassButtonGroup aria-label="Čas replaye" size="sm" material="clear" className="clock relative !h-8 cursor-grab touch-none !pl-2 !pr-3 font-mono text-[12px] tabular-nums active:cursor-grabbing" title="Přetáhni přehrávač" onPointerDown={drag}>
+        <GripVertical className="mr-1 size-3 opacity-45" />
+        <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
+        <span aria-hidden className="absolute inset-x-4 bottom-[3px] h-[1.5px] overflow-hidden rounded-full bg-current/15"><span className="block h-full rounded-full bg-current/80 transition-[width] duration-200" style={{ width: `${pct}%` }} /></span>
+      </GlassButtonGroup>
+      <div className="replay-goto"><ReplayGoToMenu liquidGlass isDark={!light} settings={goSettings} onSettingsChange={setGoSettings} onGoTo={goTo} disabled={false}
+        cursorTime={replay.time} timeZone="UTC" timeZoneLabel="Praha" buttonClassName="replay-command" /></div>
+      <GlassButtonGroup aria-label="Přehrávání" size="sm" material="clear">
+        <GlassButtonGroupItem aria-label="Svíčka zpět (←)" className="!px-0" disabled={!replay.canRewind} onClick={() => replay.back(step)}><ChevronLeft /></GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} className="!px-1.5" onClick={() => setPlaying(p => !p)}>
+          <span className="play-icon" data-playing={playing ? '' : undefined}>{playing ? <Pause fill="currentColor" /> : <Play fill="currentColor" />}</span>
+        </GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label="Svíčka dopředu (→)" className="!px-0" onClick={() => replay.stepBar(step)}><ChevronRight /></GlassButtonGroupItem>
+      </GlassButtonGroup>
+      <GlassMenu>
+        <GlassButtonGroup aria-label="Rychlost a oblíbené" size="sm" material="clear">
           {SPEEDS.filter(v => favSpeeds.includes(v)).map(v => (
-            <button key={v} type="button" className={`replay-fav ${speed === v ? 'is-on' : ''}`} aria-label={`Rychlost ${v}×`} onClick={() => setSpeed(v)}>{v}×</button>
+            <GlassButtonGroupItem key={v} aria-label={`Rychlost ${v}×`} className={`replay-fav ${speed === v ? 'is-on' : ''}`} onClick={() => setSpeed(v)}>{`${v}×`}</GlassButtonGroupItem>
           ))}
-          <GlassMenu>
-            <GlassMenuTrigger aria-label="Rychlost" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{speed}×</GlassMenuTrigger>
-            <GlassMenuContent side="top" align="center" className="min-w-52">
-              <GlassMenuGroup>
-                <GlassMenuLabel>Rychlost (1× = 1m svíčka za sekundu)</GlassMenuLabel>
-                <GlassMenuRadioGroup value={speed} onValueChange={v => setSpeed(v as string)}>
-                  {SPEEDS.map(v => (
-                    <div key={v} className="flex items-center gap-1">
-                      <GlassMenuRadioItem value={v} className="flex-1">{v}×</GlassMenuRadioItem>
-                      <FavStar on={favSpeeds.includes(v)} label={`${v}×`} onToggle={() => toggleFavSpeed(v)} />
-                    </div>
-                  ))}
-                </GlassMenuRadioGroup>
-              </GlassMenuGroup>
-              <GlassMenuSeparator />
-              <GlassMenuCheckboxItem value="pause" checked={pauseOnFill} onCheckedChange={v => setPauseOnFill(!!v)}>Pauza při vyplnění a SL/TP</GlassMenuCheckboxItem>
-            </GlassMenuContent>
-          </GlassMenu>
+          <GlassMenuTrigger asChild>
+            <GlassButtonGroupItem aria-label="Rychlost" className="replay-fav is-now">{favSpeeds.includes(speed) ? <ChevronDown /> : `${speed}×`}</GlassButtonGroupItem>
+          </GlassMenuTrigger>
+        </GlassButtonGroup>
+        <GlassMenuContent side="top" align="center" className="min-w-52">
+          <GlassMenuGroup>
+            <GlassMenuLabel>Rychlost (1× = 1m svíčka za sekundu)</GlassMenuLabel>
+            <GlassMenuRadioGroup value={speed} onValueChange={v => setSpeed(v as string)}>
+              {SPEEDS.map(v => (
+                <div key={v} className="flex items-center gap-1">
+                  <GlassMenuRadioItem value={v} className="flex-1">{v}×</GlassMenuRadioItem>
+                  <FavStar on={favSpeeds.includes(v)} label={`${v}×`} onToggle={() => toggleFavSpeed(v)} />
+                </div>
+              ))}
+            </GlassMenuRadioGroup>
+          </GlassMenuGroup>
+          <GlassMenuSeparator />
+          <GlassMenuCheckboxItem value="pause" checked={pauseOnFill} onCheckedChange={v => setPauseOnFill(!!v)}>Pauza při vyplnění a SL/TP</GlassMenuCheckboxItem>
+        </GlassMenuContent>
+      </GlassMenu>
+      <GlassMenu>
+        <GlassButtonGroup aria-label="Interval a oblíbené" size="sm" material="clear">
           {TFS.filter(t => favSteps.includes(t)).map(t => (
-            <button key={t} type="button" className={`replay-fav ${stepTf === t ? 'is-on' : ''}`} aria-label={`Interval ${tfLabel(t)}`} onClick={() => setStepTf(stepTf === t ? 'auto' : t)}>{tfLabel(t)}</button>
+            <GlassButtonGroupItem key={t} aria-label={`Interval ${tfLabel(t)}`} className={`replay-fav ${stepTf === t ? 'is-on' : ''}`} onClick={() => setStepTf(stepTf === t ? 'auto' : t)}>{tfLabel(t)}</GlassButtonGroupItem>
           ))}
-          <GlassMenu>
-            <GlassMenuTrigger aria-label="Interval přehrávání" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{tfLabel(String(step))}</GlassMenuTrigger>
-            <GlassMenuContent side="top" align="center" className="min-w-48">
-              <GlassMenuGroup>
-                <GlassMenuLabel>Interval přehrávání</GlassMenuLabel>
-                <GlassMenuRadioGroup value={stepTf} onValueChange={v => setStepTf(v as string)}>
-                  <GlassMenuRadioItem value="auto">Jako graf</GlassMenuRadioItem>
-                  {TFS.map(t => (
-                    <div key={t} className="flex items-center gap-1">
-                      <GlassMenuRadioItem value={t} className="flex-1">{tfLabel(t)}</GlassMenuRadioItem>
-                      <FavStar on={favSteps.includes(t)} label={tfLabel(t)} onToggle={() => toggleFavStep(t)} />
-                    </div>
-                  ))}
-                </GlassMenuRadioGroup>
-              </GlassMenuGroup>
-            </GlassMenuContent>
-          </GlassMenu>
-          <div className="clock flex items-baseline pl-1 pr-2.5 font-mono text-[12px] font-bold tabular-nums" aria-label="Čas replaye">
-            <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
-          </div>
-        </div>
-      </GlassCard>
+          <GlassMenuTrigger asChild>
+            <GlassButtonGroupItem aria-label="Interval přehrávání" className="replay-fav is-now">{favSteps.includes(stepTf) ? <ChevronDown /> : tfLabel(String(step))}</GlassButtonGroupItem>
+          </GlassMenuTrigger>
+        </GlassButtonGroup>
+        <GlassMenuContent side="top" align="center" className="min-w-48">
+          <GlassMenuGroup>
+            <GlassMenuLabel>Interval přehrávání</GlassMenuLabel>
+            <GlassMenuRadioGroup value={stepTf} onValueChange={v => setStepTf(v as string)}>
+              <GlassMenuRadioItem value="auto">Jako graf</GlassMenuRadioItem>
+              {TFS.map(t => (
+                <div key={t} className="flex items-center gap-1">
+                  <GlassMenuRadioItem value={t} className="flex-1">{tfLabel(t)}</GlassMenuRadioItem>
+                  <FavStar on={favSteps.includes(t)} label={tfLabel(t)} onToggle={() => toggleFavStep(t)} />
+                </div>
+              ))}
+            </GlassMenuRadioGroup>
+          </GlassMenuGroup>
+        </GlassMenuContent>
+      </GlassMenu>
     </div>
   );
 }
