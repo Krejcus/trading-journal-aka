@@ -200,3 +200,11 @@ html.light-theme .replay-root .replay-fav.is-on { background: rgba(15,23,42,.1);
 
 /* Okno „Go To, nastavení“ z appky: v tmavém režimu žádná modrá tlačítka, černé sklo jako ostatní. */
 html:not(.light-theme) button.bg-indigo-600 { background: rgba(0,0,0,.5); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 0 1px 0 rgba(255,255,255,.08); }
+
+/* Timeframy nahoře: stejně malé kapky a písmo jako v přehrávači. */
+.replay-root .tf-bar [role=radiogroup] { padding: 2px; }
+.replay-root .tf-bar [role=radiogroup] label, .replay-root .tf-bar [role=radiogroup] [role=radio] { height: 22px; min-width: 24px; padding: 0 6px; justify-content: center; }
+.replay-root .tf-bar > [role=radiogroup], .replay-root .tf-bar > .tf-more { font: 700 10.5px/1 'JetBrains Mono', ui-monospace, monospace; }
+.replay-root .tf-bar [role=radiogroup] * { font: inherit; }
+.replay-root .tf-more { min-width: 26px; height: 26px !important; font-size: 10.5px; }
+.replay-root .tf-more svg { width: 12px; height: 12px; }

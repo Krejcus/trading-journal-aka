@@ -39,7 +39,7 @@ import * as glassKit from '../../components/at-glass/kit'
 import { installKit } from '../../components/at-glass/glassUi'
 installKit(glassKit);
 import { defaultReplayGoToSettings, resolveReplayGoTo, REPLAY_GO_TO_FAILURE_MESSAGES, type ReplayGoToRequest, type ReplayGoToSettings } from '../../services/replayGoTo';
-import ChartTimeframePicker from '../../components/ChartTimeframePicker';
+import { TimeframeBar } from './TimeframeBar';
 import { timeframeMinutes, type MarketTimeframe } from '../../services/marketData';
 import { chartCursorCss, getChartCursorMode, subscribeChartCursorMode } from '../../services/chartCursorMode';
 import '../../index.css';
@@ -489,7 +489,7 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
         </GlassMenuContent>
       </GlassMenu>
       {sep}
-      <ChartTimeframePicker compact isDark={!light} value={(tf === '60' ? '1h' : `${tf}m`) as MarketTimeframe}
+      <TimeframeBar value={(tf === '60' ? '1h' : `${tf}m`) as MarketTimeframe}
         onChange={v => {
           const min = timeframeMinutes(v);
           if (min > 240) toast.warning('Náhled má jen jeden den dat', { description: 'D, W a M fungují v appce.' });
