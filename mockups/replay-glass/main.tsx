@@ -288,6 +288,23 @@ function App() {
     return list.some(i => i.name === name) ? list.filter(i => i.name !== name) : [...list, { name, params: { ...def.defaultInputs } }];
   });
 
+  // Na počítači graf vyplňuje celou plochu a lišty plavou nad ním: tolik místa mu shora a zleva zakrývají.
+  const barTop = wide ? 56 : 0, barLeft = wide && !railCollapsed ? 54 : 0;
+  // Tlačítka v horní liště lámou graf pod sebou: když se pohne, načtou si ho po chvilce znovu.
+  const headRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!wide) return;
+    let id = 0;
+    const later = (e?: Event) => {
+      if (e?.type === 'pointermove' && !(e as PointerEvent).buttons) return;
+      clearTimeout(id);
+      id = window.setTimeout(() => headRef.current?.querySelectorAll('[data-glass-host]').forEach(el => el.dispatchEvent(new Event('glass-measure'))), 180);
+    };
+    const off = replay.subscribe(() => later());
+    addEventListener('wheel', later, { passive: true }); addEventListener('pointermove', later);
+    return () => { clearTimeout(id); off(); removeEventListener('wheel', later); removeEventListener('pointermove', later); };
+  }, [wide, replay]);
+
   const guard = replay.locked ? 'locked' : cooling ? 'cool' : stats.lossStreak >= 2 ? 'streak' : null;
   const panelOpen = panel || !wide;
   const muted = light ? 'text-slate-500' : 'text-slate-400';
@@ -304,8 +321,8 @@ function App() {
       <GlassToaster title="Události replaye" side={wide ? "bottom" : "top"} align="end" offset={wide ? (panel ? 190 : 70) : 64} />
 
       {/* ── Horní lišta: session a účet ─────────────────────────────── */}
-      <header className="relative z-30 px-3 pt-2.5 lg:px-4">
-        <GlassCard tint={light ? 0.62 : 0.5} blur={14} className="!rounded-full px-1.5 py-1">
+      <header ref={headRef} className="relative z-30 px-3 pt-2.5 lg:absolute lg:inset-x-0 lg:top-0 lg:px-2 lg:pt-2">
+        <GlassCard live tint={light ? 0.62 : 0.5} blur={14} className="!rounded-full px-1.5 py-1">
           <div className="flex items-center gap-1.5 lg:gap-3">
             <GlassButton aria-label="Zpět na session" size="sm" className="!h-8 !w-8 !px-0" icon={<ChevronLeft />} onClick={() => toast('Jen náhled: Session se otevře v appce')} />
             {wide ? toolbar : (
@@ -352,12 +369,15 @@ function App() {
         </GlassCard>
       </header>
 
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-1.5 pb-1.5 pt-1.5 lg:flex-row lg:gap-1.5 lg:px-1.5 lg:pb-1.5">
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-1.5 pb-1.5 pt-1.5 lg:flex-row lg:gap-0 lg:p-0" style={{ '--bar-top': `${barTop}px`, '--bar-left': `${barLeft}px` } as React.CSSProperties}>
         {/* ── Kreslicí lišta ─────────────────────────────────────────── */}
         {wide && (
-          <div className={`${light ? '' : 'dark'} relative z-20 shrink-0 self-stretch transition-[width,margin] duration-300 ${railCollapsed ? 'w-0 -mr-1.5' : 'w-[52px]'}`}>
+          // Lišta i oblíbené plavou nad grafem; oblíbené se drží v ploše pod horní lištou.
+          <div className="pointer-events-none absolute bottom-8 left-1.5 z-20 [&_.alphatrade-chart-favorites-toolbar]:pointer-events-auto" style={{ top: barTop, right: panel ? 404 : 78 }}>
+          <div className={`${light ? '' : 'dark'} relative h-full transition-[width] duration-300 ${railCollapsed ? 'w-0' : 'w-[52px]'}`}>
             <AlphaTradeDrawingToolbar isDark={!light} drawingEngine={drawEngine} indicatorCount={indicators.length} onRemoveIndicators={() => setIndicators([])}
               docked liquidGlass collapsed={railCollapsed} onCollapsedChange={collapseRail} />
+          </div>
           </div>
         )}
 
@@ -366,7 +386,7 @@ function App() {
           {!wide && toolbar}
           <div className={`relative min-h-0 flex-1 ${picking ? 'astra-picking' : ''}`}
             onClickCapture={e => { if (!picking) return; const h = hoverRef.current; if (h) { e.stopPropagation(); setAttach(h.bar); setPicking(false); setTab('astra'); setPanel(true); } }}>
-            <ReplayChart replay={replay} tf={tfNum} overlays={overlays} indicators={indicators} light={light} lens={lens} drawEngine={drawEngine}
+            <ReplayChart replay={replay} tf={tfNum} overlays={overlays} indicators={indicators} light={light} lens={lens} drawEngine={drawEngine} topInset={barTop}
               onReady={h => { chartRef.current = h; }} onLegend={(rows, tops) => setLegend({ rows, tops })}
               pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHover(h); }}>
               <Legend bar={bar} prev={prevBar} tf={tfLabel(tf)} rows={legend.rows} light={light} overlays={overlays} setOverlays={setOverlays}
@@ -375,12 +395,12 @@ function App() {
                 onParams={(name, p) => setIndicators(l => l.map(i => (i.name === name ? { ...i, params: { ...i.params, ...p } } : i)))}
                 indicators={indicators} />
               {ticket.type !== 'market' && !replay.position && (
-                <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2">
+                <div className="pointer-events-none absolute left-1/2 top-[calc(var(--bar-top,0px)+12px)] z-10 -translate-x-1/2">
                   <div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni do grafu: cena {ticket.type === 'limit' ? 'limitu' : 'stopu'}</div>
                 </div>
               )}
-              <MentorLayer api={mentor} chart={chartRef} />
-              {picking && <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
+              <MentorLayer api={mentor} chart={chartRef} left={barLeft} top={barTop} />
+              {picking && <div className="pointer-events-none absolute left-1/2 top-[calc(var(--bar-top,0px)+12px)] z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
             </ReplayChart>
           <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum} stepTf={stepTf} setStepTf={setStepTf}
               pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />
@@ -391,7 +411,7 @@ function App() {
         <AnimatePresence initial={false}>
           {panelOpen && (
             <motion.aside key="panel" initial={{ opacity: 0, x: 30, width: 0 }} animate={{ opacity: 1, x: 0, width: wide ? 392 : 'auto' }} exit={{ opacity: 0, x: 30, width: 0 }}
-              transition={{ type: 'spring', stiffness: 300, damping: 34 }} className="rail flex min-h-0 shrink-0 flex-col gap-3 lg:overflow-hidden">
+              transition={{ type: 'spring', stiffness: 300, damping: 34 }} className="rail flex min-h-0 shrink-0 flex-col gap-3 lg:overflow-hidden lg:px-2 lg:pb-2 lg:pt-[62px]">
               <GlassTabs aria-label="Panel" size="sm" value={tab} onValueChange={v => setTab(v)} className="w-full shrink-0 [&>*]:flex-1"
                 options={[
                   { value: 'astra', label: <span className="inline-flex items-center gap-1">Astra{tab !== 'astra' && mentor.unread > 0 && <span className="astra-badge">{mentor.unread}</span>}</span> },
@@ -578,7 +598,7 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
   const act = 'grid size-[22px] place-items-center rounded-md hover:bg-slate-500/20 [&_svg]:size-3';
   return (
     <>
-      <div className={`pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-110px)] items-start gap-3 whitespace-nowrap text-[10px] ${light ? 'text-slate-700' : 'text-slate-300'}`}>
+      <div className={`chart-legend pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-110px)] items-start gap-3 whitespace-nowrap text-[10px] ${light ? 'text-slate-700' : 'text-slate-300'}`}>
         <div>
           <div className="flex h-4 items-center gap-1.5" aria-label="Instrument a timeframe grafu">
             <span className="grid size-4 shrink-0 place-items-center rounded-full bg-cyan-500 text-[9px] font-bold text-white">M</span>
@@ -593,7 +613,7 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
           </div>
         </div>
       </div>
-      <div ref={box} className="absolute left-2 top-11 z-30 text-[9px]">
+      <div ref={box} className="chart-legend absolute left-2 top-11 z-30 text-[9px]">
         <button type="button" onClick={() => setOpen(v => !v)} aria-label="Zobrazit aktivní indikátory" aria-expanded={open}
           className={`flex h-5 items-center gap-0.5 rounded border px-1 ${light ? 'border-slate-200' : 'border-white/10'} ${surface}`}>
           <ChevronDown size={10} className={`transition-transform ${open ? 'rotate-180' : ''}`} />

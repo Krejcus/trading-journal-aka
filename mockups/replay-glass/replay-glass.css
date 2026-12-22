@@ -201,7 +201,7 @@ html:not(.light-theme) button.bg-indigo-600 { background: rgba(0,0,0,.5); box-sh
 .replay-root .tf-more svg { width: 12px; height: 12px; }
 
 /* Kreslení: skleněná verze lišty i nabídek z appky (liquidGlass), tvar a tóny jako přehrávač. */
-.replay-root .replay-tools.alphatrade-chart-drawing-bar.is-docked { width: 52px; padding: 6px 0; align-items: center; }
+.replay-root .replay-tools.alphatrade-chart-drawing-bar.is-docked { background: transparent; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; width: 52px; padding: 6px 0; align-items: center; }
 .replay-root .replay-tools .replay-drawing-lens { width: 40px; border-radius: 20px; }
 .replay-root .replay-drawing-items { padding: 4px; gap: 2px; }
 .replay-root .replay-tools.is-docked .replay-drawing-lens .alphatrade-chart-tool { width: 32px; height: 32px; border-radius: 999px; }
@@ -216,3 +216,8 @@ html:not(.light-theme) button.bg-indigo-600 { background: rgba(0,0,0,.5); box-sh
 .replay-root .replay-favorites > .alphatrade-chart-favorites-grip { width: 14px; opacity: .5; }
 .replay-root .replay-favorites > button.is-active { color: var(--rg-selected-ink); background: var(--rg-selected-fill); box-shadow: var(--rg-selected-rim); }
 .replay-options [aria-checked="true"] { background: rgba(127,127,127,.18); }
+
+/* Graf přes celou plochu: popisky v rohu uhnou plovoucím lištám. */
+.chart-legend { margin: var(--bar-top, 0) 0 0 var(--bar-left, 0); transition: margin .3s; }
+@media (min-width: 1024px) { .chart-card { box-shadow: none; } }
+.replay-root .alphatrade-chart-rail-toggle.replay-drawing-toggle:not(.is-collapsed) { left: 46px; }

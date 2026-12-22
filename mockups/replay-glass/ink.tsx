@@ -58,7 +58,8 @@ function Word({ x, y, anchor = 'start', children, delay = 0, dim = false }: { x:
 
 const CARD_W = 344;
 
-export function MentorLayer({ api, chart }: { api: MentorApi; chart: React.RefObject<ChartHandle | null> }) {
+/** `left`, `top`: kolik px z okraje grafu zakrývají plovoucí lišty (karta se posune, kresby ne). */
+export function MentorLayer({ api, chart, left = 0, top = 0 }: { api: MentorApi; chart: React.RefObject<ChartHandle | null>; left?: number; top?: number }) {
   const [, force] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const still = useReducedMotion();
@@ -105,7 +106,7 @@ export function MentorLayer({ api, chart }: { api: MentorApi; chart: React.RefOb
 
   // Popisky hledají volné místo: skórují se překryvy se svíčkami, štítky příkazů, kartou i mezi sebou.
   const CH = Math.min(H * 0.8, 500);
-  const taken: Box[] = note && !compact ? [{ x: 0, y: 90, w: CARD_W + 18, h: CH }] : note ? [{ x: 0, y: 40, w: W, h: 215 }] : [];
+  const taken: Box[] = note && !compact ? [{ x: 0, y: top + 90, w: left + CARD_W + 18, h: CH }] : note ? [{ x: 0, y: 40, w: W, h: 215 }] : [];
   if (h && W && api.marks.length) {
     const from = Math.min(...api.marks.map(m => m.from));
     for (let i = api.replay.idx, k = 0; i >= 0 && k < 70 && api.replay.day.bars[i].time >= from; i--, k++) {
@@ -137,7 +138,7 @@ export function MentorLayer({ api, chart }: { api: MentorApi; chart: React.RefOb
   ];
 
   // Málo místa: do grafu jen čísla kroků, slova jsou v kartě.
-  const tight = compact || (!!note && W - CARD_W < 520);
+  const tight = compact || (!!note && W - left - CARD_W < 520);
   const shown = api.marks.filter(m => (m.n ?? 0) <= at).map(m => (tight && m.label && /^\d /.test(m.label) ? { ...m, label: m.label[0] } : tight && m.id === 'sl' ? { ...m, label: 'SL' } : tight && m.kind === 'gap' ? { ...m, label: undefined } : m));
   let pen: P | null = null; // kde má mentor zrovna tužku
   const drawn: React.ReactNode[] = [];
@@ -166,7 +167,7 @@ export function MentorLayer({ api, chart }: { api: MentorApi; chart: React.RefOb
           </g>);
         if (m.n === Math.min(at, steps) || !m.n) pen = { x: x + w, y: y + hh };
       } else if (m.kind === 'line') {
-        const x1 = Math.max(note && !compact ? CARD_W + 26 : 8, Math.min(a.x, b.x)), x2 = Math.min(W - 84, Math.max(a.x, b.x));
+        const x1 = Math.max(note && !compact ? left + CARD_W + 26 : left + 8, Math.min(a.x, b.x)), x2 = Math.min(W - 84, Math.max(a.x, b.x));
         if (x2 - x1 < 20) continue;
         const p = m.label ? spot(m.label, [{ x: x1 + 2, y: a.y - 8, anchor: 'start' }, { x: x1 + 2, y: a.y + 20, anchor: 'start' }, { x: x2 - 2, y: a.y + 20, anchor: 'end' }, { x: x2 - 2, y: a.y - 8, anchor: 'end' }]) : null;
         drawn.push(<g key={key}><Stroke d={line({ x: x1, y: a.y }, { x: x2, y: a.y }, m.id)} dim={dim} w={1.8} />{p && <Word {...p} delay={0.3} dim={dim}>{m.label!}</Word>}</g>);
@@ -229,7 +230,7 @@ export function MentorLayer({ api, chart }: { api: MentorApi; chart: React.RefOb
         </motion.div>
       )}
       <AnimatePresence>
-        {note && W > 0 && <NoteCard key={note.id} n={note} api={api} compact={compact} H={H} />}
+        {note && W > 0 && <NoteCard key={note.id} n={note} api={api} compact={compact} H={H} left={compact ? 0 : left} inset={compact ? 0 : top} />}
       </AnimatePresence>
       <AnimatePresence>
         {api.why && !note && (
@@ -251,7 +252,8 @@ export function MentorMark({ size = 32 }: { size?: number }) {
   );
 }
 
-function NoteCard({ n, api, compact, H }: { n: Note; api: MentorApi; compact: boolean; H: number }) {
+function NoteCard({ n, api, compact, H: full, left, inset }: { n: Note; api: MentorApi; compact: boolean; H: number; left: number; inset: number }) {
+  const H = full - inset;
   const [draft, setDraft] = useState('');
   const [open, setOpen] = useState<boolean | null>(null);
   // Když pustíš replay dál, karta se sama složí na jeden řádek, ať nepřekáží.
@@ -260,7 +262,7 @@ function NoteCard({ n, api, compact, H }: { n: Note; api: MentorApi; compact: bo
   const min = !(open ?? !(moved || compact));
   const send = (t = draft) => { if (!t.trim()) return; api.replyNote(n.id, t.trim()); setDraft(''); };
   return (
-    <motion.section aria-label={n.title} className={`note ${compact ? 'note-compact' : ''} pointer-events-auto`} style={{ width: compact ? undefined : CARD_W, top: compact ? undefined : short ? 44 : 96, maxHeight: compact ? H * 0.62 : short ? H - 130 : H - 176 }}
+    <motion.section aria-label={n.title} className={`note ${compact ? 'note-compact' : ''} pointer-events-auto`} style={{ width: compact ? undefined : CARD_W, left: compact ? undefined : left + 12, top: compact ? undefined : inset + (short ? 44 : 96), maxHeight: compact ? H * 0.62 : short ? H - 130 : H - 176 }}
       initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}
       onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
       <header>

@@ -205,7 +205,9 @@ export type ChartHandle = {
   onView: (cb: () => void) => () => void;
 };
 
-export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pickPrice, onPick, onHover, onLegend, drawEngine, onReady, children }: {
+export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pickPrice, onPick, onHover, onLegend, drawEngine, onReady, topInset = 0, children }: {
+  /** Kolik px nahoře zakrývá plovoucí lišta: cena se pod ni neroztahuje. */
+  topInset?: number;
   replay: Replay; tf: number; overlays: Overlays; indicators: ActiveInd[]; light: boolean; lens: boolean;
   pickPrice: boolean; onPick: (price: number) => void; onHover: (h: Hover) => void; onLegend: (rows: LegendRow[], paneTops: number[]) => void;
   drawEngine: DrawingEngine; onReady?: (h: ChartHandle) => void; children?: ReactNode;
@@ -341,6 +343,15 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     const panes = a.chart.panes();
     panes.forEach((p, i) => p.setStretchFactor(i === 0 ? 4 : 1));
   }, [indicators]);
+
+  useEffect(() => {
+    const el = host.current!;
+    const fit = () => api.current?.chart.priceScale('right').applyOptions({ scaleMargins: { top: Math.min(0.4, 0.08 + topInset / Math.max(1, el.clientHeight)), bottom: 0.14 } });
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [topInset]);
 
   // Data: plné načtení při změně rámce, zpětném kroku nebo skoku; jinak jen poslední svíčka.
   useEffect(() => {
