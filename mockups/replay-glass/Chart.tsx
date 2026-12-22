@@ -27,11 +27,13 @@ type Zone = { from: number; to: number; top: number; bottom: number; bull: boole
 type Band = { from: number; to: number; color: string; label: string };
 type HLine = { from: number; to: number; price: number; color: string; label: string };
 type Risk = { from: number; to: number; entry: number; sl: number; tp: number | null };
-type Scene = { zones: Zone[]; bands: Band[]; lines: HLine[]; risk: Risk | null; light: boolean };
+/** Pruh vpravo v ploše grafu, kde bydlí štítky pozice; svíčky ani popisky levelů do něj nezasahují. */
+const GUTTER = 128;
+type Scene = { gutter: number; zones: Zone[]; bands: Band[]; lines: HLine[]; risk: Risk | null; light: boolean };
 
 // ── Vrstva pod svíčkami ─────────────────────────────────────────────────────
 class SceneLayer implements ISeriesPrimitive<Time> {
-  scene: Scene = { zones: [], bands: [], lines: [], risk: null, light: false };
+  scene: Scene = { gutter: 0, zones: [], bands: [], lines: [], risk: null, light: false };
   private chart: IChartApi | null = null;
   private series: ISeriesApi<'Candlestick'> | null = null;
   private request: (() => void) | null = null;
@@ -67,12 +69,12 @@ class SceneLayer implements ISeriesPrimitive<Time> {
         if (x1 - lx < 70) continue;
         c.font = `${700} ${10 * vr}px Inter, system-ui, sans-serif`;
         c.fillStyle = light ? 'rgba(15,23,42,.45)' : 'rgba(226,232,240,.42)';
-        c.fillText(b.label.toUpperCase(), lx * hr + 8 * hr, (bitmapSize.height / vr - 92) * vr);
+        c.fillText(b.label.toUpperCase(), lx * hr + 8 * hr, bitmapSize.height - 8 * vr);
       }
       for (const z of zones) {
         const x0 = this.x(z.from - 0.5), x1 = this.x(z.to + 0.5), y0 = this.y(z.top), y1 = this.y(z.bottom);
         if (x0 === null || x1 === null || y0 === null || y1 === null) continue;
-        c.fillStyle = z.bull ? (light ? 'rgba(16,185,129,.11)' : 'rgba(45,212,191,.085)') : (light ? 'rgba(244,63,94,.09)' : 'rgba(251,113,133,.08)');
+        c.fillStyle = z.bull ? (light ? 'rgba(16,185,129,.1)' : 'rgba(45,212,191,.075)') : (light ? 'rgba(244,63,94,.09)' : 'rgba(251,113,133,.08)');
         c.fillRect(x0 * hr, y0 * vr, (x1 - x0) * hr, (y1 - y0) * vr);
         c.fillStyle = z.bull ? 'rgba(45,212,191,.55)' : 'rgba(251,113,133,.5)';
         c.fillRect(x0 * hr, y0 * vr, 2 * hr, (y1 - y0) * vr);
@@ -84,7 +86,10 @@ class SceneLayer implements ISeriesPrimitive<Time> {
         c.beginPath(); c.moveTo(x0 * hr, Math.round(y * vr) + 0.5); c.lineTo(x1 * hr, Math.round(y * vr) + 0.5); c.stroke();
         c.setLineDash([]);
         c.font = `${600} ${10 * vr}px Inter, system-ui, sans-serif`; c.fillStyle = l.color;
-        c.fillText(l.label, x0 * hr + 4 * hr, y * vr - 5 * vr);
+        // Popisek drží u pravého konce čáry v obraze, takže se posunem neuřízne.
+        const right = Math.min(x1, bitmapSize.width / hr - this.scene.gutter);
+        const tw = c.measureText(l.label).width / hr;
+        if (right - Math.max(x0, 0) > tw + 8) c.fillText(l.label, (right - tw - 4) * hr, y * vr - 5 * vr);
       }
     });
   }
@@ -126,7 +131,10 @@ function fvgsOf(bars: Bar[], minSize: number): Zone[] {
     }
     out.push(z);
   }
-  return out.slice(-24);
+  // Jen nevyplněné zóny, nejvýš čtyři nejblíž ceně: vyplněné se vrstvily přes sebe a nic neříkaly.
+  const px = bars[bars.length - 1]?.close ?? 0;
+  const dist = (z: Zone) => (px > z.top ? px - z.top : px < z.bottom ? z.bottom - px : 0);
+  return out.filter(z => z.to === bars.length - 1).sort((a, b) => dist(a) - dist(b)).slice(0, 4);
 }
 function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: number): Scene {
   const bands: Band[] = [];
@@ -176,7 +184,7 @@ function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: nu
     const from = bars.findIndex(b => b.time >= open);
     risk = { from: Math.max(0, from), to: bars.length - 1, entry: p.entry, sl: p.sl, tp: p.tp };
   }
-  return { zones, bands, lines, risk, light };
+  return { gutter: p || replay.pending.length ? GUTTER : 0, zones, bands, lines, risk, light };
 }
 
 const fmtInd = (v: number) => (Math.abs(v) >= 1000 ? fmtPrice(v) : v.toLocaleString('cs-CZ', { maximumFractionDigits: 2, minimumFractionDigits: 2 }));
@@ -286,7 +294,10 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
         const at = (t: number) => { const i = bars.findIndex(b => b.time >= t); return i < 0 ? bars.length - 1 + (t - bars[bars.length - 1].time) / step : i; };
         const l = at(from), r = Math.max(at(to), l + 8), w = chart.timeScale().width();
         const left = card && w > 620 ? Math.min(0.5, 390 / w) : 0;
-        chart.timeScale().setVisibleLogicalRange({ from: l - ((r - l) * left) / (1 - left), to: r });
+        const from0 = l - ((r - l) * left) / (1 - left);
+        // S otevřenou pozicí nebo příkazem zůstane vpravo volný pruh pro štítky.
+        const gut = (replay.position || replay.pending.length) && w > GUTTER * 3 ? GUTTER : 0;
+        chart.timeScale().setVisibleLogicalRange({ from: from0, to: r + ((r - from0) * gut) / (w - gut) });
       },
       keep: prices => { extra = prices; chart.priceScale('right').applyOptions({ autoScale: true }); },
       onView: cb => {
@@ -364,6 +375,25 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       decorate(isNew);
     };
     let lastSceneLen = -1;
+    // Nová pozice nebo příkaz: jednou odsunout svíčky ze štítků. Dál už se s výřezem uživatele nehýbe.
+    let gutterFor = '';
+    const makeRoom = () => {
+      const a = api.current!;
+      const p = replay.position;
+      const key = `${p?.openTime ?? ''}|${replay.pending.map(o => o.id).join()}`;
+      if (key === gutterFor) return;
+      gutterFor = key;
+      if (!p && !replay.pending.length) return;
+      requestAnimationFrame(() => {
+        const ts = api.current?.chart.timeScale();
+        const range = ts?.getVisibleLogicalRange();
+        if (!ts || !range) return;
+        const x = ts.logicalToCoordinate((a.bars.length - 1) as never), w = ts.width();
+        if (x === null || w <= GUTTER * 3 || x <= w - GUTTER) return;
+        const shift = ((x - (w - GUTTER)) / w) * (range.to - range.from);
+        ts.setVisibleLogicalRange({ from: range.from + shift, to: range.to + shift });
+      });
+    };
     const decorate = (rebuild = true) => {
       const a = api.current!;
       const { overlays: ov, light: lt, tf: f } = props.current;
@@ -383,6 +413,7 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
         ms.sort((x, y) => (x.time as number) - (y.time as number));
         a.markers.setMarkers(ms);
       }
+      makeRoom();
       for (const l of a.lines) a.candles.removePriceLine(l);
       a.lines = [];
       const p = replay.position;
@@ -440,14 +471,14 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
         const d = p.side === 'long' ? 1 : -1;
         const perPt = p.qty * POINT_VALUE;
         const slUsd = (p.sl - p.entry) * d * perPt;
-        out.push({ key: 'entry', kind: 'entry', price: p.entry, label: <>{p.side === 'long' ? 'Long' : 'Short'} {p.qty}× · {fmtPrice(p.entry)}</> });
-        out.push({ key: 'sl', kind: 'sl', price: p.sl, label: <>SL · {fmtUsd(slUsd)} · {fmtR(slUsd / p.riskUsd)}</>, onMove: v => replay.moveSL(v) });
+        out.push({ key: 'entry', kind: 'entry', price: p.entry, label: <>{p.side === 'long' ? 'Long' : 'Short'} {p.qty}×</> });
+        out.push({ key: 'sl', kind: 'sl', price: p.sl, label: <>SL {fmtR(slUsd / p.riskUsd)} <span className="font-medium opacity-60">{fmtUsd(slUsd)}</span></>, onMove: v => replay.moveSL(v) });
         if (p.tp !== null) {
           const tpUsd = (p.tp - p.entry) * d * perPt;
-          out.push({ key: 'tp', kind: 'tp', price: p.tp, label: <>TP · {fmtUsd(tpUsd)} · {fmtR(tpUsd / p.riskUsd)}</>, onMove: v => replay.moveTP(v) });
+          out.push({ key: 'tp', kind: 'tp', price: p.tp, label: <>TP {fmtR(tpUsd / p.riskUsd)} <span className="font-medium opacity-60">{fmtUsd(tpUsd)}</span></>, onMove: v => replay.moveTP(v) });
         }
       }
-      for (const o of replay.pending) out.push({ key: `o${o.id}`, kind: 'pending', price: o.price, label: <>{o.type === 'limit' ? 'Limit' : 'Stop'} {o.side === 'long' ? 'buy' : 'sell'} {o.qty}× · {fmtPrice(o.price)}</>, onMove: v => replay.movePending(o.id, v), onRemove: () => replay.cancel(o.id) });
+      for (const o of replay.pending) out.push({ key: `o${o.id}`, kind: 'pending', price: o.price, label: <>{o.type === 'limit' ? 'Limit' : 'Stop'} {o.side === 'long' ? 'buy' : 'sell'} {o.qty}×</>, onMove: v => replay.movePending(o.id, v), onRemove: () => replay.cancel(o.id) });
       setChips(prev => (JSON.stringify(prev.map(c => [c.key, c.price])) === JSON.stringify(out.map(c => [c.key, c.price])) && prev.length === out.length ? prev.map((c, i) => ({ ...c, label: out[i].label })) : out));
     };
     build();
@@ -509,27 +540,24 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     lensEl.current.querySelector('[data-glass-host]')?.dispatchEvent(new Event('glass-measure'));
   };
 
-  const chipTone: Record<Chip['kind'], string> = {
-    sl: 'bg-rose-500 text-white',
-    tp: 'bg-emerald-500 text-white',
-    entry: light ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-900',
-    pending: 'bg-sky-500 text-white',
-  };
+  // Štítek je matný (data), barva jen v obrysu a textu: neprosvítá linka a nepřekřičí svíčky.
+  const chipTone: Record<Chip['kind'], string> = light
+    ? { sl: 'bg-white text-rose-700 ring-rose-500', tp: 'bg-white text-emerald-700 ring-emerald-500', entry: 'bg-white text-slate-800 ring-slate-500', pending: 'bg-white text-sky-700 ring-sky-500' }
+    : { sl: 'bg-[#0b1022] text-rose-300 ring-rose-500', tp: 'bg-[#0b1022] text-emerald-300 ring-emerald-500', entry: 'bg-[#0b1022] text-slate-100 ring-slate-400', pending: 'bg-[#0b1022] text-sky-300 ring-sky-500' };
 
   return (
     <div className={`replay-chart relative h-full w-full ${pickPrice ? 'cursor-crosshair' : ''}`} onPointerMove={onLensMove}>
       <div ref={host} id="replay-chart-canvas" className="absolute inset-0" />
-      <div className="pointer-events-none absolute inset-y-0 right-[78px] w-0">
+      <div className="pointer-events-none absolute inset-y-0 right-[78px] z-10 w-0">
         {chips.map(c => (
           <div key={c.key} ref={el => { if (el) chipEls.current.set(c.key, el); else chipEls.current.delete(c.key); }}
             className="pointer-events-auto absolute right-0 top-0 will-change-transform" style={{ transform: 'translate3d(0,-100px,0)' }}>
             <div data-glass-host="" onPointerDown={e => startDrag(c, e)} onPointerMove={onDragMove} onPointerUp={endDrag} onPointerCancel={endDrag}
-              className={`replay-chip relative inline-flex h-[26px] select-none items-center gap-2 whitespace-nowrap rounded-full px-3 text-[11px] font-bold tabular-nums shadow-lg ${chipTone[c.kind]} ${c.onMove ? 'cursor-ns-resize' : ''}`}>
-              <GlassLayer material="tinted" swell={!!c.onMove} pull={false} />
+              className={`replay-chip relative inline-flex h-[26px] select-none items-center gap-2 whitespace-nowrap rounded-[8px] px-2 text-[11px] font-bold tabular-nums ring-1 ${chipTone[c.kind]} ${c.onMove ? 'cursor-ns-resize' : ''}`}>
               <span className="relative z-10">{c.label}</span>
               {c.onRemove && (
                 <button type="button" aria-label="Zrušit příkaz" onPointerDown={e => e.stopPropagation()} onClick={c.onRemove}
-                  className="relative z-10 -mr-1 grid size-5 place-items-center rounded-full bg-white/25 text-[13px] leading-none hover:bg-white/40">×</button>
+                  className="relative z-10 -mr-1 grid size-5 place-items-center rounded-full bg-current/15 text-[13px] leading-none hover:bg-current/30">×</button>
               )}
             </div>
           </div>

@@ -265,7 +265,7 @@ function App() {
 
   return (
     <div className={`replay-root aurora relative flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden ${light ? 'text-slate-900' : 'text-slate-100'}`}>
-      <GlassToaster title="Události replaye" side={wide ? "bottom" : "top"} align="end" offset={wide ? 96 : 64} />
+      <GlassToaster title="Události replaye" side={wide ? "bottom" : "top"} align="end" offset={wide ? 190 : 64} />
 
       {/* ── Horní lišta: session a účet ─────────────────────────────── */}
       <header className="relative z-30 px-3 pt-2.5 lg:px-4">
@@ -348,10 +348,10 @@ function App() {
               )}
               <MentorLayer api={mentor} chart={chartRef} />
               {picking && <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
-              <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum}
-                pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />
             </ReplayChart>
           </div>
+          <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum}
+              pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />
         </section>
 
         {/* ── Pravý panel ─────────────────────────────────────────────── */}
@@ -603,7 +603,7 @@ function Legend({ bar, prev, hovering, tf, rows, tops, light, indicators, onTogg
           </div>
           <span className="contents max-sm:hidden">{children}</span>
         </div>
-        {main.map(row)}
+        <div className="flex flex-wrap gap-1">{main.map(row)}</div>
       </div>
       {osc.map(r => (
         <div key={r.name} className="pointer-events-none absolute left-2.5 z-10" style={{ top: (tops[r.pane] ?? 0) + 4 }}>{row(r)}</div>
@@ -641,7 +641,7 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, pa
   const pct = ((replay.idx - start) / (end - start)) * 100;
   const go = (h: number, m: number) => jumpTo(replay, h, m);
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-8 z-10 flex justify-center px-2">
+    <div className={`chart-foot relative z-10 flex flex-none justify-center px-2 py-1.5 ${light ? 'chart-foot-light' : ''}`}>
       <GlassCard live tint={light ? 0.74 : 0.62} blur={14} className="replay-bar pointer-events-auto relative !rounded-full px-1 py-1">
         <div className="absolute inset-x-5 top-0 h-[2px] overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full bg-violet-400 transition-[width] duration-200" style={{ width: `${pct}%` }} /></div>
         <div className="flex items-center gap-1">
