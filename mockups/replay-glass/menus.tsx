@@ -93,11 +93,6 @@ export function WorkspaceDialog({ action, onClose, current, onLoad }: { action: 
     if (!w) { toast.error('Tohle není export workspace'); return; }
     onLoad(w, label); onClose();
   };
-  const download = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' })); a.download = 'workspace.json'; a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
   const title = { save: 'Uložit workspace', load: 'Načíst workspace', export: 'Export workspace', import: 'Import workspace' };
   return (
     <GlassDialog open={!!action} onOpenChange={o => { if (!o) onClose(); }}>
@@ -126,7 +121,6 @@ export function WorkspaceDialog({ action, onClose, current, onLoad }: { action: 
           <GlassDialogClose>Zavřít</GlassDialogClose>
           {action === 'save' && <GlassButton disabled={!name.trim()} onClick={save}>Uložit</GlassButton>}
           {action === 'export' && <GlassButton icon={<Copy />} onClick={() => { void navigator.clipboard?.writeText(text).then(() => toast.success('Zkopírováno'), () => toast.warning('Kopírování nešlo, označ text ručně')); }}>Kopírovat</GlassButton>}
-          {action === 'export' && <GlassButton icon={<Download />} onClick={download}>Stáhnout</GlassButton>}
           {action === 'import' && <GlassButton disabled={!text.trim()} onClick={() => use(text, 'import')}>Načíst</GlassButton>}
         </GlassDialogFooter>
       </GlassDialogContent>
