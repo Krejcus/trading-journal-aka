@@ -306,7 +306,7 @@ function App() {
               <span ref={themeBtn} className="inline-flex">
                 <GlassButton aria-label="Přepnout motiv" className="!h-8 !w-8 !px-0" onClick={changeTheme} icon={light ? <Moon /> : <Sun />} />
               </span>
-              <GlassButton material="tinted" aria-label="Ukončit session" className="!h-8 bg-slate-900 text-white max-sm:!w-8 max-sm:!px-0 dark:bg-white dark:text-slate-900" icon={<Flag />} onClick={() => { setPlaying(false); setEndOpen(true); }}>
+              <GlassButton material="tinted" aria-label="Ukončit session" className="!h-8 bg-slate-900 text-white max-sm:!w-8 max-sm:!px-0 dark:bg-[#1c2540] dark:text-slate-100" icon={<Flag />} onClick={() => { setPlaying(false); setEndOpen(true); }}>
                 <span className="hidden sm:inline">Ukončit</span>
               </GlassButton>
             </div>
@@ -357,7 +357,7 @@ function App() {
         {/* ── Pravý panel ─────────────────────────────────────────────── */}
         <AnimatePresence initial={false}>
           {panelOpen && (
-            <motion.aside key="panel" initial={{ opacity: 0, x: 30, width: 0 }} animate={{ opacity: 1, x: 0, width: wide ? (tab === 'astra' ? 392 : 352) : 'auto' }} exit={{ opacity: 0, x: 30, width: 0 }}
+            <motion.aside key="panel" initial={{ opacity: 0, x: 30, width: 0 }} animate={{ opacity: 1, x: 0, width: wide ? 392 : 'auto' }} exit={{ opacity: 0, x: 30, width: 0 }}
               transition={{ type: 'spring', stiffness: 300, damping: 34 }} className="rail flex min-h-0 shrink-0 flex-col gap-3 lg:overflow-hidden">
               <GlassTabs aria-label="Panel" size="sm" value={tab} onValueChange={v => setTab(v)} className="w-full shrink-0 [&>*]:flex-1"
                 options={[
@@ -424,6 +424,9 @@ function App() {
     </div>
   );
 }
+
+/** Skupiny tlačítek jsou v knihovně bílé; v tmavém režimu mají být tmavé. */
+const DARK_GROUP = 'dark:bg-[#1c2540] dark:text-slate-100';
 
 function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: ReactNode }) {
   return (
@@ -532,7 +535,7 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
         </GlassMenuContent>
       </GlassMenu>
       <div className="ml-auto" />
-      <GlassButtonGroup aria-label="Nástroje grafu" size="sm">
+      <GlassButtonGroup aria-label="Nástroje grafu" size="sm" className={DARK_GROUP}>
         <GlassButtonGroupItem aria-label="Lupa (L)" reveal="Lupa" onClick={() => setLens(v => !v)} className={lens ? '!text-violet-400' : ''}><Search /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Na poslední svíčku" reveal="Na konec" onClick={onFit}><Maximize2 /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Snímek grafu" reveal="Snímek" onClick={onSnap}><Camera /></GlassButtonGroupItem>
@@ -572,7 +575,7 @@ function Legend({ bar, prev, hovering, tf, rows, tops, light, indicators, onTogg
                   return (
                     <div key={c.name} className="flex items-center justify-between gap-3 text-[13px]">
                       <span className="opacity-80">{c.title ?? c.name}</span>
-                      <GlassButtonGroup aria-label={c.title ?? c.name} size="sm">
+                      <GlassButtonGroup aria-label={c.title ?? c.name} size="sm" className={DARK_GROUP}>
                         <GlassButtonGroupItem aria-label="Méně" onClick={() => onParams(r.name, { [c.name]: Math.max(step, v - step) })}>−</GlassButtonGroupItem>
                         <GlassButtonGroupText className="w-10 justify-center font-mono font-bold">{v}</GlassButtonGroupText>
                         <GlassButtonGroupItem aria-label="Víc" onClick={() => onParams(r.name, { [c.name]: v + step })}>+</GlassButtonGroupItem>
@@ -618,7 +621,7 @@ function QuickTrade({ price, qty, setQty, onBuy, onSell, disabled }: { price: nu
       <GlassButton material="tinted" size="sm" disabled={disabled} onClick={onSell} className="!h-8 !px-3 bg-rose-500 text-white">
         <span className="flex flex-col items-start leading-none"><span className="text-[9px] font-bold uppercase opacity-80">Sell</span><span className="font-mono text-[12px] font-bold">{fmtPrice(price)}</span></span>
       </GlassButton>
-      <GlassButtonGroup aria-label="Kontrakty" size="sm">
+      <GlassButtonGroup aria-label="Kontrakty" size="sm" className={DARK_GROUP}>
         <GlassButtonGroupItem aria-label="Méně kontraktů" onClick={() => setQty(Math.max(1, qty - 1))} className="!px-2">−</GlassButtonGroupItem>
         <GlassButtonGroupText className="w-6 justify-center font-mono font-bold">{qty}</GlassButtonGroupText>
         <GlassButtonGroupItem aria-label="Víc kontraktů" onClick={() => setQty(Math.min(10, qty + 1))} className="!px-2">+</GlassButtonGroupItem>
@@ -657,7 +660,7 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, pa
               </GlassMenuGroup>
             </GlassMenuContent>
           </GlassMenu>
-          <GlassButtonGroup aria-label="Přehrávání" size="sm">
+          <GlassButtonGroup aria-label="Přehrávání" size="sm" className={DARK_GROUP}>
             <GlassButtonGroupItem aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(tf)}><ChevronLeft /></GlassButtonGroupItem>
             <GlassButtonGroupItem aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} onClick={() => setPlaying(p => !p)} className="!px-3.5">
               <span className="play-icon" data-playing={playing ? '' : undefined}>{playing ? <Pause /> : <Play />}</span>
@@ -848,7 +851,7 @@ function Stepper({ label, value, onMinus, onPlus, hint, light }: { label: string
   return (
     <div>
       <div className={`mb-1 flex justify-between px-1 text-[11px] font-semibold ${light ? 'text-slate-500' : 'text-slate-400'}`}><span>{label}</span>{hint && <span className="font-normal opacity-80">{hint}</span>}</div>
-      <GlassButtonGroup aria-label={label} size="sm" className="w-full">
+      <GlassButtonGroup aria-label={label} size="sm" className={`w-full ${DARK_GROUP}`}>
         <GlassButtonGroupItem aria-label={`${label} méně`} onClick={onMinus}>−</GlassButtonGroupItem>
         <GlassButtonGroupText className="flex-1 justify-center font-mono font-bold tabular-nums">{value}</GlassButtonGroupText>
         <GlassButtonGroupItem aria-label={`${label} víc`} onClick={onPlus}>+</GlassButtonGroupItem>
