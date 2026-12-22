@@ -33,6 +33,12 @@ import * as Icons from './toolIcons';
 import { MentorPanel, useMentor } from './mentor';
 import { MentorLayer } from './ink';
 import { AlphaTradeDrawingToolbar } from '../../components/CandleKitTradeChart';
+import ReplayGoToMenu from '../../components/ReplayGoToMenu'
+// Skleněné Go to z appky bere prvky ze skleněného balíku, appka ho instaluje až se zapnutým vzhledem.
+import * as glassKit from '../../components/at-glass/kit'
+import { installKit } from '../../components/at-glass/glassUi'
+installKit(glassKit);
+import { defaultReplayGoToSettings, resolveReplayGoTo, REPLAY_GO_TO_FAILURE_MESSAGES, type ReplayGoToRequest, type ReplayGoToSettings } from '../../services/replayGoTo';
 import ChartTimeframePicker from '../../components/ChartTimeframePicker';
 import { timeframeMinutes, type MarketTimeframe } from '../../services/marketData';
 import { chartCursorCss, getChartCursorMode, subscribeChartCursorMode } from '../../services/chartCursorMode';
@@ -645,7 +651,20 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
   const hh = Math.floor((t % 86400) / 3600), mm = Math.floor((t % 3600) / 60);
   const start = replay.day.replayStart - 1, end = replay.day.bars.length - 1;
   const pct = ((replay.idx - start) / (end - start)) * 100;
-  const go = (h: number, m: number) => jumpTo(replay, h, m);
+  // Go to: stejná nabídka jako v appce (oblíbené cíle hvězdičkou ve Vlastním nastavení). Data náhledu mají čas Prahy zapsaný jako UTC.
+  const [goSettings, setGoSettings] = useState<ReplayGoToSettings>(() => {
+    try { const raw = localStorage.getItem('replay-preview:goto'); if (raw) return JSON.parse(raw) as ReplayGoToSettings; } catch { /* výchozí */ }
+    return { ...defaultReplayGoToSettings('Europe/Prague'), favorites: ['session_london', 'session_newyork', 'sb_ny_am'] };
+  });
+  const goTo = (request: ReplayGoToRequest) => {
+    const res = resolveReplayGoTo(request, { candles: replay.day.bars as never, cursorTime: replay.time, settings: goSettings, timeZone: 'UTC' });
+    if (res.kind === 'error') { toast.warning(REPLAY_GO_TO_FAILURE_MESSAGES[res.reason], { description: 'Náhled má jen jeden den dat.' }); return; }
+    const i = replay.day.bars.findIndex(b => b.time >= res.value.cursorTime);
+    if (i >= 0) replay.seek(i);
+  };
+  useEffect(() => { try { localStorage.setItem('replay-preview:goto', JSON.stringify(goSettings)); } catch { /* jen pohodlí */ } }, [goSettings]);
+  const [favSpeeds, toggleFavSpeed] = useFavorites('replay-preview:fav-speeds');
+  const [favSteps, toggleFavStep] = useFavorites('replay-preview:fav-steps');
   const step = stepTf === 'auto' ? tf : Number(stepTf);
   // Panel jde přetáhnout za úchyt; drží se uvnitř grafu a pozici si pamatuje.
   const box = useRef<HTMLDivElement>(null);
@@ -676,18 +695,8 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
         <div className="absolute inset-x-5 top-0 h-[2px] overflow-hidden rounded-full bg-current/10"><div className="h-full rounded-full bg-violet-400 transition-[width] duration-200" style={{ width: `${pct}%` }} /></div>
         <div className="flex items-center gap-0.5 [&_button]:!h-7">
           <button type="button" aria-label="Přesunout přehrávač" title="Přetáhni panel" onPointerDown={drag} className="grid w-5 shrink-0 cursor-grab touch-none place-items-center opacity-45 hover:opacity-90 active:cursor-grabbing"><GripVertical className="size-3.5" /></button>
-          <GlassMenu>
-            <GlassMenuTrigger aria-label="Go to" className="!h-7 !px-2 text-[11.5px]"><SkipForward className="size-3.5" /><span className="hidden sm:inline">Go to</span></GlassMenuTrigger>
-            <GlassMenuContent side="top" align="start" className="min-w-56">
-              <GlassMenuGroup>
-                <GlassMenuLabel>Přejít na</GlassMenuLabel>
-                <GlassMenuItem onSelect={() => go(8, 50)}>Začátek session (8:50)</GlassMenuItem>
-                <GlassMenuItem onSelect={() => go(8, 58)}>Před Londýn (8:58)</GlassMenuItem>
-                <GlassMenuItem onSelect={() => go(14, 28)}>Před data 14:30</GlassMenuItem>
-                <GlassMenuItem onSelect={() => go(15, 28)}>Před NY (15:28)</GlassMenuItem>
-              </GlassMenuGroup>
-            </GlassMenuContent>
-          </GlassMenu>
+          <div className="replay-goto"><ReplayGoToMenu liquidGlass isDark={!light} settings={goSettings} onSettingsChange={setGoSettings} onGoTo={goTo} disabled={false}
+            cursorTime={replay.time} timeZone="UTC" timeZoneLabel="Praha" buttonClassName="replay-command" /></div>
           <GlassButtonGroup aria-label="Přehrávání" size="sm" material="clear">
             <GlassButtonGroupItem aria-label="Svíčka zpět (←)" disabled={!replay.canRewind} onClick={() => replay.back(step)}><ChevronLeft /></GlassButtonGroupItem>
             <GlassButtonGroupItem aria-label={playing ? 'Pauza (mezerník)' : 'Přehrát (mezerník)'} onClick={() => setPlaying(p => !p)} className="!px-3.5">
@@ -695,19 +704,30 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
             </GlassButtonGroupItem>
             <GlassButtonGroupItem aria-label="Svíčka dopředu (→)" onClick={() => replay.stepBar(step)}><ChevronRight /></GlassButtonGroupItem>
           </GlassButtonGroup>
+          {SPEEDS.filter(v => favSpeeds.includes(v)).map(v => (
+            <button key={v} type="button" className={`replay-fav ${speed === v ? 'is-on' : ''}`} aria-label={`Rychlost ${v}×`} onClick={() => setSpeed(v)}>{v}×</button>
+          ))}
           <GlassMenu>
             <GlassMenuTrigger aria-label="Rychlost" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{speed}×</GlassMenuTrigger>
             <GlassMenuContent side="top" align="center" className="min-w-52">
               <GlassMenuGroup>
                 <GlassMenuLabel>Rychlost (1× = 1m svíčka za sekundu)</GlassMenuLabel>
                 <GlassMenuRadioGroup value={speed} onValueChange={v => setSpeed(v as string)}>
-                  {SPEEDS.map(s => <GlassMenuRadioItem key={s} value={s}>{s}×</GlassMenuRadioItem>)}
+                  {SPEEDS.map(v => (
+                    <div key={v} className="flex items-center gap-1">
+                      <GlassMenuRadioItem value={v} className="flex-1">{v}×</GlassMenuRadioItem>
+                      <FavStar on={favSpeeds.includes(v)} label={`${v}×`} onToggle={() => toggleFavSpeed(v)} />
+                    </div>
+                  ))}
                 </GlassMenuRadioGroup>
               </GlassMenuGroup>
               <GlassMenuSeparator />
               <GlassMenuCheckboxItem value="pause" checked={pauseOnFill} onCheckedChange={v => setPauseOnFill(!!v)}>Pauza při vyplnění a SL/TP</GlassMenuCheckboxItem>
             </GlassMenuContent>
           </GlassMenu>
+          {TFS.filter(t => favSteps.includes(t)).map(t => (
+            <button key={t} type="button" className={`replay-fav ${stepTf === t ? 'is-on' : ''}`} aria-label={`Interval ${tfLabel(t)}`} onClick={() => setStepTf(stepTf === t ? 'auto' : t)}>{tfLabel(t)}</button>
+          ))}
           <GlassMenu>
             <GlassMenuTrigger aria-label="Interval přehrávání" className="!h-7 !px-2 font-mono text-[11.5px] font-bold">{tfLabel(String(step))}</GlassMenuTrigger>
             <GlassMenuContent side="top" align="center" className="min-w-48">
@@ -715,7 +735,12 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
                 <GlassMenuLabel>Interval přehrávání</GlassMenuLabel>
                 <GlassMenuRadioGroup value={stepTf} onValueChange={v => setStepTf(v as string)}>
                   <GlassMenuRadioItem value="auto">Jako graf</GlassMenuRadioItem>
-                  {TFS.map(t => <GlassMenuRadioItem key={t} value={t}>{tfLabel(t)}</GlassMenuRadioItem>)}
+                  {TFS.map(t => (
+                    <div key={t} className="flex items-center gap-1">
+                      <GlassMenuRadioItem value={t} className="flex-1">{tfLabel(t)}</GlassMenuRadioItem>
+                      <FavStar on={favSteps.includes(t)} label={tfLabel(t)} onToggle={() => toggleFavStep(t)} />
+                    </div>
+                  ))}
                 </GlassMenuRadioGroup>
               </GlassMenuGroup>
             </GlassMenuContent>
@@ -729,11 +754,21 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
   );
 }
 
-function jumpTo(replay: Replay, hh: number, mm: number) {
-  const i = replay.day.bars.findIndex((b, k) => k >= replay.day.dayStart && b.time % 86400 === hh * 3600 + mm * 60);
-  if (i < 0) return;
-  if (i < replay.idx && !replay.canRewind) { toast.warning('Zpět jen bez otevřené pozice'); return; }
-  replay.seek(i);
+function useFavorites(key: string): [string[], (v: string) => void] {
+  const [list, setList] = useState<string[]>(() => { try { return JSON.parse(localStorage.getItem(key) ?? '[]') as string[]; } catch { return []; } });
+  return [list, v => {
+    const next = list.includes(v) ? list.filter(x => x !== v) : [...list, v];
+    setList(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* jen pohodlí */ }
+  }];
+}
+
+function FavStar({ on, label, onToggle }: { on: boolean; label: string; onToggle: () => void }) {
+  return (
+    <GlassMenuItem closeOnSelect={false} aria-label={`${on ? 'Odebrat z oblíbených' : 'Přidat do oblíbených'}: ${label}`} className={on ? '!text-amber-400' : 'opacity-45'} onSelect={onToggle}>
+      <Star className="size-3.5" fill={on ? 'currentColor' : 'none'} />
+    </GlassMenuItem>
+  );
 }
 
 // ── Indikátory (dialog jako v appce) ────────────────────────────────────────

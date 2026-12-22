@@ -361,7 +361,13 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       const a = api.current;
       if (!a) return;
       const f = props.current.tf;
-      if (replay.idx < a.lastIdx || replay.idx - a.lastIdx > 60) { full(); return; }
+      if (replay.idx < a.lastIdx || replay.idx - a.lastIdx > 60) {
+        const jumped = Math.abs(replay.idx - a.lastIdx) > 60;
+        full();
+        // Po skoku (Go to) graf dojede na nové místo, krok zpět výřezem nehýbe.
+        if (jumped) a.chart.timeScale().scrollToRealTime();
+        return;
+      }
       a.lastIdx = replay.idx;
       const bar = replay.lastBarFor(f);
       const last = a.bars[a.bars.length - 1];

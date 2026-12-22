@@ -184,3 +184,14 @@ html.light-theme .astra-badge { color: #fff; background: #2748b8; }
 html.light-theme .replay-root .alphatrade-chart-favorites-toolbar { color: #1e293b; background: linear-gradient(180deg, rgba(255,255,255,.75), rgba(255,255,255,.35)), rgba(255,255,255,.3); box-shadow: inset 0 1px 1px #fff, inset 0 0 12px rgba(255,255,255,.5), 0 0 0 1px rgba(15,23,42,.08), 0 14px 30px rgba(15,23,42,.18); }
 html.light-theme .replay-root .alphatrade-chart-favorites-toolbar button:hover { background: rgba(15,23,42,.07); }
 html.light-theme .replay-root .alphatrade-chart-favorites-toolbar button.is-active { background: #fff; box-shadow: 0 1px 4px rgba(15,23,42,.18); }
+
+/* Go To v přehrávači: jiné písmo (stejné strojové jako rychlost a interval), verzálky. */
+.replay-goto button { display: inline-flex; align-items: center; gap: 3px; height: 28px; padding: 0 9px; border-radius: 999px; background: transparent; font: 700 11px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.replay-goto button:hover, .replay-goto button[aria-expanded=true] { background: rgba(127,127,127,.18); }
+.replay-fav { height: 28px; padding: 0 7px; border-radius: 999px; font: 700 11px/1 'JetBrains Mono', ui-monospace, monospace; opacity: .65; }
+.replay-fav:hover { opacity: 1; background: rgba(127,127,127,.18); }
+.replay-fav.is-on { opacity: 1; background: rgba(0,0,0,.4); box-shadow: inset 0 0 0 1px rgba(255,255,255,.18); }
+html.light-theme .replay-fav.is-on { background: #fff; box-shadow: 0 1px 4px rgba(15,23,42,.18); }
+
+/* Okno „Go To, nastavení“ z appky: v tmavém režimu žádná modrá tlačítka, černé sklo jako ostatní. */
+html:not(.light-theme) button.bg-indigo-600 { background: rgba(0,0,0,.5); box-shadow: inset 0 0 0 1px rgba(255,255,255,.22), inset 0 1px 0 rgba(255,255,255,.08); }
