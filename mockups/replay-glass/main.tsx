@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, Target, Trash2, X, Rewind } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, Star, Target, Trash2, X, Rewind } from 'lucide-react';
 import { DrawingEngine, type DrawingToolId } from '@getcandlekit/charts';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassButtonGroupText } from '../../components/liquid-glass/glass-button-group';
@@ -32,6 +32,10 @@ import { INDICATOR_DEFS, ReplayChart, type ActiveInd, type ChartHandle, type Hov
 import * as Icons from './toolIcons';
 import { MentorPanel, useMentor } from './mentor';
 import { MentorLayer } from './ink';
+import { AlphaTradeDrawingToolbar } from '../../components/CandleKitTradeChart';
+import ChartTimeframePicker from '../../components/ChartTimeframePicker';
+import { timeframeMinutes, type MarketTimeframe } from '../../services/marketData';
+import { chartCursorCss, getChartCursorMode, subscribeChartCursorMode } from '../../services/chartCursorMode';
 import '../../index.css';
 import './replay-glass.css';
 
@@ -48,7 +52,8 @@ const SETUPS = [
 ];
 const EMOTIONS = [{ value: 'klid', label: 'Klid' }, { value: 'nuda', label: 'Nuda' }, { value: 'fomo', label: 'FOMO' }, { value: 'msta', label: 'Msta' }] as const;
 const RULES = ['Cena je u levelu (Asie, PDH/PDL)', 'Deviace: sběr likvidity za extrémem', 'Návrat do FVG 5m / 15m', 'Změna struktury na 1m', 'Jsem v okně Londýn / NY'];
-const TEMPLATES: { id: string; label: string; ind: ActiveInd[]; ov: Partial<Overlays> }[] = [
+type Template = { id: string; label: string; ind: ActiveInd[]; ov: Partial<Overlays> };
+const TEMPLATES: Template[] = [
   { id: 'setup', label: 'Můj setup', ind: [{ name: 'EMA', params: { length: 20 } }, { name: 'VWAP', params: {} }], ov: { sessions: true, asia: true, pdhl: true, fvg: true, volume: true } },
   { id: 'momentum', label: 'Momentum', ind: [{ name: 'EMA', params: { length: 20 } }, { name: 'RSI', params: { length: 14 } }, { name: 'MACD', params: { fast: 12, slow: 26, signal: 9 } }], ov: { sessions: true, fvg: false, volume: true } },
   { id: 'clean', label: 'Čistý graf', ind: [], ov: { sessions: false, asia: false, pdhl: false, fvg: false, volume: false } },
@@ -117,7 +122,9 @@ function App() {
   // Výchozí je graf přes celou obrazovku; chat s Astrou se vysouvá tlačítkem v liště grafu.
   const [panel, setPanel] = useState(false);
   const [tool, setTool] = useState<DrawingToolId | null>(null);
-  const [locked, setLocked] = useState(false);
+  // Sbalení lišty kreslení si graf pamatuje pod stejným klíčem jako appka.
+  const [railCollapsed, setRailCollapsed] = useState(() => { try { return localStorage.getItem('alphatrade:chart-drawing-rail-collapsed') === '1'; } catch { return false; } });
+  const collapseRail = (v: boolean) => { setRailCollapsed(v); try { localStorage.setItem('alphatrade:chart-drawing-rail-collapsed', v ? '1' : '0'); } catch { /* jen pohodlí */ } };
   const chartRef = useRef<ChartHandle | null>(null);
   const themeBtn = useRef<HTMLSpanElement>(null);
   const mentor = useMentor({ replay, day, drawEngine, chart: chartRef, tf, setTf, setPlaying: p => setPlaying(p), hoverRef, light });
@@ -125,6 +132,12 @@ function App() {
   useEffect(() => { document.documentElement.classList.toggle('light-theme', light); }, [light]);
   useEffect(() => { if (coolUntil <= Date.now()) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [coolUntil]);
   useEffect(() => drawEngine.onChange(() => setTool(drawEngine.getActiveTool())), [drawEngine]);
+  useEffect(() => {
+    const apply = (mode = getChartCursorMode()) => chartRef.current?.drawing.setPointerMode(mode, chartCursorCss(mode));
+    const t = setTimeout(apply, 500);
+    const off = subscribeChartCursorMode(apply);
+    return () => { clearTimeout(t); off(); };
+  }, []);
 
   // Události replaye → skleněné toasty (a pauza při vyplnění/SL/TP, je-li zapnutá).
   const pauseRef = useRef(pauseOnFill);
@@ -244,8 +257,19 @@ function App() {
     if (themeBtn.current) turnTheme(next, themeBtn.current, t => setTheme(t as Theme));
     else setTheme(next);
   };
+  // Vlastní a oblíbené šablony (náhled: jen v prohlížeči).
+  const stored = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? '') as T; } catch { return fallback; } };
+  const keep = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* jen pohodlí */ } };
+  const [ownTpl, setOwnTpl] = useState<Template[]>(() => stored('replay-preview:templates', []));
+  const [favTpl, setFavTpl] = useState<string[]>(() => stored('replay-preview:template-favorites', []));
+  const templates = [...TEMPLATES, ...ownTpl];
+  const toggleFavTpl = (id: string) => { const next = favTpl.includes(id) ? favTpl.filter(x => x !== id) : [...favTpl, id]; setFavTpl(next); keep('replay-preview:template-favorites', next); };
+  const saveTemplate = () => {
+    const n = ownTpl.length + 1, next = [...ownTpl, { id: `own-${n}`, label: `Šablona ${n}`, ind: structuredClone(indicators), ov: { ...overlays } }];
+    setOwnTpl(next); keep('replay-preview:templates', next); toast.success(`Uloženo jako Šablona ${n}`);
+  };
   const applyTemplate = (id: string) => {
-    const t = TEMPLATES.find(x => x.id === id)!;
+    const t = templates.find(x => x.id === id)!;
     setIndicators(t.ind);
     setOverlays(o => ({ ...o, ...t.ov }));
     toast(`Šablona: ${t.label}`);
@@ -260,7 +284,7 @@ function App() {
   const muted = light ? 'text-slate-500' : 'text-slate-400';
   // Na počítači žije lišta grafu v horní liště; na telefonu zůstává nad grafem.
   const toolbar = (
-    <ChartToolbar inline={wide} light={light} tf={tf} setTf={setTf} indCount={indicators.length} onIndicators={() => setIndOpen(true)} onTemplate={applyTemplate}
+    <ChartToolbar inline={wide} templates={templates} favTpl={favTpl} toggleFavTpl={toggleFavTpl} onSaveTemplate={saveTemplate} light={light} tf={tf} setTf={setTf} indCount={indicators.length} onIndicators={() => setIndOpen(true)} onTemplate={applyTemplate}
             overlays={overlays} setOverlays={setOverlays} lens={lens} setLens={setLens} onFit={() => chartRef.current?.fit()}
             onSnap={() => { chartRef.current?.snapshot(); toast.success('Snímek grafu uložen k obchodu', { description: 'Jen náhled: nic se nezapsalo.' }); }}
             panel={panel} setPanel={setPanel} wide={wide} unread={mentor.unread} />
@@ -322,10 +346,10 @@ function App() {
       <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-1.5 pb-1.5 pt-1.5 lg:flex-row lg:gap-1.5 lg:px-1.5 lg:pb-1.5">
         {/* ── Kreslicí lišta ─────────────────────────────────────────── */}
         {wide && (
-          <DrawRail tool={tool} onTool={pickTool} light={light} locked={locked}
-            onLock={() => { drawEngine.setLocked(!locked); setLocked(!locked); toast(locked ? 'Kresby odemčené' : 'Kresby zamčené') }}
-            onClear={() => { const n = drawEngine.getDrawings().length; drawEngine.removeAll(); toast(n ? `Smazáno ${n} kreseb` : 'Žádné kresby') }}
-            onEraser={() => { drawEngine.stopTool(); chartRef.current?.drawing.setPointerMode('eraser'); setTool('__eraser' as never); toast('Guma: klikni na kresbu') }} />
+          <div className={`relative z-20 shrink-0 self-stretch transition-[width,margin] duration-300 ${railCollapsed ? 'w-0 -mr-1.5' : 'w-[52px]'}`}>
+            <AlphaTradeDrawingToolbar isDark={!light} drawingEngine={drawEngine} indicatorCount={indicators.length} onRemoveIndicators={() => setIndicators([])}
+              docked collapsed={railCollapsed} onCollapsedChange={collapseRail} />
+          </div>
         )}
 
         {/* ── Graf ────────────────────────────────────────────────────── */}
@@ -433,61 +457,15 @@ function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
 }
 
 // ── Kreslicí lišta (vlevo, sklo) ────────────────────────────────────────────
-function DrawRail({ tool, onTool, light, locked, onLock, onClear, onEraser }: {
-  tool: DrawingToolId | null; onTool: (id: DrawingToolId | null) => void; light: boolean; locked: boolean; onLock: () => void; onClear: () => void; onEraser: () => void;
-}) {
-  const [last, setLast] = useState<Record<string, DrawingToolId>>({});
-  const on = light ? 'bg-violet-500/15 text-violet-600' : 'bg-violet-400/20 text-violet-200';
-  const btn = 'relative grid size-9 place-items-center rounded-full transition-colors hover:bg-current/10';
-  return (
-    <GlassCard tint={light ? 0.6 : 0.5} blur={14} className="!rounded-[24px] shrink-0 self-start px-1 py-1.5">
-      <div className="flex flex-col items-center gap-0.5">
-        <button type="button" title="Kurzor (Esc)" aria-label="Kurzor" onClick={() => onTool(null)} className={`${btn} ${tool === null ? on : ''}`}><Icons.CursorToolIcon size={19} /></button>
-        <button type="button" title="Guma" aria-label="Guma" onClick={onEraser} className={`${btn} ${tool === ('__eraser' as never) ? on : ''}`}><Icons.EraserCursorIcon size={19} /></button>
-        <div className="my-1 h-px w-6 bg-current opacity-15" />
-        {TOOL_GROUPS.map(g => {
-          const current = g.tools.find(t => t.id === tool) ?? g.tools.find(t => t.id === last[g.id]) ?? g.tools[0];
-          const active = g.tools.some(t => t.id === tool);
-          const Ico = current.icon;
-          return (
-            <div key={g.id} className="group relative">
-              <button type="button" title={current.title} aria-label={current.title} onClick={() => { onTool(current.id); setLast(l => ({ ...l, [g.id]: current.id })); }} className={`${btn} ${active ? on : ''}`}><Ico size={19} /></button>
-              {g.tools.length > 1 && (
-                <GlassMenu>
-                  <GlassMenuTrigger aria-label={`${g.label}: další nástroje`} className="!absolute -right-1 bottom-0 !h-3.5 !w-3.5 !min-w-0 !px-0 opacity-50 group-hover:opacity-100 [&_svg]:!size-2.5"><ChevronRight /></GlassMenuTrigger>
-                  <GlassMenuContent side="right" align="start" className="min-w-56">
-                    <GlassMenuGroup>
-                      <GlassMenuLabel>{g.label}</GlassMenuLabel>
-                      {g.tools.map(t => (
-                        <GlassMenuItem key={t.id} onSelect={() => { onTool(t.id); setLast(l => ({ ...l, [g.id]: t.id })); }}>
-                          <t.icon size={18} />{t.title}{t.key && <GlassMenuShortcut>{t.key.replace('Alt+', '⌥')}</GlassMenuShortcut>}
-                        </GlassMenuItem>
-                      ))}
-                    </GlassMenuGroup>
-                  </GlassMenuContent>
-                </GlassMenu>
-              )}
-            </div>
-          );
-        })}
-        <div className="my-1 h-px w-6 bg-current opacity-15" />
-        <button type="button" title={locked ? 'Odemknout kresby' : 'Zamknout kresby'} aria-label="Zámek kreseb" onClick={onLock} className={`${btn} ${locked ? on : ''}`}>{locked ? <Lock className="size-[17px]" /> : <LockOpen className="size-[17px]" />}</button>
-        <button type="button" title="Smazat všechny kresby" aria-label="Smazat kresby" onClick={onClear} className={btn}><Trash2 className="size-[17px]" /></button>
-      </div>
-    </GlassCard>
-  );
-}
-
-// ── Lišta nad grafem ────────────────────────────────────────────────────────
-function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide, unread, inline }: {
+function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide, unread, inline, templates, favTpl, toggleFavTpl, onSaveTemplate }: {
   light: boolean; tf: string; setTf: (t: string) => void; indCount: number; onIndicators: () => void; onTemplate: (id: string) => void;
   overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void; lens: boolean; setLens: (f: (v: boolean) => boolean) => void;
   onFit: () => void; onSnap: () => void; panel: boolean; setPanel: (f: (v: boolean) => boolean) => void; wide: boolean; unread: number; inline: boolean;
+  templates: Template[]; favTpl: string[]; toggleFavTpl: (id: string) => void; onSaveTemplate: () => void;
 }) {
-  const quick = ['1', '5', '15'];
   const sep = <div className="mx-0.5 h-5 w-px shrink-0 bg-current opacity-15" />;
   return (
-    <div className={`chart-toolbar relative z-20 flex items-center gap-1.5 overflow-x-auto ${inline ? 'min-w-0 flex-1 !shadow-none' : `h-12 shrink-0 px-2 ${light ? 'chart-toolbar-light' : ''}`}`}>
+    <div className={`chart-toolbar relative z-20 flex items-center gap-1.5 ${inline ? 'min-w-0 flex-1 !shadow-none' : `h-12 shrink-0 flex-wrap px-2 ${light ? 'chart-toolbar-light' : ''}`}`}>
       <GlassMenu>
         <GlassMenuTrigger aria-label="Instrument" className="!h-8 !px-3 text-[13px] font-bold">MNQ<ChevronDown className="size-3.5 opacity-60" /></GlassMenuTrigger>
         <GlassMenuContent align="start" className="min-w-64">
@@ -502,15 +480,12 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
         </GlassMenuContent>
       </GlassMenu>
       {sep}
-      <GlassTabs aria-label="Časový rámec" size="sm" value={quick.includes(tf) ? tf : null} onValueChange={setTf} options={quick.map(t => ({ value: t, label: tfLabel(t) }))} />
-      <GlassMenu>
-        <GlassMenuTrigger aria-label="Další rámce" className={`!h-8 !px-2.5 text-[12px] ${quick.includes(tf) ? '' : 'font-bold'}`}>{quick.includes(tf) ? '' : tfLabel(tf)}<ChevronDown className="size-3.5 opacity-60" /></GlassMenuTrigger>
-        <GlassMenuContent align="start" className="min-w-40">
-          <GlassMenuRadioGroup value={tf} onValueChange={v => setTf(v as string)}>
-            {TFS.map(t => <GlassMenuRadioItem key={t} value={t}>{tfLabel(t)}</GlassMenuRadioItem>)}
-          </GlassMenuRadioGroup>
-        </GlassMenuContent>
-      </GlassMenu>
+      <ChartTimeframePicker compact isDark={!light} value={(tf === '60' ? '1h' : `${tf}m`) as MarketTimeframe}
+        onChange={v => {
+          const min = timeframeMinutes(v);
+          if (min > 240) toast.warning('Náhled má jen jeden den dat', { description: 'D, W a M fungují v appce.' });
+          else setTf(String(min));
+        }} />
       {sep}
       <GlassButton size="sm" className="!h-8 !px-3 text-[12px]" icon={<FunctionSquare />} onClick={onIndicators}>Indikátory{indCount ? <span className="ml-0.5 rounded-full bg-violet-500 px-1.5 text-[10px] font-bold text-white">{indCount}</span> : null}</GlassButton>
       <GlassMenu>
@@ -518,7 +493,16 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
         <GlassMenuContent align="start" className="min-w-60">
           <GlassMenuGroup>
             <GlassMenuLabel>Šablony indikátorů</GlassMenuLabel>
-            {TEMPLATES.map(t => <GlassMenuItem key={t.id} onSelect={() => onTemplate(t.id)}>{t.label}</GlassMenuItem>)}
+            {templates.map(t => (
+              <div key={t.id} className="flex items-center gap-1">
+                <GlassMenuItem className="flex-1" onSelect={() => onTemplate(t.id)}>{t.label}</GlassMenuItem>
+                <GlassMenuItem closeOnSelect={false} aria-label={`${favTpl.includes(t.id) ? 'Odebrat z horní lišty' : 'Přidat do horní lišty'}: ${t.label}`}
+                  className={favTpl.includes(t.id) ? '!text-amber-400' : 'opacity-50'} onSelect={() => toggleFavTpl(t.id)}>
+                  <Star className="size-3.5" fill={favTpl.includes(t.id) ? 'currentColor' : 'none'} />
+                </GlassMenuItem>
+              </div>
+            ))}
+            <GlassMenuItem closeOnSelect={false} onSelect={onSaveTemplate}>Uložit současné jako šablonu</GlassMenuItem>
           </GlassMenuGroup>
           <GlassMenuSeparator />
           <GlassMenuGroup>
@@ -529,6 +513,9 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
           </GlassMenuGroup>
         </GlassMenuContent>
       </GlassMenu>
+      {templates.filter(t => favTpl.includes(t.id)).map(t => (
+        <GlassButton key={t.id} size="sm" material="clear" className="!h-8 !px-2.5 text-[12px]" aria-label={`Načíst šablonu ${t.label}`} onClick={() => onTemplate(t.id)}>{t.label}</GlassButton>
+      ))}
       <div className="ml-auto" />
       <GlassButtonGroup aria-label="Nástroje grafu" size="sm" material="clear">
         <GlassButtonGroupItem aria-label="Lupa (L)" reveal="Lupa" onClick={() => setLens(v => !v)} className={lens ? '!text-violet-400' : ''}><Search /></GlassButtonGroupItem>
@@ -570,13 +557,16 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
     overlays.fvg && { id: 'fvg', title: 'AlphaTrade FVG INSTANT (CZ)', off: () => setOverlays(o => ({ ...o, fvg: false })) },
     (overlays.asia || overlays.pdhl) && { id: 'levels', title: 'Liquidity Levels CZ – Advanced', off: () => setOverlays(o => ({ ...o, asia: false, pdhl: false })) },
   ].filter(Boolean) as { id: string; title: string; off: () => void }[];
-  const row = (key: string, title: ReactNode, hidden: boolean, actions: ReactNode) => (
-    <div key={key} className={`group flex h-7 items-center rounded px-1.5 pr-0.5 shadow-sm ${surface} ${hidden ? 'opacity-55' : ''}`}>
-      <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-      <div className="ml-2 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100">{actions}</div>
+  // Jeden matný panel: barevná čárka jako klíč k čáře v grafu, název vlevo, hodnoty vpravo; ovládání je nahradí po najetí.
+  const row = (key: string, color: string, title: ReactNode, value: ReactNode, hidden: boolean, actions: ReactNode) => (
+    <div key={key} className={`group relative flex h-7 items-center gap-2 px-2 transition-colors ${light ? 'hover:bg-slate-900/[.04]' : 'hover:bg-white/[.05]'}`}>
+      <span className={`h-3 w-[3px] shrink-0 rounded-full ${hidden ? 'opacity-30' : ''}`} style={{ background: color }} />
+      <span className={`min-w-0 flex-1 truncate font-medium ${hidden ? 'line-through opacity-45' : ''}`}>{title}</span>
+      <span className="ml-3 flex gap-1.5 font-mono font-semibold tabular-nums group-focus-within:invisible group-hover:invisible max-sm:hidden">{value}</span>
+      <div className="absolute inset-y-0 right-1 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-sm:static max-sm:opacity-100">{actions}</div>
     </div>
   );
-  const act = 'grid size-[22px] place-items-center rounded hover:bg-slate-500/15 [&_svg]:size-3.5';
+  const act = 'grid size-[22px] place-items-center rounded-md hover:bg-slate-500/20 [&_svg]:size-3';
   return (
     <>
       <div className={`pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-110px)] items-start gap-3 whitespace-nowrap text-[10px] ${light ? 'text-slate-700' : 'text-slate-300'}`}>
@@ -601,12 +591,14 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
           <span className="font-semibold tabular-nums">{rows.length + layers.length}</span>
         </button>
         {open && (
-          <div className="mt-1 min-w-[280px] max-w-[380px] space-y-0.5">
-            {layers.map(l => row(l.id, l.title, false, <button type="button" aria-label={`Odebrat ${l.title}`} className={act} onClick={l.off}><Trash2 /></button>))}
+          <div className={`mt-1 min-w-[280px] max-w-[380px] overflow-hidden rounded-[10px] border py-0.5 shadow-lg ${light ? 'border-slate-200 divide-slate-100' : 'border-white/10 divide-white/[.06]'} divide-y ${surface}`}>
+            {layers.map(l => row(l.id, l.id === 'fvg' ? '#2dd4bf' : '#fbbf24', l.title, null, false, <button type="button" aria-label={`Odebrat ${l.title}`} className={act} onClick={l.off}><Trash2 /></button>))}
             {rows.map(r => {
               const def = INDICATOR_DEFS.find(d => d.name === r.name)!;
               const ind = indicators.find(i => i.name === r.name);
-              return row(r.name, <>{def.title} <span className="font-normal opacity-70">{r.label.replace(def.shortTitle, '').trim()}</span>{r.values.map((v, i) => <span key={i} className="ml-1.5 font-semibold tabular-nums" style={{ color: v.color }}>{v.text}</span>)}</>, !!r.hidden, <>
+              return row(r.name, r.values[0]?.color ?? '#94a3b8',
+                <>{def.title} <span className="font-normal opacity-50">{r.label.replace(def.shortTitle, '').trim()}</span></>,
+                r.values.map((v, i) => <span key={i} style={{ color: v.color }}>{v.text}</span>), !!r.hidden, <>
                 <button type="button" aria-label={r.hidden ? 'Ukázat' : 'Skrýt'} className={act} onClick={() => onToggle(r.name)}>{r.hidden ? <EyeOff /> : <Eye />}</button>
                 <GlassPopover>
                   <GlassPopoverTrigger aria-label="Nastavení indikátoru" className="!h-[22px] !w-[22px] !min-w-0 !px-0 !bg-transparent [&_svg]:!size-3.5"><Settings2 /></GlassPopoverTrigger>
