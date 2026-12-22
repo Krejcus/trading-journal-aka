@@ -233,3 +233,52 @@ html.light-theme body .replay-root :is(.replay-drawing-lens, .replay-favorites)[
   background: rgba(255, 255, 255, .62) !important;
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .7), 0 16px 36px rgba(15, 23, 42, .12) !important;
 }
+
+/* ── Více grafů ───────────────────────────────────────────────────────────── */
+.chart-cell { overflow: hidden; }
+.chart-cell.is-active::after { content: ''; position: absolute; inset: 0; z-index: 26; pointer-events: none; box-shadow: inset 0 0 0 1px rgba(226, 232, 240, .34); }
+html.light-theme .chart-cell.is-active::after { box-shadow: inset 0 0 0 1px rgba(15, 23, 42, .34); }
+.chart-split { position: absolute; z-index: 27; touch-action: none; }
+.chart-split::before { content: ''; position: absolute; background: rgba(148, 163, 184, .28); transition: background .15s; }
+.chart-split-x { width: 9px; margin-left: -4px; cursor: col-resize; } .chart-split-x::before { inset: 0 4px; }
+.chart-split-y { height: 9px; margin-top: -4px; cursor: row-resize; } .chart-split-y::before { inset: 4px 0; }
+.chart-split:hover::before { background: rgba(148, 163, 184, .8); }
+.layout-pick { opacity: .6; border-radius: 9px; } .layout-pick:hover, .layout-pick[data-on] { opacity: 1; } .layout-pick[data-on] { background: rgba(127, 127, 127, .24); }
+.start-shade { position: absolute; inset-block: 0; right: 0; background: rgba(6, 9, 20, .62); border-left: 1.5px solid #e2e8f0; pointer-events: none; }
+html.light-theme .start-shade { background: rgba(248, 250, 255, .72); border-color: #0f172a; }
+.scale-mode { width: 20px; height: 20px; border-radius: 5px; background: rgba(127, 127, 127, .22); } .scale-mode:hover { background: rgba(127, 127, 127, .4); }
+.scale-modes { opacity: 0; transition: opacity .15s; } .chart-cell:hover .scale-modes { opacity: 1; }
+
+/* Pravé tlačítko a lišty vybrané kresby: matné sklo jako horní lišta. */
+.ctx-menu { position: fixed; z-index: 10020; min-width: 248px; padding: 5px; border-radius: 16px; font: 500 13px/1.3 Inter, system-ui, sans-serif; color: #f1f5f9; background: rgba(34, 36, 42, .78); -webkit-backdrop-filter: blur(18px) saturate(150%); backdrop-filter: blur(18px) saturate(150%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22), 0 20px 50px rgba(0, 0, 0, .45); }
+.ctx-menu.is-light { color: #0f172a; background: rgba(255, 255, 255, .82); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .8), 0 0 0 1px rgba(15, 23, 42, .08), 0 20px 50px rgba(15, 23, 42, .2); }
+.ctx-menu button { display: flex; width: 100%; min-height: 32px; align-items: center; gap: 9px; padding: 4px 10px 4px 8px; border-radius: 11px; text-align: left; outline: none; }
+.ctx-menu button:is(:hover, :focus-visible):not(:disabled) { background: rgba(127, 127, 127, .22); } .ctx-menu button:disabled { opacity: .4; }
+.ctx-menu hr { margin: 4px 8px; border: 0; height: 1px; background: currentColor; opacity: .12; }
+.ctx-menu kbd { font: 600 11px/1 Inter, system-ui, sans-serif; opacity: .55; }
+.ctx-icon { display: grid; place-items: center; width: 20px; } .ctx-icon svg { width: 15px; height: 15px; } .ctx-icon.buy { color: #34d399; } .ctx-icon.sell { color: #fb7185; }
+.is-light .ctx-icon.buy { color: #047857; } .is-light .ctx-icon.sell { color: #be123c; }
+.replay-root .drawing-tools > [role=toolbar] { border: 0; border-radius: 999px; padding: 3px 6px; pointer-events: auto; background: rgba(40, 40, 40, .5); -webkit-backdrop-filter: blur(14px) saturate(150%); backdrop-filter: blur(14px) saturate(150%); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .4), 0 16px 36px rgba(0, 0, 0, .16); }
+html.light-theme .replay-root .drawing-tools > [role=toolbar] { background: rgba(255, 255, 255, .72); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .7), 0 0 0 1px rgba(15, 23, 42, .06), 0 16px 36px rgba(15, 23, 42, .12); }
+.ws-field, .ws-row { background: rgba(127, 127, 127, .16); } .ws-field:focus { box-shadow: 0 0 0 1.5px currentColor; } .ws-row:hover { background: rgba(127, 127, 127, .28); }
+
+/* Spodní řádek s rozsahy z appky: průhledný, bez vlastního pozadí. */
+.replay-root .status-row > div { background: transparent; border-color: rgba(127, 127, 127, .16); }
+html:not(.light-theme) .replay-root .status-row button[type=submit] { background: rgba(0, 0, 0, .5); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .22); }
+
+/* Okna nastavení z appky (graf i kresby) jsou navržená bíle: v tmavém režimu tmavá, bez modrých tlačítek. */
+html:not(.light-theme) [data-chart-settings-dialog]:is(section, [data-tv-color-picker]), html:not(.light-theme) [data-chart-settings-dialog] > section { color: #e7ebf3; background: #161a22; border-color: rgba(255, 255, 255, .14); color-scheme: dark; }
+html:not(.light-theme) [data-chart-settings-dialog] [class*="bg-white"] { background-color: #1f242e; }
+html:not(.light-theme) [data-chart-settings-dialog] :is([class*="border-slate"], [class*="border-[#"]) { border-color: rgba(255, 255, 255, .14); }
+html:not(.light-theme) [data-chart-settings-dialog] :is([class*="text-slate-9"], [class*="text-slate-8"], [class*="text-slate-7"], [class*="text-[#131722]"]) { color: #e7ebf3; }
+html:not(.light-theme) [data-chart-settings-dialog] :is([class*="text-slate-6"], [class*="text-slate-5"], [class*="text-slate-4"]) { color: #a3adbf; }
+html:not(.light-theme) [data-chart-settings-dialog] :is(.bg-slate-100, .bg-slate-50, [class*="hover:bg-slate"]:hover) { background-color: rgba(255, 255, 255, .08); }
+html:not(.light-theme) [data-chart-settings-dialog] :is(input:not([type=checkbox], [type=radio], [type=range], [type=color]), select, textarea) { color: #e7ebf3; background-color: #1f242e; border-color: rgba(255, 255, 255, .16); }
+html:not(.light-theme) [data-chart-settings-dialog] button[class*="bg-[#2962ff]"]:not([role=tab], [class*="after:bg"]) { background: #05070b; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3); }
+html.light-theme [data-chart-settings-dialog] button[class*="bg-[#2962ff]"] { background: #0f172a; }
+[data-chart-settings-dialog] input:is([type=checkbox], [type=radio], [type=range]) { accent-color: #64748b; }
+html:not(.light-theme) .replay-root .drawing-tools > [role=toolbar] [class*="bg-white"] { background-color: rgba(255, 255, 255, .08); border-color: transparent; }
+.ws-row button { outline: none; } .ws-row:focus-within { background: rgba(127, 127, 127, .28); }
+/* Okno nastavení kresby nad přehrávačem i spodním řádkem. */
+.replay-root .drawing-tools:has([data-chart-settings-dialog]) { z-index: 40; }
+html:not(.light-theme) .replay-root .drawing-tools > [role=toolbar] select { color: #e2e8f0; color-scheme: dark; }

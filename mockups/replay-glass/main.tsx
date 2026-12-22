@@ -7,8 +7,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, GripVertical, Star, Target, Trash2, X, Rewind } from 'lucide-react';
-import { DrawingEngine, type DrawingToolId } from '@getcandlekit/charts';
+import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, GripVertical, Star, Target, Trash2, X, Rewind, Undo2, Redo2, Zap, Timer, RotateCcw, Eraser, CalendarDays, MousePointerClick, Shuffle, ArrowRightLeft } from 'lucide-react';
+import { type DrawingToolId } from '@getcandlekit/charts';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassButtonGroupText } from '../../components/liquid-glass/glass-button-group';
 import { GlassCard } from '../../components/liquid-glass/glass-card';
@@ -28,7 +28,17 @@ import { Checkbox } from '../../components/liquid-glass/controls/Checkbox';
 import { turnTheme } from '../../components/at-glass/themeTurn';
 import { clock, fmtPrice, fmtR, fmtUsd, generateDay, POINT_VALUE, SUB, type Bar } from './data';
 import { DAILY_STOP_R, Replay, START_BALANCE, type OrderType, type Side, type Trade } from './engine';
-import { INDICATOR_DEFS, ReplayChart, type ActiveInd, type ChartHandle, type Hover, type LegendRow, type Overlays } from './Chart';
+import { INDICATOR_DEFS, REAL_UTC, type ActiveInd, type ChartHandle, type Hover, type LegendRow, type Overlays, type PanelApi } from './Chart';
+import { ChartGrid, DrawingTools, type ContextAt } from './Panels';
+import { ContextMenu, LayoutMenu, WorkspaceDialog, WorkspaceMenu, type ContextItem, type WorkspaceAction } from './menus';
+import { createEngines, defaultWorkspace, keep, load, readWorkspace, useHistory, type PanelState, type Workspace } from './workspace';
+import ChartSettingsDialog from '../../components/ChartSettingsDialog';
+import { ChartWorkspaceStatusRow } from '../../components/ChartWorkspaceStatusRow';
+import { defaultChartSettings, type ChartSettings } from '../../services/chartSettings';
+import { chartClickOrderOptions, createBacktestQuickOrderDraft } from '../../services/backtestQuickOrder';
+import { calculatePositionMetrics, isPositionDrawing, type PositionDrawing } from '../../services/chartPositionDrawing';
+import { countManualChartDrawings, removeManualChartDrawings } from '../../services/chartContextMenu';
+import { getChartWorkspaceLayout } from '../../services/chartWorkspaceLayouts';
 import * as Icons from './toolIcons';
 import { MentorPanel, useMentor } from './mentor';
 import { MentorLayer } from './ink';
@@ -74,7 +84,7 @@ const TOOL_GROUPS: ToolGroup[] = [
   ] },
   { id: 'fib', label: 'Fibonacci', tools: [{ id: 'FibRetracement', title: 'Fibonacci retracement', icon: Icons.FibToolIcon, key: 'Alt+F' }, { id: 'FibExtension', title: 'Fibonacci extension', icon: Icons.FibExtensionToolIcon }] },
   { id: 'shapes', label: 'Tvary', tools: [
-    { id: 'Rectangle', title: 'Obdélník', icon: Icons.RectangleToolIcon, key: 'Alt+R' }, { id: 'Circle', title: 'Elipsa', icon: Icons.CircleToolIcon },
+    { id: 'Rectangle', title: 'Obdélník', icon: Icons.RectangleToolIcon }, { id: 'Circle', title: 'Elipsa', icon: Icons.CircleToolIcon },
     { id: 'Triangle', title: 'Trojúhelník', icon: Icons.TriangleToolIcon }, { id: 'Path', title: 'Cesta', icon: Icons.PathToolIcon },
   ] },
   { id: 'pos', label: 'Pozice', tools: [{ id: 'LongPosition', title: 'Long position', icon: Icons.LongPositionToolIcon }, { id: 'ShortPosition', title: 'Short position', icon: Icons.ShortPositionToolIcon }] },
@@ -100,23 +110,63 @@ function useWide(px: number) {
 function App() {
   const day = useMemo(() => generateDay(), []);
   const replay = useMemo(() => new Replay(day), [day]);
-  const drawEngine = useMemo(() => new DrawingEngine(), []);
   useReplay(replay);
   const wide = useWide(1024);
   const [theme, setTheme] = useState<Theme>(params.get('theme') === 'light' ? 'light' : 'dark');
   const light = theme === 'light';
-  const [tf, setTf] = useState<string>(params.get('tf') || '5');
+  // Celé rozložení (panely, layout, vzhled) v jednom objektu; ukázkové adresy startují vždy z výchozího stavu.
+  const demo = ['demo', 'scene', 'tf', 'tab'].some(k => params.has(k));
+  const [ws, setWs] = useState<Workspace>(() => (demo ? null : readWorkspace(load<string>('replay-preview:workspace', ''))) ?? defaultWorkspace(params.get('tf') || '5', TEMPLATES[0].ind));
+  const wsRef = useRef(ws);
+  wsRef.current = ws;
+  const [activeRaw, setActive] = useState(0);
+  const [maximized, setMaximized] = useState(false);
+  // Na telefonu se vejde jen jeden graf.
+  const shown = useMemo<Workspace>(() => (wide ? ws : { ...ws, layout: '1' }), [ws, wide]);
+  const panelCount = getChartWorkspaceLayout(shown.layout).panelCount;
+  const active = Math.min(activeRaw, panelCount - 1);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const apis = useRef<(PanelApi | null)[]>([]);
+  const engines = useMemo(() => {
+    const list = createEngines(() => wsRef.current.panels[activeRef.current].tf, () => apis.current[activeRef.current]?.visiblePrices() ?? null);
+    list.forEach((e, i) => { try { e.import(wsRef.current.drawings[i]); } catch { /* poškozené kresby se vynechají */ } });
+    return list;
+  }, []);
+  const drawEngine = engines[ws.sync.drawings ? 0 : active];
+  const patchPanel = useCallback((f: (p: PanelState) => Partial<PanelState>, all = false) => setWs(w => ({ ...w, panels: w.panels.map((p, i) => (all || i === activeRef.current ? { ...p, ...f(p) } : p)) })), []);
+  const { tf, ov: overlays, ind: indicators, symbol } = ws.panels[active];
+  const setTf = useCallback((t: string) => patchPanel(() => ({ tf: t }), wsRef.current.sync.interval), [patchPanel]);
+  const setIndicators = useCallback((f: ActiveInd[] | ((l: ActiveInd[]) => ActiveInd[])) => patchPanel(p => ({ ind: typeof f === 'function' ? f(p.ind) : f })), [patchPanel]);
+  const setOverlays = useCallback((f: (o: Overlays) => Overlays) => patchPanel(p => ({ ov: f(p.ov) })), [patchPanel]);
+  const snapshot = () => JSON.stringify({ ...wsRef.current, drawings: engines.map(e => e.export()) } satisfies Workspace);
+  const applyWs = (w: Workspace) => {
+    engines.forEach((e, i) => { e.select(null); e.import(w.drawings[i] ?? '[]'); });
+    wsRef.current = w;
+    setWs(w);
+  };
+  const history = useHistory(snapshot, applyWs, json => { if (!demo) keep('replay-preview:workspace', json); });
+  const touch = history.touch;
+  useEffect(() => { touch(); }, [ws, touch]);
+  useEffect(() => { const offs = engines.map(e => e.onChange(touch)); return () => offs.forEach(f => f()); }, [engines, touch]);
+  const undo = () => { const l = history.undo(); if (l) toast(`Zpět: ${l}`); };
+  const redo = () => { const l = history.redo(); if (l) toast(`Dopředu: ${l}`); };
+  const [wsAction, setWsAction] = useState<WorkspaceAction | null>(null);
+  const [recover, setRecover] = useState<string | null>(null);
+  const [ctx, setCtx] = useState<ContextAt | null>(null);
+  const closeCtx = useCallback(() => setCtx(null), []);
+  const [selecting, setSelecting] = useState(false);
+  // Okno nastavení ukazuje změny hned v grafu; Zrušit vrátí stav před otevřením.
+  const [lookBackup, setLookBackup] = useState<PanelState['look'] | null>(null);
+  const handles = useRef<(ChartHandle | null)[]>([]);
   const [speed, setSpeed] = useState<string>('5');
   // Interval přehrávání: o kolik se posune šipka i jedna „vteřina“ přehrávání. Auto = timeframe grafu.
   const [stepTf, setStepTf] = useState<string>('auto');
   const [playing, setPlaying] = useState(false);
   const [lens, setLens] = useState(false);
   const [pauseOnFill, setPauseOnFill] = useState(true);
-  const [overlays, setOverlays] = useState<Overlays>({ volume: true, sessions: true, asia: true, pdhl: true, fvg: true });
-  const [indicators, setIndicators] = useState<ActiveInd[]>(TEMPLATES[0].ind);
-  const [legend, setLegend] = useState<{ rows: LegendRow[]; tops: number[] }>({ rows: [], tops: [0] });
   const [hover, setHover] = useState<Hover>(null);
-  const [ticket, setTicket] = useState({ side: 'long' as Side, type: 'market' as OrderType, qty: 2, slPts: 20, tpR: '2', price: 0 });
+  const [ticket, setTicket] = useState({ side: 'long' as Side, type: 'market' as OrderType, qty: 2, slPts: 20, tpR: '2', price: 0, sizing: 'qty' as 'qty' | 'risk', risk: 100 });
   const [checks, setChecks] = useState<boolean[]>(RULES.map(() => false));
   const [notes, setNotes] = useState('Londýn: čekám na sběr Asie low, pak návrat do 5m FVG.\nNY: jen když je jasná deviace nad high Londýna.');
   const [coolUntil, setCoolUntil] = useState(0);
@@ -133,7 +183,9 @@ function App() {
   // Sbalení lišty kreslení si graf pamatuje pod stejným klíčem jako appka.
   const [railCollapsed, setRailCollapsed] = useState(() => { try { return localStorage.getItem('alphatrade:chart-drawing-rail-collapsed') === '1'; } catch { return false; } });
   const collapseRail = (v: boolean) => { setRailCollapsed(v); try { localStorage.setItem('alphatrade:chart-drawing-rail-collapsed', v ? '1' : '0'); } catch { /* jen pohodlí */ } };
+  // Mentor, lupa i nástroje mluví vždy s aktivním grafem.
   const chartRef = useRef<ChartHandle | null>(null);
+  chartRef.current = handles.current[active] ?? null;
   const themeBtn = useRef<HTMLSpanElement>(null);
   const mentor = useMentor({ replay, day, drawEngine, chart: chartRef, tf, setTf, setPlaying: p => setPlaying(p), hoverRef, light });
 
@@ -141,11 +193,11 @@ function App() {
   useEffect(() => { if (coolUntil <= Date.now()) return; const t = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(t); }, [coolUntil]);
   useEffect(() => drawEngine.onChange(() => setTool(drawEngine.getActiveTool())), [drawEngine]);
   useEffect(() => {
-    const apply = (mode = getChartCursorMode()) => chartRef.current?.drawing.setPointerMode(mode, chartCursorCss(mode));
+    const apply = (mode = getChartCursorMode()) => handles.current.forEach(h => h?.drawing.setPointerMode(mode, chartCursorCss(mode)));
     const t = setTimeout(apply, 500);
     const off = subscribeChartCursorMode(apply);
     return () => { clearTimeout(t); off(); };
-  }, []);
+  }, [ws.layout, ws.sync.drawings]);
 
   // Události replaye → skleněné toasty (a pauza při vyplnění/SL/TP, je-li zapnutá).
   const pauseRef = useRef(pauseOnFill);
@@ -159,35 +211,74 @@ function App() {
     if (pauseRef.current && /vyplněn|Take|Stop loss|Na nule|Denní/.test(e.title)) setPlaying(false);
   }), [replay]);
 
+  const look = ws.panels[active].look[light ? 'light' : 'dark'];
+  const whole = look.replay.candleMode === 'whole';
   // Přehrávání: 1× = jedna 1m svíčka za sekundu, svíčka dorůstá po 12 krocích.
   useEffect(() => {
     if (!playing) return;
     let raf = 0, last = performance.now(), acc = 0;
     const loop = (t: number) => {
-      acc += ((t - last) / 1000) * Number(speed) * SUB * Number(stepTf === 'auto' ? tf : stepTf);
+      const step = Number(stepTf === 'auto' ? tf : stepTf);
+      acc += ((t - last) / 1000) * Number(speed) * SUB * step;
       last = t;
       const n = Math.floor(acc);
-      if (n > 0) { acc -= n; if (!replay.advance(n)) { setPlaying(false); return; } }
+      if (whole) {
+        // „Celá svíčka naráz“ z nastavení grafu: čeká se na celý krok.
+        if (acc >= SUB * step) { acc %= SUB * step; if (replay.atEnd) { setPlaying(false); return; } replay.stepBar(step); }
+      } else if (n > 0) { acc -= n; if (!replay.advance(n)) { setPlaying(false); return; } }
       raf = requestAnimationFrame(loop);
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [playing, speed, stepTf, tf, replay]);
+  }, [playing, speed, stepTf, tf, replay, whole]);
 
   const tfNum = Number(tf);
   const stepNum = stepTf === 'auto' ? tfNum : Number(stepTf);
   const cooling = coolUntil > now;
+  const blocked = replay.locked ? 'Denní stop: ticket je zamčený' : cooling ? 'Pauza strážce ještě běží' : replay.position ? 'Už máš otevřenou pozici' : null;
+  const place = useCallback((o: Parameters<Replay['submit']>[0]) => {
+    if (blocked) { toast.warning(blocked); return false; }
+    if (o.qty < 1) { toast.warning('Riziko nestačí ani na 1 kontrakt', { description: 'Zvyš riziko, nebo zmenši stop loss.' }); return false; }
+    if (!replay.submit(o)) return false;
+    setChecks(RULES.map(() => false));
+    return true;
+  }, [blocked, replay]);
   const submit = useCallback((side?: Side, type?: OrderType) => {
     const t = { ...ticket, side: side ?? ticket.side, type: type ?? ticket.type };
-    if (cooling) { toast.warning('Pauza strážce ještě běží'); return; }
-    if (replay.locked) { toast.error('Denní stop: ticket je zamčený'); return; }
-    if (replay.position) { toast('Už máš otevřenou pozici'); return; }
-    const price = t.type === 'market' ? replay.price : t.price || replay.price;
-    if (replay.submit({ side: t.side, type: t.type, qty: t.qty, price, slPts: t.slPts, tpPts: t.slPts * Number(t.tpR) })) setChecks(RULES.map(() => false));
-  }, [ticket, replay, cooling]);
+    place({ side: t.side, type: t.type, qty: ticketQty(t), price: t.type === 'market' ? replay.price : t.price || replay.price, slPts: t.slPts, tpPts: t.slPts * Number(t.tpR) });
+  }, [ticket, replay, place]);
+  /** Objednávka z position boxu: vstup, SL, TP a počet kontraktů z rizika boxu. */
+  const quickOrder = (d: PositionDrawing) => {
+    try {
+      const o = createBacktestQuickOrderDraft(d, { close: replay.price } as never);
+      const entry = o.price ?? replay.price;
+      const ok = place({ side: o.side === 'buy' ? 'long' : 'short', type: o.type, qty: o.quantity, price: entry, slPts: Math.abs(entry - o.stopLoss), tpPts: Math.abs(o.takeProfit - entry) });
+      if (ok && look.trading.removePositionBoxAfterOrder) drawEngine.remove(d.id);
+    } catch (e) { toast.error(e instanceof Error ? e.message : 'Objednávku z boxu nejde vytvořit'); }
+  };
+  /** Nevzal: box zmizí z rozhodování, ale replay dál sleduje, jak by dopadl. */
+  const skipBox = (d: PositionDrawing) => {
+    const m = calculatePositionMetrics(d);
+    if (!m || !m.stopTicks) { toast.error('Position box nemá kompletní vstup, TP a SL'); return; }
+    replay.skip({ side: d.tool === 'LongPosition' ? 'long' : 'short', entry: m.entry, sl: m.stop, tp: m.target });
+    toast('Uloženo jako nevzatý obchod', { description: 'Výsledek uvidíš v panelu Obchody.' });
+  };
+  const pickStart = () => {
+    if (replay.position || replay.pending.length) { toast.warning('Nejdřív zavři pozici a zruš příkazy'); return; }
+    setPlaying(false); pickTool(null); setSelecting(true); replay.setReveal(true);
+  };
+  const cancelStart = () => { setSelecting(false); replay.setReveal(false); };
+  const startAt = (index: number) => {
+    setSelecting(false);
+    if (!replay.startAt(index)) { replay.setReveal(false); toast.warning('Nejdřív zavři pozici a zruš příkazy'); return; }
+    toast(`Replay začíná v ${clock(replay.time)}`, index < day.replayStart - 1 ? { description: 'Dřív začít nejde, náhled má před tím jen historii.' } : undefined);
+  };
+  const startAtTime = (time: number) => { const k = day.bars.findIndex(b => b.time >= time); startAt(k < 0 ? day.bars.length - 2 : k); };
+  const maximize = () => { if (panelCount > 1) setMaximized(m => !m); };
+  const setLook = (next: ChartSettings, all = false) => patchPanel(p => ({ look: { ...p.look, [light ? 'light' : 'dark']: next } }), all);
 
   const pickTool = (id: DrawingToolId | null) => {
-    if (id === null || drawEngine.getActiveTool() === id) { drawEngine.stopTool(); chartRef.current?.drawing.setPointerMode('cross'); }
+    if (id === null || drawEngine.getActiveTool() === id) { drawEngine.stopTool(); handles.current.forEach(h => h?.drawing.setPointerMode('cross')); }
     else { drawEngine.startTool(id); }
     setTool(drawEngine.getActiveTool());
   };
@@ -197,8 +288,13 @@ function App() {
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, [role="slider"], [role="listbox"], [role="menu"], [role="dialog"]')) return;
       const k = e.key.toLowerCase();
+      if (selecting && e.key === 'Escape') { cancelStart(); return; }
+      if (e.altKey && e.key === 'Enter') { e.preventDefault(); maximize(); return; }
+      if (e.altKey && e.code === 'KeyR') { e.preventDefault(); apis.current[active]?.reset(); return; }
+      if ((e.metaKey || e.ctrlKey) && (k === 'z' || k === 'y')) { e.preventDefault(); if (k === 'y' || e.shiftKey) redo(); else undo(); return; }
+      if (selecting) return;
       if (e.altKey) {
-        const map: Record<string, DrawingToolId> = { t: 'TrendLine', h: 'HorizontalLine', j: 'HorizontalRay', v: 'VerticalLine', f: 'FibRetracement', r: 'Rectangle' };
+        const map: Record<string, DrawingToolId> = { t: 'TrendLine', h: 'HorizontalLine', j: 'HorizontalRay', v: 'VerticalLine', f: 'FibRetracement' };
         const code = e.code.replace('Key', '').toLowerCase();
         if (map[code]) { e.preventDefault(); pickTool(map[code]); }
         return;
@@ -258,8 +354,6 @@ function App() {
   const stats = replay.stats();
   const open = replay.openPnl();
   const unrated = [...replay.trades].reverse().find(t => !t.setup);
-  const bar: Bar = hover?.bar ?? replay.lastBarFor(tfNum);
-  const prevBar = hover?.prev ?? null;
 
   const changeTheme = () => {
     const next: Theme = light ? 'dark' : 'light';
@@ -267,10 +361,8 @@ function App() {
     else setTheme(next);
   };
   // Vlastní a oblíbené šablony (náhled: jen v prohlížeči).
-  const stored = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? '') as T; } catch { return fallback; } };
-  const keep = (key: string, v: unknown) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* jen pohodlí */ } };
-  const [ownTpl, setOwnTpl] = useState<Template[]>(() => stored('replay-preview:templates', []));
-  const [favTpl, setFavTpl] = useState<string[]>(() => stored('replay-preview:template-favorites', []));
+  const [ownTpl, setOwnTpl] = useState<Template[]>(() => load('replay-preview:templates', []));
+  const [favTpl, setFavTpl] = useState<string[]>(() => load('replay-preview:template-favorites', []));
   const templates = [...TEMPLATES, ...ownTpl];
   const toggleFavTpl = (id: string) => { const next = favTpl.includes(id) ? favTpl.filter(x => x !== id) : [...favTpl, id]; setFavTpl(next); keep('replay-preview:template-favorites', next); };
   const saveTemplate = () => {
@@ -305,6 +397,29 @@ function App() {
     return () => { clearTimeout(id); off(); removeEventListener('wheel', later); removeEventListener('pointermove', later); };
   }, [wide, replay]);
 
+  const cell = maximized ? { x: 0, y: 0 } : getChartWorkspaceLayout(shown.layout).cells[active];
+  const insets = { left: cell.x < 0.001 ? barLeft : 0, top: cell.y < 0.001 ? barTop : 0 };
+  const selected = drawEngine.getSelectedId() ? drawEngine.getById(drawEngine.getSelectedId()!) : undefined;
+  const box = selected && isPositionDrawing(selected) ? selected : null;
+  const drawn = countManualChartDrawings(drawEngine), ordQty = ticketQty(ticket);
+  const ctxItems: ContextItem[] = !ctx ? [] : [
+    ...(box ? [
+      { label: 'Nevzal', icon: <Timer />, hint: box.tool === 'LongPosition' ? 'Long' : 'Short', run: () => skipBox(box) },
+      ...(look.trading.quickOrderButton ? [{ label: 'Objednávka z position boxu', icon: <Zap />, disabled: blocked ?? false, run: () => quickOrder(box) }] : []), null,
+    ] : []),
+    ...(ctx.price === null ? [] : [
+      ...chartClickOrderOptions({ price: ctx.price, marketPrice: replay.price, quantity: ordQty, tickSize: 0.25, symbol: 'MNQ' }).map((o): ContextItem => ({
+        label: o.label, icon: o.side === 'buy' ? <ArrowUpRight /> : <ArrowDownRight />, tone: o.side, disabled: blocked ?? false,
+        run: () => { place({ side: o.side === 'buy' ? 'long' : 'short', type: o.type, qty: o.quantity, price: o.price, slPts: ticket.slPts, tpPts: ticket.slPts * Number(ticket.tpR) }); },
+      })), null,
+    ]),
+    { label: 'Srovnat graf', icon: <RotateCcw />, hint: '⌥R', run: () => apis.current[ctx.panel]?.reset() },
+    ...(panelCount > 1 ? [{ label: maximized ? 'Zpět na všechny grafy' : 'Zvětšit graf', icon: <Maximize2 />, hint: '⌥↩', run: maximize }] : []), null,
+    { label: `Odebrat indikátory (${indicators.length})`, icon: <FunctionSquare />, disabled: !indicators.length, run: () => setIndicators([]) },
+    { label: `Odebrat kresby (${drawn})`, icon: <Eraser />, disabled: !drawn, run: () => { removeManualChartDrawings(drawEngine); } }, null,
+    { label: 'Nastavení grafu…', icon: <Settings2 />, run: () => setLookBackup(ws.panels[active].look) },
+  ];
+
   const guard = replay.locked ? 'locked' : cooling ? 'cool' : stats.lossStreak >= 2 ? 'streak' : null;
   const panelOpen = panel || !wide;
   const muted = light ? 'text-slate-500' : 'text-slate-400';
@@ -313,7 +428,19 @@ function App() {
     <ChartToolbar inline={wide} templates={templates} favTpl={favTpl} toggleFavTpl={toggleFavTpl} onSaveTemplate={saveTemplate} light={light} tf={tf} setTf={setTf} indCount={indicators.length} onIndicators={() => setIndOpen(true)} onTemplate={applyTemplate}
             overlays={overlays} setOverlays={setOverlays} lens={lens} setLens={setLens} onFit={() => chartRef.current?.fit()}
             onSnap={() => { chartRef.current?.snapshot(); toast.success('Snímek grafu uložen k obchodu', { description: 'Jen náhled: nic se nezapsalo.' }); }}
-            panel={panel} setPanel={setPanel} wide={wide} unread={mentor.unread} />
+            panel={panel ? tab : null} openPanel={t => { if (panel && (t === 'astra') === (tab === 'astra')) setPanel(false); else { setTab(t); setPanel(true); } }} wide={wide} unread={mentor.unread}
+            symbol={symbol} setSymbol={v => patchPanel(() => ({ symbol: v }), ws.sync.symbol)} history={{ ...history, undo, redo }} onSettings={() => setLookBackup(ws.panels[active].look)}>
+      <LayoutMenu id={ws.layout} sync={ws.sync} maximized={maximized} onMaximize={maximize}
+        onLayout={id => { setMaximized(false); setWs(w => ({ ...w, layout: id, cuts: {} })); }}
+        onSync={(key, on) => {
+          // Vypnutí společných kreseb: každý graf si nechá jejich kopii a dál si vede vlastní.
+          if (key === 'drawings' && !on) { const all = engines[0].export(); engines.slice(1).forEach(e => e.import(all)); }
+          setWs(w => ({ ...w, sync: { ...w.sync, [key]: on }, panels: on && (key === 'symbol' || key === 'interval') ? w.panels.map(p => (key === 'symbol' ? { ...p, symbol } : { ...p, tf })) : w.panels }));
+        }} />
+      <WorkspaceMenu onOpen={setWsAction} onRecover={recover ? () => { const w = readWorkspace(recover); if (w) applyWs(w); setRecover(null); toast('Vráceno před načtení'); } : undefined}
+        onAppLook={() => { patchPanel(() => ({ look: { dark: defaultChartSettings(true), light: defaultChartSettings(false) } }), true); toast('Grafy mají barvy z appky'); }}
+        onReset={() => { setRecover(snapshot()); setMaximized(false); setWs(w => ({ ...defaultWorkspace('5', TEMPLATES[0].ind), drawings: w.drawings })); toast('Výchozí rozložení', { description: 'Kresby zůstaly.' }); }} />
+    </ChartToolbar>
   );
 
   return (
@@ -334,12 +461,12 @@ function App() {
               </div>
             </div>
             )}
-            <div className="hidden shrink-0 items-center gap-4 xl:flex">
+            <div className="hidden shrink-0 items-center gap-4 min-[1700px]:flex">
               <Stat label="Zůstatek" value={fmtUsd(stats.balance + open.usd, false)} />
               <Stat label="Dnes" value={<span className={stats.totalR >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{fmtR(stats.totalR)}</span>} sub={fmtUsd(stats.net)} />
               <Stat label="Otevřené" value={<span className={open.usd >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{replay.position ? fmtUsd(open.usd) : '—'}</span>} />
-              <span className="hidden 2xl:contents"><Stat label="Obchody" value={`${stats.count} · ${Math.round(stats.winRate * 100)} %`} /></span>
-              <div className="hidden w-36 2xl:block">
+              <span className="hidden min-[1800px]:contents"><Stat label="Obchody" value={`${stats.count} · ${Math.round(stats.winRate * 100)} %`} /></span>
+              <div className="hidden w-36 min-[1980px]:block">
                 <div className={`flex justify-between text-[10px] font-bold uppercase tracking-wider ${muted}`}><span>Denní stop</span><span>{fmtR(Math.min(0, stats.totalR)).replace(' R', '')} / {DAILY_STOP_R} R</span></div>
                 <div className={`mt-1 h-1.5 overflow-hidden rounded-full ${light ? 'bg-slate-900/10' : 'bg-white/10'}`}>
                   <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-rose-500 transition-[width] duration-500" style={{ width: `${Math.min(100, (Math.max(0, -stats.totalR) / -DAILY_STOP_R) * 100)}%` }} />
@@ -352,7 +479,7 @@ function App() {
                 <GlassPopoverContent side="bottom" align="end" className="w-80">
                   <GlassPopoverTitle>Zkratky</GlassPopoverTitle>
                   <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[13px]">
-                    {[['Mezerník', 'Přehrát / pauza'], ['→ / ←', 'Svíčka dopředu / zpět'], ['B / S', 'Long / short za market'], ['X', 'Zavřít pozici'], ['I', 'Indikátory'], ['L', 'Lupa'], ['⌥T ⌥H ⌥J', 'Trend, horizontála, paprsek'], ['⌥F ⌥R', 'Fibonacci, obdélník'], ['Esc', 'Zrušit nástroj'], ['⌫', 'Smazat vybranou kresbu']].map(([k, v]) => (
+                    {[['Mezerník', 'Přehrát / pauza'], ['→ / ←', 'Svíčka dopředu / zpět'], ['B / S', 'Long / short za market'], ['X', 'Zavřít pozici'], ['I', 'Indikátory'], ['L', 'Lupa'], ['⌥T ⌥H ⌥J', 'Trend, horizontála, paprsek'], ['⌥F', 'Fibonacci'], ['⌥R', 'Srovnat graf'], ['⌥↩', 'Zvětšit aktivní graf'], ['⌘Z / ⇧⌘Z', 'Zpět / dopředu'], ['Esc', 'Zrušit nástroj'], ['⌫', 'Smazat vybranou kresbu']].map(([k, v]) => (
                       <div key={k} className="contents"><dt><kbd className="kbd">{k}</kbd></dt><dd className="opacity-80">{v}</dd></div>
                     ))}
                   </dl>
@@ -373,7 +500,7 @@ function App() {
         {/* ── Kreslicí lišta ─────────────────────────────────────────── */}
         {wide && (
           // Lišta i oblíbené plavou nad grafem; oblíbené se drží v ploše pod horní lištou.
-          <div className="pointer-events-none absolute bottom-8 left-1.5 z-20 [&_.alphatrade-chart-favorites-toolbar]:pointer-events-auto" style={{ top: barTop, right: panel ? 404 : 78 }}>
+          <div className="pointer-events-none absolute bottom-[34px] left-1.5 z-20 [&_.alphatrade-chart-favorites-toolbar]:pointer-events-auto" style={{ top: barTop, right: panel ? 404 : 78 }}>
           <div className={`${light ? '' : 'dark'} relative h-full transition-[width] duration-300 ${railCollapsed ? 'w-0' : 'w-[52px]'}`}>
             <AlphaTradeDrawingToolbar isDark={!light} drawingEngine={drawEngine} indicatorCount={indicators.length} onRemoveIndicators={() => setIndicators([])}
               docked liquidGlass collapsed={railCollapsed} onCollapsedChange={collapseRail} />
@@ -386,25 +513,35 @@ function App() {
           {!wide && toolbar}
           <div className={`relative min-h-0 flex-1 ${picking ? 'astra-picking' : ''}`}
             onClickCapture={e => { if (!picking) return; const h = hoverRef.current; if (h) { e.stopPropagation(); setAttach(h.bar); setPicking(false); setTab('astra'); setPanel(true); } }}>
-            <ReplayChart replay={replay} tf={tfNum} overlays={overlays} indicators={indicators} light={light} lens={lens} drawEngine={drawEngine} topInset={barTop}
-              onReady={h => { chartRef.current = h; }} onLegend={(rows, tops) => setLegend({ rows, tops })}
-              pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHover(h); }}>
-              <Legend bar={bar} prev={prevBar} tf={tfLabel(tf)} rows={legend.rows} light={light} overlays={overlays} setOverlays={setOverlays}
-                onToggle={name => setIndicators(l => l.map(i => (i.name === name ? { ...i, hidden: !i.hidden } : i)))}
-                onRemove={name => setIndicators(l => l.filter(i => i.name !== name))}
-                onParams={(name, p) => setIndicators(l => l.map(i => (i.name === name ? { ...i, params: { ...i.params, ...p } } : i)))}
-                indicators={indicators} />
+            <ChartGrid replay={replay} ws={shown} setCuts={cuts => setWs(w => ({ ...w, cuts }))} active={active} setActive={setActive} maximized={maximized && panelCount > 1} engines={engines} light={light} lens={lens}
+              barTop={barTop} barLeft={barLeft} apis={apis} onHandle={(k, h) => { handles.current[k] = h; if (k === activeRef.current) chartRef.current = h; }}
+              selecting={selecting} onStart={startAtTime} onContext={setCtx}
+              pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHover(h); }}
+              legend={v => (
+                <Legend bar={v.bar} prev={v.prev} tf={tfLabel(v.state.tf)} symbol={v.state.symbol} line={v.state.look[light ? 'light' : 'dark'].statusLine} rows={v.rows} light={light} overlays={v.state.ov} setOverlays={setOverlays}
+                  onToggle={name => setIndicators(l => l.map(i => (i.name === name ? { ...i, hidden: !i.hidden } : i)))}
+                  onRemove={name => setIndicators(l => l.filter(i => i.name !== name))}
+                  onParams={(name, p) => setIndicators(l => l.map(i => (i.name === name ? { ...i, params: { ...i.params, ...p } } : i)))}
+                  indicators={v.state.ind} />
+              )}>
               {ticket.type !== 'market' && !replay.position && (
                 <div className="pointer-events-none absolute left-1/2 top-[calc(var(--bar-top,0px)+12px)] z-10 -translate-x-1/2">
                   <div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni do grafu: cena {ticket.type === 'limit' ? 'limitu' : 'stopu'}</div>
                 </div>
               )}
-              <MentorLayer api={mentor} chart={chartRef} left={barLeft} top={barTop} />
+              {!selecting && <MentorLayer key={active} api={mentor} chart={chartRef} left={insets.left} top={insets.top + (panelCount > 1 && !maximized ? 34 : 0)} />}
               {picking && <div className="pointer-events-none absolute left-1/2 top-[calc(var(--bar-top,0px)+12px)] z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
-            </ReplayChart>
-          <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum} stepTf={stepTf} setStepTf={setStepTf}
-              pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />
+            </ChartGrid>
+            <div className="drawing-tools pointer-events-none absolute inset-x-0 bottom-0 z-[28]" style={{ top: barTop + 6 }}>
+              <DrawingTools engine={drawEngine} light={light} quickOrder={look.trading.quickOrderButton} onQuickOrder={quickOrder} quickOrderBlocked={blocked} onSkip={skipBox} />
+            </div>
+            {selecting && <div className="pick-hint absolute left-1/2 z-[29] flex -translate-x-1/2 items-center gap-2 rounded-full px-3 py-1.5 text-[12px] font-semibold" style={{ top: barTop + 12 }}>Klikni na svíčku, od které má replay začít<button type="button" className="underline underline-offset-2" onClick={cancelStart}>Zrušit</button></div>}
+          {!selecting && <ReplayBar replay={replay} onPickStart={pickStart} onStartAt={startAt} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum} stepTf={stepTf} setStepTf={setStepTf}
+              pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />}
           </div>
+          <div className="status-row relative z-[31] shrink-0"><ChartWorkspaceStatusRow isDark={!light} timeZone="Europe/Prague" timeZoneLabel="Praha" defaultGoToTime={() => replay.time + REAL_UTC}
+            onRange={r => (ws.sync.dateRange ? apis.current.slice(0, panelCount) : [apis.current[active]]).forEach(a => a?.last(r.seconds))}
+            onGoToTime={t => { const at = t - REAL_UTC; if (at > replay.time || at < day.bars[0].time) toast.warning('Tohle v grafu ještě není', { description: 'Náhled má jeden den dat a budoucnost skrývá.' }); else apis.current[active]?.center(at); }} /></div>
         </section>
 
         {/* ── Pravý panel ─────────────────────────────────────────────── */}
@@ -458,7 +595,7 @@ function App() {
                       <MiniStats stats={stats} light={light} onOpen={() => setTab('session')} />
                     </>)}
                     {tab === 'session' && <StatsCard stats={stats} light={light} trades={replay.trades} />}
-                    {tab === 'trades' && <TradesCard trades={replay.trades} light={light} />}
+                    {tab === 'trades' && <TradesCard trades={replay.trades} light={light} replay={replay} />}
                     {tab === 'notes' && <PlanCard light={light} checks={checks} setChecks={setChecks} notes={notes} setNotes={setNotes} />}
                   </motion.div>
                 </AnimatePresence>
@@ -471,6 +608,10 @@ function App() {
       {/* Dock appky (stejná komponenta jako ve skleněném vzhledu appky, backtest režim). */}
 
       <IndicatorDialog open={indOpen} onOpenChange={setIndOpen} indicators={indicators} onToggle={toggleInd} overlays={overlays} setOverlays={setOverlays} onTemplate={id => { applyTemplate(id); setIndOpen(false); }} light={light} />
+      <WorkspaceDialog action={wsAction} onClose={() => setWsAction(null)} current={snapshot} onLoad={(w, name) => { setRecover(snapshot()); setMaximized(false); applyWs(w); toast.success(`Načteno: ${name}`); }} />
+      {ctx && <ContextMenu at={ctx} items={ctxItems} light={light} onClose={closeCtx} />}
+      {lookBackup && <ChartSettingsDialog settings={look} isDark={!light} fullScreen={!wide} onPreview={n => setLook(n)}
+        onCancel={() => { patchPanel(() => ({ look: lookBackup })); setLookBackup(null); }} onApply={(n, all) => { setLook(n, all); setLookBackup(null); }} />}
       <EndDialog open={endOpen} onOpenChange={setEndOpen} stats={stats} trades={replay.trades} />
     </div>
   );
@@ -486,26 +627,29 @@ function Stat({ label, value, sub }: { label: string; value: ReactNode; sub?: Re
 }
 
 // ── Kreslicí lišta (vlevo, sklo) ────────────────────────────────────────────
-function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide, unread, inline, templates, favTpl, toggleFavTpl, onSaveTemplate }: {
+function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, openPanel, wide, unread, inline, templates, favTpl, toggleFavTpl, onSaveTemplate, symbol, setSymbol, history, onSettings, children }: {
+  symbol: 'MNQ' | 'NQ'; setSymbol: (s: 'MNQ' | 'NQ') => void; history: { undo: () => void; redo: () => void; undoLabel?: string; redoLabel?: string }; onSettings: () => void; children?: ReactNode;
   light: boolean; tf: string; setTf: (t: string) => void; indCount: number; onIndicators: () => void; onTemplate: (id: string) => void;
   overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void; lens: boolean; setLens: (f: (v: boolean) => boolean) => void;
-  onFit: () => void; onSnap: () => void; panel: boolean; setPanel: (f: (v: boolean) => boolean) => void; wide: boolean; unread: number; inline: boolean;
+  onFit: () => void; onSnap: () => void; panel: string | null; openPanel: (tab: 'astra' | 'trade') => void; wide: boolean; unread: number; inline: boolean;
   templates: Template[]; favTpl: string[]; toggleFavTpl: (id: string) => void; onSaveTemplate: () => void;
 }) {
   const sep = <div className="mx-0.5 h-5 w-px shrink-0 bg-current opacity-15" />;
   return (
     <div className={`chart-toolbar relative z-20 flex items-center gap-1.5 ${inline ? 'min-w-0 flex-1 !shadow-none' : `min-h-12 shrink-0 flex-wrap px-2 py-1.5 ${light ? 'chart-toolbar-light' : ''}`}`}>
       <GlassMenu>
-        <GlassMenuTrigger aria-label="Instrument" className="!h-8 !px-3 text-[13px] font-bold">MNQ<ChevronDown className="size-3.5 opacity-60" /></GlassMenuTrigger>
+        <GlassMenuTrigger aria-label="Instrument" className="!h-8 !px-3 text-[13px] font-bold">{symbol}<ChevronDown className="size-3.5 opacity-60" /></GlassMenuTrigger>
         <GlassMenuContent align="start" className="min-w-64">
           <GlassMenuGroup>
             <GlassMenuLabel>Futures v datech</GlassMenuLabel>
-            <GlassMenuRadioGroup value="MNQ">
+            <GlassMenuRadioGroup value={symbol} onValueChange={v => setSymbol(v as 'MNQ' | 'NQ')}>
               <GlassMenuRadioItem value="MNQ">MNQ · Micro Nasdaq 100</GlassMenuRadioItem>
-              <GlassMenuRadioItem value="NQ" disabled>NQ · E-mini Nasdaq 100</GlassMenuRadioItem>
+              <GlassMenuRadioItem value="NQ">NQ · E-mini Nasdaq 100</GlassMenuRadioItem>
               <GlassMenuRadioItem value="MES" disabled>MES · Micro S&amp;P 500</GlassMenuRadioItem>
             </GlassMenuRadioGroup>
           </GlassMenuGroup>
+          <GlassMenuSeparator />
+          <GlassMenuGroup><GlassMenuLabel>Obchoduje se vždy MNQ</GlassMenuLabel></GlassMenuGroup>
         </GlassMenuContent>
       </GlassMenu>
       {sep}
@@ -546,13 +690,22 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
         <GlassButton key={t.id} size="sm" material="clear" className="!h-8 !px-2.5 text-[12px]" aria-label={`Načíst šablonu ${t.label}`} onClick={() => onTemplate(t.id)}>{t.label}</GlassButton>
       ))}
       <div className="ml-auto" />
+      {wide && <GlassButtonGroup aria-label="Zpět a dopředu" size="sm" material="clear">
+        <GlassButtonGroupItem aria-label="Zpět (⌘Z)" title={history.undoLabel ? `Zpět: ${history.undoLabel} (⌘Z)` : 'Zpět (⌘Z)'} disabled={!history.undoLabel} onClick={history.undo}><Undo2 /></GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label="Dopředu (⇧⌘Z)" title={history.redoLabel ? `Dopředu: ${history.redoLabel} (⇧⌘Z)` : 'Dopředu (⇧⌘Z)'} disabled={!history.redoLabel} onClick={history.redo}><Redo2 /></GlassButtonGroupItem>
+      </GlassButtonGroup>}
+      {wide && children}
       <GlassButtonGroup aria-label="Nástroje grafu" size="sm" material="clear">
         <GlassButtonGroupItem aria-label="Lupa (L)" reveal="Lupa" onClick={() => setLens(v => !v)} className={lens ? '!text-violet-400' : ''}><Search /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Na poslední svíčku" reveal="Na konec" onClick={onFit}><Maximize2 /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Snímek grafu" reveal="Snímek" onClick={onSnap}><Camera /></GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label="Nastavení grafu" reveal="Nastavení" onClick={onSettings}><Settings2 /></GlassButtonGroupItem>
         {wide && <GlassButtonGroupSeparator />}
-        {wide && <GlassButtonGroupItem aria-label={panel ? 'Skrýt panel' : 'Ukázat Astru a obchodní panel'} onClick={() => setPanel(v => !v)}>
-          {panel ? <ChevronsLeft className="rotate-180" /> : <span className="inline-flex items-center gap-1 text-[12px] font-semibold"><ChevronsLeft />Astra{unread > 0 && <span className="astra-badge">{unread}</span>}</span>}
+        {wide && <GlassButtonGroupItem aria-label={panel && panel !== 'astra' ? 'Skrýt objednávku' : 'Ukázat objednávku'} aria-pressed={!!panel && panel !== 'astra'} className={panel && panel !== 'astra' ? 'is-open' : ''} onClick={() => openPanel('trade')}>
+          <span className="inline-flex items-center gap-1 text-[12px] font-semibold"><ArrowRightLeft />Obchod</span>
+        </GlassButtonGroupItem>}
+        {wide && <GlassButtonGroupItem aria-label={panel === 'astra' ? 'Skrýt panel' : 'Ukázat Astru a obchodní panel'} aria-pressed={panel === 'astra'} className={panel === 'astra' ? 'is-open' : ''} onClick={() => openPanel('astra')}>
+          <span className="inline-flex items-center gap-1 text-[12px] font-semibold">Astra{unread > 0 && <span className="astra-badge">{unread}</span>}</span>
         </GlassButtonGroupItem>}
       </GlassButtonGroup>
     </div>
@@ -560,7 +713,8 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
 }
 
 // ── Hlavička grafu: stejná jako v appce (CandleKitTradeChart) ───────────────
-function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays, onToggle, onRemove, onParams }: {
+function Legend({ symbol, line, bar, prev, tf, rows, light, indicators, overlays, setOverlays, onToggle, onRemove, onParams }: {
+  symbol: 'MNQ' | 'NQ'; line: ChartSettings['statusLine'];
   bar: Bar; prev: Bar | null; tf: string; rows: LegendRow[]; light: boolean; indicators: ActiveInd[];
   overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void;
   onToggle: (n: string) => void; onRemove: (n: string) => void; onParams: (n: string, p: Record<string, unknown>) => void;
@@ -581,7 +735,7 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
   const sign = chg > 0 ? '+' : chg < 0 ? '−' : '';
   const num = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const muted = light ? 'text-slate-500' : 'text-slate-400';
-  const surface = light ? 'bg-white text-slate-800' : 'bg-[#111821] text-slate-200';
+  const surface = `${line.indicatorBackground ? (light ? 'bg-white' : 'bg-[#111821]') : 'bg-transparent'} ${light ? 'text-slate-800' : 'text-slate-200'}`;
   const layers = [
     overlays.fvg && { id: 'fvg', title: 'AlphaTrade FVG INSTANT (CZ)', off: () => setOverlays(o => ({ ...o, fvg: false })) },
     (overlays.asia || overlays.pdhl) && { id: 'levels', title: 'Liquidity Levels CZ – Advanced', off: () => setOverlays(o => ({ ...o, asia: false, pdhl: false })) },
@@ -601,15 +755,16 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
       <div className={`chart-legend pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-110px)] items-start gap-3 whitespace-nowrap text-[10px] ${light ? 'text-slate-700' : 'text-slate-300'}`}>
         <div>
           <div className="flex h-4 items-center gap-1.5" aria-label="Instrument a timeframe grafu">
-            <span className="grid size-4 shrink-0 place-items-center rounded-full bg-cyan-500 text-[9px] font-bold text-white">M</span>
-            <span className={`font-semibold ${muted}`}>MNQ</span>
-            <span className="truncate font-semibold max-sm:hidden">Micro E-mini Nasdaq-100 Index Futures</span>
+            {line.symbolTitle && <><span className="grid size-4 shrink-0 place-items-center rounded-full bg-cyan-500 text-[9px] font-bold text-white">{symbol[0]}</span>
+            <span className={`font-semibold ${muted}`}>{symbol}</span></>}
+            {line.symbolDescription && <span className="truncate font-semibold max-sm:hidden">{symbol === 'NQ' ? 'E-mini' : 'Micro E-mini'} Nasdaq-100 Index Futures</span>}
             <span className={`font-semibold ${muted}`}>· {tf.replace('m', '')}</span>
             <span className="grid size-4 shrink-0 place-items-center rounded-full bg-[#2962ff] text-white" title="Bar Replay"><Rewind size={9} fill="currentColor" /></span>
           </div>
           <div className="flex h-4 items-center gap-2 font-medium tabular-nums" aria-label="OHLC označené svíčky">
-            <span className="whitespace-pre max-sm:hidden">O {num(bar.open)}  H {num(bar.high)}  L {num(bar.low)}  C {num(bar.close)}</span>
-            <span className={chg > 0 ? 'text-emerald-500' : chg < 0 ? 'text-rose-500' : muted}>{sign}{num(Math.abs(chg))} ({sign}{Math.abs((chg / (prev?.close ?? bar.open)) * 100).toFixed(2)}%)</span>
+            {line.chartValues && <span className="whitespace-pre max-sm:hidden">O {num(bar.open)}  H {num(bar.high)}  L {num(bar.low)}  C {num(bar.close)}</span>}
+            {line.volume && <span className="max-sm:hidden">V {bar.volume.toLocaleString('en-US')}</span>}
+            {line.barChangeValues && <span className={chg > 0 ? 'text-emerald-500' : chg < 0 ? 'text-rose-500' : muted}>{sign}{num(Math.abs(chg))} ({sign}{Math.abs((chg / (prev?.close ?? bar.open)) * 100).toFixed(2)}%)</span>}
           </div>
         </div>
       </div>
@@ -626,8 +781,8 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
               const def = INDICATOR_DEFS.find(d => d.name === r.name)!;
               const ind = indicators.find(i => i.name === r.name);
               return row(r.name, r.values[0]?.color ?? '#94a3b8',
-                <>{def.title} <span className="font-normal opacity-50">{r.label.replace(def.shortTitle, '').trim()}</span></>,
-                r.values.map((v, i) => <span key={i} style={{ color: v.color }}>{v.text}</span>), !!r.hidden, <>
+                <>{line.indicatorTitles && def.title} {line.indicatorInputs && <span className="font-normal opacity-50">{r.label.replace(def.shortTitle, '').trim()}</span>}</>,
+                !line.indicatorValues ? null : r.values.map((v, i) => <span key={i} style={{ color: v.color }}>{v.text}</span>), !!r.hidden, <>
                 <button type="button" aria-label={r.hidden ? 'Ukázat' : 'Skrýt'} className={act} onClick={() => onToggle(r.name)}>{r.hidden ? <EyeOff /> : <Eye />}</button>
                 <GlassPopover>
                   <GlassPopoverTrigger aria-label="Nastavení indikátoru" className="!h-[22px] !w-[22px] !min-w-0 !px-0 !bg-transparent [&_svg]:!size-3.5"><Settings2 /></GlassPopoverTrigger>
@@ -663,14 +818,22 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
 }
 
 // ── Replay lišta (kompaktní, dole v grafu) ──────────────────────────────────
-function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, stepTf, setStepTf, pauseOnFill, setPauseOnFill }: {
-  replay: Replay; light: boolean; playing: boolean; setPlaying: (f: (p: boolean) => boolean) => void; speed: string; setSpeed: (s: string) => void; tf: number; stepTf: string; setStepTf: (s: string) => void;
+function ReplayBar({ onPickStart, onStartAt, replay, light, playing, setPlaying, speed, setSpeed, tf, stepTf, setStepTf, pauseOnFill, setPauseOnFill }: {
+  onPickStart: () => void; onStartAt: (index: number) => void; replay: Replay; light: boolean; playing: boolean; setPlaying: (f: (p: boolean) => boolean) => void; speed: string; setSpeed: (s: string) => void; tf: number; stepTf: string; setStepTf: (s: string) => void;
   pauseOnFill: boolean; setPauseOnFill: (v: boolean) => void;
 }) {
   const t = replay.time;
   const hh = Math.floor((t % 86400) / 3600), mm = Math.floor((t % 3600) / 60);
   const start = replay.day.replayStart - 1, end = replay.day.bars.length - 1;
   const pct = ((replay.idx - start) / (end - start)) * 100;
+  const stamp = (i: number) => new Date(replay.day.bars[i].time * 1000).toISOString().slice(0, 16);
+  const [dateOpen, setDateOpen] = useState(false);
+  const [date, setDate] = useState(() => stamp(start));
+  const goDate = () => {
+    const i = replay.day.bars.findIndex(b => b.time >= Date.parse(`${date}Z`) / 1000);
+    if (i < start || !date) { toast.warning('Pro tenhle čas náhled nemá data'); return; }
+    setDateOpen(false); onStartAt(i);
+  };
   // Go to: stejná nabídka jako v appce (oblíbené cíle hvězdičkou ve Vlastním nastavení). Data náhledu mají čas Prahy zapsaný jako UTC.
   const [goSettings, setGoSettings] = useState<ReplayGoToSettings>(() => {
     try { const raw = localStorage.getItem('replay-preview:goto'); if (raw) return JSON.parse(raw) as ReplayGoToSettings; } catch { /* výchozí */ }
@@ -727,6 +890,28 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
         <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
         <span aria-hidden className="absolute inset-x-3 bottom-[2px] h-px overflow-hidden rounded-full bg-current/15"><span className="block h-full rounded-full bg-current/80 transition-[width] duration-200" style={{ width: `${pct}%` }} /></span>
       </GlassButtonGroup>
+      <GlassMenu>
+        <GlassButtonGroup aria-label="Start replaye" size="sm" material="clear">
+          <GlassMenuTrigger asChild><GlassButtonGroupItem aria-label="Vybrat start replaye" title="Vybrat start replaye" className="!px-0"><CalendarDays /></GlassButtonGroupItem></GlassMenuTrigger>
+        </GlassButtonGroup>
+        <GlassMenuContent side="top" align="center" className="min-w-56">
+          <GlassMenuGroup>
+            <GlassMenuLabel>Start replaye</GlassMenuLabel>
+            <GlassMenuItem onSelect={onPickStart}><MousePointerClick className="size-4" />Vybrat svíčku v grafu</GlassMenuItem>
+            <GlassMenuItem onSelect={() => setDateOpen(true)}><CalendarDays className="size-4" />Datum a čas…</GlassMenuItem>
+            <GlassMenuItem onSelect={() => onStartAt(start)}><Flag className="size-4" />První dostupná svíčka</GlassMenuItem>
+            <GlassMenuItem onSelect={() => onStartAt(start + Math.floor(Math.random() * (end - start - 60)))}><Shuffle className="size-4" />Náhodná svíčka</GlassMenuItem>
+          </GlassMenuGroup>
+        </GlassMenuContent>
+      </GlassMenu>
+      <GlassDialog open={dateOpen} onOpenChange={setDateOpen}>
+        <GlassDialogContent className="w-[min(94vw,360px)]">
+          <GlassDialogTitle>Start replaye</GlassDialogTitle>
+          <GlassDialogDescription>Náhled má data od {stamp(start).replace('T', ' ')} do {stamp(end).slice(11)} (Praha).</GlassDialogDescription>
+          <form className="px-6 pt-3" onSubmit={e => { e.preventDefault(); goDate(); }}><input type="datetime-local" aria-label="Datum a čas startu" className="ws-field w-full rounded-xl px-3 py-2 text-[14px] outline-none" value={date} min={stamp(start)} max={stamp(end)} onChange={e => setDate(e.target.value)} /></form>
+          <GlassDialogFooter><GlassDialogClose>Zrušit</GlassDialogClose><GlassButton onClick={goDate}>Spustit</GlassButton></GlassDialogFooter>
+        </GlassDialogContent>
+      </GlassDialog>
       <div className="replay-goto"><ReplayGoToMenu liquidGlass isDark={!light} settings={goSettings} onSettingsChange={setGoSettings} onGoTo={goTo} disabled={false}
         cursorTime={replay.time} timeZone="UTC" timeZoneLabel="Praha" buttonClassName="replay-command" /></div>
       <GlassButtonGroup aria-label="Přehrávání" size="sm" material="clear">
@@ -901,13 +1086,16 @@ function MiniStats({ stats, light, onOpen }: { stats: ReturnType<Replay['stats']
 }
 
 // ── Ticket ──────────────────────────────────────────────────────────────────
-type TicketState = { side: Side; type: OrderType; qty: number; slPts: number; tpR: string; price: number };
+type TicketState = { side: Side; type: OrderType; qty: number; slPts: number; tpR: string; price: number; sizing: 'qty' | 'risk'; risk: number };
+/** Kontrakty objednávky; u rizika v dolarech se zaokrouhluje dolů, ať se riziko nikdy nepřekročí. */
+const ticketQty = (t: Pick<TicketState, 'sizing' | 'qty' | 'risk' | 'slPts'>) => (t.sizing === 'qty' ? t.qty : Math.floor(t.risk / (t.slPts * POINT_VALUE)));
 function Ticket({ ticket, setTicket, price, light, disabled, onSubmit, pending, checks, rules, onChecklist }: {
   ticket: TicketState; setTicket: (f: (t: TicketState) => TicketState) => void; price: number; light: boolean; disabled: boolean; onSubmit: () => void; pending: number;
   checks: number; rules: number; onChecklist: () => void;
 }) {
   const long = ticket.side === 'long';
-  const risk = ticket.qty * ticket.slPts * POINT_VALUE;
+  const qty = ticketQty(ticket);
+  const risk = qty * ticket.slPts * POINT_VALUE;
   const entry = ticket.type === 'market' ? price : ticket.price || price;
   const set = (patch: Partial<TicketState>) => setTicket(t => ({ ...t, ...patch }));
   const muted = light ? 'text-slate-500' : 'text-slate-400';
@@ -933,8 +1121,13 @@ function Ticket({ ticket, setTicket, price, light, disabled, onSubmit, pending, 
             </motion.div>
           )}
         </AnimatePresence>
+        <div className="flex items-center justify-between gap-2">
+          <span className={`text-[12px] font-semibold ${muted}`}>Velikost podle</span>
+          <GlassTabs aria-label="Velikost podle" size="sm" value={ticket.sizing} onValueChange={v => set({ sizing: v, ...(v === 'qty' ? { qty: Math.max(1, Math.min(10, qty)) } : {}) })} options={[{ value: 'qty', label: 'Kontraktů' }, { value: 'risk', label: 'Rizika v $' }]} />
+        </div>
         <div className="grid grid-cols-2 gap-2">
-          <Stepper label="Kontrakty" value={`${ticket.qty}×`} onMinus={() => set({ qty: Math.max(1, ticket.qty - 1) })} onPlus={() => set({ qty: Math.min(10, ticket.qty + 1) })} light={light} />
+          {ticket.sizing === 'risk' ? <Stepper label="Riziko" value={`${ticket.risk} $`} hint={`${qty}×`} onMinus={() => set({ risk: Math.max(25, ticket.risk - 25) })} onPlus={() => set({ risk: Math.min(2000, ticket.risk + 25) })} light={light} />
+            : <Stepper label="Kontrakty" value={`${ticket.qty}×`} onMinus={() => set({ qty: Math.max(1, ticket.qty - 1) })} onPlus={() => set({ qty: Math.min(10, ticket.qty + 1) })} light={light} />}
           <Stepper label="Stop loss" value={`${ticket.slPts} b`} onMinus={() => set({ slPts: Math.max(4, ticket.slPts - 2) })} onPlus={() => set({ slPts: Math.min(80, ticket.slPts + 2) })} light={light} />
         </div>
         <div className="flex items-center justify-between gap-2">
@@ -947,9 +1140,9 @@ function Ticket({ ticket, setTicket, price, light, disabled, onSubmit, pending, 
           <Metric label="Zisk v cíli" value={fmtUsd(risk * Number(ticket.tpR))} tone="text-emerald-400" />
           <Metric label="Účtu" value={`${((risk / START_BALANCE) * 100).toFixed(2).replace('.', ',')} %`} />
         </div>
-        <GlassButton material="tinted" size="lg" disabled={disabled} onClick={onSubmit}
+        <GlassButton material="tinted" size="lg" disabled={disabled || qty < 1} onClick={onSubmit}
           className={`w-full ${long ? 'bg-emerald-500' : 'bg-rose-500'} text-white`}>
-          {long ? 'Koupit' : 'Prodat'} {ticket.qty}× {ticket.type === 'market' ? 'za market' : ticket.type === 'limit' ? 'limit' : 'stop'} · {fmtPrice(entry)}
+          {qty < 1 ? 'Riziko nestačí na 1 kontrakt' : <>{long ? 'Koupit' : 'Prodat'} {qty}× {ticket.type === 'market' ? 'za market' : ticket.type === 'limit' ? 'limit' : 'stop'} · {fmtPrice(entry)}</>}
         </GlassButton>
         {pending > 0 && <p className={`text-center text-[11px] ${muted}`}>Čekající příkaz je v grafu: táhni štítkem, × ho zruší.</p>}
       </div>
@@ -1121,7 +1314,7 @@ function StatsCard({ stats, light, trades }: { stats: ReturnType<Replay['stats']
   );
 }
 
-function TradesCard({ trades, light }: { trades: Trade[]; light: boolean }) {
+function TradesCard({ trades, light, replay }: { trades: Trade[]; light: boolean; replay: Replay }) {
   return (
     <section className={`data-card rounded-[22px] p-4 ${light ? 'data-card-light' : ''}`}>
       <h2 className="text-[15px] font-bold">Obchody</h2>
@@ -1141,6 +1334,25 @@ function TradesCard({ trades, light }: { trades: Trade[]; light: boolean }) {
           ))}
         </AnimatePresence>
       </ul>
+      {replay.missed.length > 0 && (<>
+        <h3 className="mt-4 text-[13px] font-bold">Nevzaté obchody</h3>
+        <p className="text-[11px] opacity-60">Jak by dopadly. Do statistik se nepočítají.</p>
+        <ul className="mt-2 grid gap-1.5">
+          {[...replay.missed].reverse().map(m => {
+            const r = replay.missedResult(m);
+            return (
+              <li key={m.id} className={`trade-row grid grid-cols-[1fr_auto_auto] items-center gap-3 rounded-xl px-3 py-2 ${light ? 'trade-row-light' : ''}`}>
+                <div className="min-w-0 leading-tight">
+                  <div className="truncate text-[12px] font-semibold">{m.side === 'long' ? 'Long' : 'Short'} · {clock(replay.day.bars[m.idx].time)}</div>
+                  <div className="truncate text-[11px] opacity-55">vstup {fmtPrice(m.entry)} · {{ wait: 'cena na vstup nedošla', open: 'zatím běží', tp: 'došlo na TP', sl: 'došlo na SL' }[r.status]}</div>
+                </div>
+                <span className={`font-mono text-[12px] font-bold tabular-nums ${r.status === 'wait' ? 'opacity-50' : r.r >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{r.status === 'wait' ? '—' : fmtR(r.r)}</span>
+                <button type="button" aria-label="Odebrat nevzatý obchod" className="grid size-7 place-items-center opacity-50 hover:opacity-100" onClick={() => replay.removeMissed(m.id)}><Trash2 size={13} /></button>
+              </li>
+            );
+          })}
+        </ul>
+      </>)}
     </section>
   );
 }

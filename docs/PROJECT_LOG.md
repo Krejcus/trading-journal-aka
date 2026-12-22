@@ -81,6 +81,18 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-22 — Náhled grafu replaye: všechny funkce grafu z appky (Claude)
+
+- Jen náhled `mockups/replay-glass/`, appky se netýká. Přidány layouty až čtyř grafů se synchronizací,
+  workspace, zpět a dopředu, nastavení grafu, úprava kreseb, pravé tlačítko, výběr startu a nevzaté obchody.
+- Okna nastavení, lišty kreseb a spodní řádek jsou komponenty z appky, jen přebarvené v CSS náhledu,
+  aby se při napojení nepřepisovaly dvě verze. Celé rozložení je jeden objekt (`workspace.ts`), takže
+  uložení, export i historie berou stejná data.
+- Společné kresby panelů: jeden `DrawingEngine` a přes něj pohled panelu (`engineView`), protože position
+  box a Fibonacci si v kresbě nesou timeframe a zavření panelu by jinak kresby zničilo.
+- V okně nastavení zatím nic nedělají: zámek poměru ceny, tlačítko plus, navigační a panelová tlačítka,
+  utlumení a začátek čekajícího boxu, ticky z dávky a čára jen od svíčky.
+
 ### 2026-12-22 — Náhled mentora v replayi: vlastní rukopis (Claude)
 
 - Jen náhled v `mockups/replay-glass/` (appky se netýká, mozek se zatím nestaví).

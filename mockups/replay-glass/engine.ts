@@ -26,6 +26,9 @@ export type Trade = {
   mfeR: number; maeR: number; revenge: boolean;
   setup?: string; emotion?: string; plan?: boolean;
 };
+/** Nevzatý obchod z position boxu: jen se sleduje, jak by dopadl. */
+export type Missed = { id: number; side: Side; entry: number; sl: number; tp: number; idx: number; sub: number };
+export type MissedResult = { status: 'wait' | 'open' | 'tp' | 'sl'; r: number };
 export type ReplayEvent = { tone: 'info' | 'success' | 'error' | 'warning'; title: string; description?: string };
 
 export const START_BALANCE = 50_000;
@@ -43,6 +46,9 @@ export class Replay {
   position: Position | null = null;
   trades: Trade[] = [];
   locked = false;
+  missed: Missed[] = [];
+  /** Výběr startu: graf ukazuje celý den, replay stojí. */
+  reveal = false;
   private nextId = 1;
   private lastLossTime = -Infinity;
   private listeners = new Set<() => void>();
@@ -81,8 +87,9 @@ export class Replay {
   barsFor(tf: number): Bar[] {
     const out: Bar[] = [];
     const span = tf * 60;
-    for (let i = 0; i <= this.idx; i++) {
-      const b = i === this.idx ? this.liveBar() : this.day.bars[i];
+    const until = this.reveal ? this.day.bars.length - 1 : this.idx;
+    for (let i = 0; i <= until; i++) {
+      const b = i === this.idx && !this.reveal ? this.liveBar() : this.day.bars[i];
       const bucket = Math.floor(b.time / span) * span;
       const last = out[out.length - 1];
       if (last && last.time === bucket) {
@@ -158,6 +165,38 @@ export class Replay {
     if (index < this.idx) { if (!this.canRewind) return; this.idx = index; this.sub = SUB - 1; this.changed(); return; }
     while ((this.idx < index || this.sub < SUB - 1) && !this.atEnd) this.advanceQuiet();
     this.changed();
+  }
+
+  setReveal(on: boolean) { if (this.reveal !== on) { this.reveal = on; this.changed(); } }
+  /** Nový začátek replaye: skočí tam bez plnění příkazů. Jen bez pozice a čekajících příkazů. */
+  startAt(index: number) {
+    if (this.position || this.pending.length) return false;
+    this.idx = Math.max(this.day.replayStart - 1, Math.min(this.day.bars.length - 2, Math.round(index)));
+    this.sub = SUB - 1;
+    this.reveal = false;
+    this.changed();
+    return true;
+  }
+
+  // ── Nevzaté obchody ──────────────────────────────────────────────────────
+  skip(o: Pick<Missed, 'side' | 'entry' | 'sl' | 'tp'>) {
+    this.missed = [...this.missed, { ...o, id: this.nextId++, idx: this.idx, sub: this.sub }];
+    this.changed();
+  }
+  removeMissed(id: number) { this.missed = this.missed.filter(m => m.id !== id); this.changed(); }
+  /** Co by kdyby: od chvíle rozhodnutí po aktuální krok, stejná cesta ceny jako u obchodů. */
+  missedResult(m: Missed): MissedResult {
+    const d = dir(m.side), risk = Math.abs(m.entry - m.sl);
+    const from = m.idx * SUB + m.sub, to = this.idx * SUB + this.sub, path = this.day.path;
+    const side = Math.sign(path[from] - m.entry);
+    let open = side === 0;
+    for (let k = from + 1; k <= to; k++) {
+      const p = path[k];
+      if (!open) { if ((p - m.entry) * side <= 0) open = true; else continue; }
+      if ((p - m.sl) * d <= 0) return { status: 'sl', r: -1 };
+      if ((p - m.tp) * d >= 0) return { status: 'tp', r: Math.abs(m.tp - m.entry) / risk };
+    }
+    return open ? { status: 'open', r: ((path[Math.max(from, to)] - m.entry) * d) / risk } : { status: 'wait', r: 0 };
   }
 
   // ── Plnění ───────────────────────────────────────────────────────────────

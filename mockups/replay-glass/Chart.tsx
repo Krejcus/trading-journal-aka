@@ -13,8 +13,14 @@ import {
   type Bar as CkBar, type ChartPlugin, type DrawingEngine, type PluginContext,
 } from '@getcandlekit/charts';
 import { GlassLayer } from '../../components/liquid-glass/glass-layer';
-import { fmtPrice, fmtR, fmtUsd, minuteOfDay, POINT_VALUE, type Bar } from './data';
+import { fmtPrice, fmtR, fmtUsd, minuteOfDay, POINT_VALUE, SUB, type Bar } from './data';
 import type { Replay } from './engine';
+import {
+  barCloseCountdown, barIsUpAgainstPreviousClose, chartCanvasOptions, chartLineStyle, chartPriceFormatter, chartSeriesOptions, type ChartSettings,
+} from '../../services/chartSettings';
+import { canvasLineDash, previousDayClosePrice, sessionBreakTimes, visibleHighLow } from '../../services/chartSettingsApply';
+import { chartAxisTickLabel, chartCrosshairTimeLabel } from '../../services/chartTimeAxisFormat';
+import { CLEAR_BG } from './workspace';
 
 export type Overlays = { volume: boolean; sessions: boolean; asia: boolean; pdhl: boolean; fvg: boolean };
 /** Zapnutý indikátor z knihovny grafu (stejná sada jako v appce). */
@@ -29,11 +35,12 @@ type HLine = { from: number; to: number; price: number; color: string; label: st
 type Risk = { from: number; to: number; entry: number; sl: number; tp: number | null };
 /** Pruh vpravo v ploše grafu, kde bydlí štítky pozice; svíčky ani popisky levelů do něj nezasahují. */
 const GUTTER = 128;
-type Scene = { gutter: number; zones: Zone[]; bands: Band[]; lines: HLine[]; risk: Risk | null; light: boolean };
+type Link = { from: number; to: number; a: number; b: number; win: boolean };
+type Scene = { links: Link[]; breaks: number[]; breakLine: { color: string; width: number; dash: number[] }; gutter: number; zones: Zone[]; bands: Band[]; lines: HLine[]; risk: Risk | null; light: boolean };
 
 // ── Vrstva pod svíčkami ─────────────────────────────────────────────────────
 class SceneLayer implements ISeriesPrimitive<Time> {
-  scene: Scene = { gutter: 0, zones: [], bands: [], lines: [], risk: null, light: false };
+  scene: Scene = { links: [], breaks: [], breakLine: { color: '#64748b', width: 1, dash: [] }, gutter: 0, zones: [], bands: [], lines: [], risk: null, light: false };
   private chart: IChartApi | null = null;
   private series: ISeriesApi<'Candlestick'> | null = null;
   private request: (() => void) | null = null;
@@ -71,6 +78,13 @@ class SceneLayer implements ISeriesPrimitive<Time> {
         c.fillStyle = light ? 'rgba(15,23,42,.45)' : 'rgba(226,232,240,.42)';
         c.fillText(b.label.toUpperCase(), lx * hr + 8 * hr, bitmapSize.height - 8 * vr);
       }
+      for (const i of this.scene.breaks) {
+        const x = this.x(i - 0.5), l = this.scene.breakLine;
+        if (x === null) continue;
+        c.strokeStyle = l.color; c.lineWidth = l.width * hr; c.setLineDash(l.dash.map(v => v * hr));
+        c.beginPath(); c.moveTo(Math.round(x * hr) + 0.5, 0); c.lineTo(Math.round(x * hr) + 0.5, bitmapSize.height); c.stroke();
+        c.setLineDash([]);
+      }
       for (const z of zones) {
         const x0 = this.x(z.from - 0.5), x1 = this.x(z.to + 0.5), y0 = this.y(z.top), y1 = this.y(z.bottom);
         if (x0 === null || x1 === null || y0 === null || y1 === null) continue;
@@ -95,6 +109,15 @@ class SceneLayer implements ISeriesPrimitive<Time> {
   }
   private drawFront(target: Parameters<SceneLayer['drawBack']>[0]) {
     const r = this.scene.risk;
+    if (this.scene.links.length) target.useBitmapCoordinateSpace(({ context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
+      for (const l of this.scene.links) {
+        const x0 = this.x(l.from), x1 = this.x(l.to), y0 = this.y(l.a), y1 = this.y(l.b);
+        if (x0 === null || x1 === null || y0 === null || y1 === null) continue;
+        c.strokeStyle = l.win ? 'rgba(16,185,129,.8)' : 'rgba(244,63,94,.8)'; c.lineWidth = 1.5 * hr; c.setLineDash([3 * hr, 3 * hr]);
+        c.beginPath(); c.moveTo(x0 * hr, y0 * vr); c.lineTo(x1 * hr, y1 * vr); c.stroke();
+        c.setLineDash([]);
+      }
+    });
     if (!r) return;
     target.useBitmapCoordinateSpace(({ context: c, horizontalPixelRatio: hr, verticalPixelRatio: vr }) => {
       const x0 = this.x(r.from - 0.5), x1 = this.x(r.to + 3);
@@ -136,7 +159,7 @@ function fvgsOf(bars: Bar[], minSize: number): Zone[] {
   const dist = (z: Zone) => (px > z.top ? px - z.top : px < z.bottom ? z.bottom - px : 0);
   return out.filter(z => z.to === bars.length - 1).sort((a, b) => dist(a) - dist(b)).slice(0, 4);
 }
-function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: number): Scene {
+function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: number, look: ChartSettings): Scene {
   const bands: Band[] = [];
   const lines: HLine[] = [];
   const dayStartTime = replay.day.bars[replay.day.dayStart].time;
@@ -178,18 +201,40 @@ function scene(bars: Bar[], replay: Replay, ov: Overlays, light: boolean, tf: nu
   const zones = ov.fvg ? fvgsOf(bars, tf === 1 ? 3 : tf === 5 ? 5 : 8) : [];
   const p = replay.position;
   let risk: Risk | null = null;
-  if (p) {
+  if (p && look.trading.positionBoxes) {
     const span = tf * 60;
     const open = Math.floor(p.openTime / span) * span;
     const from = bars.findIndex(b => b.time >= open);
     risk = { from: Math.max(0, from), to: bars.length - 1, entry: p.entry, sl: p.sl, tp: p.tp };
   }
-  return { gutter: p || replay.pending.length ? GUTTER : 0, zones, bands, lines, risk, light };
+  const at = (t: number) => bars.findIndex(b => b.time === Math.floor(t / (tf * 60)) * tf * 60);
+  const links = look.trading.tradeLines ? replay.trades.map(t => ({ from: at(t.openTime), to: at(t.closeTime), a: t.entry, b: t.exit, win: t.pnl >= 0 })).filter(l => l.from >= 0 && l.to >= 0) : [];
+  const days = look.canvas.sessionBreaks ? new Set(sessionBreakTimes(bars as never, 'UTC')) : null;
+  const breaks = days ? bars.flatMap((b, i) => (days.has(b.time) ? [i] : [])) : [];
+  const sb = look.canvas.sessionBreak;
+  return { links, breaks, breakLine: { color: sb.color, width: sb.width, dash: canvasLineDash(sb.style) }, gutter: p || replay.pending.length ? GUTTER : 0, zones, bands, lines, risk, light };
 }
 
 const fmtInd = (v: number) => (Math.abs(v) >= 1000 ? fmtPrice(v) : v.toLocaleString('cs-CZ', { maximumFractionDigits: 2, minimumFractionDigits: 2 }));
 const toCk = (b: Bar): CkBar => ({ ts: b.time * 1000, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volume });
 const volColor = (b: Bar, lt: boolean) => (b.close >= b.open ? (lt ? 'rgba(5,150,105,.22)' : 'rgba(45,212,191,.2)') : (lt ? 'rgba(225,29,72,.2)' : 'rgba(251,113,133,.18)'));
+
+/** Data náhledu mají čas Prahy zapsaný jako UTC (den je v listopadu, tedy o hodinu). */
+export const REAL_UTC = -3600;
+/** Ovládání jednoho panelu pro layouty: synchronizace, rozsahy, pravý klik. */
+export type PanelApi = {
+  chart: IChartApi;
+  bars: () => Bar[];
+  priceAt: (y: number) => number | null;
+  timeAt: (x: number) => number | null;
+  crosshair: (at: { time: number; price: number } | null) => void;
+  center: (time: number) => void;
+  range: (r: { from: number; to: number }) => void;
+  visible: () => { from: number; to: number } | null;
+  last: (seconds: number | null) => void;
+  reset: () => void;
+  visiblePrices: () => { from: number; to: number } | null;
+};
 
 // ── Komponenta ──────────────────────────────────────────────────────────────
 type Chip = { key: string; kind: 'sl' | 'tp' | 'entry' | 'pending'; price: number; label: ReactNode; onMove?: (p: number) => void; onRemove?: () => void };
@@ -205,7 +250,9 @@ export type ChartHandle = {
   onView: (cb: () => void) => () => void;
 };
 
-export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pickPrice, onPick, onHover, onLegend, drawEngine, onReady, topInset = 0, children }: {
+export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pickPrice, onPick, onHover, onLegend, drawEngine, onReady, onPanel, onCross, onRange, look, symbol = 'MNQ', active = true, topInset = 0, children }: {
+  look: ChartSettings; symbol?: string; active?: boolean; onPanel?: (api: PanelApi) => void;
+  onCross?: (at: { time: number; price: number } | null) => void; onRange?: () => void;
   /** Kolik px nahoře zakrývá plovoucí lišta: cena se pod ni neroztahuje. */
   topInset?: number;
   replay: Replay; tf: number; overlays: Overlays; indicators: ActiveInd[]; light: boolean; lens: boolean;
@@ -216,13 +263,15 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
   const api = useRef<{
     chart: IChartApi; candles: ISeriesApi<'Candlestick'>; vol: ISeriesApi<'Histogram'>;
     layer: SceneLayer; markers: ISeriesMarkersPluginApi<Time>; lines: IPriceLine[]; bars: Bar[]; ck: CkBar[]; lastIdx: number; lastTrades: number;
-    ind: IndicatorController; draw: DrawingController; hoverTime: number | null;
+    ind: IndicatorController; draw: DrawingController; hoverTime: number | null; refs: IPriceLine[]; reveal: boolean;
   } | null>(null);
   const [chips, setChips] = useState<Chip[]>([]);
   const chipEls = useRef(new Map<string, HTMLDivElement>());
   const lensEl = useRef<HTMLDivElement>(null);
-  const props = useRef({ overlays, light, tf, onHover, onPick, pickPrice, indicators, onLegend });
-  props.current = { overlays, light, tf, onHover, onPick, pickPrice, indicators, onLegend };
+  const countEl = useRef<HTMLDivElement>(null);
+  const props = useRef({ overlays, light, tf, onHover, onPick, pickPrice, indicators, onLegend, look, onCross, onRange });
+  props.current = { overlays, light, tf, onHover, onPick, pickPrice, indicators, onLegend, look, onCross, onRange };
+  const refs = useRef<() => void>(() => {});
 
   // Graf vzniká jednou; motiv, data i indikátory se do něj jen propisují.
   useEffect(() => {
@@ -247,7 +296,7 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     const layer = new SceneLayer();
     candles.attachPrimitive(layer);
     const markers = createSeriesMarkers(candles, []);
-    const a = { chart, candles, vol, layer, markers, lines: [] as IPriceLine[], bars: [] as Bar[], ck: [] as CkBar[], lastIdx: -1, lastTrades: -1, hoverTime: null as number | null } as NonNullable<typeof api.current>;
+    const a = { chart, candles, vol, layer, markers, lines: [] as IPriceLine[], bars: [] as Bar[], ck: [] as CkBar[], lastIdx: -1, lastTrades: -1, hoverTime: null as number | null, refs: [] as IPriceLine[], reveal: replay.reveal } as NonNullable<typeof api.current>;
     // Kreslení a indikátory: stejné ovladače @getcandlekit/charts jako graf v appce.
     const ctx: PluginContext = { chart, series: candles, bus: new EventBus(), theme: props.current.light ? lightTheme : darkTheme, getBars: () => a.ck };
     a.draw = new DrawingController({ engine: drawEngine, storageKey: null });
@@ -259,6 +308,12 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     chart.subscribeCrosshairMove(param => {
       const cur = api.current;
       if (!cur) return;
+      // Pohyb myši (ne kurzor přenesený z jiného panelu) se rozešle ostatním grafům.
+      if (param.sourceEvent || param.time === undefined) {
+        const price = param.point ? cur.candles.coordinateToPrice(param.point.y) : null;
+        if (param.time !== undefined && price !== null) props.current.onCross?.({ time: param.time as number, price });
+        else if (el.matches(':hover') || !param.point) props.current.onCross?.(null);
+      }
       if (param.time === undefined || !param.point) { cur.hoverTime = null; props.current.onHover(null); return; }
       cur.hoverTime = param.time as number;
       const i = cur.bars.findIndex(b => b.time === param.time);
@@ -269,6 +324,47 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       if (!cur || !param.point || !props.current.pickPrice || drawEngine.getActiveTool()) return;
       const price = cur.candles.coordinateToPrice(param.point.y);
       if (price !== null) props.current.onPick(price);
+    });
+    chart.timeScale().subscribeVisibleLogicalRangeChange(() => { refs.current(); props.current.onRange?.(); });
+    const step = () => props.current.tf * 60;
+    onPanel?.({
+      chart,
+      bars: () => a.bars,
+      priceAt: y => candles.coordinateToPrice(y),
+      timeAt: x => { const l = chart.timeScale().coordinateToLogical(x); return l === null || !a.bars.length ? null : a.bars[Math.max(0, Math.min(a.bars.length - 1, Math.round(l)))].time; },
+      crosshair: at => {
+        const t = at && Math.floor(at.time / step()) * step();
+        if (!at || !a.bars.some(b => b.time === t)) chart.clearCrosshairPosition();
+        else chart.setCrosshairPosition(at.price, t as UTCTimestamp, candles);
+      },
+      center: time => {
+        const r = chart.timeScale().getVisibleLogicalRange(), i = a.bars.findIndex(b => b.time + step() > time);
+        if (r && i >= 0) chart.timeScale().setVisibleLogicalRange({ from: i - (r.to - r.from) / 2, to: i + (r.to - r.from) / 2 });
+      },
+      range: r => {
+        if (!a.bars.length) return;
+        const at = (t: number) => (t - a.bars[a.bars.length - 1].time) / step() + a.bars.length - 1;
+        // Mezera v datech čas posouvá, proto se uvnitř dat hledá skutečná svíčka.
+        const idx = (t: number) => { if (t >= a.bars[a.bars.length - 1].time) return at(t); const i = a.bars.findIndex(b => b.time >= t); return i - Math.min(1, (a.bars[i].time - t) / step()); };
+        chart.timeScale().setVisibleLogicalRange({ from: idx(r.from), to: Math.max(idx(r.to), idx(r.from) + 3) });
+      },
+      visible: () => {
+        const r = chart.timeScale().getVisibleLogicalRange(), n = a.bars.length;
+        if (!r || !n) return null;
+        const t = (l: number) => (l >= n - 1 ? a.bars[n - 1].time + (l - n + 1) * step() : a.bars[Math.max(0, Math.floor(l))].time + (l - Math.floor(l)) * step());
+        return { from: t(Math.max(0, r.from)), to: t(r.to) };
+      },
+      last: seconds => {
+        const n = a.bars.length, right = props.current.look.canvas.marginRight;
+        chart.priceScale('right').applyOptions({ autoScale: true });
+        chart.timeScale().setVisibleLogicalRange({ from: seconds === null ? -1 : Math.max(-1, n - 1 - seconds / step()), to: n - 1 + (seconds === null ? 4 : Math.min(right, Math.max(2, seconds / step() / 6))) });
+      },
+      reset: () => {
+        for (const id of ['left', 'right']) chart.priceScale(id).applyOptions({ autoScale: true });
+        chart.timeScale().applyOptions({ barSpacing: 9, rightOffset: props.current.look.canvas.marginRight });
+        chart.timeScale().scrollToRealTime();
+      },
+      visiblePrices: () => { const h = el.clientHeight, hi = candles.coordinateToPrice(0), lo = candles.coordinateToPrice(h - 30); return hi === null || lo === null ? null : { from: lo, to: hi }; },
     });
     onReady?.({
       drawing: a.draw,
@@ -311,23 +407,24 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Motiv.
+  // Motiv a nastavení grafu (stejný model jako okno nastavení v appce).
   useEffect(() => {
     const a = api.current;
     if (!a) return;
-    const text = light ? '#475569' : '#94a3b8';
-    const grid = light ? 'rgba(15,23,42,.06)' : 'rgba(148,163,184,.06)';
-    const cross = light ? 'rgba(15,23,42,.35)' : 'rgba(226,232,240,.35)';
+    const o = chartCanvasOptions(look);
+    const clear = look.canvas.backgroundType === 'solid' && look.canvas.backgroundColor === (light ? CLEAR_BG.light : CLEAR_BG.dark);
+    const label = light ? '#334155' : '#1e293b';
+    const time = { timeZone: look.symbol.timeZone, dateFormat: look.scales.dateFormat, dayOfWeek: look.scales.dayOfWeekOnLabels, hour12: look.scales.hour12 };
     a.chart.applyOptions({
-      layout: { textColor: text, panes: { separatorColor: light ? 'rgba(15,23,42,.1)' : 'rgba(148,163,184,.14)' } },
-      grid: { vertLines: { color: grid }, horzLines: { color: grid } },
-      crosshair: { vertLine: { color: cross, labelBackgroundColor: light ? '#334155' : '#1e293b' }, horzLine: { color: cross, labelBackgroundColor: light ? '#334155' : '#1e293b' } },
+      ...o,
+      layout: { ...o.layout, ...(clear ? { background: { type: ColorType.Solid, color: 'transparent' } } : {}), panes: { separatorColor: light ? 'rgba(15,23,42,.1)' : 'rgba(148,163,184,.14)' } },
+      crosshair: { ...o.crosshair, vertLine: { ...o.crosshair?.vertLine, visible: true, labelVisible: true, labelBackgroundColor: label }, horzLine: { ...o.crosshair?.horzLine, visible: true, labelVisible: true, labelBackgroundColor: label } },
+      localization: { locale: 'cs-CZ', priceFormatter: chartPriceFormatter(look.symbol.precision, fmtPrice), timeFormatter: (t: Time) => chartCrosshairTimeLabel((t as number) + REAL_UTC, time) },
+      timeScale: { ...o.timeScale, tickMarkFormatter: (t: Time, type: number) => chartAxisTickLabel((t as number) + REAL_UTC, type, time) },
     });
-    const up = light ? '#059669' : '#2dd4bf', down = light ? '#e11d48' : '#fb7185';
-    a.candles.applyOptions({ upColor: up, downColor: down, wickUpColor: up, wickDownColor: down });
+    a.candles.applyOptions(chartSeriesOptions(look));
     for (const plugin of [a.ind, a.draw] as ChartPlugin[]) plugin.onThemeChange?.(light ? lightTheme : darkTheme);
-    drawEngine.setDefaultStyle({ color: light ? '#4f46e5' : '#a78bfa' });
-  }, [light, drawEngine]);
+  }, [light, look]);
 
   // Indikátory: zapnout, přenastavit, vypnout.
   useEffect(() => {
@@ -346,24 +443,33 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
 
   useEffect(() => {
     const el = host.current!;
-    const fit = () => api.current?.chart.priceScale('right').applyOptions({ scaleMargins: { top: Math.min(0.4, 0.08 + topInset / Math.max(1, el.clientHeight)), bottom: 0.14 } });
+    const fit = () => {
+      for (const id of ['left', 'right']) api.current?.chart.priceScale(id).applyOptions({ scaleMargins: { top: Math.min(0.6, look.canvas.marginTop / 100 + topInset / Math.max(1, el.clientHeight)), bottom: Math.min(0.35, look.canvas.marginBottom / 100) } });
+    };
     fit();
     const ro = new ResizeObserver(fit);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [topInset]);
+  }, [topInset, look]);
 
   // Data: plné načtení při změně rámce, zpětném kroku nebo skoku; jinak jen poslední svíčka.
   useEffect(() => {
+    const colorOf = (b: Bar, prev?: Bar) => {
+      const y = props.current.look.symbol;
+      if (!y.colorBarsBasedOnPreviousClose) return {};
+      const up = barIsUpAgainstPreviousClose(b, prev?.close), off = 'rgba(0,0,0,0)';
+      return { color: y.bodyVisible ? (up ? y.bodyUpColor : y.bodyDownColor) : off, borderColor: y.bordersVisible ? (up ? y.borderUpColor : y.borderDownColor) : off, wickColor: y.wickVisible ? (up ? y.wickUpColor : y.wickDownColor) : off };
+    };
     const full = () => {
       const a = api.current;
       if (!a) return;
       a.bars = replay.barsFor(props.current.tf);
       a.ck = a.bars.map(toCk);
       a.lastIdx = replay.idx;
+      a.reveal = replay.reveal;
       const t = (b: Bar) => b.time as UTCTimestamp;
       const lt = props.current.light;
-      a.candles.setData(a.bars.map(b => ({ time: t(b), open: b.open, high: b.high, low: b.low, close: b.close })));
+      a.candles.setData(a.bars.map((b, i) => ({ time: t(b), open: b.open, high: b.high, low: b.low, close: b.close, ...colorOf(b, a.bars[i - 1]) })));
       a.vol.setData(props.current.overlays.volume ? a.bars.map(b => ({ time: t(b), value: b.volume, color: volColor(b, lt) })) : []);
       a.ind.onData();
       decorate();
@@ -372,6 +478,11 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       const a = api.current;
       if (!a) return;
       const f = props.current.tf;
+      if (replay.reveal !== a.reveal) {
+        full();
+        if (replay.reveal) a.chart.timeScale().fitContent(); else { a.chart.timeScale().applyOptions({ barSpacing: 9 }); a.chart.timeScale().scrollToRealTime(); }
+        return;
+      }
       if (replay.idx < a.lastIdx || replay.idx - a.lastIdx > 60) {
         const jumped = Math.abs(replay.idx - a.lastIdx) > 60;
         full();
@@ -386,7 +497,7 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       const isNew = !last || bar.time > last.time;
       if (isNew) { a.bars.push(bar); a.ck.push(toCk(bar)); } else { a.bars[a.bars.length - 1] = bar; a.ck[a.ck.length - 1] = toCk(bar); }
       const t = bar.time as UTCTimestamp;
-      a.candles.update({ time: t, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+      a.candles.update({ time: t, open: bar.open, high: bar.high, low: bar.low, close: bar.close, ...colorOf(bar, a.bars[a.bars.length - 2]) });
       if (props.current.overlays.volume) a.vol.update({ time: t, value: bar.volume, color: volColor(bar, props.current.light) });
       a.ind.onBar();
       decorate(isNew);
@@ -415,17 +526,19 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       const a = api.current!;
       const { overlays: ov, light: lt, tf: f } = props.current;
       if (rebuild || lastSceneLen !== a.bars.length || replay.position) {
-        a.layer.set(scene(a.bars, replay, ov, lt, f));
+        a.layer.set(scene(a.bars, replay, ov, lt, f, props.current.look));
         lastSceneLen = a.bars.length;
       }
       if (a.lastTrades !== replay.trades.length || rebuild) {
         a.lastTrades = replay.trades.length;
         const span = f * 60;
         const ms: SeriesMarker<Time>[] = [];
-        for (const tr of replay.trades) {
+        const { executionMarkers, executionMarkerSize } = props.current.look.trading;
+        const size = { small: 0.7, medium: 1, large: 1.6 }[executionMarkerSize];
+        if (executionMarkers) for (const tr of replay.trades) {
           const long = tr.side === 'long';
-          ms.push({ time: (Math.floor(tr.openTime / span) * span) as UTCTimestamp, position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? (lt ? '#059669' : '#5eead4') : (lt ? '#e11d48' : '#fda4af'), text: `#${tr.id}` });
-          ms.push({ time: (Math.floor(tr.closeTime / span) * span) as UTCTimestamp, position: long ? 'aboveBar' : 'belowBar', shape: 'circle', color: tr.pnl >= 0 ? (lt ? '#059669' : '#34d399') : (lt ? '#e11d48' : '#fb7185'), text: fmtR(tr.r).replace(' R', 'R') });
+          ms.push({ time: (Math.floor(tr.openTime / span) * span) as UTCTimestamp, position: long ? 'belowBar' : 'aboveBar', shape: long ? 'arrowUp' : 'arrowDown', color: long ? (lt ? '#059669' : '#5eead4') : (lt ? '#e11d48' : '#fda4af'), text: `#${tr.id}`, size });
+          ms.push({ time: (Math.floor(tr.closeTime / span) * span) as UTCTimestamp, position: long ? 'aboveBar' : 'belowBar', shape: 'circle', color: tr.pnl >= 0 ? (lt ? '#059669' : '#34d399') : (lt ? '#e11d48' : '#fb7185'), text: fmtR(tr.r).replace(' R', 'R'), size });
         }
         ms.sort((x, y) => (x.time as number) - (y.time as number));
         a.markers.setMarkers(ms);
@@ -433,17 +546,35 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       makeRoom();
       for (const l of a.lines) a.candles.removePriceLine(l);
       a.lines = [];
+      refs.current();
+      const { orderLines, orderPriceLabels: axisLabelVisible } = props.current.look.trading;
+      if (!orderLines) return;
       const p = replay.position;
       if (p) {
-        a.lines.push(a.candles.createPriceLine({ price: p.entry, color: lt ? '#475569' : '#cbd5e1', lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: '' }));
-        a.lines.push(a.candles.createPriceLine({ price: p.sl, color: '#f43f5e', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '' }));
-        if (p.tp !== null) a.lines.push(a.candles.createPriceLine({ price: p.tp, color: '#10b981', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: '' }));
+        a.lines.push(a.candles.createPriceLine({ price: p.entry, color: lt ? '#475569' : '#cbd5e1', lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible, title: '' }));
+        a.lines.push(a.candles.createPriceLine({ price: p.sl, color: '#f43f5e', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible, title: '' }));
+        if (p.tp !== null) a.lines.push(a.candles.createPriceLine({ price: p.tp, color: '#10b981', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible, title: '' }));
       }
-      for (const o of replay.pending) a.lines.push(a.candles.createPriceLine({ price: o.price, color: '#60a5fa', lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, title: '' }));
+      for (const o of replay.pending) a.lines.push(a.candles.createPriceLine({ price: o.price, color: '#60a5fa', lineWidth: 1, lineStyle: LineStyle.LargeDashed, axisLabelVisible, title: '' }));
     };
     full();
     return replay.subscribe(tick);
-  }, [replay, tf, overlays, light]);
+  }, [replay, tf, overlays, light, look]);
+
+  // Referenční čáry z nastavení: včerejší close a nejvyšší a nejnižší cena v obraze.
+  refs.current = () => {
+    const a = api.current;
+    if (!a) return;
+    for (const l of a.refs) a.candles.removePriceLine(l);
+    a.refs = [];
+    const { previousDayClose: pdc, highAndLow: hl } = look.scales;
+    const add = (price: number, st: typeof pdc, title: string) => a.refs.push(a.candles.createPriceLine({ price, title, color: st.appearance!.color, lineWidth: st.appearance!.width, lineStyle: chartLineStyle(st.appearance!.style), lineVisible: st.line, axisLabelVisible: st.value }));
+    if (pdc.line || pdc.value) { const p = previousDayClosePrice(a.bars as never, 'UTC'); if (p !== null) add(p, pdc, 'Včera'); }
+    if (hl.line || hl.value) {
+      const r = a.chart.timeScale().getVisibleRange(), v = visibleHighLow(a.bars as never, r ? { from: Number(r.from), to: Number(r.to) } : null);
+      if (v) { add(v.high, hl, 'High'); add(v.low, hl, 'Low'); }
+    }
+  };
 
   // Legenda indikátorů (hodnoty pod kurzorem nebo poslední), 8× za sekundu.
   useEffect(() => {
@@ -484,15 +615,17 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     const build = () => {
       const p = replay.position;
       const out: Chip[] = [];
+      if (!look.trading.orderLines) { setChips([]); return; }
+      const usdOnly = look.trading.orderLineLabels === 'pnl';
       if (p) {
         const d = p.side === 'long' ? 1 : -1;
         const perPt = p.qty * POINT_VALUE;
         const slUsd = (p.sl - p.entry) * d * perPt;
         out.push({ key: 'entry', kind: 'entry', price: p.entry, label: <>{p.side === 'long' ? 'Long' : 'Short'} {p.qty}×</> });
-        out.push({ key: 'sl', kind: 'sl', price: p.sl, label: <>SL {fmtR(slUsd / p.riskUsd)} <span className="font-medium opacity-60">{fmtUsd(slUsd)}</span></>, onMove: v => replay.moveSL(v) });
+        out.push({ key: 'sl', kind: 'sl', price: p.sl, label: <>SL {usdOnly ? '' : fmtR(slUsd / p.riskUsd)} <span className="font-medium opacity-60">{fmtUsd(slUsd)}</span></>, onMove: v => replay.moveSL(v) });
         if (p.tp !== null) {
           const tpUsd = (p.tp - p.entry) * d * perPt;
-          out.push({ key: 'tp', kind: 'tp', price: p.tp, label: <>TP {fmtR(tpUsd / p.riskUsd)} <span className="font-medium opacity-60">{fmtUsd(tpUsd)}</span></>, onMove: v => replay.moveTP(v) });
+          out.push({ key: 'tp', kind: 'tp', price: p.tp, label: <>TP {usdOnly ? '' : fmtR(tpUsd / p.riskUsd)} <span className="font-medium opacity-60">{fmtUsd(tpUsd)}</span></>, onMove: v => replay.moveTP(v) });
         }
       }
       for (const o of replay.pending) out.push({ key: `o${o.id}`, kind: 'pending', price: o.price, label: <>{o.type === 'limit' ? 'Limit' : 'Stop'} {o.side === 'long' ? 'buy' : 'sell'} {o.qty}×</>, onMove: v => replay.movePending(o.id, v), onRemove: () => replay.cancel(o.id) });
@@ -500,13 +633,21 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     };
     build();
     return replay.subscribe(build);
-  }, [replay]);
+  }, [replay, look]);
 
   // Smyčka poloh: štítky drží svou cenu při posunu a zoomu grafu.
   useEffect(() => {
     let raf = 0;
     const loop = () => {
       const a = api.current;
+      const cd = countEl.current;
+      if (a && cd) {
+        // Odpočet do konce svíčky běží podle času replaye.
+        const now = replay.time + ((replay.sub + 1) / SUB) * 60, span = props.current.tf * 60;
+        const text = barCloseCountdown((Math.floor(replay.time / span) + 1) * span - now);
+        if (cd.textContent !== text) cd.textContent = text;
+        if (cd.dataset.at === 'price') { const y = a.candles.priceToCoordinate(replay.price); cd.style.transform = `translateY(${(y ?? -99) + 11}px)`; }
+      }
       if (a) {
         for (const c of chips) {
           const el = chipEls.current.get(c.key);
@@ -522,7 +663,7 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
     };
     raf = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(raf);
-  }, [chips]);
+  }, [chips, replay]);
 
   // Tažení štítku: graf se mezitím nehýbe.
   const dragging = useRef<{ key: string; price: number; move: (p: number) => void } | null>(null);
@@ -564,7 +705,25 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
 
   return (
     <div className={`replay-chart relative h-full w-full ${pickPrice ? 'cursor-crosshair' : ''}`} onPointerMove={onLensMove}>
-      <div ref={host} id="replay-chart-canvas" className="absolute inset-0" />
+      {look.canvas.watermark !== 'hidden' && (
+        <div aria-hidden className="pointer-events-none absolute inset-0 grid place-items-center text-center text-[clamp(28px,6vw,84px)] font-bold leading-none" style={{ color: look.canvas.watermarkColor }}>
+          {look.canvas.watermark === 'interval' ? (tf >= 60 ? `${tf / 60}h` : `${tf}m`) : look.canvas.watermark === 'description' ? `${symbol === 'NQ' ? 'E-mini' : 'Micro E-mini'} Nasdaq-100` : `${symbol}, ${tf >= 60 ? `${tf / 60}h` : tf}`}
+        </div>
+      )}
+      <div ref={host} id={active ? 'replay-chart-canvas' : undefined} className="absolute inset-0" />
+      {look.scales.countdownToBarClose && (() => {
+        const box = look.scales.countdownBox, corner = look.scales.countdownPlacement === 'corner';
+        const style: React.CSSProperties = corner
+          ? { fontSize: box.fontSize, fontWeight: box.bold ? 700 : 400, color: box.color, background: box.background === 'filled' ? box.backgroundColor : 'transparent', ...(box.corner.startsWith('top') ? { top: topInset + 8 } : { bottom: 36 }), ...(box.corner.endsWith('left') ? { left: 12 } : { right: 84 }) }
+          : { top: 0, right: 0, fontSize: 10, background: light ? '#334155' : '#1e293b', color: '#fff' };
+        return <div ref={countEl} data-at={corner ? 'corner' : 'price'} className="pointer-events-none absolute z-10 rounded-[3px] px-1.5 py-0.5 font-mono tabular-nums" style={style} />;
+      })()}
+      {look.scales.scaleModeButtons !== 'never' && (
+        <div className={`absolute bottom-8 right-2 z-10 flex gap-1 text-[10px] font-bold ${look.scales.scaleModeButtons === 'hover' ? 'scale-modes' : ''}`}>
+          <button type="button" title="Automatické měřítko" className="scale-mode" onClick={() => api.current?.candles.priceScale().applyOptions({ autoScale: true })}>A</button>
+          <button type="button" title="Logaritmické měřítko" className="scale-mode" onClick={() => { const ps = api.current?.candles.priceScale(); ps?.applyOptions({ mode: ps.options().mode === 1 ? 0 : 1 }); }}>L</button>
+        </div>
+      )}
       <div className="pointer-events-none absolute inset-y-0 right-[78px] z-10 w-0">
         {chips.map(c => (
           <div key={c.key} ref={el => { if (el) chipEls.current.set(c.key, el); else chipEls.current.delete(c.key); }}
