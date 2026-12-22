@@ -1,17 +1,13 @@
 /**
  * Náhled: replay backtestu v Liquid Glass, „připravený k obchodování“. Samostatná stránka nad
  * vzorovými daty MNQ, bez přihlášení a bez zápisů, do appky nezapojená. Kreslení a indikátory jsou
- * stejné ovladače @getcandlekit/charts jako graf v appce, dock je komponenta appky (GlassDock).
+ * stejné ovladače @getcandlekit/charts jako graf v appce.
  * Pravidlo skla z appky: oblé a skleněné = ovládání, hranaté a matné = data.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AnimatePresence, motion } from 'framer-motion';
-import {
-  ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag,
-  FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2,
-  ShieldAlert, SkipForward, Sun, Target, Trash2, X,
-} from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Camera, ChevronDown, ChevronLeft, ChevronRight, ChevronsLeft, ClipboardList, Eye, EyeOff, Flag, FunctionSquare, Keyboard, Layers, Lock, LockOpen, Maximize2, Moon, Pause, Play, Search, Settings2, ShieldAlert, SkipForward, Sun, Target, Trash2, X, Rewind } from 'lucide-react';
 import { DrawingEngine, type DrawingToolId } from '@getcandlekit/charts';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator, GlassButtonGroupText } from '../../components/liquid-glass/glass-button-group';
@@ -29,7 +25,6 @@ import { GlassTabs } from '../../components/liquid-glass/glass-tabs';
 import { GlassToaster, toast } from '../../components/liquid-glass/glass-toast';
 import { Switch } from '../../components/liquid-glass/controls/Switch';
 import { Checkbox } from '../../components/liquid-glass/controls/Checkbox';
-import GlassDock from '../../components/at-glass/GlassDock';
 import { turnTheme } from '../../components/at-glass/themeTurn';
 import { clock, fmtPrice, fmtR, fmtUsd, generateDay, POINT_VALUE, SUB, type Bar } from './data';
 import { DAILY_STOP_R, Replay, START_BALANCE, type OrderType, type Side, type Trade } from './engine';
@@ -119,7 +114,8 @@ function App() {
   const hoverRef = useRef<Hover>(null);
   const [picking, setPicking] = useState(false);
   const [attach, setAttach] = useState<Bar | null>(null);
-  const [panel, setPanel] = useState(true);
+  // Výchozí je graf přes celou obrazovku; chat s Astrou se vysouvá tlačítkem v liště grafu.
+  const [panel, setPanel] = useState(false);
   const [tool, setTool] = useState<DrawingToolId | null>(null);
   const [locked, setLocked] = useState(false);
   const chartRef = useRef<ChartHandle | null>(null);
@@ -265,7 +261,7 @@ function App() {
 
   return (
     <div className={`replay-root aurora relative flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden ${light ? 'text-slate-900' : 'text-slate-100'}`}>
-      <GlassToaster title="Události replaye" side={wide ? "bottom" : "top"} align="end" offset={wide ? 190 : 64} />
+      <GlassToaster title="Události replaye" side={wide ? "bottom" : "top"} align="end" offset={wide ? (panel ? 190 : 70) : 64} />
 
       {/* ── Horní lišta: session a účet ─────────────────────────────── */}
       <header className="relative z-30 px-3 pt-2.5 lg:px-4">
@@ -314,7 +310,7 @@ function App() {
         </GlassCard>
       </header>
 
-      <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-3 pb-24 pt-2.5 lg:flex-row lg:px-4 lg:pb-[84px]">
+      <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-1.5 pb-1.5 pt-1.5 lg:flex-row lg:gap-1.5 lg:px-1.5 lg:pb-1.5">
         {/* ── Kreslicí lišta ─────────────────────────────────────────── */}
         {wide && (
           <DrawRail tool={tool} onTool={pickTool} light={light} locked={locked}
@@ -324,17 +320,17 @@ function App() {
         )}
 
         {/* ── Graf ────────────────────────────────────────────────────── */}
-        <section className={`chart-card relative flex h-[68dvh] min-w-0 flex-none lg:flex-1 flex-col overflow-hidden rounded-[24px] lg:h-auto ${light ? 'chart-card-light' : ''}`}>
+        <section className={`chart-card relative flex h-[68dvh] min-w-0 flex-none lg:flex-1 flex-col overflow-hidden lg:h-auto ${light ? 'chart-card-light' : ''}`}>
           <ChartToolbar light={light} tf={tf} setTf={setTf} indCount={indicators.length} onIndicators={() => setIndOpen(true)} onTemplate={applyTemplate}
             overlays={overlays} setOverlays={setOverlays} lens={lens} setLens={setLens} onFit={() => chartRef.current?.fit()}
             onSnap={() => { chartRef.current?.snapshot(); toast.success('Snímek grafu uložen k obchodu', { description: 'Jen náhled: nic se nezapsalo.' }); }}
-            panel={panel} setPanel={setPanel} wide={wide} />
+            panel={panel} setPanel={setPanel} wide={wide} unread={mentor.unread} />
           <div className={`relative min-h-0 flex-1 ${picking ? 'astra-picking' : ''}`}
             onClickCapture={e => { if (!picking) return; const h = hoverRef.current; if (h) { e.stopPropagation(); setAttach(h.bar); setPicking(false); setTab('astra'); setPanel(true); } }}>
             <ReplayChart replay={replay} tf={tfNum} overlays={overlays} indicators={indicators} light={light} lens={lens} drawEngine={drawEngine}
               onReady={h => { chartRef.current = h; }} onLegend={(rows, tops) => setLegend({ rows, tops })}
               pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHover(h); }}>
-              <Legend bar={bar} prev={prevBar} hovering={!!hover} tf={tfLabel(tf)} rows={legend.rows} tops={legend.tops} light={light}
+              <Legend bar={bar} prev={prevBar} tf={tfLabel(tf)} rows={legend.rows} light={light} overlays={overlays} setOverlays={setOverlays}
                 onToggle={name => setIndicators(l => l.map(i => (i.name === name ? { ...i, hidden: !i.hidden } : i)))}
                 onRemove={name => setIndicators(l => l.filter(i => i.name !== name))}
                 onParams={(name, p) => setIndicators(l => l.map(i => (i.name === name ? { ...i, params: { ...i.params, ...p } } : i)))}
@@ -416,8 +412,6 @@ function App() {
       </main>
 
       {/* Dock appky (stejná komponenta jako ve skleněném vzhledu appky, backtest režim). */}
-      <GlassDock activePage="accounts" theme={theme} userRole="owner" dashboardMode="backtesting" onReview={() => toast('Jen náhled')}
-        onNavigate={id => toast(`Jen náhled: ${id === 'accounts' ? 'tohle je Session' : 'stránka se otevře v appce'}`)} />
 
       <IndicatorDialog open={indOpen} onOpenChange={setIndOpen} indicators={indicators} onToggle={toggleInd} overlays={overlays} setOverlays={setOverlays} onTemplate={id => { applyTemplate(id); setIndOpen(false); }} light={light} />
       <EndDialog open={endOpen} onOpenChange={setEndOpen} stats={stats} trades={replay.trades} />
@@ -481,10 +475,10 @@ function DrawRail({ tool, onTool, light, locked, onLock, onClear, onEraser }: {
 }
 
 // ── Lišta nad grafem ────────────────────────────────────────────────────────
-function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide }: {
+function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide, unread }: {
   light: boolean; tf: string; setTf: (t: string) => void; indCount: number; onIndicators: () => void; onTemplate: (id: string) => void;
   overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void; lens: boolean; setLens: (f: (v: boolean) => boolean) => void;
-  onFit: () => void; onSnap: () => void; panel: boolean; setPanel: (f: (v: boolean) => boolean) => void; wide: boolean;
+  onFit: () => void; onSnap: () => void; panel: boolean; setPanel: (f: (v: boolean) => boolean) => void; wide: boolean; unread: number;
 }) {
   const quick = ['1', '5', '15'];
   const sep = <div className="mx-0.5 h-5 w-px shrink-0 bg-current opacity-15" />;
@@ -537,77 +531,109 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
         <GlassButtonGroupItem aria-label="Na poslední svíčku" reveal="Na konec" onClick={onFit}><Maximize2 /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Snímek grafu" reveal="Snímek" onClick={onSnap}><Camera /></GlassButtonGroupItem>
         {wide && <GlassButtonGroupSeparator />}
-        {wide && <GlassButtonGroupItem aria-label={panel ? 'Skrýt panel' : 'Ukázat panel'} onClick={() => setPanel(v => !v)}>{panel ? <ChevronsLeft className="rotate-180" /> : <ChevronsLeft />}</GlassButtonGroupItem>}
+        {wide && <GlassButtonGroupItem aria-label={panel ? 'Skrýt panel' : 'Ukázat Astru a obchodní panel'} onClick={() => setPanel(v => !v)}>
+          {panel ? <ChevronsLeft className="rotate-180" /> : <span className="inline-flex items-center gap-1 text-[12px] font-semibold"><ChevronsLeft />Astra{unread > 0 && <span className="astra-badge">{unread}</span>}</span>}
+        </GlassButtonGroupItem>}
       </GlassButtonGroup>
     </div>
   );
 }
 
-// ── Legenda: OHLC + indikátory (jako v TradingView a v appce) ───────────────
-function Legend({ bar, prev, hovering, tf, rows, tops, light, indicators, onToggle, onRemove, onParams, children }: {
-  bar: Bar; prev: Bar | null; hovering: boolean; tf: string; rows: LegendRow[]; tops: number[]; light: boolean; indicators: ActiveInd[];
+// ── Hlavička grafu: stejná jako v appce (CandleKitTradeChart) ───────────────
+function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays, onToggle, onRemove, onParams, children }: {
+  bar: Bar; prev: Bar | null; tf: string; rows: LegendRow[]; light: boolean; indicators: ActiveInd[];
+  overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void;
   onToggle: (n: string) => void; onRemove: (n: string) => void; onParams: (n: string, p: Record<string, unknown>) => void; children?: ReactNode;
 }) {
-  const chg = prev ? bar.close - prev.close : bar.close - bar.open;
-  const up = chg >= 0;
-  const main = rows.filter(r => r.pane === 0);
-  const osc = rows.filter(r => r.pane > 0);
-  const row = (r: LegendRow) => {
-    const def = INDICATOR_DEFS.find(d => d.name === r.name)!;
-    const ind = indicators.find(i => i.name === r.name);
-    return (
-      <div key={r.name} className={`legend-row pointer-events-auto group flex h-6 items-center gap-2 rounded-full pl-2 pr-1 text-[11.5px] ${r.hidden ? 'opacity-45' : ''}`}>
-        <span className="font-semibold">{r.label}</span>
-        {r.values.map((v, i) => <span key={i} className="font-mono tabular-nums" style={{ color: v.color }}>{v.text}</span>)}
-        <span className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-          <button type="button" aria-label={r.hidden ? 'Ukázat' : 'Skrýt'} className="legend-btn" onClick={() => onToggle(r.name)}>{r.hidden ? <EyeOff /> : <Eye />}</button>
-          <GlassPopover>
-            <GlassPopoverTrigger aria-label="Nastavení indikátoru" className="legend-btn !h-5 !w-5 !min-w-0 !px-0 !bg-transparent [&_svg]:!size-3"><Settings2 /></GlassPopoverTrigger>
-            <GlassPopoverContent side="bottom" align="start" className="w-64">
-              <GlassPopoverTitle>{def.title}</GlassPopoverTitle>
-              <div className="mt-3 grid gap-2.5">
-                {def.inputConfig.filter(c => c.type === 'int' || c.type === 'float' || typeof def.defaultInputs[c.name] === 'number').map(c => {
-                  const v = Number(ind?.params[c.name] ?? def.defaultInputs[c.name]);
-                  const step = c.type === 'float' ? 0.5 : 1;
-                  return (
-                    <div key={c.name} className="flex items-center justify-between gap-3 text-[13px]">
-                      <span className="opacity-80">{c.title ?? c.name}</span>
-                      <GlassButtonGroup aria-label={c.title ?? c.name} size="sm" material="clear">
-                        <GlassButtonGroupItem aria-label="Méně" onClick={() => onParams(r.name, { [c.name]: Math.max(step, v - step) })}>−</GlassButtonGroupItem>
-                        <GlassButtonGroupText className="w-10 justify-center font-mono font-bold">{v}</GlassButtonGroupText>
-                        <GlassButtonGroupItem aria-label="Víc" onClick={() => onParams(r.name, { [c.name]: v + step })}>+</GlassButtonGroupItem>
-                      </GlassButtonGroup>
-                    </div>
-                  );
-                })}
-                {def.inputConfig.length === 0 && <p className="text-[13px] opacity-70">Bez nastavení.</p>}
-              </div>
-            </GlassPopoverContent>
-          </GlassPopover>
-          <button type="button" aria-label="Odebrat" className="legend-btn" onClick={() => onRemove(r.name)}><X /></button>
-        </span>
-      </div>
-    );
-  };
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  // Klik mimo seznam ho zavře (nastavení v popoveru se počítá dovnitř).
+  useEffect(() => {
+    if (!open) return;
+    const down = (e: PointerEvent) => {
+      const t = e.target as Element;
+      if (!box.current?.contains(t) && !t.closest('[role="dialog"]')) setOpen(false);
+    };
+    window.addEventListener('pointerdown', down);
+    return () => window.removeEventListener('pointerdown', down);
+  }, [open]);
+  const chg = bar.close - (prev?.close ?? bar.open);
+  const sign = chg > 0 ? '+' : chg < 0 ? '−' : '';
+  const num = (v: number) => v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const muted = light ? 'text-slate-500' : 'text-slate-400';
+  const surface = light ? 'bg-white text-slate-800' : 'bg-[#111821] text-slate-200';
+  const layers = [
+    overlays.fvg && { id: 'fvg', title: 'AlphaTrade FVG INSTANT (CZ)', off: () => setOverlays(o => ({ ...o, fvg: false })) },
+    (overlays.asia || overlays.pdhl) && { id: 'levels', title: 'Liquidity Levels CZ – Advanced', off: () => setOverlays(o => ({ ...o, asia: false, pdhl: false })) },
+  ].filter(Boolean) as { id: string; title: string; off: () => void }[];
+  const row = (key: string, title: ReactNode, hidden: boolean, actions: ReactNode) => (
+    <div key={key} className={`group flex h-7 items-center rounded px-1.5 pr-0.5 shadow-sm ${surface} ${hidden ? 'opacity-55' : ''}`}>
+      <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
+      <div className="ml-2 flex items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100 max-sm:opacity-100">{actions}</div>
+    </div>
+  );
+  const act = 'grid size-[22px] place-items-center rounded hover:bg-slate-500/15 [&_svg]:size-3.5';
   return (
     <>
-      <div className="pointer-events-none absolute left-2.5 top-2 z-10 flex max-w-[calc(100%-110px)] flex-col items-start gap-1">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <div className={`legend-row flex h-7 items-center gap-2 rounded-full px-2.5 text-[12px] ${light ? 'legend-light' : ''}`}>
-            <span className="font-black">MNQ</span><span className="opacity-60">{tf} · {clock(bar.time)}</span>
-            {hovering && <span className="text-[10px] font-bold uppercase tracking-wider text-sky-400">kurzor</span>}
-            <span className="hidden font-mono tabular-nums sm:inline">
-              {(['open', 'high', 'low', 'close'] as const).map(k => <span key={k} className="ml-2"><span className="opacity-50">{k[0].toUpperCase()}</span> <span className={up ? 'text-emerald-400' : 'text-rose-400'}>{fmtPrice(bar[k])}</span></span>)}
-            </span>
-            <span className={`font-mono font-semibold tabular-nums ${up ? 'text-emerald-400' : 'text-rose-400'}`}>{up ? '+' : '−'}{fmtPrice(Math.abs(chg))}</span>
+      <div className={`pointer-events-none absolute left-2 top-1.5 z-20 flex max-w-[calc(100%-110px)] items-start gap-3 whitespace-nowrap text-[10px] ${light ? 'text-slate-700' : 'text-slate-300'}`}>
+        <div>
+          <div className="flex h-4 items-center gap-1.5" aria-label="Instrument a timeframe grafu">
+            <span className="grid size-4 shrink-0 place-items-center rounded-full bg-cyan-500 text-[9px] font-bold text-white">M</span>
+            <span className={`font-semibold ${muted}`}>MNQ</span>
+            <span className="truncate font-semibold max-sm:hidden">Micro E-mini Nasdaq-100 Index Futures</span>
+            <span className={`font-semibold ${muted}`}>· {tf.replace('m', '')}</span>
+            <span className="grid size-4 shrink-0 place-items-center rounded-full bg-[#2962ff] text-white" title="Bar Replay"><Rewind size={9} fill="currentColor" /></span>
           </div>
-          <span className="contents max-sm:hidden">{children}</span>
+          <div className="flex h-4 items-center gap-2 font-medium tabular-nums" aria-label="OHLC označené svíčky">
+            <span className="whitespace-pre max-sm:hidden">O {num(bar.open)}  H {num(bar.high)}  L {num(bar.low)}  C {num(bar.close)}</span>
+            <span className={chg > 0 ? 'text-emerald-500' : chg < 0 ? 'text-rose-500' : muted}>{sign}{num(Math.abs(chg))} ({sign}{Math.abs((chg / (prev?.close ?? bar.open)) * 100).toFixed(2)}%)</span>
+          </div>
         </div>
-        <div className="flex flex-wrap gap-1">{main.map(row)}</div>
+        <span className="contents max-sm:hidden">{children}</span>
       </div>
-      {osc.map(r => (
-        <div key={r.name} className="pointer-events-none absolute left-2.5 z-10" style={{ top: (tops[r.pane] ?? 0) + 4 }}>{row(r)}</div>
-      ))}
+      <div ref={box} className="absolute left-2 top-11 z-30 text-[9px]">
+        <button type="button" onClick={() => setOpen(v => !v)} aria-label="Zobrazit aktivní indikátory" aria-expanded={open}
+          className={`flex h-5 items-center gap-0.5 rounded border px-1 ${light ? 'border-slate-200' : 'border-white/10'} ${surface}`}>
+          <ChevronDown size={10} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+          <span className="font-semibold tabular-nums">{rows.length + layers.length}</span>
+        </button>
+        {open && (
+          <div className="mt-1 min-w-[280px] max-w-[380px] space-y-0.5">
+            {layers.map(l => row(l.id, l.title, false, <button type="button" aria-label={`Odebrat ${l.title}`} className={act} onClick={l.off}><Trash2 /></button>))}
+            {rows.map(r => {
+              const def = INDICATOR_DEFS.find(d => d.name === r.name)!;
+              const ind = indicators.find(i => i.name === r.name);
+              return row(r.name, <>{def.title} <span className="font-normal opacity-70">{r.label.replace(def.shortTitle, '').trim()}</span>{r.values.map((v, i) => <span key={i} className="ml-1.5 font-semibold tabular-nums" style={{ color: v.color }}>{v.text}</span>)}</>, !!r.hidden, <>
+                <button type="button" aria-label={r.hidden ? 'Ukázat' : 'Skrýt'} className={act} onClick={() => onToggle(r.name)}>{r.hidden ? <EyeOff /> : <Eye />}</button>
+                <GlassPopover>
+                  <GlassPopoverTrigger aria-label="Nastavení indikátoru" className="!h-[22px] !w-[22px] !min-w-0 !px-0 !bg-transparent [&_svg]:!size-3.5"><Settings2 /></GlassPopoverTrigger>
+                  <GlassPopoverContent side="bottom" align="start" className="w-64">
+                    <GlassPopoverTitle>{def.title}</GlassPopoverTitle>
+                    <div className="mt-3 grid gap-2.5">
+                      {def.inputConfig.filter(c => c.type === 'int' || c.type === 'float' || typeof def.defaultInputs[c.name] === 'number').map(c => {
+                        const v = Number(ind?.params[c.name] ?? def.defaultInputs[c.name]);
+                        const step = c.type === 'float' ? 0.5 : 1;
+                        return (
+                          <div key={c.name} className="flex items-center justify-between gap-3 text-[13px]">
+                            <span className="opacity-80">{c.title ?? c.name}</span>
+                            <GlassButtonGroup aria-label={c.title ?? c.name} size="sm" material="clear">
+                              <GlassButtonGroupItem aria-label="Méně" onClick={() => onParams(r.name, { [c.name]: Math.max(step, v - step) })}>−</GlassButtonGroupItem>
+                              <GlassButtonGroupText className="w-10 justify-center font-mono font-bold">{v}</GlassButtonGroupText>
+                              <GlassButtonGroupItem aria-label="Víc" onClick={() => onParams(r.name, { [c.name]: v + step })}>+</GlassButtonGroupItem>
+                            </GlassButtonGroup>
+                          </div>
+                        );
+                      })}
+                      {def.inputConfig.length === 0 && <p className="text-[13px] opacity-70">Bez nastavení.</p>}
+                    </div>
+                  </GlassPopoverContent>
+                </GlassPopover>
+                <button type="button" aria-label="Odebrat" className={act} onClick={() => onRemove(r.name)}><Trash2 /></button>
+              </>);
+            })}
+          </div>
+        )}
+      </div>
     </>
   );
 }
