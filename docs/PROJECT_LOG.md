@@ -92,6 +92,9 @@ ne úkoly.
   box a Fibonacci si v kresbě nesou timeframe a zavření panelu by jinak kresby zničilo.
 - Účet, Plán, Nevzal, Deník a Stav session jsou v jednom řádku s rozsahy grafu (`AccountRow.tsx`), ne nahoře.
   Horní lišta se skládá podle změřeného místa (`data-fold`), ne podle šířky okna: šířku mění i oblíbené.
+- Sekání náhledu: `live` u skla překresluje v každém snímku i v klidu. Desky lišt se proto obnovují jen při pohybu
+  grafu (`glassRefresh.ts`). V `components/liquid-glass/engine.ts` přibyl `CURSOR.follows` (výchozí null = beze změny)
+  a oprava: mezerník bez zaměřeného prvku rozsvítil všechna skleněná tlačítka na stránce.
 - V okně nastavení zatím nic nedělají: zámek poměru ceny, tlačítko plus, navigační a panelová tlačítka,
   utlumení a začátek čekajícího boxu, ticky z dávky a čára jen od svíčky.
 

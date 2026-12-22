@@ -40,6 +40,7 @@ import { calculatePositionMetrics, isPositionDrawing, type PositionDrawing } fro
 import { countManualChartDrawings, removeManualChartDrawings } from '../../services/chartContextMenu';
 import { getChartWorkspaceLayout } from '../../services/chartWorkspaceLayouts';
 import * as Icons from './toolIcons';
+import { glassRefresher, remeasureGlass } from './glassRefresh';
 import { AccountRow, type AccountTab } from './AccountRow';
 import { BACKTEST_SESSION_SHORT, backtestNoteSessionAt } from '../../services/backtestSessionNotes';
 import { MentorPanel, useMentor } from './mentor';
@@ -167,7 +168,8 @@ function App() {
   const [playing, setPlaying] = useState(false);
   const [lens, setLens] = useState(false);
   const [pauseOnFill, setPauseOnFill] = useState(true);
-  const [hover, setHover] = useState<Hover>(null);
+  // Čas pod kurzorem potřebuje jen otevřená Astra; jinak by každý pohyb myši překreslil celou stránku.
+  const [hoverTime, setHoverTime] = useState<string | null>(null);
   const [ticket, setTicket] = useState({ side: 'long' as Side, type: 'market' as OrderType, qty: 2, slPts: 20, tpR: '2', price: 0, sizing: 'qty' as 'qty' | 'risk', risk: 100 });
   const [checks, setChecks] = useState<boolean[]>(RULES.map(() => false));
   const [notes, setNotes] = useState('Londýn: čekám na sběr Asie low, pak návrat do 5m FVG.\nNY: jen když je jasná deviace nad high Londýna.');
@@ -388,15 +390,9 @@ function App() {
   const headRef = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!wide) return;
-    let id = 0;
-    const later = (e?: Event) => {
-      if (e?.type === 'pointermove' && !(e as PointerEvent).buttons) return;
-      clearTimeout(id);
-      id = window.setTimeout(() => headRef.current?.querySelectorAll('[data-glass-host]').forEach(el => el.dispatchEvent(new Event('glass-measure'))), 180);
-    };
-    const off = replay.subscribe(() => later());
-    addEventListener('wheel', later, { passive: true }); addEventListener('pointermove', later);
-    return () => { clearTimeout(id); off(); removeEventListener('wheel', later); removeEventListener('pointermove', later); };
+    const glass = glassRefresher(() => headRef.current);
+    const off = replay.subscribe(glass.moved);
+    return () => { off(); glass.stop(); };
   }, [wide, replay]);
 
   const cell = maximized ? { x: 0, y: 0 } : getChartWorkspaceLayout(shown.layout).cells[active];
@@ -445,6 +441,11 @@ function App() {
     fit();
     return () => watch.disconnect();
   }, [wide, favTpl, templates, indicators.length, mentor.unread > 0]);
+  // Lišta kreslení na ceně nezávisí, při přehrávání se proto nepřekresluje s každým tickem.
+  const drawingRail = useMemo(() => (
+    <AlphaTradeDrawingToolbar isDark={!light} drawingEngine={drawEngine} indicatorCount={indicators.length} onRemoveIndicators={() => setIndicators([])}
+      docked liquidGlass collapsed={railCollapsed} onCollapsedChange={collapseRail} />
+  ), [light, drawEngine, indicators.length, railCollapsed, active, ws.sync.interval]); // eslint-disable-line react-hooks/exhaustive-deps
   const togglePanel = (t: typeof tab) => { if (panel && tab === t) setPanel(false); else { setTab(t); setPanel(true); } };
   /** Nevzal ze spodního řádku bere vybraný position box, jinak naposledy nakreslený. */
   const skipLast = () => {
@@ -479,7 +480,7 @@ function App() {
 
       {/* ── Horní lišta: session a účet ─────────────────────────────── */}
       <header ref={headRef} className="relative z-30 px-3 pt-2.5 lg:absolute lg:inset-x-0 lg:top-0 lg:px-2 lg:pt-2">
-        <GlassCard live tint={light ? 0.62 : 0.5} blur={14} className="!rounded-full px-1.5 py-1">
+        <GlassCard tint={light ? 0.62 : 0.5} blur={14} className="!rounded-full px-1.5 py-1">
           <div ref={barRef} className="top-row flex items-center gap-1.5 lg:gap-3">
             <GlassButton aria-label="Zpět na session" size="sm" className="!h-8 !w-8 !px-0" icon={<ChevronLeft />} onClick={() => toast('Jen náhled: Session se otevře v appce')} />
             {wide ? toolbar : (
@@ -520,8 +521,7 @@ function App() {
           // Lišta i oblíbené plavou nad grafem; oblíbené se drží v ploše pod horní lištou.
           <div className="pointer-events-none absolute bottom-[34px] left-1.5 z-20 [&_.alphatrade-chart-favorites-toolbar]:pointer-events-auto" style={{ top: barTop, right: panel ? 404 : 78 }}>
           <div className={`${light ? '' : 'dark'} relative h-full transition-[width] duration-300 ${railCollapsed ? 'w-0' : 'w-[52px]'}`}>
-            <AlphaTradeDrawingToolbar isDark={!light} drawingEngine={drawEngine} indicatorCount={indicators.length} onRemoveIndicators={() => setIndicators([])}
-              docked liquidGlass collapsed={railCollapsed} onCollapsedChange={collapseRail} />
+            {drawingRail}
           </div>
           </div>
         )}
@@ -534,7 +534,7 @@ function App() {
             <ChartGrid replay={replay} ws={shown} setCuts={cuts => setWs(w => ({ ...w, cuts }))} active={active} setActive={setActive} maximized={maximized && panelCount > 1} engines={engines} light={light} lens={lens}
               barTop={barTop} barLeft={barLeft} apis={apis} onHandle={(k, h) => { handles.current[k] = h; if (k === activeRef.current) chartRef.current = h; }}
               selecting={selecting} onStart={startAtTime} onContext={setCtx}
-              pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHover(h); }}
+              pickPrice={ticket.type !== 'market'} onPick={p => setTicket(t => ({ ...t, price: Math.round(p * 4) / 4 }))} onHover={h => { hoverRef.current = h; setHoverTime(h && panelOpen && tab === 'astra' ? clock(h.bar.time) : null); }}
               legend={v => (
                 <Legend bar={v.bar} prev={v.prev} tf={tfLabel(v.state.tf)} symbol={v.state.symbol} line={v.state.look[light ? 'light' : 'dark'].statusLine} rows={v.rows} light={light} overlays={v.state.ov} setOverlays={setOverlays}
                   onToggle={name => setIndicators(l => l.map(i => (i.name === name ? { ...i, hidden: !i.hidden } : i)))}
@@ -593,7 +593,7 @@ function App() {
                 <AnimatePresence mode="popLayout" initial={false}>
                   <motion.div key={tab} initial={{ opacity: 0, y: 10, filter: 'blur(6px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} exit={{ opacity: 0, y: -10, filter: 'blur(6px)' }}
                     transition={{ duration: .22 }} className={`flex flex-col gap-3 ${tab === 'astra' ? 'min-h-0 flex-1' : ''}`}>
-                    {tab === 'astra' && <MentorPanel api={mentor} light={light} tf={tf} time={replay.time} hovering={hover ? clock(hover.bar.time) : null}
+                    {tab === 'astra' && <MentorPanel api={mentor} light={light} tf={tf} time={replay.time} hovering={hoverTime}
                       drawings={drawEngine.getDrawings().length} position={replay.position ? `${replay.position.side} ${replay.position.qty}×` : 'bez pozice'}
                       picking={picking} setPicking={setPicking} attach={attach} setAttach={setAttach} />}
                     {tab === 'trade' && (<>
@@ -871,14 +871,10 @@ function ReplayBar({ onPickStart, onStartAt, replay, light, playing, setPlaying,
     return { x: Math.min(mx, Math.max(-mx, x)), y: Math.min(32, Math.max(-up, y)) };
   };
   // Kapky lámou graf pod sebou: po nové svíčce, posunu grafu i přehrávače si ho musí načíst znovu.
-  const remeasure = () => box.current?.querySelectorAll('[data-glass-host]').forEach(el => el.dispatchEvent(new Event('glass-measure')));
-  useEffect(() => { const id = requestAnimationFrame(remeasure); return () => cancelAnimationFrame(id); }, [replay.idx, pos.x, pos.y, tf, light]);
-  useEffect(() => {
-    let id = 0;
-    const later = (e: Event) => { if (e.type === 'pointermove' && !(e as PointerEvent).buttons) return; clearTimeout(id); id = window.setTimeout(remeasure, 60); };
-    addEventListener('wheel', later, { passive: true }); addEventListener('pointermove', later);
-    return () => { clearTimeout(id); removeEventListener('wheel', later); removeEventListener('pointermove', later); };
-  }, []);
+  const remeasure = () => remeasureGlass(box.current);
+  const glass = useRef<ReturnType<typeof glassRefresher> | null>(null);
+  useEffect(() => { glass.current = glassRefresher(() => box.current); return () => glass.current?.stop(); }, []);
+  useEffect(() => { glass.current?.moved(); }, [replay.idx, pos.x, pos.y, tf, light]);
   const drag = (e: React.PointerEvent) => {
     e.preventDefault();
     const from = { x: e.clientX - pos.x, y: e.clientY - pos.y };
@@ -896,7 +892,7 @@ function ReplayBar({ onPickStart, onStartAt, replay, light, playing, setPlaying,
   return (
     <div ref={box} className="replay-drops pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto w-fit max-w-full" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
       {/* Malé kapky skla v jedné skleněné buňce. Za čas se přehrávač chytá a posouvá. */}
-      <GlassCard live tint={light ? 0.6 : 0.45} blur={6} className="replay-bar pointer-events-auto relative flex flex-wrap items-center justify-center gap-[3px] !rounded-[16px] p-[3px]">
+      <GlassCard tint={light ? 0.6 : 0.45} blur={6} className="replay-bar pointer-events-auto relative flex flex-wrap items-center justify-center gap-[3px] !rounded-[16px] p-[3px]">
       <GlassButtonGroup aria-label="Čas replaye" size="sm" material="clear" className="clock relative !h-6 cursor-grab touch-none !pl-1 !pr-2 font-mono text-[10.5px] tabular-nums active:cursor-grabbing" title="Přetáhni přehrávač" onPointerDown={drag}>
         <GripVertical className="mr-0.5 size-2.5 opacity-45" />
         <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
