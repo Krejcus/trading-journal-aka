@@ -175,15 +175,6 @@ html.light-theme .astra-badge { color: #fff; background: #2748b8; }
 @media (prefers-reduced-motion: reduce) { .note-wait i, .ink-dot { animation: none; } }
 
 /* Plovoucí oblíbené nástroje: stejné černé sklo jako přehrávač (lom na hraně, lesk, kulatá tlačítka). */
-.replay-root .alphatrade-chart-favorites-toolbar { gap: 2px; height: auto; padding: 3px 5px 3px 2px; border: 0; border-radius: 999px; color: #e2e8f0; background: linear-gradient(180deg, rgba(255,255,255,.09), rgba(255,255,255,.015) 45%, rgba(255,255,255,.05)), rgba(8,11,22,.55); -webkit-backdrop-filter: blur(14px) saturate(1.9) brightness(1.08); backdrop-filter: blur(14px) saturate(1.9) brightness(1.08); box-shadow: inset 0 1px 1px rgba(255,255,255,.35), inset 0 -1px 1px rgba(255,255,255,.14), inset 0 0 12px rgba(255,255,255,.07), 0 0 0 1px rgba(255,255,255,.1), 0 14px 34px rgba(0,0,0,.5); }
-.replay-root .alphatrade-chart-favorites-toolbar button { width: 30px; height: 30px; border-radius: 999px; color: inherit; background: transparent; transition: background .15s, box-shadow .15s, transform .12s; }
-.replay-root .alphatrade-chart-favorites-toolbar button:hover { background: rgba(255,255,255,.1); }
-.replay-root .alphatrade-chart-favorites-toolbar button:active { transform: scale(.92); }
-.replay-root .alphatrade-chart-favorites-toolbar button.is-active { background: rgba(0,0,0,.45); box-shadow: inset 0 1px 1px rgba(255,255,255,.3), inset 0 0 0 1px rgba(255,255,255,.14); }
-.replay-root .alphatrade-chart-favorites-toolbar button.alphatrade-chart-favorites-grip { width: 20px; cursor: grab; opacity: .5; }
-html.light-theme .replay-root .alphatrade-chart-favorites-toolbar { color: #1e293b; background: linear-gradient(180deg, rgba(255,255,255,.75), rgba(255,255,255,.35)), rgba(255,255,255,.3); box-shadow: inset 0 1px 1px #fff, inset 0 0 12px rgba(255,255,255,.5), 0 0 0 1px rgba(15,23,42,.08), 0 14px 30px rgba(15,23,42,.18); }
-html.light-theme .replay-root .alphatrade-chart-favorites-toolbar button:hover { background: rgba(15,23,42,.07); }
-html.light-theme .replay-root .alphatrade-chart-favorites-toolbar button.is-active { background: #fff; box-shadow: 0 1px 4px rgba(15,23,42,.18); }
 
 /* Go To v přehrávači: jiné písmo (stejné strojové jako rychlost a interval), verzálky. */
 .replay-root .replay-goto button { height: 24px; padding: 0 8px 0 5px; gap: 2px; font: 700 9.5px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
@@ -208,3 +199,20 @@ html:not(.light-theme) button.bg-indigo-600 { background: rgba(0,0,0,.5); box-sh
 .replay-root .tf-bar [role=radiogroup] * { font: inherit; }
 .replay-root .tf-more { min-width: 26px; height: 26px !important; font-size: 10.5px; }
 .replay-root .tf-more svg { width: 12px; height: 12px; }
+
+/* Kreslení: skleněná verze lišty i nabídek z appky (liquidGlass), tvar a tóny jako přehrávač. */
+.replay-root .replay-tools.alphatrade-chart-drawing-bar.is-docked { width: 52px; padding: 6px 0; align-items: center; }
+.replay-root .replay-tools .replay-drawing-lens { width: 40px; border-radius: 20px; }
+.replay-root .replay-drawing-items { padding: 4px; gap: 2px; }
+.replay-root .replay-tools.is-docked .replay-drawing-lens .alphatrade-chart-tool { width: 32px; height: 32px; border-radius: 999px; }
+.replay-root .replay-tools .replay-marker { left: 4px; width: 32px; height: 32px; border-radius: 999px; }
+.replay-root .replay-glass { --rg-selected-ink: #0f172a; --rg-selected-fill: rgba(15,23,42,.1); --rg-selected-rim: inset 0 1px 1px rgba(255,255,255,.6), inset 0 0 0 1px rgba(15,23,42,.08); }
+.replay-root .replay-glass.is-dark, .replay-root .dark .replay-glass { --rg-selected-ink: #fff; --rg-selected-fill: rgba(255,255,255,.16); --rg-selected-rim: inset 0 1px 1px rgba(255,255,255,.3), inset 0 0 0 1px rgba(255,255,255,.1); }
+.replay-root .replay-tools .replay-drawing-items .alphatrade-chart-tool.is-active:not(.alphatrade-chart-tool-favorites-toggle, .replay-flyout-button), .replay-root .replay-tools .replay-drawing-items .alphatrade-chart-tool.is-magnet-active { color: var(--rg-selected-ink) !important; }
+.replay-root .replay-tools .replay-drawing-items > .alphatrade-chart-tool.is-active:not(.alphatrade-chart-tool-favorites-toggle), .replay-root .replay-tools .replay-drawing-items .alphatrade-chart-tool.is-magnet-active { background: var(--rg-selected-fill) !important; box-shadow: var(--rg-selected-rim) !important; }
+.replay-root .replay-favorites { height: auto; gap: 1px; padding: 3px 4px 3px 2px; border-radius: 999px; }
+.replay-root .replay-favorites > button { width: 26px; height: 26px; border-radius: 999px; }
+.replay-root .replay-favorites > button svg { width: 15px; height: 15px; }
+.replay-root .replay-favorites > .alphatrade-chart-favorites-grip { width: 14px; opacity: .5; }
+.replay-root .replay-favorites > button.is-active { color: var(--rg-selected-ink); background: var(--rg-selected-fill); box-shadow: var(--rg-selected-rim); }
+.replay-options [aria-checked="true"] { background: rgba(127,127,127,.18); }

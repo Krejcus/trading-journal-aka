@@ -355,9 +355,9 @@ function App() {
       <main className="relative z-10 flex min-h-0 flex-1 flex-col gap-3 px-1.5 pb-1.5 pt-1.5 lg:flex-row lg:gap-1.5 lg:px-1.5 lg:pb-1.5">
         {/* ── Kreslicí lišta ─────────────────────────────────────────── */}
         {wide && (
-          <div className={`relative z-20 shrink-0 self-stretch transition-[width,margin] duration-300 ${railCollapsed ? 'w-0 -mr-1.5' : 'w-[52px]'}`}>
+          <div className={`${light ? '' : 'dark'} relative z-20 shrink-0 self-stretch transition-[width,margin] duration-300 ${railCollapsed ? 'w-0 -mr-1.5' : 'w-[52px]'}`}>
             <AlphaTradeDrawingToolbar isDark={!light} drawingEngine={drawEngine} indicatorCount={indicators.length} onRemoveIndicators={() => setIndicators([])}
-              docked collapsed={railCollapsed} onCollapsedChange={collapseRail} />
+              docked liquidGlass collapsed={railCollapsed} onCollapsedChange={collapseRail} />
           </div>
         )}
 
