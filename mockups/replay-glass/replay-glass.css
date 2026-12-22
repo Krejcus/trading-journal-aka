@@ -285,11 +285,15 @@ html:not(.light-theme) .replay-root .drawing-tools > [role=toolbar] select { col
 
 /* Horní lišta: stupně skládání nastavuje main.tsx podle volného místa. */
 .top-row .chart-toolbar > * { flex-shrink: 0; }
-.top-row:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-tpl,
-.top-row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-end,
-.top-row:is([data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-keys,
-.top-row:is([data-fold="4"], [data-fold="5"]) .fold-undo,
-.top-row[data-fold="5"] .tf-bar > :first-child:not(:only-child) { display: none; }
+.top-row[data-fold]:not([data-fold="0"]) .fold-tpl,
+.top-row[data-fold]:not([data-fold="0"], [data-fold="1"]) .fold-end,
+.top-row[data-fold]:not([data-fold="0"], [data-fold="1"], [data-fold="2"]) .fold-keys,
+.top-row[data-fold]:not([data-fold="0"], [data-fold="1"], [data-fold="2"], [data-fold="3"]) .fold-undo,
+.top-row[data-fold]:not([data-fold="0"], [data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"]) .fold-ind,
+.top-row[data-fold]:not([data-fold="0"], [data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-lens,
+.top-row[data-fold]:not([data-fold="0"], [data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"], [data-fold="6"]) .fold-theme { display: none; }
+.top-row[data-fold="8"] .chart-toolbar > .tf-bar { flex: 0 1 auto; min-width: 90px; }
+.top-row[data-fold="8"] .tf-bar > [role=radiogroup] { min-width: 0; overflow-x: auto; scrollbar-width: none; }
 
 /* Spodní řádek: účet a session mezi rozsahy a hodinami. */
 @media (min-width: 1024px) { .replay-root .status-row > [role=toolbar] { height: 34px; } }

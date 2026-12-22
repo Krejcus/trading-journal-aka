@@ -426,16 +426,17 @@ function App() {
   const panelOpen = panel || !wide;
   const muted = light ? 'text-slate-500' : 'text-slate-400';
   // Na počítači žije lišta grafu v horní liště; na telefonu zůstává nad grafem.
-  // Horní lišta se skládá podle skutečného místa: co se nevejde, schová se po stupních (popisky, zkratky, zpět).
+  // Horní lišta se skládá podle skutečného místa: co se nevejde, schová se po stupních (popisky, zkratky, zpět, lupa).
+  // Oblíbené timeframy se neschovávají nikdy, v krajním případě se v liště posouvají do strany.
   const barRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const row = barRef.current, bar = row?.querySelector<HTMLElement>('.chart-toolbar');
     if (!row || !bar || !wide) { if (row) delete row.dataset.fold; return; }
     const fit = () => {
-      for (let level = 0; level <= 5; level++) {
+      for (let level = 0; level <= 8; level++) {
         row.dataset.fold = String(level);
         // Rezerva na popisek, který se u nástrojů rozbalí pod myší.
-        if (bar.getBoundingClientRect().right - [...bar.children].reduce((x, el) => x + el.getBoundingClientRect().width + 6, bar.getBoundingClientRect().left) >= 56) break;
+        if (bar.getBoundingClientRect().right - [...bar.children].reduce((x, el) => x + el.getBoundingClientRect().width + 6, bar.getBoundingClientRect().left) >= (level < 6 ? 56 : 0)) break;
       }
       row.querySelectorAll('[data-glass-host]').forEach(el => el.dispatchEvent(new Event('glass-measure')));
     };
@@ -502,7 +503,7 @@ function App() {
                   </dl>
                 </GlassPopoverContent>
               </GlassPopover></span>
-              <span ref={themeBtn} className="inline-flex">
+              <span ref={themeBtn} className="fold-theme inline-flex">
                 <GlassButton aria-label="Přepnout motiv" className="!h-8 !w-8 !px-0" onClick={changeTheme} icon={light ? <Moon /> : <Sun />} />
               </span>
               <GlassButton key={theme} material={light ? 'tinted' : 'clear'} aria-label="Ukončit session" className={`!h-8 max-sm:!w-8 max-sm:!px-0 ${light ? 'bg-slate-900 text-white' : ''}`} icon={<Flag />} onClick={() => { setPlaying(false); setEndOpen(true); }}>
@@ -674,7 +675,7 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
           else setTf(String(min));
         }} />
       {sep}
-      <GlassButton size="sm" className="!h-8 !px-3 text-[12px]" icon={<FunctionSquare />} onClick={onIndicators}>Indikátory{indCount ? <span className="ml-0.5 rounded-full bg-violet-500 px-1.5 text-[10px] font-bold text-white">{indCount}</span> : null}</GlassButton>
+      <GlassButton size="sm" className="!h-8 !px-3 text-[12px]" icon={<FunctionSquare />} onClick={onIndicators} aria-label="Indikátory"><span className="fold-ind">Indikátory</span>{indCount ? <span className="ml-0.5 rounded-full bg-violet-500 px-1.5 text-[10px] font-bold text-white">{indCount}</span> : null}</GlassButton>
       <GlassMenu>
         <GlassMenuTrigger aria-label="Šablony a vrstvy" className="!h-8 !px-3 text-[12px]"><Layers className="size-4" /><span className="fold-tpl hidden lg:inline">Šablony</span></GlassMenuTrigger>
         <GlassMenuContent align="start" className="min-w-60">
@@ -710,8 +711,8 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
       </GlassButtonGroup></span>}
       {wide && children}
       <GlassButtonGroup aria-label="Nástroje grafu" size="sm" material="clear">
-        <GlassButtonGroupItem aria-label="Lupa (L)" reveal="Lupa" onClick={() => setLens(v => !v)} className={lens ? '!text-violet-400' : ''}><Search /></GlassButtonGroupItem>
-        <GlassButtonGroupItem aria-label="Na poslední svíčku" reveal="Na konec" onClick={onFit}><Maximize2 /></GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label="Lupa (L)" reveal="Lupa" onClick={() => setLens(v => !v)} className={`fold-lens ${lens ? '!text-violet-400' : ''}`}><Search /></GlassButtonGroupItem>
+        <GlassButtonGroupItem aria-label="Na poslední svíčku" reveal="Na konec" className="fold-lens" onClick={onFit}><Maximize2 /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Snímek grafu" reveal="Snímek" onClick={onSnap}><Camera /></GlassButtonGroupItem>
         <GlassButtonGroupItem aria-label="Nastavení grafu" reveal="Nastavení" onClick={onSettings}><Settings2 /></GlassButtonGroupItem>
         {wide && <GlassButtonGroupSeparator />}
