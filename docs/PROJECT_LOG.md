@@ -81,6 +81,15 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-22 — Náhled mentora v replayi: vlastní rukopis (Claude)
+
+- Jen náhled v `mockups/replay-glass/` (appky se netýká, mozek se zatím nestaví).
+- Mentor má v grafu jednu „inkoustovou“ barvu a ručně kreslené tahy (`ink.tsx`),
+  protože fialové štítky se pletly s indikátory a daty. Scénář u levelu kreslí
+  obrysovými svíčkami, aby bylo jasné, že to nejsou data ani předpověď.
+- Vysvětlení vstupu je karta (verdikt, kroky setupu, pravítko SL–vstup–TP, otázka);
+  chat ho neopakuje, jen na něj odkazuje.
+
 ### 2026-12-15 — Claude: opravy skleněného vzhledu po kontrole od Codexu
 
 - Všech pět nálezů kontroly PR 106 v kódu sedělo. **Sklo se stahuje až zapnuté:** appka bere prvky

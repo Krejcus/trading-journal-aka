@@ -35,7 +35,8 @@ import { clock, fmtPrice, fmtR, fmtUsd, generateDay, POINT_VALUE, SUB, type Bar 
 import { DAILY_STOP_R, Replay, START_BALANCE, type OrderType, type Side, type Trade } from './engine';
 import { INDICATOR_DEFS, ReplayChart, type ActiveInd, type ChartHandle, type Hover, type LegendRow, type Overlays } from './Chart';
 import * as Icons from './toolIcons';
-import { MentorLayer, MentorPanel, useMentor } from './mentor';
+import { MentorPanel, useMentor } from './mentor';
+import { MentorLayer } from './ink';
 import '../../index.css';
 import './replay-glass.css';
 
@@ -199,6 +200,19 @@ function App() {
     return () => removeEventListener('keydown', onKey);
   });
 
+  // Rovnou na scénu mentora: ?scene=level (blízko Asie low) nebo ?scene=entry (vstup po změně struktury).
+  useEffect(() => {
+    const scene = params.get('scene');
+    if (!scene) return;
+    const t = setTimeout(() => {
+      const at = (hh: number, mm: number) => day.bars.findIndex((b, k) => k >= day.dayStart && b.time % 86400 === hh * 3600 + mm * 60);
+      if (scene === 'level') { for (let m = 3; m < 7; m++) replay.seek(at(9, m)); return; }
+      replay.seek(at(9, 29));
+      submit('long', 'market');
+    }, 900);
+    return () => clearTimeout(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Ukázkový stav pro screenshoty: ?demo=1 nebo 2.
   useEffect(() => {
     if (!params.get('demo')) return;
@@ -332,7 +346,7 @@ function App() {
                   <div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni do grafu: cena {ticket.type === 'limit' ? 'limitu' : 'stopu'}</div>
                 </div>
               )}
-              <MentorLayer api={mentor} chart={chartRef} light={light} />
+              <MentorLayer api={mentor} chart={chartRef} />
               {picking && <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2"><div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni na svíčku, na kterou se chceš Astry zeptat</div></div>}
               <ReplayBar replay={replay} light={light} playing={playing} setPlaying={setPlaying} speed={speed} setSpeed={setSpeed} tf={tfNum}
                 pauseOnFill={pauseOnFill} setPauseOnFill={setPauseOnFill} />

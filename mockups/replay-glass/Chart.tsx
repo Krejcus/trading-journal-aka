@@ -7,8 +7,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineStyle, createChart, createSeriesMarkers,
   type IChartApi, type IPrimitivePaneRenderer, type IPrimitivePaneView, type ISeriesApi, type ISeriesMarkersPluginApi,
-  type ISeriesPrimitive, type SeriesAttachedParameter, type Time, type UTCTimestamp, type IPriceLine, type SeriesMarker,
-} from 'lightweight-charts';
+  type ISeriesPrimitive, type SeriesAttachedParameter, type Time, type UTCTimestamp, type IPriceLine, type SeriesMarker, type AutoscaleInfo } from 'lightweight-charts';
 import {
   BUILTIN_INDICATORS, DrawingController, EventBus, IndicatorController, createBuiltinRegistry, darkTheme, lightTheme,
   type Bar as CkBar, type ChartPlugin, type DrawingEngine, type PluginContext,
@@ -191,7 +190,9 @@ export type ChartHandle = {
   /** Pro mentora: čas + cena → pixely v ploše grafu (null mimo obraz). */
   toXY: (time: number, price: number) => { x: number; y: number } | null;
   /** Pro mentora: přiblížit časový úsek (čas v sekundách, svíčky aktuálního rámce). */
-  zoom: (from: number, to: number) => void;
+  zoom: (from: number, to: number, prices?: number[], card?: boolean) => void;
+  /** Ceny, které musí zůstat v obraze (TP, scénář). Prázdné pole = zase jen data. */
+  keep: (prices: number[]) => void;
   /** Změna výřezu (posun, zoom, nová data) → mentor přepočítá své značky. */
   onView: (cb: () => void) => () => void;
 };
@@ -225,6 +226,12 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
       localization: { locale: 'cs-CZ', priceFormatter: (p: number) => fmtPrice(p) },
     });
     const candles = chart.addSeries(CandlestickSeries, { borderVisible: false, priceFormat: { type: 'price', precision: 2, minMove: 0.25 } });
+    let extra: number[] = [];
+    candles.applyOptions({ autoscaleInfoProvider: (base: () => AutoscaleInfo | null) => {
+      const r = base();
+      if (!r?.priceRange || !extra.length) return r;
+      return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, ...extra), maxValue: Math.max(r.priceRange.maxValue, ...extra) } };
+    } });
     const vol = chart.addSeries(HistogramSeries, { priceScaleId: 'vol', priceFormat: { type: 'volume' }, lastValueVisible: false, priceLineVisible: false });
     chart.priceScale('vol').applyOptions({ scaleMargins: { top: 0.86, bottom: 0 } });
     const layer = new SceneLayer();
@@ -269,14 +276,19 @@ export function ReplayChart({ replay, tf, overlays, indicators, light, lens, pic
         const y = candles.priceToCoordinate(price);
         return x === null || y === null ? null : { x, y };
       },
-      zoom: (from, to) => {
+      zoom: (from, to, prices = [], card = false) => {
         const step = props.current.tf * 60;
         const bars = a.bars;
         if (!bars.length) return;
-        const last = bars[bars.length - 1].time;
+        extra = prices;
         chart.priceScale('right').applyOptions({ autoScale: true });
-        chart.timeScale().setVisibleRange({ from: Math.floor(from / step) * step as UTCTimestamp, to: Math.min(last, Math.floor(to / step) * step) as UTCTimestamp });
+        // Logický rozsah smí i za poslední svíčku (místo pro scénář). Vlevo nechá místo pro kartu mentora.
+        const at = (t: number) => { const i = bars.findIndex(b => b.time >= t); return i < 0 ? bars.length - 1 + (t - bars[bars.length - 1].time) / step : i; };
+        const l = at(from), r = Math.max(at(to), l + 8), w = chart.timeScale().width();
+        const left = card && w > 620 ? Math.min(0.5, 390 / w) : 0;
+        chart.timeScale().setVisibleLogicalRange({ from: l - ((r - l) * left) / (1 - left), to: r });
       },
+      keep: prices => { extra = prices; chart.priceScale('right').applyOptions({ autoScale: true }); },
       onView: cb => {
         chart.timeScale().subscribeVisibleLogicalRangeChange(cb);
         return () => chart.timeScale().unsubscribeVisibleLogicalRangeChange(cb);

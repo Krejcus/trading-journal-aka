@@ -4,9 +4,9 @@
  * (kurzor, zvýraznění svíček a zón, přepnutí rámce, přiblížení). Odpovědi jsou v náhledu předpřipravené
  * nad skutečnými daty dne a vidí jen svíčky do kurzoru replaye. V hotové verzi je skládá model.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Brain, Crosshair, Eye, EyeOff, Mic, PauseCircle, Send, Sparkles, X } from 'lucide-react';
+import { Crosshair, EyeOff, Mic, PauseCircle, Send, X } from 'lucide-react';
 import type { DrawingEngine, Drawing } from '@getcandlekit/charts';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { Switch } from '../../components/liquid-glass/controls/Switch';
@@ -14,6 +14,7 @@ import { toast } from '../../components/liquid-glass/glass-toast';
 import { clock, fmtPrice, minuteOfDay, type Bar, type Day } from './data';
 import type { Replay, Trade } from './engine';
 import type { ChartHandle, Hover } from './Chart';
+import { MentorMark } from './ink';
 
 // ── Co Astra „vidí“ v datech (jen do kurzoru) ──────────────────────────────
 type Zone = { a: number; b: number; c: number; top: number; bottom: number; bull: boolean };
@@ -101,11 +102,19 @@ export function know(day: Day, cut: number): Know {
 }
 
 // ── Typy chatu a značek ─────────────────────────────────────────────────────
-export type Mark = { id: string; kind: 'zone' | 'candle' | 'line' | 'path'; from: number; to: number; top: number; bottom: number; label?: string; pts?: { time: number; price: number; label?: string }[] };
-/** Bublina přímo v grafu u vstupu nebo u levelu. Filip do ní může odpovědět. */
-export type Note = { id: string; time: number; price: number; tag: string; body: ReactNode; question?: ReactNode; topic: string; reply?: string; answer?: ReactNode };
+export type GhostBar = { t: number; o: number; c: number; hi: number; lo: number; label?: string; below?: boolean };
+/** Značka v grafu. `n` = pořadí kroku v příběhu (kreslí se postupně). */
+export type Mark = { id: string; kind: 'zone' | 'candle' | 'line' | 'gap' | 'ghost'; from: number; to: number; top: number; bottom: number; label?: string; n?: number; bars?: GhostBar[]; up?: boolean };
+/** Karta přímo v grafu u vstupu nebo u levelu. Filip do ní může odpovědět. */
+export type Note = {
+  id: string; idx: number; time: number; price: number; title: string; lead: ReactNode; topic: string;
+  steps?: { label: string; ok: boolean; at?: string; n?: number }[];
+  ladder?: { entry: number; sl: number; tp: number | null; near?: [string, number] };
+  question?: ReactNode; quick?: string[]; reply?: string; answer?: ReactNode;
+};
 type Chip = { label: string; q: string };
-type Msg = { id: string; who: 'astra' | 'me'; text: ReactNode; at: number; chips?: Chip[]; tag?: string; attach?: string; card?: { plan: boolean; good: string; next: string; r: number } };
+type Msg = { id: string; who: 'astra' | 'me'; text: ReactNode; at: number; chips?: Chip[]; tag?: string; attach?: string; card?: { plan: boolean; good: string; next: string; r: number }; story?: Story };
+type Story = { note: Note; tf: string; from: number; to: number; marks: Mark[] };
 type MemItem = { text: string; src: string; fresh?: boolean };
 
 const MEMORY: { title: string; items: MemItem[] }[] = [
@@ -144,6 +153,9 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
   const [notes, setNotes] = useState<Note[]>([]);
   const [mayPause, setMayPause] = useState(true);
   const [unread, setUnread] = useState(0);
+  const [why, setWhy] = useState<string | null>(null);
+  const [focus, setFocus] = useState<number | null>(null);
+  const [storyKey, setStoryKey] = useState('0');
   const flags = useRef(new Set<string>());
   const seen = useRef(new Set<string>());
   const watches = useRef<{ id: string; kind: 'box' | 'trend'; d: Drawing; label: string; armed?: boolean }[]>([]);
@@ -173,18 +185,19 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
 
   /** Ukázat v grafu: rámec, přiblížení, značky a kurzor. */
   const hold = useRef(0); // vysvětlení vstupu má v grafu přednost před dalšími značkami
-  const show = useCallback((o: { tf?: string; from: number; to: number; marks: Mark[]; point?: { time: number; price: number }; bubble?: string; force?: boolean }) => {
+  const show = useCallback((o: { tf?: string; from: number; to: number; marks: Mark[]; point?: { time: number; price: number }; bubble?: string; force?: boolean; card?: boolean }) => {
     if (!o.force && Date.now() < hold.current) return;
     const go = () => {
       if (!o.force && Date.now() < hold.current) return;
-      chart.current?.zoom(o.from, o.to);
+      chart.current?.zoom(o.from, o.to, o.marks.filter(m => m.kind !== 'zone' || m.id === 'fvg').flatMap(m => m.bars ? m.bars.flatMap(g => [g.hi, g.lo]) : [m.top, m.bottom]), o.card);
+      setFocus(null); setStoryKey(uid());
       setMarks(o.marks);
       if (o.point) setCursor({ ...o.point, say: o.bubble, key: uid() });
     };
     if (o.tf && o.tf !== tfRef.current) { setTf(o.tf); setTimeout(go, 220); } else go();
   }, [chart, setTf]);
 
-  const pause = (why: string) => { if (mayPauseRef.current) { setPlaying(false); toast(`Astra pozastavila replay`, { description: why }); } };
+  const pause = (why: string) => { if (mayPauseRef.current) { setPlaying(false); setWhy(why); } };
 
   // ── Předpřipravené „dovednosti“ ──────────────────────────────────────────
   const showSweep = useCallback((leg?: Leg, bubble?: string) => {
@@ -194,7 +207,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
       tf: '1', from: leg.sweep.time - 25 * 60, to: (leg.back?.time ?? e.time) + 12 * 60,
       marks: [
         { id: 'lvl', kind: 'line', from: leg.sweep.time - 40 * 60, to: (leg.back?.time ?? e.time) + 20 * 60, top: leg.level, bottom: leg.level, label: leg.levelName },
-        { id: 'sw', kind: 'candle', from: e.time, to: e.time, top: day.bars[e.idx].high, bottom: day.bars[e.idx].low, label: `deviace ${pts(e.depth)}` },
+        { id: 'sw', kind: 'candle', from: e.time, to: e.time, top: day.bars[e.idx].high, bottom: day.bars[e.idx].low, label: `deviace, ${pts(e.depth)}` },
       ],
       point: { time: e.time, price: e.price }, bubble,
     });
@@ -207,8 +220,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     show({
       tf: '5', from: z.a - 60 * 60, to: z.c + 45 * 60,
       marks: [
-        { id: 'fvg', kind: 'zone', from: z.b, to: z.c + 40 * 60, top: z.top, bottom: z.bottom, label: `FVG 5m ${fmtPrice(z.bottom)}–${fmtPrice(z.top)}` },
-        { id: 'c1', kind: 'candle', from: z.a, to: z.c, top: Math.max(z.top, z.bottom) + 0.01, bottom: Math.min(z.top, z.bottom) - 0.01 },
+        { id: 'fvg', kind: 'zone', from: z.b, to: z.c + 40 * 60, top: z.top, bottom: z.bottom, label: 'FVG na 5m' },
       ],
       point: { time: z.b, price: (z.top + z.bottom) / 2 }, bubble,
     });
@@ -265,47 +277,75 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     const leg = c.leg;
     const long = o.side === 'long';
     const dirOk = leg.side === o.side;
-    const typ = o.type === 'limit' ? 'limit' : o.type === 'stop' ? 'stop příkaz' : 'vstup za market';
     const now = day.bars[cut()].time;
-    const lv = levelsOf(k);
-    const ctx = leg.sweep && leg.extreme && dirOk
-      ? <>Vidím, že jsi dal {typ} {o.side} poté, co se odrážíme z první deviace <b>{leg.levelName}</b> ({pts(leg.extreme.depth)} {long ? 'pod' : 'nad'} levelem).</>
-      : leg.sweep ? <>Dáváš {typ} {o.side}, ale deviace {leg.levelName} ukazuje spíš na {leg.side}. Jdeš proti ní.</>
-      : <>Dáváš {typ} {o.side}, ale deviace {leg.levelName} ještě nebyla.</>;
-    const struct = leg.mss && dirOk
-      ? <> Změnili jsme strukturu (close přes {fmtPrice(leg.mss.level)} v {clock(leg.mss.time)}), takže je to <b className="text-emerald-400">validní obchod</b>.</>
-      : leg.back && dirOk ? <> Cena je zpět přes level, ale změna struktury na 1m ještě chybí. Zatím je to <b className="text-amber-400">předčasné</b>.</>
-      : <> Podle tvého setupu to <b className="text-rose-400">validní obchod není</b>.</>;
     const nm = mod(day.bars[cut()]);
     const outWin = !((nm >= 540 && nm < 660) || (nm >= 930 && nm < 1020));
+    const against = !!leg.sweep && !dirOk;
+    const touched = c.rows[4][0];
+    const missing = [leg.extreme, leg.back, leg.fvg, touched, leg.mss].filter(x => !x).length;
+    const S = long ? 'long' : 'short';
+    const title = !leg.sweep ? `${long ? 'Long' : 'Short'} bez deviace` : against ? `${long ? 'Long' : 'Short'} proti deviaci`
+      : outWin ? `${long ? 'Long' : 'Short'} mimo tvoje okno` : !leg.mss ? `Předčasný ${S}` : missing ? `Validní ${S}, ale brzy` : `Validní ${S}`;
+    const lead = !leg.sweep ? <>{leg.levelName} zatím nikdo nesebral, takže tvůj setup ještě nezačal.</>
+      : against ? <>Deviace {leg.levelName} ukazuje na {leg.side}. Tenhle vstup jde proti ní.</>
+      : !leg.back ? <>{leg.levelName[0].toUpperCase() + leg.levelName.slice(1)} sebrali o {pts(leg.extreme!.depth)}, ale cena se ještě closem nevrátila zpět.</>
+      : <>Odrážíme se z první deviace: {leg.levelName} sebrali o {pts(leg.extreme!.depth)}{leg.mss ? ' a struktura se změnila.' : ', struktura se ale ještě nezměnila.'}</>;
     const slBad = leg.extreme && dirOk && (long ? o.sl >= leg.extreme.price : o.sl <= leg.extreme.price);
-    const ahead = lv.filter(([, v]) => (long ? v > o.entry + 2 : v < o.entry - 2)).sort((a, b) => (long ? a[1] - b[1] : b[1] - a[1]));
-    const nearest = ahead[0];
-    const tpName = o.tp !== null ? lv.find(([, v]) => Math.abs(v - o.tp!) <= 3) : undefined;
-    const tpLabel = o.tp === null ? '' : tpName ? tpName[0] : fmtPrice(o.tp);
-    let question: ReactNode | undefined, topic = 'entry', tpOk: ReactNode = null;
-    if (o.tp === null) { question = <>Nemáš TP. Kde bys bral zisk a proč?</>; topic = 'tp-none'; }
-    else if (nearest && (long ? o.tp > nearest[1] + 3 : o.tp < nearest[1] - 3)) { question = <>Jenom proč dáváš TP na <b>{tpLabel}</b> a ne jen na nejbližší úroveň <b>{nearest[0]}</b> ({fmtPrice(nearest[1])})?</>; topic = 'tp-far'; }
-    else if (nearest && Math.abs(o.tp - nearest[1]) <= 3) tpOk = <> TP na {nearest[0]}, nejbližší likvidita. Sedí.</>;
-    else if (nearest) { question = <>TP máš ještě před nejbližší úrovní {nearest[0]} ({fmtPrice(nearest[1])}). Bereš jistotu dřív, nebo tam vidíš odpor?</>; topic = 'tp-early'; }
-    else { question = <>{long ? 'Nad' : 'Pod'} tebou nemám žádný level. Na co tvůj TP míří?</>; topic = 'tp-open'; }
-    if (!question && slBad) { question = <>SL máš před extrémem deviace ({fmtPrice(leg.extreme!.price)}). Proč ne za něj?</>; topic = 'sl'; }
+    const steps: Note['steps'] = dirOk ? [
+      { label: `Deviace ${leg.levelName}`, ok: !!leg.extreme, at: leg.extreme && clock(leg.extreme.time), n: 1 },
+      { label: `Close zpět ${long ? 'nad' : 'pod'} level`, ok: !!leg.back, at: leg.back && clock(leg.back.time), n: 2 },
+      { label: 'Změna struktury na 1m', ok: !!leg.mss, at: leg.mss && clock(leg.mss.time), n: 3 },
+      { label: 'Návrat do 5m FVG', ok: touched, at: 'ano', n: leg.fvg ? 4 : undefined },
+      { label: 'SL za extrémem deviace', ok: !slBad, at: 'ano', n: slBad ? 5 : undefined },
+    ] : undefined;
+    const ahead = levelsOf(k).filter(([, v]) => (long ? v > o.entry + 2 : v < o.entry - 2)).sort((x, y) => (long ? x[1] - y[1] : y[1] - x[1]));
+    const near = ahead[0] as [string, number] | undefined;
+    const tpName = o.tp !== null ? ahead.find(([, v]) => Math.abs(v - o.tp!) <= 3)?.[0] : undefined;
+    let question: ReactNode | undefined, quick: string[] | undefined, topic = 'entry';
+    if (dirOk && leg.sweep && !leg.mss) {
+      question = leg.back ? 'Proč vstupuješ dřív, než se změní struktura na 1m?' : `Proč nečekáš na close zpět ${long ? 'nad' : 'pod'} ${leg.levelName}?`; topic = 'early';
+      quick = ['Bál jsem se, že mi uteče', 'Vidím silnou reakci'];
+    } else if (o.tp === null) { question = 'Nemáš TP. Kde bys bral zisk a proč?'; topic = 'tp-none'; }
+    else if (near && (long ? o.tp > near[1] + 3 : o.tp < near[1] - 3)) {
+      question = <>Proč TP až na {tpName ?? fmtPrice(o.tp)}, a ne na nejbližší úrovni {near[0]}?</>; topic = 'tp-far';
+      quick = ['Chci aspoň 2 R', 'Čekám průraz úrovně', 'Máš pravdu, dám ho blíž'];
+    } else if (near && Math.abs(o.tp - near[1]) > 3) {
+      question = <>TP máš ještě před úrovní {near[0]}. Bereš jistotu dřív, nebo tam vidíš odpor?</>; topic = 'tp-early';
+      quick = ['Beru jistotu', 'Vidím tam odpor'];
+    } else if (!near) { question = <>{long ? 'Nad' : 'Pod'} tebou nemám žádnou úroveň. Na co TP míří?</>; topic = 'tp-open'; }
+    if (!question && slBad) { question = 'Proč SL není až za extrémem deviace?'; topic = 'sl'; quick = ['Menší riziko', 'Je za swingem na 1m']; }
     const marks: Mark[] = [];
-    const candle = (t: number, label: string, id: string) => { const b = day.bars.find(x => x.time === t)!; marks.push({ id, kind: 'candle', from: t, to: t, top: b.high, bottom: b.low, label }); };
-    if (dirOk && leg.extreme) candle(leg.extreme.time, '1 deviace', 'e1');
-    if (dirOk && leg.back) candle(leg.back.time, '2 návrat', 'e2');
-    if (dirOk && leg.mss) candle(leg.mss.time, '3 změna struktury', 'e3');
-    if (o.tp !== null) marks.push({ id: 'tp', kind: 'line', from: now - 40 * 60, to: now + 50 * 60, top: o.tp, bottom: o.tp, label: `TP · ${tpLabel}` });
-    if (nearest && topic.startsWith('tp')) marks.push({ id: 'near', kind: 'line', from: now - 40 * 60, to: now + 50 * 60, top: nearest[1], bottom: nearest[1], label: `nejbližší · ${nearest[0]}` });
-    hold.current = Date.now() + 10000;
-    show({ force: true, tf: '1', from: Math.min(now - 30 * 60, (dirOk && leg.extreme ? leg.extreme.time : now) - 15 * 60), to: now + 25 * 60, marks, point: { time: now, price: o.entry } });
-    setNotes(list => [...list.filter(x => x.topic === 'done'), {
-      id: uid(), time: now, price: o.entry, tag: o.type === 'limit' ? 'Tvůj limit' : 'Tvůj vstup', topic,
-      body: <>{ctx}{struct}{outWin ? <> Jen pozor, jsi <b className="text-amber-400">mimo svoje okno</b> (Londýn 9–11, NY 15:30–17).</> : null}{slBad && topic !== 'sl' ? <> SL je ale před extrémem deviace, může tě vyhodit knot.</> : null}{tpOk}</>, question,
-    }]);
-    push({ who: 'astra', tag: o.type === 'limit' ? 'Tvůj limit' : 'Vstup', text: <>{ctx}{struct}{question ? <> {question}</> : tpOk}</> });
-    if (question) pause('Otázka k tvému vstupu');
+    const candle = (t: number, label: string, n: number) => { const b = day.bars.find(x => x.time === t)!; marks.push({ id: 'e' + n, kind: 'candle', from: t, to: t, top: b.high, bottom: b.low, label, n }); };
+    if (dirOk && leg.extreme) candle(leg.extreme.time, '1 deviace', 1);
+    if (dirOk && leg.back) candle(leg.back.time, '2 zpět přes level', 2);
+    if (dirOk && leg.mss) candle(leg.mss.time, '3 změna struktury', 3);
+    if (dirOk && leg.fvg) marks.push({ id: 'e4', kind: 'zone', from: leg.fvg.b, to: now + 3 * 60, top: leg.fvg.top, bottom: leg.fvg.bottom, label: touched ? '4 návrat do FVG' : '4 sem se má vrátit', n: 4 });
+    const end = marks.length ? 5 : 1;
+    if (near && topic === 'tp-far' && o.tp !== null) {
+      const t = now - 9 * 60;
+      marks.push({ id: 'near', kind: 'line', from: t - 8 * 60, to: now + 6 * 60, top: near[1], bottom: near[1], label: near[0], n: end });
+      marks.push({ id: 'gap', kind: 'gap', from: now - 2 * 60, to: now - 2 * 60, top: o.tp, bottom: near[1], label: `o ${pts(Math.abs(o.tp - near[1]))} dál`, n: end });
+    } else if (near && question) marks.push({ id: 'near', kind: 'line', from: now - 17 * 60, to: now + 6 * 60, top: near[1], bottom: near[1], label: near[0], n: end });
+    if (slBad && leg.extreme) marks.push({ id: 'sl', kind: 'line', from: leg.extreme.time + 3 * 60, to: now, top: leg.extreme.price - (long ? 1 : -1), bottom: leg.extreme.price - (long ? 1 : -1), label: 'SL patří sem', n: end });
+    const note: Note = {
+      id: uid(), idx: replay.idx, time: now, price: o.entry, title, topic, lead, steps, question, quick,
+      ladder: { entry: o.entry, sl: o.sl, tp: o.tp, near },
+    };
+    tell({ note, tf: '1', from: dirOk && leg.extreme ? leg.extreme.time - 3 * 60 : now - 30 * 60, to: now + 8 * 60, marks });
+    push({ who: 'astra', tag: o.type === 'limit' ? 'Tvůj limit' : 'Tvůj vstup', text: <><b>{title}.</b> {question ?? 'TP míří na nejbližší úroveň, sedí.'}</>, story: { note, tf: '1', from: dirOk && leg.extreme ? leg.extreme.time - 3 * 60 : now - 30 * 60, to: now + 8 * 60, marks } });
+    if (question) pause('mám otázku k tvému vstupu');
   };
+
+  /** Ukázat příběh: karta vlevo, kresba postupně v grafu. */
+  const last = useRef<Story | null>(null);
+  const tell = (st: Story) => {
+    last.current = st;
+    hold.current = Date.now() + 10000;
+    show({ force: true, card: true, tf: st.tf, from: st.from, to: st.to, marks: st.marks });
+    setCursor(null);
+    setNotes(list => [list.find(x => x.id === st.note.id) ?? st.note]);
+  };
+  const replayStory = () => { if (last.current) tell(last.current); };
 
   const replyNote = useCallback((id: string, text: string) => {
     if (!text.trim()) return;
@@ -313,7 +353,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     setNotes(list => list.map(x => (x.id === id ? { ...x, reply: text } : x)));
     push({ who: 'me', text });
     const lesson: Record<string, string> = {
-      'tp-far': 'TP za nejbližší úroveň', 'tp-early': 'TP před nejbližší úrovní', 'tp-none': 'Vstup bez TP', 'tp-open': 'TP bez levelu', sl: 'SL před extrémem deviace', scenario: 'Vstup u levelu', entry: 'Vstup',
+      'tp-far': 'TP za nejbližší úroveň', 'tp-early': 'TP před nejbližší úrovní', 'tp-none': 'Vstup bez TP', 'tp-open': 'TP bez levelu', sl: 'SL před extrémem deviace', scenario: 'Vstup u levelu', early: 'Vstup před potvrzením', entry: 'Vstup',
     };
     const what = lesson[n?.topic ?? 'entry'] ?? 'Vstup';
     setMemory(mem => {
@@ -322,13 +362,14 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
       return mem.some(s => s.title === title) ? mem.map(s => (s.title === title ? { ...s, items: [...s.items, item] } : s)) : [...mem, { title, items: [item] }];
     });
     setTimeout(() => {
-      const vs = n?.topic === 'tp-far' ? 'TP na nejbližší úrovni' : n?.topic === 'scenario' ? 'vstup podle šipky' : n?.topic === 'sl' ? 'SL za extrémem' : 'tvoje základní pravidlo';
-      const answer = <>Rozumím. Zapisuju si to jako tvoje pravidlo pro <b>{what.toLowerCase()}</b> a připínám k tomuhle místu v grafu. Příště ho v podobné situaci použiju sama. Po pár takových obchodech ti ukážu, jestli ti vychází líp než {vs}.</>;
+      const vs = n?.topic === 'tp-far' ? 'TP na nejbližší úrovni' : n?.topic === 'sl' ? 'SL za extrémem' : 'tvoje dosavadní pravidlo';
+      const answer = n?.topic === 'scenario' ? <>Zapsáno. Příště ti sem nakreslím vstup podle tebe.</>
+        : <>Zapsáno k tomuhle místu. Až to uděláš znovu, budu vědět proč. Po pár obchodech ti ukážu, jestli to vychází líp než {vs}.</>;
       setNotes(list => list.map(x => (x.id === id ? { ...x, answer } : x)));
-      push({ who: 'astra', tag: 'Uloženo do paměti', text: answer });
+      push({ who: 'astra', tag: 'Zapsáno do paměti', text: <>{what}: „{text.trim()}“</> });
     }, 900);
   }, [notes, push, replay]);
-  const closeNote = (id: string) => (hold.current = 0, setNotes(list => list.filter(x => x.id !== id)));
+  const closeNote = (id: string) => { hold.current = 0; setNotes(list => list.filter(x => x.id !== id)); setMarks([]); setFocus(null); chart.current?.keep([]); };
 
   // ── Otázky v chatu ───────────────────────────────────────────────────────
   const answer = useCallback((q: string, attach?: Bar) => {
@@ -418,6 +459,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     const i = replay.idx;
     if (seen.current.has('idx:' + i)) return;
     seen.current.add('idx:' + i);
+    setWhy(null);
     const k = K();
     // Po skoku dopředu staré události jen potichu odškrtne, nemluví o nich zpětně.
     const once = (key: string, f: () => void, when?: number) => {
@@ -436,38 +478,47 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
       const dist = leg.side === 'long' ? ref - leg.level : leg.level - ref;
       if (!leg.sweep && inWin && dist >= 0 && dist <= 30) once('near' + p, () => {
         const t0 = day.bars[i].time, sgn = leg.side === 'long' ? -1 : 1, L0 = leg.level;
-        pause('Blížíme se k levelu');
-        setMarks([
-          { id: 'lvl', kind: 'line', from: t0 - 30 * 60, to: t0 + 30 * 60, top: L0, bottom: L0, label: leg.levelName },
-          { id: 'path', kind: 'path', from: t0, to: t0 + 24 * 60, top: L0, bottom: L0, pts: [
-            { time: t0, price: replay.price },
-            { time: t0 + 5 * 60, price: L0 + sgn * 7, label: `1 sebrat ${leg.levelName}` },
-            { time: t0 + 9 * 60, price: L0 - sgn * 3, label: `2 close zpět ${leg.side === 'long' ? 'nad' : 'pod'}` },
-            { time: t0 + 15 * 60, price: L0 - sgn * 14, label: '3 FVG + změna struktury' },
-            { time: t0 + 24 * 60, price: L0 - sgn * 32, label: `vstup ${leg.side}` },
-          ] },
-        ]);
-        setCursor({ time: t0 + 5 * 60, price: L0 + sgn * 7, key: uid() });
-        const body = <>Cena je {pts(dist)} od <b>{leg.levelName}</b> ({fmtPrice(L0)}). Aby byl {leg.side} podle tebe validní, potřebuju vidět: <b>1</b> sebrat level aspoň o pár bodů, <b>2</b> close zpět {leg.side === 'long' ? 'nad' : 'pod'} něj, <b>3</b> 5m FVG a změnu struktury na 1m. Teprve pak vstup. Nakreslila jsem ti to šipkou.</>;
-        setNotes(list => [...list.filter(x => x.topic === 'done'), { id: uid(), time: t0, price: L0, tag: 'Blížíme se k levelu', topic: 'scenario', body, question: <>Souhlasíš, nebo bys tady vstupoval jinak?</> }]);
-        push({ who: 'astra', tag: 'Blížíme se k levelu', text: body });
+        pause(`${leg.levelName} je blízko`);
+        // Svíčky, které potřebuju vidět. d = body od levelu ve směru obchodu (mínus = za levelem).
+        const P = Math.abs(replay.price - L0), dir = -sgn;
+        const plan: [number, number, string?, boolean?][] = [
+          [P, P * 0.55], [P * 0.55, P * 0.2], [P * 0.2, -4], [-4, -8, `1 sebrat ${leg.levelName}`, true], [-8, -5], [-5, 3, `2 close zpět ${dir > 0 ? 'nad' : 'pod'}`, true],
+          [3, 12], [12, 21, '3 struktura'], [21, 17], [17, 10, '4 zpět do FVG', true], [10, 18, `teprve teď ${leg.side}`],
+        ];
+        const bars: GhostBar[] = plan.map(([o, c, label, below], n) => {
+          const O = L0 + dir * o, C = L0 + dir * c, w = n === 3 ? 4 : 1.6;
+          return { t: t0 + (n + 1) * 60, o: O, c: C, hi: Math.max(O, C) + (dir < 0 ? w : 1.6), lo: Math.min(O, C) - (dir > 0 ? w : 1.6), label, below: label ? (dir > 0 ? !!below : !below) : undefined };
+        });
+        const marks: Mark[] = [
+          { id: 'lvl', kind: 'line', from: t0 - 14 * 60, to: t0 + 16 * 60, top: L0, bottom: L0, label: leg.levelName },
+          { id: 'ghost', kind: 'ghost', from: t0 + 60, to: t0 + 12 * 60, top: L0, bottom: L0, bars, up: dir > 0 },
+        ];
+        const note: Note = {
+          id: uid(), idx: replay.idx, time: t0, price: L0, title: `${leg.levelName[0].toUpperCase()}${leg.levelName.slice(1)} je blízko`, topic: 'scenario',
+          lead: <>Zbývá {pts(dist)}. Do grafu jsem ti nakreslila, co bych potřebovala vidět, než vstoupíš do {leg.side === 'long' ? 'longu' : 'shortu'}. Není to předpověď.</>,
+          question: 'Čekáš na totéž, nebo bys vstoupil jinak?', quick: ['Přesně na tohle čekám', 'Vstoupím už po close zpět'],
+        };
+        const st: Story = { note, tf: '1', from: t0 - 16 * 60, to: t0 + 17 * 60, marks };
+        tell(st);
+        hold.current = 0;
+        push({ who: 'astra', tag: `${leg.levelName} je blízko`, text: <>Zbývá {pts(dist)}. Podmínky vstupu máš nakreslené v grafu.</>, story: st });
       }, day.bars[i].time);
       if (leg.sweep && flags.current.has('near' + p) && !flags.current.has('nearDone' + p)) { flags.current.add('nearDone' + p); setNotes(list => list.filter(x => x.topic !== 'scenario')); }
       if (leg.extreme && leg.sweep) once('sweep' + p, () => {
-        pause('Deviace');
+        pause('cena sebrala level');
         showSweep(leg, 'Deviace');
         say({ tag: 'Ozvala jsem se sama', text: <>Pozor, cena právě sebrala <b>{leg.levelName}</b> o {pts(leg.extreme!.depth)}. Tohle je začátek tvé deviace. Teď <b>nevstupuj</b>, počkej na návrat zpět přes level a FVG. Co čekáš, že se stane dál?</>, chips: [{ label: 'Proč nevstupovat?', q: 'Mám teď vstoupit?' }] }, 300);
       }, leg.sweep.time);
       if (leg.back) once('back' + p, () => say({ text: <>Close zpět přes {leg.levelName} v {clock(leg.back!.time)}. Deviace je potvrzená. Teď hledáme FVG.</> }, 200), leg.back.time);
       if (leg.fvg) once('fvg' + p, () => {
-        pause('Vznikla FVG');
+        pause('vznikla FVG');
         showFvg(leg, 'Tvoje FVG');
-        say({ tag: 'Ozvala jsem se sama', text: <>Na 5m vznikla FVG <b>{fmtPrice(leg.fvg!.bottom)}–{fmtPrice(leg.fvg!.top)}</b>. Přesně tohle hledáš. Až se do ní cena vrátí, chci od tebe vidět změnu struktury na 1m. Nakresli si, kde ji čekáš.</>, chips: [{ label: 'Kde dát SL?', q: 'Kde dát SL?' }, { label: 'Mám vstoupit?', q: 'Mám teď vstoupit?' }] }, 300);
+        say({ tag: 'Ozvala jsem se sama', text: <>Na 5m vznikla FVG <b>{fmtPrice(leg.fvg!.bottom)}–{fmtPrice(leg.fvg!.top)}</b>. {leg.mss ? 'Struktura na 1m už se změnila, teď čekej na návrat do zóny.' : 'Až se do ní cena vrátí, chci vidět změnu struktury na 1m.'} Nakresli si, kde čekáš vstup.</>, chips: [{ label: 'Kde dát SL?', q: 'Kde dát SL?' }, { label: 'Mám vstoupit?', q: 'Mám teď vstoupit?' }] }, 300);
       }, leg.fvg.c + 300);
       // Spouštěč hlásí až po FVG, ať jde v pořadí tvého setupu.
       if (leg.mss && leg.fvg) once('mss' + p, () => say({ tag: 'Spouštěč', text: leg.mss!.time < leg.fvg!.c
         ? <>Pozor na pořadí: změna struktury na 1m (close přes {fmtPrice(leg.mss!.level)} v {clock(leg.mss!.time)}) přišla dřív, než se FVG uzavřela. Vstup teď by byl honění ceny. Počkej na návrat do FVG.</>
-        : <>Změna struktury na 1m v {clock(leg.mss!.time)}: close přes {fmtPrice(leg.mss!.level)}. Tvůj spouštěč je tady. Rozhodnutí je tvoje.</> }, 900), Math.max(leg.mss.time, leg.fvg.c + 300));
+        : <>Změna struktury na 1m v {clock(leg.mss!.time)}: close přes {fmtPrice(leg.mss!.level)}. {checklist(k).rows[4][0] ? 'Tvůj spouštěč je tady. Rozhodnutí je tvoje.' : 'Ještě chybí návrat do FVG.'}</> }, 900), Math.max(leg.mss.time, leg.fvg.c + 300));
     }
     // Hlídání kreseb, které Filip svěřil.
     const b = day.bars[i];
@@ -478,7 +529,7 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
         const touch = b.low <= hi && b.high >= lo;
         if (!touch) { w.armed = true; return true; }
         if (w.armed && b.time > Math.min(p0.time as number, p1.time as number)) {
-          pause('Dotyk tvého boxu');
+          pause('dotyk tvého boxu');
           setCursor({ time: b.time, price: (hi + lo) / 2, say: 'Dotyk', key: uid() });
           say({ tag: 'Hlídala jsem', text: <>Cena se dotkla tvého boxu {w.label}. Tvůj plán: počkat na změnu struktury na 1m. Já ji hlídám taky.</> }, 200);
           return false;
@@ -644,149 +695,11 @@ export function useMentor({ replay, day, drawEngine, chart, tf, setTf, setPlayin
     return () => clearInterval(t);
   }, [hoverRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const clearMarks = () => { setMarks([]); setCursor(null); setNotes([]); };
-  return { msgs, marks, cursor, thinking, memory, setMemory, memOpen, setMemOpen, mayPause, setMayPause, ask, chip, clearMarks, unread, setUnread, light, notes, replyNote, closeNote };
+  const clearMarks = () => { setMarks([]); setCursor(null); setNotes([]); setFocus(null); chart.current?.keep([]); };
+  const setup = checklist(K());
+  return { msgs, marks, cursor, thinking, memory, setMemory, memOpen, setMemOpen, mayPause, setMayPause, ask, chip, clearMarks, unread, setUnread, light, notes, replyNote, closeNote, replay, why, focus, setFocus, storyKey, replayStory, tell, setup };
 }
 export type MentorApi = ReturnType<typeof useMentor>;
-
-// ── Vrstva v grafu: kurzor Astry, zvýraznění, bublina ──────────────────────
-export function MentorLayer({ api, chart, light }: { api: MentorApi; chart: React.RefObject<ChartHandle | null>; light: boolean }) {
-  const [, force] = useState(0);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!api.marks.length && !api.cursor && !api.notes.length) return;
-    let raf = 0;
-    const loop = () => { force(n => n + 1); raf = requestAnimationFrame(loop); };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
-  }, [api.marks, api.cursor, api.notes]);
-  const h = chart.current;
-  const [bubble, setBubble] = useState<string | undefined>();
-  useEffect(() => {
-    if (!api.cursor?.say) return;
-    setBubble(api.cursor.say);
-    const t = setTimeout(() => setBubble(undefined), 4200);
-    return () => clearTimeout(t);
-  }, [api.cursor]);
-  if (!h) return null;
-  const stroke = light ? '#c026d3' : '#f0abfc';
-  const W = box.current?.clientWidth ?? 9999;
-  const cur = api.cursor && h.toXY(api.cursor.time, api.cursor.price);
-  return (
-    <div ref={box} className="pointer-events-none absolute inset-0 z-[6] overflow-hidden">
-      {api.marks.some(m => m.kind === 'path') && (
-        <svg className="absolute inset-0 h-full w-full overflow-visible">
-          <defs><marker id="astra-arrow" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill={stroke} /></marker></defs>
-          {api.marks.filter(m => m.kind === 'path' && m.pts).map(m => {
-            const xy = m.pts!.map(p => ({ ...p, ...(h.toXY(p.time, p.price) ?? { x: NaN, y: NaN }) })).filter(p => Number.isFinite(p.x));
-            if (xy.length < 2) return null;
-            const d = xy.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-            return (
-              <g key={m.id}>
-                <motion.path d={d} fill="none" stroke={stroke} strokeWidth={2.2} strokeDasharray="7 5" strokeLinecap="round" strokeLinejoin="round" markerEnd="url(#astra-arrow)"
-                  initial={{ pathLength: 0, opacity: 0 }} animate={{ pathLength: 1, opacity: 1 }} transition={{ duration: 1.6, ease: 'easeInOut' }} className="astra-path" />
-                {xy.map((p, i) => <motion.circle key={i} cx={p.x} cy={p.y} r={i === xy.length - 1 ? 0 : 3.5} fill={stroke} initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: .3 + i * .3 }} />)}
-              </g>
-            );
-          })}
-        </svg>
-      )}
-      {api.marks.filter(m => m.kind === 'path' && m.pts).flatMap(m => m.pts!.map((p, i) => {
-        const q = h.toXY(p.time, p.price);
-        if (!q || !p.label) return null;
-        const left = q.x + 150 > W;
-        return (
-          <motion.span key={m.id + i} initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: .3 + i * .3 }}
-            className="astra-step" style={{ left: left ? undefined : q.x + 8, right: left ? W - q.x + 8 : undefined, top: q.y - 22, ['--astra' as never]: stroke }}>{p.label}</motion.span>
-        );
-      }))}
-      {api.marks.filter(m => m.kind !== 'path').map(m => {
-        const a = h.toXY(m.from, m.top), b = h.toXY(m.to, m.bottom);
-        if (!a || !b) return null;
-        const pad = m.kind === 'candle' ? 7 : 0;
-        const x = Math.min(a.x, b.x) - pad, w = Math.abs(b.x - a.x) + pad * 2;
-        const y = Math.min(a.y, b.y) - (m.kind === 'line' ? 0 : 4), hgt = m.kind === 'line' ? 0 : Math.abs(b.y - a.y) + 8;
-        return (
-          <motion.div key={m.id} initial={{ opacity: 0, scale: 0.9 }} animate={{ opacity: 1, scale: 1 }} transition={{ duration: .35 }}
-            className={`astra-mark astra-${m.kind}`} style={{ left: x, top: y, width: Math.max(w, 10), height: hgt, ['--astra' as never]: stroke }}>
-            {m.label && <span className="astra-mark-label" style={x + 170 > W ? { left: 'auto', right: 0 } : undefined}>{m.label}</span>}
-          </motion.div>
-        );
-      })}
-      <AnimatePresence>
-        {api.notes.map(n => {
-          const q = h.toXY(n.time, n.price);
-          if (!q) return null;
-          const Hh = box.current?.clientHeight ?? 600;
-          const w = Math.min(330, W - 24);
-          const x = api.marks.some(m => m.kind === 'candle') ? 12 : Math.max(12, Math.min(q.x - w - 26 < 12 ? q.x + 26 : q.x - w - 26, W - w - 12));
-          // Ve spodní půlce roste bublina nahoru, ať nezakryje přehrávač ani nevyleze z grafu.
-          // Bublina jde do té půlky grafu, kde nejsou značky příběhu (svíčky deviace, návratu…).
-          const ys = api.marks.filter(m => m.kind === 'candle').map(m => h.toXY(m.from, (m.top + m.bottom) / 2)?.y).filter((v): v is number => v !== undefined);
-          const low = ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length < Hh / 2 : q.y > Hh / 2;
-          const story = ys.length > 0;
-          const y = low ? Math.max(96, Hh - q.y + 18) : story ? 96 : Math.max(12, q.y - 40);
-          return <NoteBubble key={n.id} n={n} x={x} y={y} low={low} w={w} anchor={q} light={light} api={api} />;
-        })}
-      </AnimatePresence>
-      {cur && (
-        <motion.div className="absolute left-0 top-0" initial={false} animate={{ x: cur.x - 3, y: cur.y - 2 }} transition={{ type: 'spring', stiffness: 120, damping: 18, mass: 0.9 }}>
-          <svg width="22" height="22" viewBox="0 0 24 24" className="astra-pointer drop-shadow-lg"><path d="M3 2l7.5 19 2.6-7.9L21 10.5z" fill="url(#ag)" stroke="white" strokeWidth="1.4" strokeLinejoin="round" /><defs><linearGradient id="ag" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stopColor="#38bdf8" /><stop offset="1" stopColor="#d946ef" /></linearGradient></defs></svg>
-          <div className="astra-tag">Astra</div>
-          <AnimatePresence>
-            {bubble && (
-              <motion.div key={bubble} initial={{ opacity: 0, y: 6, scale: .9 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -4, scale: .95 }} className="astra-bubble">{bubble}</motion.div>
-            )}
-          </AnimatePresence>
-        </motion.div>
-      )}
-    </div>
-  );
-}
-
-function NoteBubble({ n, x, y, low, w, anchor, light, api }: { n: Note; x: number; y: number; low: boolean; w: number; anchor: { x: number; y: number }; light: boolean; api: MentorApi }) {
-  const [draft, setDraft] = useState('');
-  const [min, setMin] = useState(false);
-  const send = () => { if (!draft.trim()) return; api.replyNote(n.id, draft.trim()); setDraft(''); };
-  const ax = anchor.x < x ? x : x + w;
-  const el = useRef<HTMLDivElement>(null);
-  const [hgt, setHgt] = useState(200);
-  useEffect(() => { if (el.current) setHgt(el.current.offsetHeight); });
-  const Hh = (el.current?.parentElement?.clientHeight ?? 600);
-  const ly = low ? Hh - y - Math.min(hgt, 60) / 2 : y + 22;
-  return (
-    <>
-      <svg className="pointer-events-none absolute inset-0 h-full w-full overflow-visible"><line x1={anchor.x} y1={anchor.y} x2={ax} y2={ly} stroke={light ? '#c026d3' : '#f0abfc'} strokeWidth={1.4} strokeDasharray="3 4" /><circle cx={anchor.x} cy={anchor.y} r={4} fill={light ? '#c026d3' : '#f0abfc'} /></svg>
-      <motion.div initial={{ opacity: 0, scale: .92, y: 8 }} animate={{ opacity: 1, scale: 1, y: 0 }} exit={{ opacity: 0, scale: .95 }} transition={{ type: 'spring', stiffness: 260, damping: 24 }}
-        className={`astra-note pointer-events-auto absolute ${light ? 'astra-note-light' : ''}`} ref={el} style={low ? { left: x, bottom: y, width: w } : { left: x, top: y, width: w }} onPointerDown={e => e.stopPropagation()} onClick={e => e.stopPropagation()}>
-        <div className="flex items-center gap-2">
-          <div className="astra-orb grid size-6 shrink-0 place-items-center rounded-full"><Sparkles className="size-3 text-white" /></div>
-          <span className="astra-note-tag">{n.tag}</span>
-          <span className="flex-1" />
-          <button aria-label={min ? 'Rozbalit' : 'Sbalit'} onClick={() => setMin(!min)} className="opacity-60 hover:opacity-100 text-[11px] font-bold">{min ? '▾' : '▴'}</button>
-          <button aria-label="Zavřít" onClick={() => api.closeNote(n.id)} className="opacity-60 hover:opacity-100"><X className="size-3.5" /></button>
-        </div>
-        {!min && (
-          <>
-            <div className="mt-1.5 text-[12.5px] leading-snug">{n.body}</div>
-            {n.question && <div className="astra-note-q mt-2 text-[12.5px] font-semibold leading-snug">{n.question}</div>}
-            {n.reply && <div className="astra-note-me mt-2 text-[12px]">{n.reply}</div>}
-            {n.answer && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="mt-2 text-[12px] leading-snug">{n.answer}</motion.div>}
-            {n.reply && !n.answer && <div className="mt-2 flex gap-1"><span className="astra-dot" /><span className="astra-dot" /><span className="astra-dot" /></div>}
-            {n.question && !n.reply && (
-              <div className="mt-2 flex items-end gap-1.5">
-                <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={2} placeholder="Vysvětli mu to… (učí se z toho)"
-                  onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-                  className="astra-note-input min-w-0 flex-1 resize-none" />
-                <button onClick={send} disabled={!draft.trim()} className="astra-note-send" aria-label="Odeslat">↑</button>
-              </div>
-            )}
-          </>
-        )}
-      </motion.div>
-    </>
-  );
-}
 
 // ── Panel s chatem ──────────────────────────────────────────────────────────
 export function MentorPanel({ api, light, tf, time, hovering, drawings, position, picking, setPicking, attach, setAttach }: {
@@ -797,36 +710,39 @@ export function MentorPanel({ api, light, tf, time, hovering, drawings, position
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight, behavior: 'smooth' }); }, [api.msgs.length, api.thinking]);
   useEffect(() => { api.setUnread(0); }); // panel je otevřený → přečteno
-  const muted = light ? 'text-slate-500' : 'text-slate-400';
+  const muted = light ? 'text-slate-600' : 'text-slate-400';
   const send = () => { api.ask(draft, attach ?? undefined); setDraft(''); setAttach(null); };
-  const sees = useMemo(() => [`${tf === '60' ? '1h' : tf + 'm'} graf`, clock(time), hovering ? `kurzor ${hovering}` : null, drawings ? `${drawings} ${drawings === 1 ? 'kresba' : drawings < 5 ? 'kresby' : 'kreseb'}` : 'bez kreseb', position].filter(Boolean) as string[], [tf, time, hovering, drawings, position]);
+  const sees = [`${tf === '60' ? '1h' : tf + 'm'} graf`, clock(time), hovering ? `kurzor na ${hovering}` : null, drawings ? `${drawings} ${drawings === 1 ? 'kresba' : drawings < 5 ? 'kresby' : 'kreseb'}` : null, position === 'bez pozice' ? null : position].filter(Boolean).join(', ');
+  const { leg } = api.setup;
+  const parts: [string, boolean][] = [['Deviace', !!leg.sweep], ['Návrat', !!leg.back], ['Struktura', !!leg.mss], ['FVG', !!leg.fvg], ['Do FVG', api.setup.rows[4][0]]];
+  const done = parts.filter(p => p[1]).length;
   return (
-    <div className={`astra-panel ${light ? 'data-card-light' : 'data-card'} relative flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-[20px]`}>
-      <div className="flex items-center gap-2.5 px-3.5 pb-2 pt-3">
-        <div className="astra-orb grid size-9 shrink-0 place-items-center rounded-full"><Sparkles className="size-4 text-white" /></div>
+    <div className={`astra-panel mentor-ink ${light ? 'data-card-light' : 'data-card'} relative flex min-h-[420px] flex-1 flex-col overflow-hidden rounded-[20px]`}>
+      <div className="flex items-center gap-2.5 px-4 pb-3 pt-3.5">
+        <MentorMark size={34} />
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="flex items-center gap-1.5 text-[14px] font-bold">Astra <span className="astra-live" aria-hidden /></div>
-          <div className={`truncate text-[11px] ${muted}`}>Claude · tvoje předplatné · přes Mac</div>
+          <div className="text-[16px] font-bold">Astra</div>
+          <div className={`truncate text-[12px] ${muted}`}>Vidí {sees}</div>
         </div>
-        <GlassButton size="sm" className="!h-8 !px-2.5" icon={<Brain />} aria-label="Co o tobě Astra ví" onClick={() => api.setMemOpen(!api.memOpen)}><span className="text-[12px]">Paměť</span></GlassButton>
+        <GlassButton size="sm" className="!h-8 !px-3" aria-label="Co o tobě Astra ví" onClick={() => api.setMemOpen(!api.memOpen)}><span className="text-[13px]">Paměť</span></GlassButton>
       </div>
-      <div className={`mx-3.5 flex flex-wrap items-center gap-1 rounded-xl px-2 py-1.5 text-[10.5px] ${light ? 'bg-slate-900/5' : 'bg-white/5'}`}>
-        <Eye className="mr-0.5 size-3 text-fuchsia-400" /><span className={`mr-1 font-bold uppercase tracking-wider ${muted}`}>Vidí</span>
-        {sees.map(s => <span key={s} className={`rounded-full px-1.5 py-0.5 font-medium ${light ? 'bg-white' : 'bg-white/10'}`}>{s}</span>)}
+      <div className="setup-meter" role="img" aria-label={`Setup ${leg.side} ${leg.levelName}: ${done} z 5`}>
+        <div className="flex items-baseline justify-between"><span className="text-[13px] font-semibold">{leg.side === 'long' ? 'Long' : 'Short'} od {leg.levelName}</span><span className={`text-[12px] ${muted}`}>{done === 5 ? 'setup je kompletní' : `${done} z 5`}</span></div>
+        <div className="setup-steps">{parts.map(([l, ok]) => <div key={l} className={ok ? 'on' : ''}><i /><span>{l}</span></div>)}</div>
       </div>
 
       <AnimatePresence>
         {api.memOpen && (
           <motion.div initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }} className="overflow-hidden">
-            <div className={`mx-3.5 mt-2 max-h-72 overflow-y-auto rounded-xl p-3 text-[12px] ${light ? 'bg-white' : 'bg-black/25'}`}>
+            <div className={`mx-3.5 mt-2 max-h-80 overflow-y-auto rounded-xl p-3 text-[13px] ${light ? 'bg-white' : 'bg-black/25'}`}>
               <div className="mb-1 flex items-center justify-between"><span className="text-[13px] font-bold">Co o tobě vím</span><button onClick={() => api.setMemOpen(false)} aria-label="Zavřít paměť" className="opacity-60 hover:opacity-100"><X className="size-4" /></button></div>
               <p className={`mb-2 ${muted}`}>Pamatuju si všechny obchody, replaye, poznámky a naše rozhovory. Tohle je jejich výtah. Cokoliv můžeš smazat.</p>
               {api.memory.map(sec => (
                 <div key={sec.title} className="mb-2">
-                  <div className={`mb-1 text-[10px] font-bold uppercase tracking-wider ${muted}`}>{sec.title}</div>
+                  <div className="mb-1 mt-3 text-[13px] font-semibold">{sec.title}</div>
                   {sec.items.map(it => (
                     <div key={it.text} className={`group mb-1 flex items-start gap-2 rounded-lg px-2 py-1.5 ${it.fresh ? 'astra-fresh' : light ? 'bg-slate-900/[.04]' : 'bg-white/[.04]'}`}>
-                      <span className="flex-1">{it.text}<span className={`ml-1 text-[10px] ${muted}`}>· {it.src}</span></span>
+                      <span className="flex-1">{it.text}<span className={`block text-[12px] ${muted}`}>{it.src}</span></span>
                       <button aria-label="Smazat z paměti" className="opacity-0 transition group-hover:opacity-60" onClick={() => api.setMemory(m => m.map(s => ({ ...s, items: s.items.filter(x => x !== it) })))}><X className="size-3.5" /></button>
                     </div>
                   ))}
@@ -837,17 +753,18 @@ export function MentorPanel({ api, light, tf, time, hovering, drawings, position
         )}
       </AnimatePresence>
 
-      <div ref={log} className="rail-scroll flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-3.5 py-3" role="log" aria-label="Rozhovor s Astrou">
+      <div ref={log} className="rail-scroll flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-3.5" role="log" aria-label="Rozhovor s Astrou">
         {api.msgs.map(m => (
           <motion.div key={m.id} initial={{ opacity: 0, y: 10, filter: 'blur(4px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} transition={{ duration: .25 }}
-            className={m.who === 'me' ? 'ml-8 self-end' : 'mr-3'}>
-            {m.tag && <div className="astra-tagline mb-1 text-[10px] font-bold uppercase tracking-wider">{m.tag} · {clock(m.at)}</div>}
-            <div className={`rounded-2xl px-3 py-2 text-[13px] leading-snug ${m.who === 'me' ? 'astra-me rounded-br-md text-white' : light ? 'rounded-bl-md bg-slate-900/[.05]' : 'rounded-bl-md bg-white/[.06]'}`}>
+            className={m.who === 'me' ? 'ml-10 self-end' : ''}>
+            {m.tag && <div className={`mb-0.5 flex items-baseline justify-between text-[12px] ${muted}`}><span>{m.tag}</span><time className="tabular-nums">{clock(m.at)}</time></div>}
+            <div className={`text-[14px] leading-[1.45] ${m.who === 'me' ? 'ink-me' : ''}`}>
               {m.attach && <div className="mb-1 inline-flex items-center gap-1 rounded-full bg-white/20 px-2 py-0.5 text-[10.5px] font-semibold"><Crosshair className="size-3" />{m.attach}</div>}
               <div>{m.text}</div>
+              {m.story && <button className="ink-link" onClick={() => api.tell(m.story!)}>Ukázat v grafu</button>}
               {m.card && (
-                <div className={`mt-2 grid gap-1.5 rounded-xl p-2.5 text-[12px] ${light ? 'bg-white' : 'bg-black/25'}`}>
-                  <div className="flex items-center justify-between"><span className={`font-bold ${m.card.plan ? 'text-emerald-400' : 'text-amber-400'}`}>{m.card.plan ? '✓ Podle plánu' : '⚠ Mimo plán'}</span><span className={`font-mono font-bold ${m.card.r >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{m.card.r >= 0 ? '+' : '−'}{Math.abs(m.card.r).toFixed(2).replace('.', ',')} R</span></div>
+                <div className={`mt-2 grid gap-1.5 rounded-xl p-3 text-[13px] ${light ? 'bg-white' : 'bg-black/25'}`}>
+                  <div className="flex items-center justify-between"><span className={`font-bold ${m.card.plan ? 'text-emerald-400' : 'text-amber-400'}`}>{m.card.plan ? 'Podle plánu' : 'Mimo plán'}</span><span className={`font-mono font-bold ${m.card.r >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{m.card.r >= 0 ? '+' : '−'}{Math.abs(m.card.r).toFixed(2).replace('.', ',')} R</span></div>
                   <div><span className={muted}>Dobře: </span>{m.card.good}</div>
                   <div><span className={muted}>Příště: </span>{m.card.next}</div>
                 </div>
@@ -855,34 +772,34 @@ export function MentorPanel({ api, light, tf, time, hovering, drawings, position
             </div>
             {m.chips && (
               <div className="mt-1.5 flex flex-wrap gap-1.5">
-                {m.chips.map(c => <button key={c.label} onClick={() => api.chip(c.q, c.label)} className="astra-chip rounded-full px-2.5 py-1 text-[11.5px] font-semibold">{c.label}</button>)}
+                {m.chips.map(c => <button key={c.label} onClick={() => api.chip(c.q, c.label)} className="ink-chip">{c.label}</button>)}
               </div>
             )}
           </motion.div>
         ))}
         {api.thinking && (
-          <div className={`flex items-center gap-1.5 self-start rounded-2xl rounded-bl-md px-3 py-2.5 ${light ? 'bg-slate-900/[.05]' : 'bg-white/[.06]'}`} aria-label="Astra přemýšlí">
-            <span className="astra-dot" /><span className="astra-dot" style={{ animationDelay: '.15s' }} /><span className="astra-dot" style={{ animationDelay: '.3s' }} />
+          <div className={`flex items-center gap-1.5 self-start py-1`} aria-label="Astra přemýšlí">
+            <span className="ink-dot" /><span className="ink-dot" style={{ animationDelay: '.15s' }} /><span className="ink-dot" style={{ animationDelay: '.3s' }} />
           </div>
         )}
       </div>
 
       <div className="px-3 pb-3">
-        <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[11px]">
-          <div className={`flex items-center gap-1.5 ${muted}`}><PauseCircle className="size-3.5" />Smí zastavit replay<Switch checked={api.mayPause} onChange={api.setMayPause} size="sm" theme={light ? "light" : "dark"} color="#d946ef" label="" /></div>
+        <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[12px]">
+          <div className={`flex items-center gap-1.5 ${muted}`}><PauseCircle className="size-3.5" />Smí zastavit replay<Switch checked={api.mayPause} onChange={api.setMayPause} size="sm" theme={light ? "light" : "dark"} color={light ? '#2748b8' : '#c99a4b'} label="" /></div>
           {(api.marks.length > 0 || api.cursor) && <button onClick={api.clearMarks} className={`flex items-center gap-1 ${muted} hover:opacity-100`}><EyeOff className="size-3.5" />Skrýt značky</button>}
         </div>
-        {attach && <div className="astra-chip mb-1.5 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold"><Crosshair className="size-3" />Svíčka {clock(attach.time)}<button aria-label="Odebrat" onClick={() => setAttach(null)}><X className="size-3" /></button></div>}
+        {attach && <div className="ink-chip mb-1.5 inline-flex items-center gap-1.5"><Crosshair className="size-3" />Svíčka {clock(attach.time)}<button aria-label="Odebrat" onClick={() => setAttach(null)}><X className="size-3" /></button></div>}
         <div className={`flex items-end gap-1.5 rounded-2xl p-1.5 ${light ? 'bg-white shadow-sm ring-1 ring-slate-900/10' : 'bg-black/30 ring-1 ring-white/10'}`}>
           <button aria-label="Ukázat svíčku v grafu" title="Ukázat svíčku v grafu" onClick={() => setPicking(!picking)}
-            className={`grid size-8 shrink-0 place-items-center rounded-xl transition ${picking ? 'astra-me text-white' : 'opacity-70 hover:opacity-100'}`}><Crosshair className="size-4" /></button>
+            className={`grid size-8 shrink-0 place-items-center rounded-xl transition ${picking ? 'ink-solid' : 'opacity-70 hover:opacity-100'}`}><Crosshair className="size-4" /></button>
           <textarea value={draft} onChange={e => setDraft(e.target.value)} rows={1} placeholder={picking ? 'Klikni na svíčku v grafu…' : 'Zeptej se, nebo mi vysvětli svůj vstup…'}
             onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } }}
-            className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-[13px] outline-none placeholder:opacity-50" />
+            className="max-h-28 min-h-8 flex-1 resize-none bg-transparent px-1 py-1.5 text-[14px] outline-none placeholder:opacity-60" />
           <button aria-label="Mluvit" title="Mluvit" onClick={() => toast('V hotové verzi: hlas', { description: 'Mluvíš a Astra odpovídá hlasem, graf vidí dál.' })} className="grid size-8 shrink-0 place-items-center rounded-xl opacity-70 hover:opacity-100"><Mic className="size-4" /></button>
-          <button aria-label="Odeslat" onClick={send} disabled={!draft.trim() && !attach} className="astra-me grid size-8 shrink-0 place-items-center rounded-xl text-white disabled:opacity-40"><Send className="size-4" /></button>
+          <button aria-label="Odeslat" onClick={send} disabled={!draft.trim() && !attach} className="ink-solid grid size-8 shrink-0 place-items-center rounded-xl disabled:opacity-40"><Send className="size-4" /></button>
         </div>
-        <div className={`mt-1.5 px-1 text-[10px] ${muted}`}>Náhled: odpovědi jsou předpřipravené nad daty dne. Astra vidí jen svíčky do kurzoru.</div>
+        <div className={`mt-2 px-1 text-[12px] ${muted}`}>Náhled: odpovědi jsou předpřipravené.</div>
       </div>
     </div>
   );
