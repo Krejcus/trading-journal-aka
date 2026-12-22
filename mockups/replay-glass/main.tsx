@@ -699,12 +699,13 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
     return () => removeEventListener('resize', fit);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div ref={box} className="replay-drops pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto flex w-fit max-w-full flex-wrap items-center justify-center gap-1.5 [&>*]:pointer-events-auto" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
-      {/* Každá část je vlastní kapka skla, žádný rám kolem. Za čas se přehrávač chytá a posouvá. */}
-      <GlassButtonGroup aria-label="Čas replaye" size="sm" material="clear" className="clock relative !h-8 cursor-grab touch-none !pl-2 !pr-3 font-mono text-[12px] tabular-nums active:cursor-grabbing" title="Přetáhni přehrávač" onPointerDown={drag}>
-        <GripVertical className="mr-1 size-3 opacity-45" />
+    <div ref={box} className="replay-drops pointer-events-none absolute inset-x-0 bottom-9 z-20 mx-auto w-fit max-w-full" style={{ transform: `translate(${pos.x}px, ${pos.y}px)` }}>
+      {/* Malé kapky skla v jedné skleněné buňce. Za čas se přehrávač chytá a posouvá. */}
+      <GlassCard live tint={light ? 0.6 : 0.45} blur={6} className="replay-bar pointer-events-auto relative flex flex-wrap items-center justify-center gap-[3px] !rounded-[16px] p-[3px]">
+      <GlassButtonGroup aria-label="Čas replaye" size="sm" material="clear" className="clock relative !h-6 cursor-grab touch-none !pl-1 !pr-2 font-mono text-[10.5px] tabular-nums active:cursor-grabbing" title="Přetáhni přehrávač" onPointerDown={drag}>
+        <GripVertical className="mr-0.5 size-2.5 opacity-45" />
         <span className="flex items-baseline"><GlassCounter value={hh} format={{ minimumIntegerDigits: 2 }} /><span className={playing ? 'blink' : ''}>:</span><GlassCounter value={mm} format={{ minimumIntegerDigits: 2 }} /></span>
-        <span aria-hidden className="absolute inset-x-4 bottom-[3px] h-[1.5px] overflow-hidden rounded-full bg-current/15"><span className="block h-full rounded-full bg-current/80 transition-[width] duration-200" style={{ width: `${pct}%` }} /></span>
+        <span aria-hidden className="absolute inset-x-3 bottom-[2px] h-px overflow-hidden rounded-full bg-current/15"><span className="block h-full rounded-full bg-current/80 transition-[width] duration-200" style={{ width: `${pct}%` }} /></span>
       </GlassButtonGroup>
       <div className="replay-goto"><ReplayGoToMenu liquidGlass isDark={!light} settings={goSettings} onSettingsChange={setGoSettings} onGoTo={goTo} disabled={false}
         cursorTime={replay.time} timeZone="UTC" timeZoneLabel="Praha" buttonClassName="replay-command" /></div>
@@ -764,6 +765,7 @@ function ReplayBar({ replay, light, playing, setPlaying, speed, setSpeed, tf, st
           </GlassMenuGroup>
         </GlassMenuContent>
       </GlassMenu>
+      </GlassCard>
     </div>
   );
 }

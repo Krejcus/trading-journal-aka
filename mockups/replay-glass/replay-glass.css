@@ -186,10 +186,13 @@ html.light-theme .replay-root .alphatrade-chart-favorites-toolbar button:hover {
 html.light-theme .replay-root .alphatrade-chart-favorites-toolbar button.is-active { background: #fff; box-shadow: 0 1px 4px rgba(15,23,42,.18); }
 
 /* Go To v přehrávači: jiné písmo (stejné strojové jako rychlost a interval), verzálky. */
-.replay-root .replay-goto button { height: 32px; padding: 0 12px 0 8px; gap: 3px; font: 700 10.5px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
-.replay-root .replay-goto button svg { width: 13px; height: 13px; }
+.replay-root .replay-goto button { height: 24px; padding: 0 8px 0 5px; gap: 2px; font: 700 9.5px/1 'JetBrains Mono', ui-monospace, monospace; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.replay-root .replay-goto button svg { width: 11px; height: 11px; }
+/* Vnitřek buňky: kapka 24 px, tlačítko v ní 20 px. */
+.replay-root .replay-bar [role=toolbar] button { height: 20px; min-width: 20px; }
+.replay-root .replay-bar [role=toolbar] button svg { width: 11px; height: 11px; }
 /* Oblíbené hodnoty leží v kapce vedle nabídky; zvolená svítí naplno. */
-.replay-root .replay-fav { min-width: 28px; padding: 0 7px; font: 700 11px/1 'JetBrains Mono', ui-monospace, monospace; }
+.replay-root .replay-fav { min-width: 20px; padding: 0 5px; font: 700 10px/1 'JetBrains Mono', ui-monospace, monospace; }
 .replay-root .replay-fav:not(.is-on, .is-now) { opacity: .55; }
 .replay-root .replay-fav:hover { opacity: 1; }
 .replay-root .replay-fav.is-on { background: rgba(255,255,255,.16); box-shadow: inset 0 1px 1px rgba(255,255,255,.25); }
