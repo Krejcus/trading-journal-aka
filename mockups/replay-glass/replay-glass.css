@@ -282,3 +282,31 @@ html:not(.light-theme) .replay-root .drawing-tools > [role=toolbar] [class*="bg-
 /* Okno nastavení kresby nad přehrávačem i spodním řádkem. */
 .replay-root .drawing-tools:has([data-chart-settings-dialog]) { z-index: 40; }
 html:not(.light-theme) .replay-root .drawing-tools > [role=toolbar] select { color: #e2e8f0; color-scheme: dark; }
+
+/* Horní lišta: stupně skládání nastavuje main.tsx podle volného místa. */
+.top-row .chart-toolbar > * { flex-shrink: 0; }
+.top-row:is([data-fold="1"], [data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-tpl,
+.top-row:is([data-fold="2"], [data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-end,
+.top-row:is([data-fold="3"], [data-fold="4"], [data-fold="5"]) .fold-keys,
+.top-row:is([data-fold="4"], [data-fold="5"]) .fold-undo,
+.top-row[data-fold="5"] .tf-bar > :first-child:not(:only-child) { display: none; }
+
+/* Spodní řádek: účet a session mezi rozsahy a hodinami. */
+@media (min-width: 1024px) { .replay-root .status-row > [role=toolbar] { height: 34px; } }
+.replay-root .status-row > .account-row { position: absolute; inset: 0 112px 0 196px; display: flex; align-items: center; gap: 14px; overflow: hidden; container-type: inline-size; white-space: nowrap; font-size: 11px; }
+.account-stat { display: inline-flex; align-items: baseline; gap: 5px; }
+.account-stat > span { font-size: 10px; font-weight: 600; opacity: .55; }
+.account-stat > b { font-family: 'JetBrains Mono', ui-monospace, monospace; font-weight: 600; font-variant-numeric: tabular-nums; }
+.account-btn { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border-radius: 6px; font-weight: 700; box-shadow: inset 0 0 0 1px rgba(127, 127, 127, .28); transition: background-color .15s; }
+.account-btn svg { width: 12px; height: 12px; }
+.account-btn i, .account-btn em { font-style: normal; font-size: 10px; padding: 0 5px; border-radius: 4px; background: rgba(127, 127, 127, .22); }
+.account-btn:hover, .account-btn[aria-pressed=true] { background: rgba(127, 127, 127, .2); }
+.account-order { margin-right: 2px; }
+.account-todo { box-shadow: none; outline: 1px dashed rgba(217, 119, 6, .75); outline-offset: -1px; color: #d97706; }
+html:not(.light-theme) .account-todo { color: #fbbf24; }
+.account-row .fit-s, .account-row .fit-sm, .account-row .fit-m, .account-row .fit-l, .account-row .fit-xl { display: none; }
+@container (min-width: 480px) { .account-row .fit-s { display: inline-flex; } }
+@container (min-width: 640px) { .account-row .fit-sm { display: inline-flex; } }
+@container (min-width: 780px) { .account-row .fit-m { display: inline-flex; } }
+@container (min-width: 1010px) { .account-row .fit-l { display: inline-flex; } }
+@container (min-width: 1260px) { .account-row .fit-xl { display: inline-flex; } }

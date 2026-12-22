@@ -90,6 +90,8 @@ ne úkoly.
   uložení, export i historie berou stejná data.
 - Společné kresby panelů: jeden `DrawingEngine` a přes něj pohled panelu (`engineView`), protože position
   box a Fibonacci si v kresbě nesou timeframe a zavření panelu by jinak kresby zničilo.
+- Účet, Plán, Nevzal, Deník a Stav session jsou v jednom řádku s rozsahy grafu (`AccountRow.tsx`), ne nahoře.
+  Horní lišta se skládá podle změřeného místa (`data-fold`), ne podle šířky okna: šířku mění i oblíbené.
 - V okně nastavení zatím nic nedělají: zámek poměru ceny, tlačítko plus, navigační a panelová tlačítka,
   utlumení a začátek čekajícího boxu, ticky z dávky a čára jen od svíčky.
 
