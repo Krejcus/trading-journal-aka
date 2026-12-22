@@ -258,6 +258,13 @@ function App() {
   const guard = replay.locked ? 'locked' : cooling ? 'cool' : stats.lossStreak >= 2 ? 'streak' : null;
   const panelOpen = panel || !wide;
   const muted = light ? 'text-slate-500' : 'text-slate-400';
+  // Na počítači žije lišta grafu v horní liště; na telefonu zůstává nad grafem.
+  const toolbar = (
+    <ChartToolbar inline={wide} light={light} tf={tf} setTf={setTf} indCount={indicators.length} onIndicators={() => setIndOpen(true)} onTemplate={applyTemplate}
+            overlays={overlays} setOverlays={setOverlays} lens={lens} setLens={setLens} onFit={() => chartRef.current?.fit()}
+            onSnap={() => { chartRef.current?.snapshot(); toast.success('Snímek grafu uložen k obchodu', { description: 'Jen náhled: nic se nezapsalo.' }); }}
+            panel={panel} setPanel={setPanel} wide={wide} unread={mentor.unread} />
+  );
 
   return (
     <div className={`replay-root aurora relative flex min-h-dvh flex-col lg:h-dvh lg:overflow-hidden ${light ? 'text-slate-900' : 'text-slate-100'}`}>
@@ -268,6 +275,7 @@ function App() {
         <GlassCard tint={light ? 0.62 : 0.5} blur={14} className="!rounded-full px-1.5 py-1">
           <div className="flex items-center gap-1.5 lg:gap-3">
             <GlassButton aria-label="Zpět na session" size="sm" className="!h-8 !w-8 !px-0" icon={<ChevronLeft />} onClick={() => toast('Jen náhled: Session se otevře v appce')} />
+            {wide ? toolbar : (
             <div className="flex items-center gap-2">
               <span className="brand-mark grid size-7 place-items-center rounded-full text-[12px] font-black text-white">α</span>
               <div className="leading-tight">
@@ -275,19 +283,20 @@ function App() {
                 <div className={`hidden text-[11px] sm:block ${muted}`}>Backtest · St 12. 11. 2025 · účet 50k</div>
               </div>
             </div>
-            <div className="mx-auto hidden items-center gap-5 xl:flex">
+            )}
+            <div className="hidden shrink-0 items-center gap-4 xl:flex">
               <Stat label="Zůstatek" value={fmtUsd(stats.balance + open.usd, false)} />
               <Stat label="Dnes" value={<span className={stats.totalR >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{fmtR(stats.totalR)}</span>} sub={fmtUsd(stats.net)} />
               <Stat label="Otevřené" value={<span className={open.usd >= 0 ? 'text-emerald-400' : 'text-rose-400'}>{replay.position ? fmtUsd(open.usd) : '—'}</span>} />
-              <Stat label="Obchody" value={`${stats.count} · ${Math.round(stats.winRate * 100)} %`} />
-              <div className="w-36">
+              <span className="hidden 2xl:contents"><Stat label="Obchody" value={`${stats.count} · ${Math.round(stats.winRate * 100)} %`} /></span>
+              <div className="hidden w-36 2xl:block">
                 <div className={`flex justify-between text-[10px] font-bold uppercase tracking-wider ${muted}`}><span>Denní stop</span><span>{fmtR(Math.min(0, stats.totalR)).replace(' R', '')} / {DAILY_STOP_R} R</span></div>
                 <div className={`mt-1 h-1.5 overflow-hidden rounded-full ${light ? 'bg-slate-900/10' : 'bg-white/10'}`}>
                   <div className="h-full rounded-full bg-gradient-to-r from-amber-400 to-rose-500 transition-[width] duration-500" style={{ width: `${Math.min(100, (Math.max(0, -stats.totalR) / -DAILY_STOP_R) * 100)}%` }} />
                 </div>
               </div>
             </div>
-            <div className="ml-auto flex items-center gap-1.5 xl:ml-0">
+            <div className="ml-auto flex shrink-0 items-center gap-1.5 lg:ml-0">
               <span className="hidden md:inline-flex"><GlassPopover>
                 <GlassPopoverTrigger className="!h-8 !px-3" aria-label="Klávesové zkratky"><Keyboard className="size-4" /></GlassPopoverTrigger>
                 <GlassPopoverContent side="bottom" align="end" className="w-80">
@@ -321,10 +330,7 @@ function App() {
 
         {/* ── Graf ────────────────────────────────────────────────────── */}
         <section className={`chart-card relative flex h-[68dvh] min-w-0 flex-none lg:flex-1 flex-col overflow-hidden lg:h-auto ${light ? 'chart-card-light' : ''}`}>
-          <ChartToolbar light={light} tf={tf} setTf={setTf} indCount={indicators.length} onIndicators={() => setIndOpen(true)} onTemplate={applyTemplate}
-            overlays={overlays} setOverlays={setOverlays} lens={lens} setLens={setLens} onFit={() => chartRef.current?.fit()}
-            onSnap={() => { chartRef.current?.snapshot(); toast.success('Snímek grafu uložen k obchodu', { description: 'Jen náhled: nic se nezapsalo.' }); }}
-            panel={panel} setPanel={setPanel} wide={wide} unread={mentor.unread} />
+          {!wide && toolbar}
           <div className={`relative min-h-0 flex-1 ${picking ? 'astra-picking' : ''}`}
             onClickCapture={e => { if (!picking) return; const h = hoverRef.current; if (h) { e.stopPropagation(); setAttach(h.bar); setPicking(false); setTab('astra'); setPanel(true); } }}>
             <ReplayChart replay={replay} tf={tfNum} overlays={overlays} indicators={indicators} light={light} lens={lens} drawEngine={drawEngine}
@@ -334,9 +340,7 @@ function App() {
                 onToggle={name => setIndicators(l => l.map(i => (i.name === name ? { ...i, hidden: !i.hidden } : i)))}
                 onRemove={name => setIndicators(l => l.filter(i => i.name !== name))}
                 onParams={(name, p) => setIndicators(l => l.map(i => (i.name === name ? { ...i, params: { ...i.params, ...p } } : i)))}
-                indicators={indicators}>
-                <QuickTrade price={replay.price} qty={ticket.qty} setQty={q => setTicket(t => ({ ...t, qty: q }))} onBuy={() => submit('long', 'market')} onSell={() => submit('short', 'market')} disabled={!!replay.position || replay.locked || cooling} />
-              </Legend>
+                indicators={indicators} />
               {ticket.type !== 'market' && !replay.position && (
                 <div className="pointer-events-none absolute left-1/2 top-3 z-10 -translate-x-1/2">
                   <div className="pick-hint rounded-full px-3 py-1.5 text-[12px] font-semibold">Klikni do grafu: cena {ticket.type === 'limit' ? 'limitu' : 'stopu'}</div>
@@ -475,15 +479,15 @@ function DrawRail({ tool, onTool, light, locked, onLock, onClear, onEraser }: {
 }
 
 // ── Lišta nad grafem ────────────────────────────────────────────────────────
-function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide, unread }: {
+function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, overlays, setOverlays, lens, setLens, onFit, onSnap, panel, setPanel, wide, unread, inline }: {
   light: boolean; tf: string; setTf: (t: string) => void; indCount: number; onIndicators: () => void; onTemplate: (id: string) => void;
   overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void; lens: boolean; setLens: (f: (v: boolean) => boolean) => void;
-  onFit: () => void; onSnap: () => void; panel: boolean; setPanel: (f: (v: boolean) => boolean) => void; wide: boolean; unread: number;
+  onFit: () => void; onSnap: () => void; panel: boolean; setPanel: (f: (v: boolean) => boolean) => void; wide: boolean; unread: number; inline: boolean;
 }) {
   const quick = ['1', '5', '15'];
   const sep = <div className="mx-0.5 h-5 w-px shrink-0 bg-current opacity-15" />;
   return (
-    <div className={`chart-toolbar relative z-20 flex h-12 shrink-0 items-center gap-1.5 overflow-x-auto px-2 ${light ? 'chart-toolbar-light' : ''}`}>
+    <div className={`chart-toolbar relative z-20 flex items-center gap-1.5 overflow-x-auto ${inline ? 'min-w-0 flex-1 !shadow-none' : `h-12 shrink-0 px-2 ${light ? 'chart-toolbar-light' : ''}`}`}>
       <GlassMenu>
         <GlassMenuTrigger aria-label="Instrument" className="!h-8 !px-3 text-[13px] font-bold">MNQ<ChevronDown className="size-3.5 opacity-60" /></GlassMenuTrigger>
         <GlassMenuContent align="start" className="min-w-64">
@@ -540,10 +544,10 @@ function ChartToolbar({ light, tf, setTf, indCount, onIndicators, onTemplate, ov
 }
 
 // ── Hlavička grafu: stejná jako v appce (CandleKitTradeChart) ───────────────
-function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays, onToggle, onRemove, onParams, children }: {
+function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays, onToggle, onRemove, onParams }: {
   bar: Bar; prev: Bar | null; tf: string; rows: LegendRow[]; light: boolean; indicators: ActiveInd[];
   overlays: Overlays; setOverlays: (f: (o: Overlays) => Overlays) => void;
-  onToggle: (n: string) => void; onRemove: (n: string) => void; onParams: (n: string, p: Record<string, unknown>) => void; children?: ReactNode;
+  onToggle: (n: string) => void; onRemove: (n: string) => void; onParams: (n: string, p: Record<string, unknown>) => void;
 }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -589,7 +593,6 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
             <span className={chg > 0 ? 'text-emerald-500' : chg < 0 ? 'text-rose-500' : muted}>{sign}{num(Math.abs(chg))} ({sign}{Math.abs((chg / (prev?.close ?? bar.open)) * 100).toFixed(2)}%)</span>
           </div>
         </div>
-        <span className="contents max-sm:hidden">{children}</span>
       </div>
       <div ref={box} className="absolute left-2 top-11 z-30 text-[9px]">
         <button type="button" onClick={() => setOpen(v => !v)} aria-label="Zobrazit aktivní indikátory" aria-expanded={open}
@@ -635,24 +638,6 @@ function Legend({ bar, prev, tf, rows, light, indicators, overlays, setOverlays,
         )}
       </div>
     </>
-  );
-}
-
-function QuickTrade({ price, qty, setQty, onBuy, onSell, disabled }: { price: number; qty: number; setQty: (q: number) => void; onBuy: () => void; onSell: () => void; disabled: boolean }) {
-  return (
-    <div className="pointer-events-auto flex items-center gap-1">
-      <GlassButton material="tinted" size="sm" disabled={disabled} onClick={onSell} className="!h-8 !px-3 bg-rose-500 text-white">
-        <span className="flex flex-col items-start leading-none"><span className="text-[9px] font-bold uppercase opacity-80">Sell</span><span className="font-mono text-[12px] font-bold">{fmtPrice(price)}</span></span>
-      </GlassButton>
-      <GlassButtonGroup aria-label="Kontrakty" size="sm" material="clear">
-        <GlassButtonGroupItem aria-label="Méně kontraktů" onClick={() => setQty(Math.max(1, qty - 1))} className="!px-2">−</GlassButtonGroupItem>
-        <GlassButtonGroupText className="w-6 justify-center font-mono font-bold">{qty}</GlassButtonGroupText>
-        <GlassButtonGroupItem aria-label="Víc kontraktů" onClick={() => setQty(Math.min(10, qty + 1))} className="!px-2">+</GlassButtonGroupItem>
-      </GlassButtonGroup>
-      <GlassButton material="tinted" size="sm" disabled={disabled} onClick={onBuy} className="!h-8 !px-3 bg-emerald-500 text-white">
-        <span className="flex flex-col items-start leading-none"><span className="text-[9px] font-bold uppercase opacity-80">Buy</span><span className="font-mono text-[12px] font-bold">{fmtPrice(price)}</span></span>
-      </GlassButton>
-    </div>
   );
 }
 
