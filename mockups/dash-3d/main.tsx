@@ -2,22 +2,23 @@
 // Samostatná stránka s vymyšlenými daty, appka ji nepoužívá.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ArrowLeft, ArrowRight, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, History, LayoutDashboard, Microscope, Moon, NotebookPen, RadioTower, Sun, X } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Box, Bot, Check, ChevronDown, ChevronLeft, ChevronRight, History, LayoutDashboard, Microscope, Moon, NotebookPen, RadioTower, Sun, X } from 'lucide-react';
 import { GlassTabs } from '../../components/liquid-glass/glass-tabs';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { GlassMenu, GlassMenuContent, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuTrigger } from '../../components/liquid-glass/glass-menu';
+import { Switch } from '../../components/liquid-glass/controls/Switch';
 import { turnTheme, warmThemeTurn } from '../../components/at-glass/themeTurn';
 import { ACCOUNTS, DAYS, MONTHS, SETUPS, SLOTS, TRADES, candles, clock, fmt, nTrades, stats, val, type Stats, type Trade, type Unit } from './data';
 import { CubeScene, type View } from './scene';
 import './dash.css';
 
 type Period = 'w' | 'm' | 'q' | 'y';
-type Metric = 'rate' | 'pf' | 'win' | 'loss' | 'dd' | 'streak' | 'off';
+/** Co je právě rozsvícené: kterékoli číslo, setup, hodina nebo den. */
+type Focus = { id: string; label: string; ts: (all: Trade[], s: Stats) => Trade[] };
 const PERIODS: Record<Period, { from: number; label: string; name: string }> = {
   w: { from: Date.UTC(2026, 11, 21), label: 'Týden', name: 'Tento týden' }, m: { from: Date.UTC(2026, 11, 1), label: 'Měsíc', name: 'Prosinec 2026' },
   q: { from: Date.UTC(2026, 9, 1), label: '3 měsíce', name: 'Říjen až prosinec 2026' }, y: { from: 0, label: 'Rok', name: 'Rok 2026' },
 };
-const NAMES: Record<Metric, string> = { rate: 'Ziskové obchody', pf: 'Ziskové obchody', win: 'Ziskové obchody', loss: 'Ztrátové obchody', dd: 'Nejhorší propad', streak: 'Nejdelší série ztrát', off: 'Mimo plán' };
 const NONE = new Set<number>();
 const REDUCED = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const pct = (v: number) => `${Math.round(v * 100)} %`;
@@ -80,59 +81,88 @@ function MiniChart({ t }: { t: Trade }) {
   );
 }
 
+
+/** Křivka nebo propad jako malá výplň v kartě. */
+function Spark({ values, kind }: { values: number[]; kind: 'up' | 'down' }) {
+  const hi = Math.max(0, ...values), lo = Math.min(0, ...values), span = hi - lo || 1, n = Math.max(1, values.length - 1);
+  const p = values.map((v, i) => `${((i / n) * 100).toFixed(2)},${(2 + ((hi - v) / span) * 36).toFixed(2)}`), zero = 2 + (hi / span) * 36;
+  return <svg className={`spark ${kind}`} viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden><path className="fill" d={`M0,${zero}L${p.join('L')}L100,${zero}Z`} /><path className="line" d={`M${p.join('L')}`} /></svg>;
+}
+/** Dvě hodnoty proti sobě v jednom pruhu. */
+const Split = ({ a, b }: { a: number; b: number }) => !a && !b ? null : <span className="split" aria-hidden><i className="a" style={{ flexGrow: a || 0.001 }} /><i className="b" style={{ flexGrow: b || 0.001 }} /></span>;
+
+const EMPTY = <p className="empty">Žádný obchod v tomhle období.</p>;
+function Widget({ title, onOpen, children, className = '', extra }: { title: string; onOpen?: () => void; children: ReactNode; className?: string; extra?: ReactNode }) {
+  return <section className={`card ${className}`} aria-label={title}><header><h2>{title}</h2>{extra}{onOpen && <button type="button" className="to3d" onClick={onOpen} aria-label={`${title}: ukázat v kostkách`} title="Ukázat v kostkách"><Box /></button>}</header>{children}</section>;
+}
+
 function App() {
   const q = useMemo(() => new URLSearchParams(location.search), []);
   const [view, setView] = useState<View>((q.get('view') as View) || 'curve'), [period, setPeriod] = useState<Period>((q.get('period') as Period) || 'y'), [unit, setUnit] = useState<Unit>(q.get('unit') === 'r' ? 'r' : 'usd');
-  const [account, setAccount] = useState('all'), [metric, setMetric] = useState<Metric | null>((q.get('metric') as Metric) || null), [without, setWithout] = useState(q.has('without')), [month, setMonth] = useState(11);
+  const [account, setAccount] = useState('all'), [focus, setFocus] = useState<Focus | null>(null), [without, setWithout] = useState(q.has('without')), [month, setMonth] = useState(11);
   const [open, setOpen] = useState<{ day?: string; trade?: number } | null>(q.has('trade') ? { trade: Number(q.get('trade')) } : null), [theme, setTheme] = useState<'dark' | 'light'>(document.documentElement.classList.contains('light-theme') ? 'light' : 'dark');
-  const [rules, setRules] = useState([true, false, false]), [page, setPage] = useState('dash'), [tip, setTip] = useState<{ t: Trade; x: number; y: number } | null>(null), [wide, setWide] = useState(innerWidth >= 1000);
-  const host = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), labels = useRef<HTMLDivElement>(null), scene = useRef<CubeScene | null>(null), [broken, setBroken] = useState(false);
+  const [rules, setRules] = useState([true, false, false]), [page, setPage] = useState('dash'), [tip, setTip] = useState<{ t: Trade; x: number; y: number } | null>(null), [broken, setBroken] = useState(false);
+  const host = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), labels = useRef<HTMLDivElement>(null), stage = useRef<HTMLElement>(null), scene = useRef<CubeScene | null>(null);
   const light = theme === 'light';
-  useEffect(() => { const f = () => setWide(innerWidth >= 1000); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []);
 
   const shown = useMemo(() => TRADES.filter(t => t.day >= PERIODS[period].from && (account === 'all' || t.account === account)), [period, account]);
   const all = useMemo(() => stats(shown, unit), [shown, unit]);
-  const removed = useMemo(() => (without ? new Set(all.off.map(t => t.id)) : NONE), [without, shown]); // eslint-disable-line react-hooks/exhaustive-deps
-  const kept = useMemo(() => shown.filter(t => !removed.has(t.id)), [shown, removed]), s = useMemo(() => stats(kept, unit), [kept, unit]);
-  const lit = useMemo(() => {
-    if (!metric) return null;
-    const m: Record<Metric, Trade[]> = { rate: s.wins, pf: s.wins, win: s.wins, loss: s.losses, dd: s.ddT, streak: s.streak, off: s.off };
-    return new Set(m[metric].map(t => t.id));
-  }, [metric, s]);
+  const removed = useMemo(() => (without ? new Set(shown.filter(t => t.off).map(t => t.id)) : NONE), [without, shown]);
+  const kept = useMemo(() => shown.filter(t => !removed.has(t.id)), [shown, removed]), s = useMemo(() => stats(kept, unit), [kept, unit]), sr = useMemo(() => stats(kept, 'r'), [kept]);
+  const lit = useMemo(() => (open?.day ? new Set(kept.filter(t => t.key === open.day).map(t => t.id)) : focus ? new Set(focus.ts(kept, s).map(t => t.id)) : null), [focus, open, kept, s]);
   const months = useMemo(() => [...new Set(shown.map(t => t.m))], [shown]), selected = open?.trade ?? null, trade = selected === null ? null : TRADES[selected];
-  useEffect(() => { if (months.length && !months.includes(month)) setMonth(months[months.length - 1]); }, [months, month]);
+  useEffect(() => { if (!months.includes(month)) setMonth(months[months.length - 1] ?? 11); }, [months, month]);
   useEffect(() => { if (trade && !kept.includes(trade)) setOpen(null); }, [kept, trade]);
-  useEffect(() => { if (trade && view === 'calendar') setMonth(trade.m); }, [trade, view]);
+  useEffect(() => { if (trade) setMonth(trade.m); }, [trade]);
 
-  const choose = (m: Metric) => { setOpen(null); setMetric(x => (x === m ? null : m)); };
-  const openTrade = (t: Trade) => { setTip(null); setOpen({ trade: t.id }); };
+  const light1 = (f: Focus) => { setOpen(null); setFocus(x => (x?.id === f.id ? null : f)); };
+  const show = (v: View) => { setView(v); setTip(null); if (innerWidth < 1100) stage.current?.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'start' }); };
+  const openTrade = (t: Trade) => { setTip(null); setFocus(null); setOpen({ trade: t.id }); };
+  const openDay = (day: string) => { setTip(null); setFocus(null); setOpen(o => (o?.day === day ? null : { day })); };
   const go = (d: number) => { const i = trade ? kept.indexOf(trade) + d : d > 0 ? 0 : kept.length - 1; if (kept[i]) openTrade(kept[i]); };
-  const live = useRef({ go, openTrade }); live.current = { go, openTrade };
+  const live = useRef({ openTrade, openDay }); live.current = { openTrade, openDay };
 
   useEffect(() => {
     let c: CubeScene;
     try { c = new CubeScene(host.current!, canvas.current!, labels.current!); } catch { setBroken(true); return; }
-    c.onHover = (t, x, y) => setTip(t ? { t, x, y } : null); c.onPick = t => live.current.openTrade(t); c.onDay = day => { setTip(null); setOpen({ day }); };
+    c.onHover = (t, x, y) => setTip(t ? { t, x, y } : null); c.onPick = t => live.current.openTrade(t); c.onDay = day => live.current.openDay(day);
     scene.current = c; (window as unknown as { cubes: CubeScene }).cubes = c;
     return () => { c.dispose(); scene.current = null; };
   }, []);
   const lightRef = useRef(light);
   useEffect(() => {
-    scene.current?.set({ view, unit, shown, removed, lit, month, selected, light, padRight: open && wide ? 372 : 0 });
+    scene.current?.set({ view, unit, shown, removed, lit, month, selected, light, padRight: 0 });
     if (lightRef.current !== light) { lightRef.current = light; scene.current?.now(); }
-  }, [view, unit, shown, removed, lit, month, selected, light, open, wide]);
+  }, [view, unit, shown, removed, lit, month, selected, light]);
   useEffect(() => {
-    const f = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(null); setMetric(null); } };
+    const f = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(null); setFocus(null); } };
     addEventListener('keydown', f); return () => removeEventListener('keydown', f);
   }, []);
 
   const apply = (t: string) => { document.documentElement.classList.toggle('light-theme', t === 'light'); setTheme(t === 'light' ? 'light' : 'dark'); };
-  const lens = light ? 'hl-light' : 'hl-dark', per = PERIODS[period], money = useMemo(() => (v: number) => fmt(v, unit), [unit]);
-  const row = (id: Metric, name: string, value: ReactNode, n: number) => (
-    <button key={id} type="button" className="metric" aria-pressed={metric === id} onClick={() => choose(id)} disabled={!n}><span>{name}</span><b>{value}</b></button>
+  const lens = light ? 'hl-light' : 'hl-dark', money = useMemo(() => (v: number) => fmt(v, unit), [unit]);
+  const curve = useMemo(() => { let c = 0; return [0, ...kept.map(t => (c += val(t, unit)))]; }, [kept, unit]);
+  const under = useMemo(() => { let c = 0, p = 0; return [0, ...kept.map(t => { c += val(t, unit); p = Math.max(p, c); return c - p; })]; }, [kept, unit]);
+  const sumOf = (a: Trade[]) => a.reduce((x, t) => x + val(t, unit), 0), date = (t: Trade) => `${t.d}. ${t.m + 1}.`;
+  const kpi = (f: Focus | null, name: string, value: number, format: (v: number) => string, sub: ReactNode, viz: ReactNode, cls = '') => (
+    <button type="button" className={`card kpi ${cls}`} aria-pressed={!!f && focus?.id === f.id} onClick={() => (f ? light1(f) : (setOpen(null), setFocus(null)))}><span className="name">{name}</span><strong>{s.n ? <Count value={value} format={format} /> : <span className="none">bez dat</span>}</strong>{s.n > 0 && <><span className="subline">{sub}</span>{viz}</>}</button>
   );
-  const dayTrades = open?.day ? kept.filter(t => t.key === open.day) : [], first = dayTrades[0], daySum = dayTrades.reduce((a, t) => a + val(t, unit), 0);
-  const offLine = !all.off.length ? 'V tomhle období jsi neudělal jediný obchod mimo plán. Přesně takhle.' : without ? `Tohle je ten samý účet bez ${all.off.length === 1 ? 'jednoho obchodu' : `${all.off.length} obchodů`} mimo plán.` : all.offSum < 0 ? `Mimo plán: ${nTrades(all.off.length)}, dohromady ${fmt(all.offSum, unit)}. Odeber je a koukni, co by zbylo.` : `Mimo plán ti to tentokrát vyšlo ${fmt(all.offSum, unit)}. Štěstí, ne systém.`;
+
+  const setups = useMemo(() => SETUPS.map(k => { const ts = kept.filter(t => t.setup === k); return { k, ts, v: ts.reduce((x, t) => x + val(t, unit), 0), rate: ts.length ? ts.filter(t => t.r > 0).length / ts.length : 0 }; }).filter(x => x.ts.length).sort((a, b) => b.v - a.v), [kept, unit]);
+  const hours = useMemo(() => SLOTS.map(k => { const ts = kept.filter(t => t.min >= k && t.min < k + 30); return { k, ts, v: ts.reduce((x, t) => x + val(t, unit), 0) }; }), [kept, unit]);
+  const sMax = Math.max(1e-6, ...setups.map(x => Math.abs(x.v))), hMax = Math.max(1e-6, ...hours.map(x => Math.abs(x.v)));
+  const days = useMemo(() => {
+    const lead = (new Date(Date.UTC(2026, month, 1)).getUTCDay() + 6) % 7, n = new Date(Date.UTC(2026, month + 1, 0)).getUTCDate(), out: ({ d: number; ts: Trade[]; v: number } | null)[] = [];
+    if (lead < 5) for (let i = 0; i < lead; i++) out.push(null);
+    for (let d = 1; d <= n; d++) if ((lead + d - 1) % 7 < 5) { const ts = kept.filter(t => t.m === month && t.d === d); out.push({ d, ts, v: ts.reduce((x, t) => x + val(t, unit), 0) }); }
+    return out;
+  }, [kept, month, unit]);
+  const dMax = Math.max(1e-6, ...days.map(d => Math.abs(d?.v ?? 0)));
+  const monthNav = (
+    <div className="months"><button type="button" aria-label="Předchozí měsíc" disabled={months.indexOf(month) <= 0} onClick={() => { setOpen(null); setMonth(months[months.indexOf(month) - 1]); }}><ChevronLeft /></button><span>{upper(MONTHS[month])}</span><button type="button" aria-label="Další měsíc" disabled={months.indexOf(month) >= months.length - 1} onClick={() => { setOpen(null); setMonth(months[months.indexOf(month) + 1]); }}><ChevronRight /></button></div>
+  );
+  const dayTrades = open?.day ? kept.filter(t => t.key === open.day) : [], first = dayTrades[0], shownDay = trade ?? first;
+  const astra = !all.off.length ? 'Ani jeden obchod mimo plán. Přesně takhle.' : without ? 'Ten samý účet, jen bez obchodů mimo plán.' : all.offSum < 0 ? `Obchody mimo plán tě stály ${fmt(-all.offSum, unit, false)}.` : 'Mimo plán to tentokrát vyšlo. Štěstí, ne systém.';
 
   return (
     <div className="dash">
@@ -147,76 +177,80 @@ function App() {
           </GlassMenuContent>
         </GlassMenu>
         <span className="sample">Ukázková data</span>
-        <div className="period"><GlassTabs aria-label="Období" size="lg" value={period} onValueChange={v => { setOpen(null); setPeriod(v as Period); }} highlightClassName={lens} options={(Object.keys(PERIODS) as Period[]).map(k => ({ value: k, label: PERIODS[k].label }))} /></div>
-        <div className="unit"><GlassTabs aria-label="Jednotka" size="lg" value={unit} onValueChange={v => setUnit(v as Unit)} highlightClassName={lens} options={[{ value: 'usd', label: '$', 'aria-label': 'Dolary' }, { value: 'r', label: 'R', 'aria-label': 'Násobky rizika' }]} /></div>
+        <div className="period"><GlassTabs aria-label="Období" size="md" value={period} onValueChange={v => { setOpen(null); setPeriod(v as Period); }} highlightClassName={lens} options={(Object.keys(PERIODS) as Period[]).map(k => ({ value: k, label: PERIODS[k].label }))} /></div>
+        <div className="unit"><GlassTabs aria-label="Jednotka" size="md" value={unit} onValueChange={v => setUnit(v as Unit)} highlightClassName={lens} options={[{ value: 'usd', label: '$', 'aria-label': 'Dolary' }, { value: 'r', label: 'R', 'aria-label': 'Násobky rizika' }]} /></div>
         <GlassButton key={theme} aria-label={light ? 'Tmavý vzhled' : 'Světlý vzhled'} className="theme-btn" icon={light ? <Moon /> : <Sun />} onPointerEnter={warmThemeTurn} onClick={e => turnTheme(light ? 'dark' : 'light', e.currentTarget, apply)} />
       </header>
 
       <main className="grid">
-        <section className="sum" aria-label="Souhrn">
-          <h1>{per.name}{without ? ', jen podle plánu' : ''}</h1>
-          <p className={`big ${tone(s.sum)}`}><Count value={s.sum} format={money} /></p>
-          <p className="under">{s.days} {s.days === 1 ? 'den' : s.days > 1 && s.days < 5 ? 'dny' : 'dní'}, {nTrades(s.n)}</p>
-        </section>
-
-        <section className="metrics" aria-label="Čísla, kliknutím rozsvítíš jejich obchody">
-          {row('rate', 'Úspěšnost', pct(s.rate), s.wins.length)}
-          {row('pf', 'Profit factor', s.pf ? dec(s.pf) : 'nejde spočítat', s.wins.length)}
-          {row('win', 'Průměrná výhra', fmt(s.avgW, unit), s.wins.length)}
-          {row('loss', 'Průměrná ztráta', fmt(s.avgL, unit), s.losses.length)}
-          {row('dd', 'Nejhorší propad', fmt(-s.dd, unit), s.ddT.length)}
-          {row('streak', 'Nejdelší série ztrát', s.streak.length, s.streak.length)}
-          <div className="offrow">
-            <button type="button" className="metric" aria-pressed={metric === 'off'} disabled={without || !all.off.length} onClick={() => choose('off')}><span>Mimo plán</span><b>{fmt(all.offSum, unit)}</b></button>
-            <GlassButton size="sm" className="off-btn" disabled={!all.off.length} onClick={() => { setOpen(null); if (metric === 'off') setMetric(null); setWithout(w => !w); }}>{without ? 'Vrátit' : 'Odebrat'}</GlassButton>
+        <h1 className="sr-only">Dashboard, {PERIODS[period].name}</h1>
+        <div className="kpis">
+          {kpi(null, `Čistý zisk, ${PERIODS[period].name.toLowerCase()}`, s.sum, money, `${nTrades(s.n)}, ${s.days} ${s.days === 1 ? 'den' : s.days > 1 && s.days < 5 ? 'dny' : 'dní'}`, <Spark values={curve} kind={s.sum < 0 ? 'down' : 'up'} />, `net ${tone(s.sum)}`)}
+          {kpi({ id: 'rate', label: 'Ziskové obchody', ts: (_, x) => x.wins }, 'Úspěšnost', s.rate * 100, v => `${Math.round(v)} %`, `${s.wins.length} zisk, ${s.losses.length} ztráta`, <Split a={s.wins.length} b={s.losses.length} />)}
+          {kpi({ id: 'pf', label: 'Ztrátové obchody', ts: (_, x) => x.losses }, 'Profit factor', s.pf, dec, `${fmt(s.avgW * s.wins.length, unit, false)} proti ${fmt(-s.avgL * s.losses.length, unit, false)}`, <Split a={s.avgW * s.wins.length} b={-s.avgL * s.losses.length} />)}
+          {kpi({ id: 'big', label: 'Obchody nad 2 R', ts: a => a.filter(t => t.r >= 2) }, 'Průměr na obchod', s.n ? sr.sum / s.n : 0, v => `${v < 0 ? '−' : '+'}${dec(Math.abs(v))} R`, `výhra ${dec(sr.avgW)}, ztráta ${dec(-sr.avgL)}`, <Split a={sr.avgW} b={-sr.avgL} />)}
+          {kpi({ id: 'dd', label: 'Nejhorší propad', ts: (_, x) => x.ddT }, 'Nejhorší propad', -s.dd, money, s.ddT.length ? `${date(s.ddT[0])} až ${date(s.ddT[s.ddT.length - 1])}` : 'žádný', <Spark values={under} kind="down" />)}
+          <div className="card kpi off" data-on={focus?.id === 'off' || undefined}>
+            <button type="button" className="hit" aria-label="Rozsvítit obchody mimo plán" aria-pressed={focus?.id === 'off'} disabled={without || !all.off.length} onClick={() => light1({ id: 'off', label: 'Mimo plán', ts: a => a.filter(t => t.off) })} />
+            <span className="name">Mimo plán, {nTrades(all.off.length)}</span><strong><Count value={all.offSum} format={money} /></strong>
+            <span className="sw"><Switch size="sm" theme={theme} checked={without} color={light ? '#0a7d56' : '#1f9e76'} disabled={!all.off.length} label="Bez nich" onChange={v => { setOpen(null); setFocus(null); setWithout(v); }} /></span>
           </div>
-        </section>
+        </div>
 
-        <section className="stage" aria-label="Obchody">
+        <section className="card stage" aria-label="Obchody v kostkách" ref={stage}>
           <div className="stage-top">
-            <div className="tabs-scroll"><GlassTabs aria-label="Zobrazení" size="lg" value={view} onValueChange={v => { setView(v as View); setTip(null); setOpen(o => (o?.day ? null : o)); }} highlightClassName={lens}
+            <div className="tabs-scroll"><GlassTabs aria-label="Zobrazení" size="md" value={view} onValueChange={v => { setView(v as View); setTip(null); }} highlightClassName={lens}
               options={[{ value: 'curve', label: 'Křivka' }, { value: 'calendar', label: 'Kalendář' }, { value: 'hours', label: 'Hodiny' }, { value: 'setups', label: 'Setupy' }, { value: 'r', label: 'Výsledky' }]} /></div>
-            <p className="insight">{metric && lit ? <>{NAMES[metric]}: svítí {nTrades(lit.size)}. <button type="button" onClick={() => setMetric(null)}>Zrušit</button></> : insight(view, kept, s, unit, month)}</p>
+            {view === 'calendar' ? monthNav : null}
+            <p className="insight">{focus && lit ? <><b>{focus.label}</b>, {nTrades(lit.size)} <button type="button" onClick={() => setFocus(null)}>Zrušit</button></> : insight(view, kept, s, unit, month)}</p>
           </div>
           <div className="scene" ref={host} tabIndex={0} role="application" aria-label="Kostky obchodů. Šipkami procházíš obchody." onKeyDown={e => { if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); go(e.key === 'ArrowRight' ? 1 : -1); } }}>
             <canvas ref={canvas} /><div className="labels" ref={labels} aria-hidden />
-            {broken && <p className="broken">Tenhle prohlížeč neumí zobrazit 3D. Čísla vlevo platí dál.</p>}
-            {tip && <div className="tip" style={{ left: Math.min(Math.max(tip.x, 90), (host.current?.clientWidth ?? 0) - 90), top: tip.y }}><b className={tone(tip.t.r)}>{fmt(val(tip.t, unit), unit)}</b><span>{tip.t.d}. {tip.t.m + 1}. v {clock(tip.t.min)}</span><span>{tip.t.setup}</span></div>}
+            {broken && <p className="broken">Tenhle prohlížeč neumí zobrazit 3D. Ostatní widgety fungují dál.</p>}
+            {tip && <div className="tip" style={{ left: Math.min(Math.max(tip.x, 100), (host.current?.clientWidth ?? 0) - 100), top: Math.max(tip.y, 56) }}><b className={tone(tip.t.r)}>{fmt(val(tip.t, unit), unit)}</b><span>{date(tip.t)} v {clock(tip.t.min)}</span><span>{tip.t.setup}</span></div>}
           </div>
-          {view === 'calendar' && (
-            <div className="months"><GlassButton aria-label="Předchozí měsíc" className="ico" icon={<ChevronLeft />} disabled={months.indexOf(month) <= 0} onClick={() => { setOpen(null); setMonth(months[months.indexOf(month) - 1]); }} /><span>{upper(MONTHS[month])}</span><GlassButton aria-label="Další měsíc" className="ico" icon={<ChevronRight />} disabled={months.indexOf(month) >= months.length - 1} onClick={() => { setOpen(null); setMonth(months[months.indexOf(month) + 1]); }} /></div>
-          )}
-          {open && (trade || first) && (
-            <aside className="card" key={open.day ?? 'trade'} aria-label={trade ? 'Detail obchodu' : 'Obchody dne'}>
-              <div className="card-top">
-                <h2>{upper(DAYS[(trade ?? first).wd])} {(trade ?? first).d}. {(trade ?? first).m + 1}.{trade ? ` v ${clock(trade.min)}` : ''}</h2>
-                <button type="button" className="x" aria-label="Zavřít" onClick={() => setOpen(null)}><X /></button>
-              </div>
+        </section>
+
+        <div className="side">
+          {open && shownDay ? (
+            <aside className="card detail" key={open.day ?? 'trade'} aria-label={trade ? 'Detail obchodu' : 'Obchody dne'}>
+              <header><h2>{upper(DAYS[shownDay.wd])} {date(shownDay)}{trade ? ` v ${clock(trade.min)}` : ''}</h2><button type="button" className="to3d" aria-label="Zavřít" onClick={() => setOpen(null)}><X /></button></header>
               {trade ? <>
-                <p className={`res ${tone(trade.r)}`}>{fmt(trade.usd, 'usd')}<small>{fmt(trade.r, 'r')}</small></p>
+                <p className="res"><b className={tone(trade.r)}>{fmt(trade.usd, 'usd')}</b><span>{fmt(trade.r, 'r')}</span>{trade.off && <em>Mimo plán</em>}</p>
                 <MiniChart t={trade} />
-                <p className="facts">{trade.side === 'long' ? 'Long' : 'Short'}, {trade.setup}, {trade.hold} min, {ACCOUNTS.find(a => a.id === trade.account)!.name}{trade.off && <em>Mimo plán</em>}</p>
+                <dl><div><dt>Směr</dt><dd>{trade.side === 'long' ? 'Long' : 'Short'}</dd></div><div><dt>Setup</dt><dd>{trade.setup}</dd></div><div><dt>Trvání</dt><dd>{trade.hold} min</dd></div><div><dt>Účet</dt><dd>{ACCOUNTS.find(a => a.id === trade.account)!.name}</dd></div></dl>
                 <p className="note">{trade.note}</p>
                 <div className="nav"><button type="button" onClick={() => go(-1)} disabled={kept.indexOf(trade) <= 0}><ArrowLeft />Předchozí</button><button type="button" onClick={() => go(1)} disabled={kept.indexOf(trade) >= kept.length - 1}>Další<ArrowRight /></button></div>
               </> : <>
-                <p className={`res ${tone(daySum)}`}>{fmt(daySum, unit)}</p>
-                <ul className="list">{dayTrades.map(t => <li key={t.id}><button type="button" onClick={() => openTrade(t)}><i>{clock(t.min)}</i><span>{t.setup}{t.off && <em>Mimo plán</em>}</span><b className={tone(t.r)}>{fmt(val(t, unit), unit)}</b></button></li>)}</ul>
+                <p className="res"><b className={tone(sumOf(dayTrades))}>{fmt(sumOf(dayTrades), unit)}</b><span>{nTrades(dayTrades.length)}</span></p>
+                <ul className="rows">{dayTrades.map(t => <li key={t.id}><button type="button" onClick={() => openTrade(t)}><span className="when">{clock(t.min)}</span><span>{t.setup}{t.off && <em>Mimo plán</em>}</span><b className={tone(t.r)}>{fmt(val(t, unit), unit)}</b></button></li>)}</ul>
               </>}
             </aside>
-          )}
-        </section>
+          ) : <>
+            <Widget title="Rezerva do limitu ztráty">
+              {ACCOUNTS.map(a => <button type="button" key={a.id} className="acc" aria-pressed={account === a.id} onClick={() => setAccount(x => (x === a.id ? 'all' : a.id))}><span>{a.name}</span><b>{fmt(a.room, 'usd', false)}</b><i className={a.room / a.max < 0.35 ? 'low' : ''}><u style={{ width: `${(a.room / a.max) * 100}%` }} /></i></button>)}
+            </Widget>
+            <Widget title="Dnešní pravidla" className="grow" extra={<span className="count">{rules.filter(Boolean).length} ze 3</span>}>
+              {['Nejvýš dva obchody', 'Po ztrátě 15 minut bez grafu', 'Bez změny struktury nevstupuju'].map((r, i) => <button type="button" role="checkbox" aria-checked={rules[i]} key={r} className="rule" onClick={() => setRules(x => x.map((v, j) => (j === i ? !v : v)))}><span className="tick"><Check /></span>{r}</button>)}
+              <p className="note astra" key={astra}>{astra}</p>
+            </Widget>
+          </>}
+        </div>
 
-        <section className="strip" aria-label="Dnes">
-          <div className="cell accs">
-            <h2>Kolik ještě můžeš ztratit</h2>
-            {ACCOUNTS.map(a => <button type="button" key={a.id} className="acc" aria-pressed={account === a.id} onClick={() => setAccount(x => (x === a.id ? 'all' : a.id))}><span>{a.name}</span><b>{fmt(a.room, 'usd', false)}</b><i className={a.room / a.max < 0.35 ? 'low' : ''}><u style={{ width: `${(a.room / a.max) * 100}%` }} /></i></button>)}
+        <Widget title="Kalendář" className="w-cal" extra={monthNav} onOpen={() => show('calendar')}>
+          <div className="cal">{['po', 'út', 'st', 'čt', 'pá'].map(d => <span key={d} className="dow">{d}</span>)}
+            {days.map((d, i) => d ? <button type="button" key={i} disabled={!d.ts.length} aria-pressed={open?.day === `${month}-${d.d}`} className={`cell ${d.ts.length ? tone(d.v) : ''}`} style={{ '--a': d.ts.length ? 0.14 + 0.5 * (Math.abs(d.v) / dMax) : 0 } as React.CSSProperties} onClick={() => openDay(`${month}-${d.d}`)} aria-label={`${d.d}. ${month + 1}.${d.ts.length ? ` ${fmt(d.v, unit)}` : ''}`}>{d.d}</button> : <span key={i} />)}
           </div>
-          <div className="cell">
-            <h2>Dnešní pravidla</h2>
-            {['Nejvýš dva obchody', 'Po ztrátě 15 minut bez grafu', 'Bez změny struktury nevstupuju'].map((r, i) => <button type="button" role="checkbox" aria-checked={rules[i]} key={r} className="rule" onClick={() => setRules(x => x.map((v, j) => (j === i ? !v : v)))}><span className="tick"><Check /></span>{r}</button>)}
-          </div>
-          <div className="cell astra"><h2>Astra</h2><p key={offLine}>{offLine}</p></div>
-        </section>
+        </Widget>
+        <Widget title="Setupy" onOpen={() => show('setups')}>
+          <div className="setups">{!setups.length && EMPTY}{setups.map(x => <button type="button" key={x.k} aria-pressed={focus?.id === `s-${x.k}`} onClick={() => light1({ id: `s-${x.k}`, label: x.k, ts: a => a.filter(t => t.setup === x.k) })}><span>{x.k}</span><small>{x.ts.length}×, {pct(x.rate)}</small><b className={tone(x.v)}>{fmt(x.v, unit)}</b><i><u className={tone(x.v)} style={{ transform: `scaleX(${Math.abs(x.v) / sMax})` }} /></i></button>)}</div>
+        </Widget>
+        <Widget title="Hodiny" onOpen={() => show('hours')}>
+          <div className="hours">{hours.map(x => <button type="button" key={x.k} disabled={!x.ts.length} aria-label={`Od ${clock(x.k)}: ${fmt(x.v, unit)}`} title={fmt(x.v, unit)} aria-pressed={focus?.id === `h-${x.k}`} onClick={() => light1({ id: `h-${x.k}`, label: `Od ${clock(x.k)} do ${clock(x.k + 30)}`, ts: a => a.filter(t => t.min >= x.k && t.min < x.k + 30) })}><span className="half"><i className="up" style={{ transform: `scaleY(${Math.max(0, x.v) / hMax})` }} /></span><span className="half low"><i className="down" style={{ transform: `scaleY(${Math.max(0, -x.v) / hMax})` }} /></span><span className="hr">{clock(x.k)}</span></button>)}</div>
+        </Widget>
+        <Widget title="Poslední obchody">
+          {!kept.length && EMPTY}<ul className="rows">{kept.slice(-6).reverse().map(t => <li key={t.id}><button type="button" aria-pressed={selected === t.id} onClick={() => openTrade(t)}><span className="when">{date(t)}</span><span>{t.setup}</span><b className={tone(t.r)}>{fmt(val(t, unit), unit)}</b></button></li>)}</ul>
+        </Widget>
       </main>
 
       <nav className="dock" aria-label="Hlavní navigace">

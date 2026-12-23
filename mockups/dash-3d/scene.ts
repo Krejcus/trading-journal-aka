@@ -20,8 +20,8 @@ const REDUCED = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduce
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const ease = (k: number) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
 const COLORS = {
-  dark: { win: '#17b87c', loss: '#ea3350', be: '#7d8188', dim: '#222428', pillar: '#1b1d21', line: '#ffffff', lineA: 0.1, tile: '#101113', tileWin: '#0c211c', tileLoss: '#291218', shadow: 0.6, key: 2.5, fill: 0.7, env: 0.34 },
-  light: { win: '#0fae74', loss: '#ea3a55', be: '#8d939b', dim: '#b9bfc7', pillar: '#c6cbd2', line: '#11151a', lineA: 0.12, tile: '#d9dce1', tileWin: '#a6d8c2', tileLoss: '#eeb4bd', shadow: 0.13, key: 1.9, fill: 1.0, env: 0.42 },
+  dark: { win: '#1f9e76', loss: '#c43f58', be: '#666b74', dim: '#1d2025', pillar: '#30353d', bg: '#0f1114', line: '#ffffff', lineA: 0.07, tile: '#060708', tileWin: '#06130f', tileLoss: '#15090d', shadow: 0.5, key: 2.3, fill: 0.6, env: 0.5 },
+  light: { win: '#199a70', loss: '#cf4660', be: '#9aa1ab', dim: '#c3c8cf', pillar: '#c3c9d1', bg: '#ffffff', line: '#11151a', lineA: 0.09, tile: '#d3d6db', tileWin: '#b4d6c9', tileLoss: '#e6bfc7', shadow: 0.1, key: 1.8, fill: 0.9, env: 0.5 },
 };
 
 export class CubeScene {
@@ -29,14 +29,14 @@ export class CubeScene {
   onPick: (t: Trade) => void = () => {};
   onDay: (key: string) => void = () => {};
   frames = 0;
-  private r: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(20, 1, 1, 400);
+  private r: THREE.WebGLRenderer; private scene = new THREE.Scene(); private cam = new THREE.PerspectiveCamera(9, 1, 1, 600);
   private mesh: THREE.InstancedMesh; private size: THREE.InstancedBufferAttribute; private pillars: THREE.InstancedMesh; private pillarSize: THREE.InstancedBufferAttribute; private tiles: THREE.InstancedMesh; private tileSize: THREE.InstancedBufferAttribute;
   private lines: THREE.LineSegments; private floor: THREE.Mesh; private key = new THREE.DirectionalLight('#fff', 2); private hemi = new THREE.HemisphereLight('#fff', '#667', 1);
   private from = new Float32Array(N * S); private cur = new Float32Array(N * S); private to = new Float32Array(N * S); private delay = new Float32Array(N);
   private t0 = 0; private dur = 1; private bump = 0; private moving = false; private raf = 0; private st: SceneState | null = null; private lay: Layout | null = null;
   private camFrom = [0, 0, 0, 0, 0, 40]; private camCur = [0, 0, 0, 0, 0, 40]; private camTo = [0, 0, 0, 0, 0, 40];
   private tilt = [0, 0]; private tiltTo = [0, 0]; private hover: number | null = null; private hoverDay: string | null = null; private labelEls: HTMLElement[] = [];
-  private W = 1; private H = 1; private ro: ResizeObserver; private first = true; private down: { x: number; y: number } | null = null;
+  private bg = { value: new THREE.Color() }; private W = 1; private H = 1; private ro: ResizeObserver; private first = true; private down: { x: number; y: number } | null = null;
 
   constructor(private host: HTMLElement, private canvas: HTMLCanvasElement, private labels: HTMLElement) {
     this.r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -45,7 +45,7 @@ export class CubeScene {
     const box = (n: number, rough: number, radius: number): [THREE.InstancedMesh, THREE.InstancedBufferAttribute] => {
       const g = new RoundedBoxGeometry(1, 1, 1, 2, 0.25), a = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
       a.setUsage(THREE.DynamicDrawUsage); g.setAttribute('aSize', a);
-      const mat = new THREE.MeshStandardMaterial({ roughness: rough, metalness: 0 }), depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+      const mat = new THREE.MeshStandardMaterial({ roughness: rough, metalness: 0.12 }), depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
       // Hrana má pořád stejné zaoblení, ať je kostka jakkoli vysoká (měřítko matice by ji protáhlo).
       for (const m of [mat, depth]) m.onBeforeCompile = s => {
         s.vertexShader = 'attribute vec3 aSize;\n' + s.vertexShader.replace('#include <begin_vertex>', `float rr = min(${radius.toFixed(3)}, .5 * min(aSize.x, min(aSize.y, aSize.z)));\nvec3 transformed = sign(position) * (aSize * .5 - vec3(rr)) + normalize(position - sign(position) * .25) * rr;`);
@@ -54,9 +54,16 @@ export class CubeScene {
       mesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3);
       mesh.instanceColor.array.fill(1); return [mesh, a];
     };
-    [this.mesh, this.size] = box(N, 0.52, 0.055); this.mesh.castShadow = this.mesh.receiveShadow = true;
-    [this.pillars, this.pillarSize] = box(N, 0.85, 0.02); this.pillars.castShadow = this.pillars.receiveShadow = true;
-    [this.tiles, this.tileSize] = box(31, 0.9, 0.06); this.tiles.receiveShadow = true; this.tiles.count = 0;
+    [this.mesh, this.size] = box(N, 0.36, 0.035); this.mesh.castShadow = this.mesh.receiveShadow = true;
+    [this.pillars, this.pillarSize] = box(N, 0.85, 0.001); this.pillars.receiveShadow = true;
+    // Sloup se směrem k podlaze rozplývá do barvy karty, jako výplň pod křivkou.
+    const pm2 = this.pillars.material as THREE.MeshStandardMaterial, base = pm2.onBeforeCompile;
+    pm2.onBeforeCompile = (sh, rd) => {
+      base.call(pm2, sh, rd); sh.uniforms.uBg = this.bg;
+      sh.vertexShader = 'varying float vUp;\n' + sh.vertexShader.replace('* rr;', '* rr;\nvUp = transformed.y / max(aSize.y, .001) + .5;');
+      sh.fragmentShader = 'varying float vUp;\nuniform vec3 uBg;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\ngl_FragColor.rgb = mix(uBg, gl_FragColor.rgb, pow(clamp(vUp, 0., 1.), 1.5));');
+    };
+    [this.tiles, this.tileSize] = box(31, 0.9, 0.06); this.tiles.receiveShadow = true; this.tiles.count = 0; (this.tiles.material as THREE.MeshStandardMaterial).envMapIntensity = 0.25;
     this.lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ transparent: true }));
     this.floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ transparent: true })); this.floor.rotation.x = -Math.PI / 2; this.floor.receiveShadow = true;
     this.key.castShadow = true; this.key.shadow.mapSize.set(2048, 2048); this.key.shadow.radius = 5; this.key.shadow.bias = -0.0004; this.key.shadow.normalBias = 0.03;
@@ -111,14 +118,14 @@ export class CubeScene {
     this.lines.visible = lay.lines.length > 0; const lm = this.lines.material as THREE.LineBasicMaterial; lm.color.set(c.line); lm.opacity = c.lineA;
     this.floor.position.y = lay.floor - 0.02; (this.floor.material as THREE.ShadowMaterial).opacity = c.shadow;
     this.hemi.intensity = c.fill; this.key.intensity = c.key; this.scene.environmentIntensity = c.env;
-    const m = new THREE.Matrix4(), col = new THREE.Color(); (this.pillars.material as THREE.MeshStandardMaterial).color.set(c.pillar); this.tiles.count = lay.tiles.length;
+    const m = new THREE.Matrix4(), col = new THREE.Color(); (this.pillars.material as THREE.MeshStandardMaterial).color.set(c.pillar); this.bg.value.setStyle(c.bg, THREE.LinearSRGBColorSpace); this.tiles.count = lay.tiles.length;
     lay.tiles.forEach((t, i) => {
       m.makeTranslation(t.x, lay.floor - 0.06, t.z); this.tiles.setMatrixAt(i, m); this.tileSize.setXYZ(i, t.w, 0.12, t.d);
       this.tiles.setColorAt(i, col.set(t.sum === null || t.sum === 0 ? c.tile : t.sum > 0 ? c.tileWin : c.tileLoss));
     });
     this.tiles.instanceMatrix.needsUpdate = this.tileSize.needsUpdate = true; if (this.tiles.instanceColor) this.tiles.instanceColor.needsUpdate = true;
     const mid = lay.min.clone().add(lay.max).multiplyScalar(0.5), rad = lay.min.distanceTo(lay.max) / 2 + 1.5, sc = this.key.shadow.camera;
-    this.key.target.position.copy(mid); this.key.position.copy(mid).add(new THREE.Vector3(-0.42, 1, 0.62).multiplyScalar(rad * 2.2));
+    this.key.target.position.copy(mid); this.key.position.copy(mid).add(new THREE.Vector3(-0.42, 1, 0.62).multiplyScalar(rad * 2.6));
     sc.left = sc.bottom = -rad; sc.right = sc.top = rad; sc.near = 0.1; sc.far = rad * 5; sc.updateProjectionMatrix();
     this.labelEls = lay.labels.map(l => { const e = document.createElement('div'); e.className = `lab ${l.cls}`; e.innerHTML = `<span>${l.html}</span>`; return e; });
     this.labels.replaceChildren(...this.labelEls); this.labels.dataset.fade = '';
@@ -145,7 +152,7 @@ export class CubeScene {
         m.makeTranslation(this.cur[o], this.cur[o + 1], this.cur[o + 2] + lift); this.mesh.setMatrixAt(i, m);
         const low = this.cur[o + 1] - this.cur[o + 4] / 2, ph = Math.max(0, (low + 0.05) * this.cur[o + 8]);
         m.makeTranslation(this.cur[o], low - ph / 2, this.cur[o + 2] + lift); this.pillars.setMatrixAt(i, m);
-        this.pillarSize.setXYZ(i, ph > 0.02 ? this.cur[o + 3] : 0, ph, ph > 0.02 ? this.cur[o + 5] : 0);
+        this.pillarSize.setXYZ(i, ph > 0.02 ? this.cur[o + 3] / (this.cur[o + 3] < 0.3 ? 0.9 : 1) : 0, ph, ph > 0.02 ? this.cur[o + 5] : 0);
         this.size.setXYZ(i, Math.max(0, this.cur[o + 3]), Math.max(0, this.cur[o + 4]), Math.max(0, this.cur[o + 5]));
       }
       const ck = this.dur === 1 ? 1 : ease(clamp(T, 0, 1)); if (T < 1) busy = true;
@@ -166,9 +173,9 @@ export class CubeScene {
   }
   /** Kamera tak, aby se rozestavení vešlo do volné části plátna i s popisky. */
   private frame(l: Layout, s: SceneState): number[] {
-    const pad = { l: this.W < 600 ? 12 : 30, r: (this.W < 600 ? 12 : 30) + s.padRight, t: 24, b: this.W < 600 ? 46 : 54 };
+    const pad = { l: this.W < 600 ? 12 : 24, r: (this.W < 600 ? 12 : 24) + s.padRight, t: 24, b: this.W < 600 ? 46 : 54 };
     if (s.view === 'curve') pad.l += this.W < 600 ? 26 : 34;
-    if (s.view === 'calendar') { pad.b = 16; pad.t = 20; if (this.W >= 900) pad.l += 150; }
+    if (s.view === 'calendar') { pad.b = 16; pad.t = 20; }
     const u = { x0: -1 + (2 * pad.l) / this.W, x1: 1 - (2 * pad.r) / this.W, y0: -1 + (2 * pad.b) / this.H, y1: 1 - (2 * pad.t) / this.H };
     const c = [l.yaw, l.pitch, (l.min.x + l.max.x) / 2, (l.min.y + l.max.y) / 2, (l.min.z + l.max.z) / 2, 40], v = new THREE.Vector3(), keep = [...this.camCur];
     const right = new THREE.Vector3(), up = new THREE.Vector3(), tan = Math.tan((this.cam.fov * Math.PI) / 360);
@@ -188,9 +195,10 @@ export class CubeScene {
     const ts = s.shown.filter(t => !s.removed.has(t.id)), put = new Map<number, number[]>(), labels: Label[] = [], lines: number[] = [], tiles: Tile[] = [];
     const aspect = Math.max(0.6, (this.W - s.padRight) / this.H), L = (yaw: number, pitch: number, floor: number, min: number[], max: number[]): Layout => ({ put, labels, lines, tiles, yaw, pitch, floor, min: new THREE.Vector3(...min), max: new THREE.Vector3(...max) });
     const tone = (v: number) => (v > 0 ? 'up' : v < 0 ? 'down' : '');
+    if (!ts.length && s.view !== 'calendar') return L(0.2, 0.25, 0, [-5, 0, -1], [5, 5, 1]);
 
     if (s.view === 'curve') {
-      const W = 9 * clamp(aspect, 0.9, 2.6), step = Math.min(W / Math.max(1, ts.length), 1.7), x0 = (-step * ts.length) / 2, D = clamp(step * 5, 1.3, 2.4);
+      const W = 9 * clamp(aspect, 0.9, 2.6), step = Math.min(W / Math.max(1, ts.length), 1.7), x0 = (-step * ts.length) / 2, D = clamp(step * 5, 1.2, 1.7);
       let c = 0, lo = 0, hi = 0; for (const t of ts) { c += val(t, s.unit); lo = Math.min(lo, c); hi = Math.max(hi, c); }
       const k = 8 / Math.max(hi - lo, 1e-6); c = 0; let month = -1, lastX = -99; const many = ts.length > 60;
       ts.forEach((t, i) => {
@@ -201,14 +209,14 @@ export class CubeScene {
       });
       const raw = (hi - lo) / 4 || 1, p = Math.pow(10, Math.floor(Math.log10(raw))), nice = [1, 2, 5, 10].map(q => q * p).find(q => q >= raw)!, X = (step * ts.length) / 2 + 0.3;
       for (let g = Math.ceil(lo / nice) * nice; g <= hi + 1e-6; g += nice) { const y = (g - lo) * k; lines.push(-X, y, -D / 2, X, y, -D / 2, -X, y, -D / 2, -X, y, D / 2); labels.push({ x: -X, y, z: D / 2, html: s.unit === 'usd' && Math.abs(g) >= 1000 ? `$${(g / 1000).toLocaleString('cs-CZ')}k` : fmt(g, s.unit, false).replace(',0', ''), cls: 'axis' }); }
-      return L(-0.32, 0.3, -0.05, [-X, 0, -D / 2], [X, 8, D / 2]);
+      return L(-0.2, 0.22, -0.05, [-X, 0, -D / 2], [X, 8, D / 2]);
     }
 
     if (s.view === 'calendar') {
       const first = new Date(Date.UTC(2026, s.month, 1)), lead = (first.getUTCDay() + 6) % 7, days = new Date(Date.UTC(2026, s.month + 1, 0)).getUTCDate();
       const zs = this.W / this.H < 1.4 ? 2.5 : 1.75, cell = (m: number, d: number) => { const f = (new Date(Date.UTC(2026, m, 1)).getUTCDay() + 6) % 7, n = f + d - 1, row = Math.floor(n / 7) - (f > 4 ? 1 : 0); return { x: ((n % 7) - 2) * 2.3, z: (row - 2) * zs + (m - s.month) * zs * 6.3 }; };
       const mine = ts.filter(t => t.m === s.month), day = new Map<string, Trade[]>(); for (const t of mine) day.set(t.key, [...(day.get(t.key) ?? []), t]);
-      const tall = Math.max(4, ...[...day.values()].map(a => a.reduce((q, t) => q + Math.abs(t.r), 0))), k = 1.9 / tall; let zMax = 0;
+      const tall = Math.max(4, ...[...day.values()].map(a => a.reduce((q, t) => q + Math.abs(t.r), 0))), k = 1.25 / tall; let zMax = 0;
       for (const t of ts) if (t.m !== s.month) { const c = cell(t.m, t.d); put.set(t.id, [c.x, 0, c.z, 0, 0, 0]); }
       for (let d = 1; d <= days; d++) {
         if ((lead + d - 1) % 7 > 4) continue;
@@ -218,7 +226,7 @@ export class CubeScene {
         labels.push({ x: c.x - 1.0, y: 0, z: c.z + zs / 2 - 0.15, html: `<b>${d}</b>${sum === null ? '' : `<i class="${tone(sum)}">${fmt(sum, s.unit)}</i>`}`, cls: 'day' });
       }
       ['po', 'út', 'st', 'čt', 'pá'].forEach((n, i) => labels.push({ x: (i - 2) * 2.3, y: 0, z: -2 * zs - zs / 2 - 0.38, html: n, cls: 'mid' }));
-      return L(0, 1.06, 0, [-5.75, 0, -2.5 * zs - 0.55], [5.75, 0.9, Math.max(zMax, 2 * zs) + zs / 2]);
+      return L(0, 1.0, 0, [-5.75, 0, -2.5 * zs - 0.55], [5.75, 0.9, Math.max(zMax, 2 * zs) + zs / 2]);
     }
 
     if (s.view === 'hours' || s.view === 'setups') {
@@ -227,21 +235,21 @@ export class CubeScene {
         : SETUPS.map(n => ({ name: n, gap: 0, ts: ts.filter(t => t.setup === n) }));
       const sumR = (a: Trade[], sign: number) => a.reduce((q, t) => q + Math.max(0, sign * val(t, s.unit)), 0), extra = s.view === 'hours' ? 0.55 : 0;
       const up = Math.max(...cols.map(c => sumR(c.ts, 1)), 1e-6), down = Math.max(...cols.map(c => sumR(c.ts, -1)), 0), k = 8 / (up + down), base = down * k;
-      const pitch = clamp((8.6 * aspect) / (cols.length + extra), 1.15, 3.1), w = pitch * 0.7, D = Math.min(w, 1.9), total = (cols.length + extra) * pitch;
+      const pitch = clamp((8.6 * aspect) / (cols.length + extra), 1.15, 3.1), w = pitch * 0.52, D = Math.min(w, 1.5), total = (cols.length + extra) * pitch;
       const short = (v: number) => (this.W < 600 && s.unit === 'usd' && Math.abs(v) >= 1000 ? `${v < 0 ? '−' : ''}$${(Math.abs(v) / 1000).toLocaleString('cs-CZ', { maximumFractionDigits: 1 })}k` : fmt(v, s.unit));
       cols.forEach((c, i) => {
         const x = -total / 2 + (i + 0.5 + c.gap) * pitch; let a = base + 0.03, b = base - 0.03;
         // Obchody mimo plán leží nejdál od základny, ať je vidět, co přidaly.
         for (const t of [...c.ts].sort((p, q) => Number(p.off) - Number(q.off))) {
-          const h = Math.max(Math.abs(val(t, s.unit)) * k, 0.045), g = Math.min(0.03, h * 0.25);
+          const h = Math.max(Math.abs(val(t, s.unit)) * k, 0.045), g = Math.min(0.014, h * 0.16);
           if (t.r >= 0) { put.set(t.id, [x, a + h / 2, 0, w, h - g, D]); a += h; } else { put.set(t.id, [x, b - h / 2, 0, w, h - g, D]); b -= h; }
         }
         const net = c.ts.reduce((q, t) => q + val(t, s.unit), 0);
-        labels.push({ x, y: 0, z: D / 2, html: `${c.name}<i class="${tone(net)}">${c.ts.length ? short(net) : 'nic'}</i>`, cls: `below col${this.W < 900 ? ' tight' : ''}` });
+        labels.push({ x, y: 0, z: D / 2, html: `${this.W < 600 ? c.name.replace(' FVG', '') : c.name}<i class="${tone(net)}">${c.ts.length ? short(net) : 'nic'}</i>`, cls: `below col${this.W < 900 ? ' tight' : ''}` });
       });
       lines.push(-total / 2, base, -D / 2, total / 2, base, -D / 2, -total / 2, base, D / 2, total / 2, base, D / 2, -total / 2, base, -D / 2, -total / 2, base, D / 2, total / 2, base, -D / 2, total / 2, base, D / 2);
       if (s.view === 'hours') { labels.push({ x: -total / 2 + 2 * pitch, y: 8.75, z: 0, html: 'Londýn', cls: 'mid head' }, { x: -total / 2 + (5.5 + 0.55) * pitch, y: 8.75, z: 0, html: 'New York', cls: 'mid head' }); }
-      return L(0.34, 0.2, -0.05, [-total / 2, 0, -D / 2], [total / 2, s.view === 'hours' ? 8.8 : 8, D / 2]);
+      return L(0.26, 0.24, -0.05, [-total / 2, 0, -D / 2], [total / 2, s.view === 'hours' ? 8.8 : 8, D / 2]);
     }
 
     const BINS: [string, (r: number) => boolean][] = [['pod −1', r => r < -1], ['−1', r => r === -1], ['−1 až 0', r => r > -1 && r < 0], ['0', r => r === 0], ['do 1,5', r => r > 0 && r < 1.5], ['do 2', r => r >= 1.5 && r < 2], ['do 2,5', r => r >= 2 && r < 2.5], ['do 3', r => r >= 2.5 && r < 3], ['nad 3', r => r >= 3]];
@@ -253,7 +261,7 @@ export class CubeScene {
       labels.push({ x, y: 0, z: u, html: `${g.name}<i>${g.ts.length}×</i>`, cls: 'below col' });
     });
     lines.push(-total / 2, 0, u * 1.15, total / 2, 0, u * 1.15);
-    return L(0.3, 0.26, 0, [-total / 2, 0, -u], [total / 2, H, u]);
+    return L(0.26, 0.28, 0, [-total / 2, 0, -u], [total / 2, H, u]);
   }
 
   // ── ukazatel ──────────────────────────────────────────────────────────────
