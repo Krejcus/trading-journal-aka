@@ -6,6 +6,7 @@ export { default as GlassPalette } from './GlassPalette';
 export { default as GlassFilters } from './GlassFilters';
 export { default as DockSettings } from './DockSettings';
 export { GlassButton } from '../liquid-glass/glass-button';
+export { GlassCounter } from '../liquid-glass/glass-counter';
 export { GlassTabs } from '../liquid-glass/glass-tabs';
 export { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '../liquid-glass/glass-dialog';
 export { GlassMenu, GlassMenuCheckboxItem, GlassMenuShortcut, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator, GlassMenuTrigger } from '../liquid-glass/glass-menu';

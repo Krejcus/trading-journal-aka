@@ -4,6 +4,7 @@
 import type * as Kit from './kit';
 
 export let GlassLayer: typeof Kit.GlassLayer;
+export let GlassCounter: typeof Kit.GlassCounter;
 export let CURSOR: typeof Kit.CURSOR;
 export let GlassDock: typeof Kit.GlassDock;
 export let GlassPalette: typeof Kit.GlassPalette;
@@ -52,6 +53,7 @@ export let Switch: typeof Kit.Switch;
 export function installKit(kit: typeof Kit) {
   ({
     GlassLayer,
+    GlassCounter,
     CURSOR,
     GlassDock,
     GlassPalette,

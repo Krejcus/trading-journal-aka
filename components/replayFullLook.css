@@ -239,7 +239,11 @@
 /* Objednávka v pravém panelu: kulaté ovládání, zelená a červená jen pro směr. */
 [data-replay-full] .replay-side [data-replay-ticket] { height: auto; max-height: 100%; gap: 12px; padding: 16px; }
 [data-replay-full] .replay-side .live-ticket-stagger { gap: 12px; }
-[data-replay-full] .replay-side .live-ticket-stagger > * { opacity: 1; transform: none; transition: none; }
+[data-replay-full] .replay-side .live-ticket-stagger > * { opacity: 1; transform: none; transition: none; animation: rf-tab-in .3s cubic-bezier(.22, 1, .36, 1) backwards; }
+[data-replay-full] .replay-side .live-ticket-stagger > *:nth-child(2) { animation-delay: .04s; }
+[data-replay-full] .replay-side .live-ticket-stagger > *:nth-child(3) { animation-delay: .08s; }
+[data-replay-full] .replay-side .live-ticket-stagger > *:nth-child(n+4) { animation-delay: .12s; }
+[data-replay-full] .replay-side .live-ticket-stagger > .contents > * { animation: rf-tab-in .3s cubic-bezier(.22, 1, .36, 1) backwards; }
 [data-replay-full] .replay-ticket-sides { display: grid; flex-shrink: 0; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 999px; background: var(--rf-well); }
 [data-replay-full] .replay-ticket-sides > button { display: inline-flex; height: 38px; align-items: center; justify-content: center; gap: 6px; border-radius: 999px; font-size: 14px; font-weight: 650; transition: background-color .18s, box-shadow .18s; }
 [data-replay-full] .replay-ticket-sides > button:not([aria-pressed=true]):hover { background: var(--rf-over); }
@@ -278,3 +282,30 @@
   [data-replay-full] :is(.replay-side-host > *, .replay-side-scroll, [data-replay-ticket], [data-replay-play] > svg) { animation: none !important; }
   [data-replay-full] .replay-ticket-sides::before { transition: none; }
 }
+
+/* Pohyby z náhledu: stisk a najetí pruží, karta pozice tepe podle ceny, seznamy přibývají. */
+[data-replay-full] :is(.rf-drop, .replay-transport button, .replay-drawing-items button, .replay-favorites > button, .replay-side-head button, .replay-ticket-sides > button, [data-replay-ticket] button, .replay-footer button, .replay-side-card button) {
+  transition: scale .35s cubic-bezier(.34, 1.56, .64, 1), background-color .18s, box-shadow .2s, color .18s, opacity .18s, filter .18s;
+}
+[data-replay-full] :is(.rf-drop, .replay-transport button, .replay-drawing-items button, .replay-favorites > button, .replay-side-head button, .replay-footer button):enabled:hover { scale: 1.05; }
+[data-replay-full] :is(.rf-drop, .replay-transport button, .replay-drawing-items button, .replay-favorites > button, .replay-side-head button, .replay-ticket-sides > button, [data-replay-ticket] button, .replay-footer button, .replay-side-card button):enabled:active { scale: .9; transition-duration: .08s; }
+[data-replay-full] .replay-side [data-replay-ticket] .live-ticket-send:enabled:active { scale: .97; }
+[data-replay-full] .replay-side [data-position-card] { transition: box-shadow .6s ease; animation: rf-pos-in .4s cubic-bezier(.22, 1.3, .36, 1) backwards; }
+[data-replay-full] .replay-side [data-position-card=win] { box-shadow: 0 0 0 1px rgb(16 185 129 / 35%), 0 10px 34px -14px rgb(16 185 129 / 55%); }
+[data-replay-full] .replay-side [data-position-card=loss] { box-shadow: 0 0 0 1px rgb(244 63 94 / 35%), 0 10px 34px -14px rgb(244 63 94 / 55%); }
+[data-replay-full] [data-position-card] div:has(> [data-price-mark]) { overflow: visible; }
+[data-replay-full] [data-price-mark]::after { content: ''; position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px; border: 2px solid rgb(167 139 250 / 70%); border-radius: 999px; animation: rf-ping 1.6s cubic-bezier(0, 0, .2, 1) infinite; }
+[data-replay-full] .replay-side [data-equity] { transition: d .6s cubic-bezier(.22, 1, .36, 1); }
+[data-replay-full] .replay-side-host :is(li, [data-note-row]) { animation: rf-tab-in .28s cubic-bezier(.22, 1, .36, 1) backwards; }
+[data-replay-full] .replay-side-body { transition: opacity .17s ease, translate .17s ease; }
+[data-replay-full] .replay-side[data-leaving] .replay-side-body { opacity: 0; translate: 30px 0; }
+[data-replay-full] [data-replay-pick]::after { content: ''; position: absolute; inset: 6px; border-radius: 12px; pointer-events: none; animation: rf-pick 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  [data-replay-full] :is(button, .replay-side-body) { transition: none !important; }
+  [data-replay-full] :is(.replay-side [data-position-card], .replay-side-host :is(li, [data-note-row]), .live-ticket-stagger > *, .live-ticket-stagger > .contents > *) { animation: none !important; }
+  [data-replay-full] :is([data-price-mark], [data-replay-pick])::after { animation: none; }
+}
+[data-replay-full] .rf-row .rf-reveal { max-width: 0; overflow: hidden; white-space: nowrap; opacity: 0; font-size: 11px; font-weight: 650; transition: max-width .35s cubic-bezier(.34, 1.3, .64, 1), margin .35s, opacity .2s; }
+[data-replay-full] .rf-row button:is(:hover, :focus-visible) > .rf-reveal { max-width: 90px; margin-left: 6px; opacity: 1; }
+[data-replay-full] .rm-docked .rm-log > * { animation: rf-tab-in .28s ease-out backwards; }
+@media (prefers-reduced-motion: reduce) { [data-replay-full] .rm-docked .rm-log > * { animation: none; } [data-replay-full] .rf-row .rf-reveal { transition: none; } }

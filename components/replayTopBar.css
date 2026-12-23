@@ -24,3 +24,6 @@
 .rf-menu.replay-options[data-glass-popup] { max-height: min(620px, var(--available-height, 78dvh)); }
 @keyframes rf-tab-in { from { opacity: 0; translate: 0 10px; filter: blur(6px); } }
 @keyframes rf-play-in { from { rotate: -90deg; scale: .7; } }
+@keyframes rf-pos-in { from { opacity: 0; translate: 0 16px; scale: .97; filter: blur(6px); } }
+@keyframes rf-ping { 75%, 100% { scale: 1.8; opacity: 0; } }
+@keyframes rf-pick { 50% { box-shadow: inset 0 0 0 1.5px rgb(56 189 248 / 70%), inset 0 0 36px rgb(56 189 248 / 22%); } }

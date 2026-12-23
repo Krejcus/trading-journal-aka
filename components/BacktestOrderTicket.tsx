@@ -22,6 +22,7 @@ import {
 } from '../lib/liveOrderTicket';
 import { backtestPositionDraftProblem, type BacktestPositionSummary } from '../lib/backtestChartTrading';
 import { NumberField, formatPrice, formatUsd } from './LiveOrderTicket';
+import { GlassCounter } from './at-glass/glassUi';
 
 /**
  * Panel Objednávka v backtest grafu — stejný postup jako LIVE (Koupit/Prodat →
@@ -61,7 +62,7 @@ interface Props {
 }
 
 /** Karta otevřené pozice (jen zobrazení z enginu session). */
-const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary; muted: string; ink: string; field: string }> = ({ isDark, summary, muted, ink, field }) => {
+const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary; muted: string; ink: string; field: string; animated: boolean }> = ({ isDark, summary, muted, ink, field, animated }) => {
   const long = summary.side === 'long';
   const price = (value: number | null) => (value == null ? '—' : formatPrice(value));
   const progress = summary.mark != null && summary.stop != null && summary.target != null && summary.target !== summary.stop
@@ -70,19 +71,21 @@ const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary
   const entryAt = progress != null && summary.stop != null && summary.target != null
     ? Math.min(1, Math.max(0, (summary.entry - summary.stop) / (summary.target - summary.stop)))
     : null;
-  return <div className={`grid gap-1.5 rounded-[6px] border p-2.5 ${field}`}>
+  return <div data-position-card={animated ? (summary.openPnl != null && summary.openPnl < 0 ? 'loss' : 'win') : undefined} className={`grid gap-1.5 rounded-[6px] border p-2.5 ${field}`}>
     <div className="flex items-baseline gap-2">
       <b className={`text-[11px] font-black uppercase tracking-[0.06em] ${long ? 'text-blue-500' : 'text-rose-500'}`}>{long ? 'Long' : 'Short'} {summary.quantity}</b>
       <span className={`font-mono text-[10.5px] ${muted}`}>@ {price(summary.entry)}</span>
     </div>
     <div className="flex items-baseline gap-2">
-      <b className={`font-mono text-[22px] font-black leading-none ${summary.openPnl == null ? muted : summary.openPnl < 0 ? 'text-rose-500' : 'text-emerald-500'}`}>{formatUsd(summary.openPnl)}</b>
+      <b className={`font-mono text-[22px] font-black leading-none ${summary.openPnl == null ? muted : summary.openPnl < 0 ? 'text-rose-500' : 'text-emerald-500'}`}>{animated && summary.openPnl != null
+        ? <span className="inline-flex items-center">{summary.openPnl < 0 ? '−' : summary.openPnl > 0 ? '+' : ''}$<GlassCounter follow value={Math.abs(summary.openPnl)} locales="en-US" format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }} /></span>
+        : formatUsd(summary.openPnl)}</b>
       <span className={`text-[9.5px] font-bold ${muted}`} title="Otevřené P&L z ceny replaye, před poplatky">z replaye</span>
     </div>
     {progress != null && <div className={`relative flex h-1.5 overflow-hidden rounded-full ${isDark ? 'bg-white/[0.06]' : 'bg-slate-900/[0.06]'}`} title="Cena mezi SL a TP">
       <i className="block h-full bg-rose-500/45" style={{ width: `${(entryAt ?? 0) * 100}%` }} />
       <i className="block h-full flex-1 bg-emerald-500/35" />
-      <span className={`absolute top-0 h-full w-[2px] rounded transition-[left] duration-500 ${isDark ? 'bg-white' : 'bg-slate-900'}`} style={{ left: `calc(${progress * 100}% - 1px)` }} />
+      <span data-price-mark="" className={`absolute top-0 h-full w-[2px] rounded transition-[left] duration-500 ${isDark ? 'bg-white' : 'bg-slate-900'}`} style={{ left: `calc(${progress * 100}% - 1px)` }} />
     </div>}
     <div className={`flex gap-3 font-mono text-[10px] ${ink}`}>
       <span className="text-rose-500">SL {price(summary.stop)}</span><span className="text-emerald-500">TP {price(summary.target)}</span>
@@ -196,7 +199,7 @@ const BacktestOrderTicket: React.FC<Props> = ({
     {replayLook && <h3 className={`m-0 text-[15px] font-bold ${tone.ink}`}>{position ? 'Pozice a nový příkaz' : 'Nový obchod'}</h3>}
 
     <div className="live-ticket-stagger -mx-2.5 flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-2.5 pb-0.5">
-      {position && <PositionCard isDark={isDark} summary={position} muted={tone.muted} ink={tone.ink} field={tone.field} />}
+      {position && <PositionCard animated={replayLook} isDark={isDark} summary={position} muted={tone.muted} ink={tone.ink} field={tone.field} />}
       {!quote ? (
         <p className={`m-0 py-6 text-center text-[11px] ${tone.muted}`}>Spusť replay — panel potřebuje cenu svíčky.</p>
       ) : <>

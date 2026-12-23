@@ -6882,6 +6882,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       })()}
       {replaySelecting && (
         <div
+          data-replay-pick=""
           className="absolute left-0 top-0 z-[70] cursor-crosshair touch-none"
           style={{ right: replaySelectionInsets.right, bottom: replaySelectionInsets.bottom }}
           onPointerDown={handleReplaySelectionPointerDown}

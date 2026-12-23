@@ -4,6 +4,7 @@ import { ReplayTimeframeBar } from './ReplayTimeframeBar';
 import { setReplayFullLook, useReplayFullLook, useReplayWideRow } from '../services/replayFullLook';
 import './replayFullLook.css';
 import { ReplayLens, ReplayTopBar } from './ReplayTopBar';
+import { ReplayClock } from './ReplayClock';
 import { ReplayPrism, ReplayStrip } from './ReplayGlassSurfaces';
 import type { ReadMentorChart } from '../services/replaySight';
 import { ReplayAstraOverlay } from './ReplayAstraOverlay';
@@ -4009,7 +4010,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
                 onPointerDown={beginReplayToolbarDrag}
                 title="Čas replaye. Přetažením posuneš přehrávač."
                 aria-label="Přetáhnout Bar Replay panel"
-              ><GripVertical /><span data-replay-clock="">{replayClock}</span>
+              ><GripVertical /><ReplayClock value={replayClock} playing={replay.playing} />
                 <span aria-hidden="true" className="replay-progress"><i style={{ transform: `scaleX(${replayProgress})` }} /></span></button> : <button
                 type="button"
                 className={`flex h-8 w-5 shrink-0 touch-none cursor-grab items-center justify-center rounded active:cursor-grabbing ${chartGlassGrip(isDark)}`}

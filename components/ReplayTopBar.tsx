@@ -336,10 +336,10 @@ export function ReplayTopBar(props: ReplayTopBarProps) {
           </GlassMenuContent>
         </GlassMenu>
         <div role="group" aria-label="Nástroje grafu" className="rf-group">
-          <button type="button" className="fold-lens" aria-pressed={props.lens} onClick={props.onLens} aria-label="Lupa" title="Lupa"><Search /></button>
-          <button type="button" className="fold-lens" onClick={props.onLatest} aria-label="Na poslední svíčku" title="Na poslední svíčku"><MoveRight /></button>
-          <button type="button" onClick={props.onSnapshot} aria-label="Snímek grafu" title="Uložit snímek grafu jako obrázek"><Camera /></button>
-          <button type="button" onClick={props.onSettings} aria-label="Nastavení grafu" title="Nastavení aktivního grafu"><Settings2 /></button>
+          <button type="button" className="fold-lens" aria-pressed={props.lens} onClick={props.onLens} aria-label="Lupa" title="Lupa"><Search /><span className="rf-reveal" aria-hidden="true">Lupa</span></button>
+          <button type="button" className="fold-lens" onClick={props.onLatest} aria-label="Na poslední svíčku" title="Na poslední svíčku"><MoveRight /><span className="rf-reveal" aria-hidden="true">Na konec</span></button>
+          <button type="button" onClick={props.onSnapshot} aria-label="Snímek grafu" title="Uložit snímek grafu jako obrázek"><Camera /><span className="rf-reveal" aria-hidden="true">Snímek</span></button>
+          <button type="button" onClick={props.onSettings} aria-label="Nastavení grafu" title="Nastavení aktivního grafu"><Settings2 /><span className="rf-reveal" aria-hidden="true">Nastavení</span></button>
           {mentor && <>{divider}<button type="button" className="rf-word" aria-pressed={mentor.open} onClick={mentor.toggle} title={mentor.open ? 'Skrýt Astru' : 'Otevřít Astru'}>Astra</button></>}
         </div>
         <GlassMenu modal={false}>

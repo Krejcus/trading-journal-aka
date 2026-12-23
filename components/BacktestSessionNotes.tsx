@@ -655,7 +655,7 @@ const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, 
             {!row.hasPlan && <span className="normal-case tracking-normal text-amber-500">bez plánu</span>}
           </div>
         ) : (
-          <div key={row.key} className={`grid grid-cols-[40px_1fr] gap-x-2 border-b px-3.5 py-2 ${isDark ? 'border-white/[0.06]' : 'border-slate-100'}`}>
+          <div key={row.key} data-note-row="" className={`grid grid-cols-[40px_1fr] gap-x-2 border-b px-3.5 py-2 ${isDark ? 'border-white/[0.06]' : 'border-slate-100'}`}>
             <time className="pt-px font-mono text-[10.5px] text-slate-500">{clock(row.time, timeZone)}</time>
             <div className="min-w-0">{body(row)}</div>
           </div>
