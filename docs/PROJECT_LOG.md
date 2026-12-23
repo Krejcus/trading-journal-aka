@@ -97,6 +97,9 @@ ne úkoly.
   přepnutí motivu v novém vzhledu hraje `turnTheme`. Podklady popisků levelů zůstávaly po přepnutí motivu ve starých
   barvách (i ve starém vzhledu): plátno teď čte `isDarkRef`. Graf je společný i pro LIVE, jde jen o barvu popisků.
 - Obchodní engine a kopírka beze změny.
+- Animace z náhledu (tlačítka, popisky, čas a P&L, karta pozice, panel, seznamy) jen pod `[data-replay-full]`.
+  Za přehrávání se čas neprotáčí a dvojtečka nebliká: spolu to u 3 grafů ubíralo ~10 snímků/s. Neudělané: potvrzení
+  před ukončením, odchod staré záložky, karta hodnocení po obchodu, kreslení Astry, pohyb pozadí.
 
 ### 2026-12-23 — Claude: nový vzhled ve skutečném replayi (za přepínačem, výchozí vypnuto)
 
