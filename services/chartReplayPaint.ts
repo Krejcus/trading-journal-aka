@@ -14,6 +14,14 @@ export const sharedRevealedCandles = (source: MarketCandle[], count: number): Ma
   return candles;
 };
 
+/**
+ * Panel má v grafu zapsanou právě tuhle řadu svíček. Záměrně mimo komponentu: funkce vytvořená
+ * v panelu by držela celé jeho vykreslení, přes kontext workspace i předchozí ovládání panelu
+ * a s ním svíčky všech minulých kroků replaye (paměť rostla o desítky MB za minutu).
+ */
+export const seriesReady = (committed: { readonly current: MarketCandle[] }, candles: MarketCandle[]) =>
+  (): boolean => committed.current === candles;
+
 /** Same first-wins key and order as the overlay's former quadratic findIndex. */
 export const uniqueStructureEvents = (events: MarketStructureEvent[]): MarketStructureEvent[] => {
   const seen = new Set<string>();

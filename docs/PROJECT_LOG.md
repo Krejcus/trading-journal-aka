@@ -82,6 +82,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: replay po delším přehrávání zpomaloval (únik paměti), Ukončit ve světlém režimu
+
+- **Příčina:** `control.ready` v `AlphaTradeWorkspacePanel` vznikalo uvnitř komponenty, takže drželo celé její vykreslení.
+  Přes kontext (`onPositionQuickOrder` → `activeControl`) drželo i předchozí ovládání panelu, a tak dál. Každý krok
+  replaye tím nechal v paměti kopii svíček. Teď je `seriesReady` mimo komponentu (`services/chartReplayPaint.ts`).
+  Do `registerPanel` nedávej funkci vytvořenou v panelu, která se mění s každým krokem.
+- Tlačítko Ukončit má ve světlém režimu stejné sklo a najetí jako ostatní tlačítka horní lišty.
+
 ### 2026-12-23 — Claude: nový vzhled replaye srovnaný s náhledem (Filip: „hodně věcí je tam jiných“)
 
 - V širokém okně (≥ 1024 px) má replay vlastní horní lištu (`components/ReplayTopBar.tsx`) a pravý panel se záložkami
