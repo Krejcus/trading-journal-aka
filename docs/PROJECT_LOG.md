@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude · Malá místní Astra bez soukromého archivu
+
+- Na Filipově Macu chybí `mentor-runtime-v28` i `mentor-lab-v27`, takže `Spustit-Replay-Mentora.command` nešel spustit. `bash replay28/spojka/build.sh` sestaví do `~/AlphaTrade-Astra` stejný místní server (port 4721) a malou stránku jen pro přihlášení k ChatGPT a povolení karty. Stačí Node 22.13+.
+- Neumí přenos starých replayů ani zálohu (`--vault`). Data původní v27/v28 v prohlížeči na portu 4721 nechává být. Web se nemění.
+- Ověřeno v Chromiu se zástupnou webovou kartou a odpovědí. Skutečné přihlášení ke ChatGPT neověřeno.
+
 ### 2026-12-23 — Claude: s novým mentorem jde mluvit přímo v replayi
 
 - Podnět: Filip nechce mentora učit přes vývojové vlákno, chce mu věci vysvětlovat rovnou v replayi.
