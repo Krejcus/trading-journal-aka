@@ -37,7 +37,8 @@ export interface MentorSetup {
   sweep: { time: number };
   extreme: { time: number; price: number; depth: number };
   back?: { time: number };
-  shift?: { time: number; level: number };
+  /** Zlom struktury: swing z času `from` na ceně `level` prorazila svíčka v `time`. */
+  shift?: { time: number; level: number; from: number; type: 'CHoCH' | 'BoS' };
   gap?: MentorGap;
   touch?: { time: number };
 }
@@ -214,7 +215,7 @@ const readSetup = (
   // Stejná struktura, jakou kreslí graf (CHoCH/BoS na 1m): první zlom ve směru setupu po extrému.
   const wanted = long ? 'bullish' : 'bearish', until = bars[count - 1].time;
   const shift = structure.find(event => event.direction === wanted && event.breakTime > bars[extreme].time && event.breakTime <= until);
-  if (shift) setup.shift = { time: shift.breakTime, level: shift.price };
+  if (shift) setup.shift = { time: shift.breakTime, level: shift.price, from: shift.pivotTime, type: shift.type === 'CHoCH' ? 'CHoCH' : 'BoS' };
   const found = findGap(bars, sweep, extreme, count, long, shift?.breakTime);
   if (found) { setup.gap = found.gap; setup.touch = found.touch; }
   return setup;

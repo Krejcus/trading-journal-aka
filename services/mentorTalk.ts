@@ -8,11 +8,13 @@ import { entryGap, mentorDone, mentorSetupKey, type MentorBar, type MentorFacts,
 export interface GhostBar { slot: number; open: number; close: number; high: number; low: number; label?: string; below?: boolean }
 /** Kresba mentora. `step` = pořadí v příběhu, kreslí se postupně. */
 export interface InkMark {
-  id: string; kind: 'zone' | 'candle' | 'line' | 'gap' | 'ghost';
+  id: string; kind: 'zone' | 'candle' | 'line' | 'break' | 'gap' | 'ghost';
   from: number; to: number; top: number; bottom: number;
   label?: string; step?: number; ghosts?: GhostBar[]; up?: boolean;
   /** FVG ve scénáři, `slot` jako u svíček. */
   ghostGap?: { slot: number; top: number; bottom: number };
+  /** Zlom struktury ve scénáři: swing a svíčka, která ho prorazí. */
+  ghostBreak?: { from: number; to: number; price: number; label: string };
 }
 export interface InkStory { from: number; to: number; marks: InkMark[] }
 
@@ -83,12 +85,15 @@ export function setupStory(setup: MentorSetup, bars: readonly MentorBar[], now: 
   };
   candle(setup.extreme.time, '1 deviace', 1);
   if (setup.back) candle(setup.back.time, '2 návrat', 2);
-  if (setup.shift) candle(setup.shift.time, '3 struktura', 3);
+  // Čára od swingu ke svíčce, která ho prorazila, jako strukturu kreslí graf.
+  if (setup.shift) marks.push({
+    id: 's3', kind: 'break', from: setup.shift.from, to: setup.shift.time, top: setup.shift.level, bottom: setup.shift.level, label: `3 ${setup.shift.type}`, step: 3,
+  });
   if (setup.gap) marks.push({
     id: 'gap', kind: 'zone', from: setup.gap.middle, to: Math.max(now, setup.gap.closedAt) + 3 * 60, top: setup.gap.top, bottom: setup.gap.bottom,
     label: setup.touch ? `4 zpět do ${setup.gap.minutes}m FVG` : `4 sem se má vrátit`, step: 4,
   });
-  return { from: setup.sweep.time - 16 * 60, to: now + 8 * 60, marks };
+  return { from: Math.min(setup.sweep.time - 16 * 60, (setup.shift?.from ?? now) - 3 * 60), to: now + 8 * 60, marks };
 }
 
 export const setupSteps = (setup: MentorSetup, clock: MentorClock): NonNullable<MentorNote['steps']> => {
@@ -214,10 +219,12 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
 const scenarioPath = (start: number, level: string, side: MentorSide): [number, number, number, number, string?, boolean?][] => {
   const over = side === 'long' ? 'nad' : 'pod';
   return [
-    [start, start * 0.62, 1.4, 1], [start * 0.62, start * 0.72, 1.8, 1.6], [start * 0.72, start * 0.3, 0.8, 1.3], [start * 0.3, -1.5, 1.1, 1.6],
+    [start, start * 0.5 + 2, 1.4, 1], [start * 0.5 + 2, 4, 0.8, 1.3],
+    // Odraz před levelem nechá swing na 9,5. Jeho průraz je později změna struktury.
+    [4, 8, 1.5, 1], [8, 3, 0.9, 1.4], [3, -1.5, 1.1, 1.6],
     [-1.5, -6.5, 1.2, 4.6, `1 sebrat ${level}`, true], [-6.5, -3.4, 1.6, 2.4], [-3.4, 3.2, 1.3, 0.9, `2 close zpět ${over}`, true], [3.2, 1.8, 1.8, 2],
-    // Velká svíčka nechá mezi osmou a desátou FVG 5 až 12.
-    [1.8, 14.2, 1.2, 0.7, '3 struktura'], [14.2, 17.4, 2.1, 2.2], [17.4, 14.6, 1.7, 1.4], [14.6, 11, 0.9, 1.6, '4 zpět do FVG', true],
+    // Velká svíčka prorazí swing a nechá mezi sousedními svíčkami FVG 5 až 12.
+    [1.8, 14.2, 1.2, 0.7], [14.2, 17.4, 2.1, 2.2], [17.4, 14.6, 1.7, 1.4], [14.6, 11, 0.9, 1.6, '4 zpět do FVG', true],
     [11, 13.2, 1.1, 2.6], [13.2, 21, 1.4, 0.7, `teprve teď ${sideName(side)}`],
   ];
 };
@@ -241,11 +248,12 @@ export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[
     title: `${upper(level.name)} je blízko`,
     lead: `Zbývá ${mentorPoints(distance)}. Nakreslila jsem, co bych potřebovala vidět, než vstoupíš do ${long ? 'longu' : 'shortu'}. Není to předpověď.`,
     question: 'Čekáš na totéž, nebo bys vstoupil jinak?', quick: ['Přesně na tohle čekám', 'Vstoupím už po close zpět'], asks: true,
-    from: now - 16 * 60, to: now + 19 * 60,
+    from: now - 16 * 60, to: now + 20 * 60,
     marks: [
-      { id: 'level', kind: 'line', from: now - 14 * 60, to: now + 17 * 60, top: zero, bottom: zero, label: level.name },
-      { id: 'ghost', kind: 'ghost', from: now, to: now + 16 * 60, top: Math.max(...ghosts.map(g => g.high)), bottom: Math.min(...ghosts.map(g => g.low)), ghosts, up: long,
-        ghostGap: { slot: 8, top: Math.max(at(5), at(12)), bottom: Math.min(at(5), at(12)) } },
+      { id: 'level', kind: 'line', from: now - 14 * 60, to: now + 18 * 60, top: zero, bottom: zero, label: level.name },
+      { id: 'ghost', kind: 'ghost', from: now, to: now + 17 * 60, top: Math.max(...ghosts.map(g => g.high)), bottom: Math.min(...ghosts.map(g => g.low)), ghosts, up: long,
+        ghostBreak: { from: 3, to: 10, price: at(9.5), label: '3 CHoCH' },
+        ghostGap: { slot: 9, top: Math.max(at(5), at(12)), bottom: Math.min(at(5), at(12)) } },
     ],
   }, answers);
 }

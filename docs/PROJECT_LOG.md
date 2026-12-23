@@ -89,10 +89,11 @@ ne úkoly.
 - `entryGap` (`services/mentorFacts.ts`) páruje cenu vstupu s FVG 1m/5m/15m. Limit na hraně plní poslední krok setupu.
   FVG, jejíž třetí svíčka ještě běží, uzná jen čekajícímu limitu aspoň 1 bod od trhu; vstup za trh je dál honění ceny.
   Do faktů trhu se 1m FVG počítá jen z pohybu od extrému po zlom struktury.
-- Scénář u levelu kreslí plné svíčky v barvách grafu za tečkovanou čárou „scénář, ne data“, nebo jen šipku
+- Scénář u levelu kreslí svíčky v barvách grafu za tečkovanou čárou „scénář, ne data“, nebo jen šipku
   (panel mentora → Scénář šipkou). Svíčky mají pořadí (`slot`) místo času, takže sedí i na 5m.
-- Písmo se vybírá: lišta ve zkušební stránce (`tests/qa/mentorPick.css`, `tests/qa/fonts`). Po výběru přesunout jedno
-  do `components/fonts` a lištu smazat.
+- Filipova volba: písmo jako appka (Inter), rovné čáry a ostré šipky. Zlom struktury je čára od swingu ke svíčce, která
+  ho prorazila (CHoCH/BoS podle `calculateMarketStructure`), ve scénáři i u skutečného setupu. Svíčky scénáře mají
+  průsvitné tělo s plným obrysem, aby se nepletly s daty.
 
 ### 2026-12-23 — Claude: nový mentor ve skutečném replayi (za přepínačem, výchozí vypnuto)
 

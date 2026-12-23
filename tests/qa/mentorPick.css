@@ -1,9 +1,0 @@
-/* Písma na výběr pro Filipa. Až vybere, zůstane jedno v components/fonts a tohle se smaže. */
-@font-face { font-family: 'Caveat'; src: url('./fonts/caveat-latin-ext-wght-normal.woff2') format('woff2'); font-weight: 400 700; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
-@font-face { font-family: 'Caveat'; src: url('./fonts/caveat-latin-wght-normal.woff2') format('woff2'); font-weight: 400 700; unicode-range: U+0000-00FF, U+2000-206F, U+2122, U+2212; }
-@font-face { font-family: 'Kalam'; src: url('./fonts/kalam-latin-ext-700-normal.woff2') format('woff2'); font-weight: 700; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
-@font-face { font-family: 'Kalam'; src: url('./fonts/kalam-latin-700-normal.woff2') format('woff2'); font-weight: 700; unicode-range: U+0000-00FF, U+2000-206F, U+2122, U+2212; }
-@font-face { font-family: 'Patrick Hand'; src: url('./fonts/patrick-hand-latin-ext-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+0100-02BA, U+1E00-1E9F, U+20A0-20C0; }
-@font-face { font-family: 'Patrick Hand'; src: url('./fonts/patrick-hand-latin-400-normal.woff2') format('woff2'); font-weight: 400; unicode-range: U+0000-00FF, U+2000-206F, U+2122, U+2212; }
-.pick { position: fixed; z-index: 99999; left: 50%; bottom: 8px; translate: -50% 0; display: flex; gap: 4px; align-items: center; max-width: 96vw; overflow-x: auto; padding: 5px 8px; border-radius: 12px; background: #10151f; color: #e8e6e1; font: 500 13px/20px Inter, system-ui, sans-serif; white-space: nowrap; }
-.pick button { padding: 3px 9px; border-radius: 8px; color: inherit; } .pick button[aria-pressed=true] { background: #3a4152; } .pick span { opacity: .7; margin: 0 2px 0 8px; }

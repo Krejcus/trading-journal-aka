@@ -10,7 +10,7 @@ import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services
 import './mentor.css';
 
 /**
- * Rukopis mentora v grafu a karta u vstupu. Všechno, co kreslí mentor, má jednu barvu a ruční tah,
+ * Kresby mentora v grafu a karta u vstupu. Všechno, co kreslí mentor, má jednu barvu a rovné tahy,
  * aby se nepletlo s daty, indikátory ani s Filipovými kresbami. Je to samostatná vrstva nad grafem:
  * nezapisuje do kreseb, snímků ani do historie.
  */
@@ -29,11 +29,8 @@ const smooth = (p: P[]) => {
   const e = p[p.length - 1];
   return `${d}L${f(e.x)} ${f(e.y)}`;
 };
-/** Hladká čára, která opravdu projde všemi body (Catmull-Rom). */
-const through = (p: P[]) => p.slice(1).reduce((d, b, i) => {
-  const a = p[i], before = p[i - 1] ?? a, after = p[i + 2] ?? b;
-  return `${d}C${f(a.x + (b.x - before.x) / 6)} ${f(a.y + (b.y - before.y) / 6)} ${f(b.x - (after.x - a.x) / 6)} ${f(b.y - (after.y - a.y) / 6)} ${f(b.x)} ${f(b.y)}`;
-}, `M${f(p[0].x)} ${f(p[0].y)}`);
+/** Lomená čára s ostrými rohy. */
+const zigzag = (p: P[]) => p.map((q, i) => `${i ? 'L' : 'M'}${f(q.x)} ${f(q.y)}`).join('');
 /** Kroužek, který se na konci kousek překryje, jako když ho nakreslí ruka. */
 const loop = (c: P, rx: number, ry: number, seed: string) => {
   const r = rnd(seed), out: P[] = [], a0 = -1.1 - r() * 0.5;
@@ -43,21 +40,18 @@ const loop = (c: P, rx: number, ry: number, seed: string) => {
   }
   return smooth(out);
 };
-const line = (a: P, b: P, seed: string) => {
-  const r = rnd(seed), j = () => (r() - 0.5) * 3.4;
-  return `M${f(a.x)} ${f(a.y)}C${f(a.x + (b.x - a.x) * 0.3 + j())} ${f(a.y + (b.y - a.y) * 0.3 + j())} ${f(a.x + (b.x - a.x) * 0.7 + j())} ${f(a.y + (b.y - a.y) * 0.7 + j())} ${f(b.x)} ${f(b.y)}`;
-};
+const line = (a: P, b: P) => `M${f(a.x)} ${f(a.y)}L${f(b.x)} ${f(b.y)}`;
 const head = (at: P, angle: number, s = 10) =>
   [-0.5, 0.5].map(o => `M${f(at.x)} ${f(at.y)}L${f(at.x - Math.cos(angle + o) * s)} ${f(at.y - Math.sin(angle + o) * s)}`).join('');
 
 type Box = { x: number; y: number; w: number; h: number };
 const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
-const textW = (s: string) => s.length * 8.6 + 6;
+const textW = (s: string) => s.length * 7.7 + 6;
 
 function Stroke({ d, delay = 0, w = 2.2, dur = 0.55, dim = false }: { d: string; delay?: number; w?: number; dur?: number; dim?: boolean }) {
   const still = useReducedMotion();
   return (
-    <motion.path d={d} fill="none" stroke="var(--ink)" strokeWidth={w} strokeLinecap="round" strokeLinejoin="round"
+    <motion.path d={d} fill="none" stroke="var(--ink)" strokeWidth={w} strokeLinecap="butt" strokeLinejoin="miter"
       initial={still ? false : { pathLength: 0, opacity: 0 }} animate={{ pathLength: 1, opacity: dim ? 0.22 : 1 }}
       transition={{ pathLength: { duration: dur, delay, ease: [0.4, 0, 0.2, 1] }, opacity: { duration: 0.15, delay: dim ? 0 : delay } }} />
   );
@@ -270,7 +264,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         drawn.push(
           <g key={key}>
             <motion.path d={hatch.join('')} stroke="var(--ink)" strokeWidth={1} initial={{ opacity: 0 }} animate={{ opacity: dim ? 0.06 : 0.26 }} transition={{ delay: 0.3 }} />
-            <Stroke d={`${line({ x, y }, { x: x + w, y }, m.id + 't')}${line({ x, y: y + hh }, { x: x + w, y: y + hh }, m.id + 'b')}`} dim={dim} w={1.8} />
+            <Stroke d={`${line({ x, y }, { x: x + w, y })}${line({ x, y: y + hh }, { x: x + w, y: y + hh })}`} dim={dim} w={1.8} />
             {p && <Word {...p} delay={0.35} dim={dim}>{m.label!}</Word>}
           </g>);
         if (m.step === Math.min(at, count) || !m.step) pen = { x: x + w, y: y + hh };
@@ -278,12 +272,16 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         const x1 = Math.max(note && !compact ? left + CARD_W + 26 : left + 8, Math.min(a.x, b.x)), x2 = Math.min(W - 12, Math.max(a.x, b.x, planned));
         if (x2 - x1 < 20) continue;
         const p = m.label ? spot(m.label, [{ x: x1 + 2, y: a.y - 8, anchor: 'start' }, { x: x1 + 2, y: a.y + 20, anchor: 'start' }, { x: x2 - 2, y: a.y + 20, anchor: 'end' }, { x: x2 - 2, y: a.y - 8, anchor: 'end' }, { x: x2 - 2, y: a.y + 42, anchor: 'end' }, { x: x1 - 8, y: a.y + 5, anchor: 'end' }]) : null;
-        drawn.push(<g key={key}><Stroke d={line({ x: x1, y: a.y }, { x: x2, y: a.y }, m.id)} dim={dim} w={1.8} />{p && <Word {...p} delay={0.3} dim={dim}>{m.label!}</Word>}</g>);
+        drawn.push(<g key={key}><Stroke d={line({ x: x1, y: a.y }, { x: x2, y: a.y })} dim={dim} w={1.8} />{p && <Word {...p} delay={0.3} dim={dim}>{m.label!}</Word>}</g>);
+      } else if (m.kind === 'break') {
+        const p = m.label ? spot(m.label, [{ x: (a.x + b.x) / 2, y: a.y - 7, anchor: 'middle' }, { x: (a.x + b.x) / 2, y: a.y + 19, anchor: 'middle' }, { x: a.x - 8, y: a.y + 5, anchor: 'end' }, { x: a.x, y: a.y - 7, anchor: 'end' }, { x: b.x + 14, y: a.y - 9, anchor: 'start' }]) : null;
+        drawn.push(<g key={key}><Stroke d={line(a, b)} dim={dim} w={1.8} />{p && <Word {...p} delay={0.35} dim={dim}>{m.label!}</Word>}</g>);
+        if (m.step === Math.min(at, count) || !m.step) pen = { x: b.x + 4, y: b.y + 5 };
       } else if (m.kind === 'gap') {
         // Oboustranná šipka mezi dvěma cenami (třeba nejbližší úroveň a TP).
         const up = { x: a.x, y: Math.min(a.y, b.y) + 3 }, dn = { x: a.x, y: Math.max(a.y, b.y) - 3 };
         if (dn.y - up.y < 8) continue;
-        drawn.push(<g key={key}><Stroke d={line(dn, up, m.id)} /><Stroke d={head(up, -Math.PI / 2, 8) + head(dn, Math.PI / 2, 8)} delay={0.4} dur={0.2} />{m.label && <Word x={a.x - 12} y={(up.y + dn.y) / 2 + 6} anchor="end" delay={0.45}>{m.label}</Word>}</g>);
+        drawn.push(<g key={key}><Stroke d={line(dn, up)} /><Stroke d={head(up, -Math.PI / 2, 8) + head(dn, Math.PI / 2, 8)} delay={0.4} dur={0.2} />{m.label && <Word x={a.x - 12} y={(up.y + dn.y) / 2 + 6} anchor="end" delay={0.45}>{m.label}</Word>}</g>);
         pen = { x: up.x + 4, y: up.y + 6 };
       } else if (m.kind === 'ghost' && m.ghosts) {
         // Co mentor potřebuje vidět: svíčky v barvách grafu, nebo jen šipka. Za kurzorem, takže se s daty nepotkají.
@@ -300,30 +298,34 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         pts.forEach(q => taken.push({ x: q.x - cw / 2, y: q.hi, w: cw, h: q.lo - q.hi }));
         const gap = m.ghostGap, g0 = gap && start + gap.slot * step > lastBar ? slot(gap.slot, gap.top) : null, g1 = gap && slot(gap.slot + 5, gap.bottom);
         if (g0 && g1) taken.push({ x: g0.x, y: g0.y, w: g1.x - g0.x, h: g1.y - g0.y });
+        const gb = m.ghostBreak, b0 = gb && start + gb.to * step > lastBar ? slot(gb.from, gb.price) : null, b1 = gb && slot(gb.to, gb.price);
+        const bp = gb && b0 && b1 ? spot(gb.label, [{ x: (b0.x + b1.x) / 2, y: b0.y + (m.up ? -7 : 19), anchor: 'middle' }, { x: b0.x - 6, y: b0.y + 5, anchor: 'end' }]) : null;
         const a0 = slot(0, m.top), a1 = slot(1, m.top), now = a0 && a1 && start >= lastBar ? (a0.x + a1.x) / 2 : null;
         const e = pts[pts.length - 1], sg = m.up ? -1 : 1;
         const y0 = e ? (m.up ? e.hi - 4 : e.lo + 4) : 0, end = e ? { x: e.x + 26, y: y0 + sg * 52 } : null;
         if (end) taken.push({ x: e.x, y: Math.min(y0, end.y), w: 30, h: 52 });
+        const trail = end ? [...route(pts, !!m.up), end] : [], turn = trail[trail.length - 2];
         const words = pts.filter(q => q.g.label).map(q => ({ q, p: spot(q.g.label!, q === e && end
           ? [{ x: end.x - 4, y: end.y + (m.up ? -10 : 22), anchor: 'middle' }, { x: end.x + 8, y: end.y + (m.up ? -10 : 22), anchor: 'end' }]
-          : q.g.below ? [...(q.i < 7 ? [{ x: q.x + 6, y: q.lo + 21, anchor: 'end' as const }] : [{ x: q.x - 8, y: q.lo + 21, anchor: 'start' as const }]), { x: q.x + 10, y: q.lo + 12, anchor: 'start' }, { x: q.x + 2, y: q.lo + 42, anchor: 'middle' }, { x: q.x - 12, y: q.lo + 8, anchor: 'end' }]
-          : [{ x: q.x, y: q.hi - 11, anchor: 'middle' }, { x: q.x - 10, y: q.top + 6, anchor: 'end' }, { x: q.x - 4, y: q.hi - 8, anchor: 'end' }]) }));
+          : q.g.below ? [...(q.i < 8 ? [{ x: q.x + 6, y: q.lo + 21, anchor: 'end' as const }] : [{ x: q.x - 8, y: q.lo + 21, anchor: 'start' as const }]), { x: q.x + 10, y: q.lo + 12, anchor: 'start' }, { x: q.x + 2, y: q.lo + 42, anchor: 'middle' }, { x: q.x - 12, y: q.lo + 8, anchor: 'end' }]
+          : [{ x: q.x - (q.i < 8 ? -6 : 8), y: q.hi - 10, anchor: q.i < 8 ? 'end' : 'start' }, { x: q.x + cw / 2 + 7, y: q.hi + 6, anchor: 'start' }, { x: q.x + cw * 1.5 + 14, y: q.hi + 6, anchor: 'start' }, { x: q.x + 2, y: q.hi - 32, anchor: 'middle' }, { x: q.x - 12, y: q.hi + 2, anchor: 'end' }]) }));
         drawn.push(
           <g key={key}>
             {g0 && g1 && <motion.rect x={g0.x} y={g0.y} width={Math.max(0, g1.x - g0.x)} height={Math.max(2, g1.y - g0.y)} fill="var(--ink-wash)" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: still ? 0 : 1.3, duration: 0.3 }} />}
             {now !== null && <path d={`M${f(now)} ${top + 40}V${H}`} stroke="var(--ink)" strokeWidth={1} strokeDasharray="2 5" opacity={0.45} />}
-            {now !== null && <text x={now + 9} y={top + 52} fontSize={12} fill="var(--ink)" opacity={0.75}>scénář, ne data</text>}
-            {arrow ? <Stroke d={through(end ? [...route(pts), end] : route(pts))} w={2.8} delay={0.2} dur={1.7} /> : pts.map(({ g, i, x, top, bot, hi, lo }) => {
+            {now !== null && <text x={now + 9} y={m.up ? top + 52 : H - 56} fontSize={12} fill="var(--ink)" opacity={0.75}>scénář, ne data</text>}
+            {arrow ? <Stroke d={zigzag(trail)} w={2.8} delay={0.2} dur={1.7} /> : pts.map(({ g, i, x, top, bot, hi, lo }) => {
               const up = g.close >= g.open;
               return (
                 <motion.g key={i} initial={still ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 + i * 0.11, duration: 0.2 }}>
-                  <path d={`M${f(x)} ${f(hi)}V${f(lo)}`} stroke={up ? colors.wickUpColor : colors.wickDownColor} strokeWidth={1} />
-                  <rect x={x - cw / 2} y={top} width={cw} height={Math.max(1, bot - top)} fill={up ? colors.upColor : colors.downColor} stroke={colors.borderVisible ? up ? colors.borderUpColor : colors.borderDownColor : 'none'} strokeWidth={1} />
+                  <path d={`M${f(x)} ${f(hi)}V${f(top)}M${f(x)} ${f(bot)}V${f(lo)}`} stroke={up ? colors.upColor : colors.downColor} strokeWidth={1} opacity={0.8} />
+                  <rect x={x - cw / 2 + 0.5} y={top} width={Math.max(1, cw - 1)} height={Math.max(1, bot - top)} fill={up ? colors.upColor : colors.downColor} fillOpacity={0.32} stroke={up ? colors.upColor : colors.downColor} strokeWidth={1.2} />
                 </motion.g>
               );
             })}
+            {b0 && b1 && bp && <><Stroke d={line(b0, b1)} w={1.8} delay={1.2} /><Word {...bp} delay={1.4}>{gb!.label}</Word></>}
             {words.map(({ q, p }) => <Word key={q.g.label} {...p} delay={0.35 + q.i * 0.13}>{q.g.label!}</Word>)}
-            {end && (<>{!arrow && <Stroke d={`M${f(e.x + 4)} ${f(y0)}Q${f(e.x + 8)} ${f(y0 + sg * 34)} ${f(end.x)} ${f(end.y)}`} delay={0.35 + pts.length * 0.13} w={2.8} />}<Stroke d={head(end, Math.atan2(sg * 18, 18), 12)} delay={0.75 + pts.length * 0.13} dur={0.2} w={2.8} /></>)}
+            {end && (<>{!arrow && <Stroke d={`M${f(e.x + 4)} ${f(y0)}L${f(end.x)} ${f(end.y)}`} delay={0.35 + pts.length * 0.13} w={2.8} />}<Stroke d={head(end, arrow ? Math.atan2(end.y - turn.y, end.x - turn.x) : Math.atan2(sg * 52, 22), 12)} delay={0.75 + pts.length * 0.13} dur={0.2} w={2.8} /></>)}
           </g>);
         pen = { x: pts[0].x, y: pts[0].top };
       }
@@ -335,11 +337,11 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
   return { nodes: drawn, pen, veil: Number.isFinite(first) ? Math.max(0, first - (ghost ? 190 : 46)) : 0 };
 }
 
-/** Trasa šipky přes zlomové body scénáře: špička deviace, struktura, návrat do FVG a konec. */
-const route = (pts: { x: number; hi: number; lo: number; close: number; g: { label?: string; below?: boolean } }[]): P[] =>
-  pts.filter((q, i) => i === 0 || i === pts.length - 1 || q.g.label).map((q, i, all) => ({
-    x: q.x, y: i === 0 || i === all.length - 1 ? q.close : q.g.label?.startsWith('2') ? q.close : q.g.below ? q.lo : q.hi,
-  }));
+/** Pořadí svíčky ve scénáři (`scenarioPath`), kde se cena otáčí: `far` = dál ve směru obchodu. */
+const TURNS: Record<number, 'far' | 'near' | undefined> = { 1: 'near', 2: 'far', 5: 'near', 10: 'far', 13: 'near' };
+/** Trasa šipky: začátek, swing, špička deviace, vrchol po průrazu a návrat do FVG. */
+const route = (pts: { x: number; hi: number; lo: number; close: number; i: number }[], up: boolean): P[] =>
+  pts.filter((q, k) => k === 0 || TURNS[q.i]).map((q, k) => ({ x: q.x, y: k === 0 && !TURNS[q.i] ? q.close : (TURNS[q.i] === 'far') === up ? q.hi : q.lo }));
 
 /** Podpis mentora: kroužek a zaškrtnutí jedním tahem. */
 export function MentorMark({ size = 32 }: { size?: number }) {
