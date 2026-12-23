@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entryGap, mentorDone, readMentorFacts, type MentorBar } from '../services/mentorFacts';
+import { entryGap, mentorDone, readMentorFacts, type MentorBar, type MentorFacts } from '../services/mentorFacts';
 import { entryNote, marketEvents, mentorClock, scenarioNote, type MentorAnswer } from '../services/mentorTalk';
 import { generateDay } from '../mockups/replay-glass/data';
 
@@ -130,6 +130,73 @@ describe('vstup na hranu FVG', () => {
       }
     }
     expect(checked).toBeGreaterThan(0);
+  });
+});
+
+describe('model po trendu', () => {
+  // Vlny od 18:00 NY, potom schody nahoru: dva zlomy struktury stejným směrem a 1m FVG po druhém.
+  const open = Date.UTC(2025, 10, 11, 23) / 1000, tape: MentorBar[] = [];
+  const push = (o: number, h: number, l: number, c: number) => tape.push({ time: open + tape.length * 60, open: o, high: h, low: l, close: c, volume: 100 });
+  const wave = (i: number) => 1000 + Math.sin(i / 40) * 80;
+  while (open + tape.length * 60 < prague(8, 30)) { const i = tape.length, from = wave(i), to = wave(i + 1); push(from, Math.max(from, to) + 2, Math.min(from, to) - 2, to); }
+  let p = tape.at(-1)!.close;
+  const leg = (step: number, n: number) => { for (let i = 0; i < n; i += 1) { const wick = i === n - 1 ? 3 : 1; push(p, Math.max(p, p + step) + wick, Math.min(p, p + step) - wick, p + step); p += step; } };
+  leg((925 - p) / 10, 10);
+  for (let i = 0; i < 6; i += 1) { leg(5, 12); leg(-2.5, 12); }
+  const armed = () => {
+    for (let time = prague(9, 5); time <= tape.at(-1)!.time; time += 60) {
+      const now = readMentorFacts(tape, time)!;
+      if (now.trend?.side === 'long' && now.trend.breaks.length >= 2 && now.trend.gap && !now.trend.touch && now.bands.some(b => b.price > now.trend!.gap!.top + 5)) return now;
+    }
+    throw new Error('trend nenastal');
+  };
+  const enter = (now: MentorFacts, patch = {}) => {
+    const gap = now.trend!.gap!;
+    return entryNote({ facts: now, bars: tape, clock, answers: [], order: { id: 't', side: 'long', entry: gap.top, stop: gap.bottom - 1, target: now.bands.filter(b => b.price > gap.top + 5).sort((a, b) => a.price - b.price)[0].price, limit: true, ...patch } });
+  };
+  it('limit na hraně FVG po dvou zlomech s TP na deviaci je validní a neptá se', () => {
+    expect(enter(armed())).toMatchObject({ topic: 'valid', plan: true, asks: false, title: 'Validní long po trendu' });
+  });
+  it('po trendu uzná jen 1m FVG z toho pohybu, ne rozdělanou 5m ani starší', () => {
+    let wider = 0;
+    for (let time = prague(9, 5); time <= tape.at(-1)!.time; time += 60) {
+      const now = readMentorFacts(tape, time)!;
+      if (now.trend?.side !== 'long' || now.trend.breaks.length < 2) continue;
+      const since = now.trend.breaks.at(-2)!.from;
+      for (let entry = now.price - 1; entry > now.price - 60; entry -= 1) {
+        const order = { side: 'long' as const, entry, limit: true }, any = entryGap(tape, time, order), own = entryGap(tape, time, order, undefined, now.trend);
+        if (own) expect(own.gap).toMatchObject({ minutes: 1 });
+        if (own) expect(own.gap.middle + 60).toBeGreaterThan(since);
+        if (!any || own) continue;
+        wider += 1;
+        expect(enter({ ...now, setups: [], focus: null, trend: { ...now.trend, gap: any.gap } }, { entry }).plan).toBe(false);
+      }
+    }
+    expect(wider).toBeGreaterThan(0);
+  });
+  it('SL uvnitř FVG není podle plánu', () => {
+    const now = armed();
+    expect(enter(now, { stop: now.trend!.gap!.bottom + 0.25 })).toMatchObject({ topic: 'sl', plan: false });
+  });
+  it('každý zlom ohlásí jednou a nečte za kurzor', () => {
+    let before: MentorFacts | null = null; const keys: string[] = [];
+    for (let time = prague(8, 59); time <= tape.at(-1)!.time; time += 60) {
+      const now: MentorFacts = readMentorFacts(tape, time)!;
+      expect(readMentorFacts(tape.filter(b => b.time <= time), time)).toEqual(now);
+      keys.push(...marketEvents(before, now, tape, clock).map(e => e.key).filter(k => k.startsWith('trend:')));
+      before = now;
+    }
+    expect(keys.length).toBeGreaterThan(0);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+  it('level, za kterým se cena usadí, je průraz a proti němu mentor neradí', () => {
+    const now = readMentorFacts(tape, tape.at(-1)!.time)!;
+    const high = now.setups.find(s => s.level.key === 'asia-high')!;
+    expect(high.broken).toBeDefined();
+    expect(now.focus).not.toBe(high);
+  });
+  it('bez objemu deviace nehádá', () => {
+    expect(readMentorFacts(tape.map(({ volume: _, ...bar }) => bar), prague(9, 10))!.bands).toEqual([]);
   });
 });
 

@@ -6,7 +6,7 @@ const bars = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
 export const supabase = {
   ...base,
   // Mentor čte přípravy z ostatních backtestů. Tady žádné nejsou.
-  from: () => ({ select: () => ({ eq: () => ({ neq: () => ({ not: async () => ({ data: [], error: null }) }) }) }) }),
+  from: () => ({ select: () => ({ eq: () => ({ neq: async () => ({ data: new URLSearchParams(location.search).has('played') ? [{ id: 'x', name: 'Starší test', closedTrades: [{ positionId: 'o', pnl: 1, riskAmount: 1, entryTime: Date.UTC(2025, 10, 12, 9) / 1000 }] }] : [], error: null }) }) }) }),
   functions: {
     async invoke(name: string, options: { body: { schema: string; start: string; end: string } }) {
       if (name !== 'market-candles') throw new Error(`QA blocks remote function ${name}`);

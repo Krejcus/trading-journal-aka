@@ -11,6 +11,7 @@ export default {
   optimizeDeps: { entries: [path.join(dir, 'mentor.html')] },
   plugins: [{ name: 'mentor-synthetic', enforce: 'pre', resolveId(source, importer) {
     if (/(?:^|\/)supabase(?:\.ts)?$/.test(source) && !source.includes('tests/qa') && !importer?.includes('mentorSupabase')) return path.join(dir, 'mentorSupabase.ts');
+    if (/(?:^|\/)replayCloud(?:\.ts)?$/.test(source) || (/(?:^|\/)replayMac(?:\.ts)?$/.test(source) && !importer?.includes('mentorCloud'))) return path.join(dir, 'mentorCloud.ts');
     if (/(?:^|\/)backtestRunService(?:\.ts)?$/.test(source)) return path.join(dir, 'runService.ts');
   } }, react(), tailwindcss(), ...single],
   server: { host: '127.0.0.1', port: 4190, strictPort: true, hmr: false },

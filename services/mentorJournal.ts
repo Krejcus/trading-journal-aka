@@ -2,6 +2,7 @@ import { get, update } from 'idb-keyval';
 import type { MentorAnswer, MentorEvent, MentorNote } from './mentorTalk';
 import type { BacktestOrderEvent } from './backtestTypes';
 import type { Sketch } from './replaySketches';
+import type { MentorExample } from './mentorTraining';
 import { sketchLabel } from './replaySketches';
 
 /**
@@ -17,6 +18,8 @@ export type MentorStep = { id: string; time: number; at: number } & (
   /** Odpověď na kartu. `answer` je záznam v paměti mentora. */
   | { kind: 'reply'; note: string; text: string; answer: string }
   | { kind: 'said'; text: string }
+  /** Odpověď modelu. `rule` je jen návrh, platí až po potvrzení. `note` = karta, ke které patří. */
+  | { kind: 'astra'; text: string; story?: MentorEvent['story']; rule?: { text: string; replaces?: string }; note?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean }
   /** `level`: vodorovná hladina, kterou jde vybrat v přípravě. Bez ceny = smazaná. */
   | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }

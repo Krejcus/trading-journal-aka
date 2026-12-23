@@ -82,6 +82,33 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: s novým mentorem jde mluvit přímo v replayi
+
+- Podnět: Filip nechce mentora učit přes vývojové vlákno, chce mu věci vysvětlovat rovnou v replayi.
+- Model jde přes stávající Astru na Macu (v28, port 4721, ChatGPT z předplatného) a `askChatGPT` v režimu `chat`. Na Macu se nic
+  neinstaluje. Bez připojení mentor funguje jako dřív a zprávy si jen zapíše. Claude zatím napojený není.
+- `services/mentorChat.ts`: podklady (svíčky 1m/5m/15m, fakta, pásma VWAP, příkazy, kresby, příprava, posledních 16 replik, pravidla),
+  vše znovu uříznuté na `facts.time`, a čtení odpovědi. Značka mimo odkryté svíčky se zahodí.
+- Pravidlo z rozhovoru je návrh. Platí až po potvrzení, záznam `rule` v `runtimeState.mentor` (účet, všechny backtesty).
+- K pravidlu se ukládá příklad (Filipovy kresby a trh ve chvíli vysvětlení) a u 12 nejnovějších jde i modelu. „Co vidíš ty?“ nechá
+  mentora nakreslit vlastní pohled, verdikt sedí/nesedí se počítá (záznam `view`). Samotný rozhovor je jen v prohlížeči.
+- Mentor se modelu ptá po zprávě, po odpovědi na kartu a u každého vstupu. U událostí trhu jen s aspoň jedním pravidlem
+  a nejvýš jednou za 20 s. Model nic neovládá, neumí zadat příkaz ani hýbat replayem.
+- QA: `/tests/qa/mentor.html?ai=1` má předepsané odpovědi. Se skutečným modelem to v cloudu vyzkoušet nešlo.
+
+### 2026-12-23 — Claude: mentor zná model po trendu a deviace VWAP
+
+- Podnět: první Filipova session. Mentor označil jeho platný long za obchod „proti deviaci Asie high“. „Deviace“ jsou pro
+  Filipa pásma VWAP (±1σ, ±2σ), ne vybrání levelu. V textech mentora se proto vybrání levelu jmenuje „sebrání“.
+- `mentorFacts`: `bands` (stejný výpočet jako čáry v grafu, od 18:00 NY, bez objemu nebo začátku dne prázdné), `trend`
+  (zlomy struktury stejným směrem za sebou, 1m FVG posledního zlomu, odraz od pásma) a `broken` u setupu.
+- Model po trendu: aspoň 2 zlomy (CHoCH se počítá jako první), limit v 1m FVG, SL za FVG, TP na deviaci. Odraz od pásma je
+  jen plus. Mentor ho sám nakreslí jednou za zlom, ale replay kvůli němu nezastaví.
+- Průraz: 10 uzavřených 1m svíček za levelem bez návratu. Práh je volba Claude, Filip ho nepotvrdil.
+- Den, ve kterém má Filip obchod v jiném backtestu, se bere jako známý: mentor to řekne a záznamy dostanou `replayed`.
+  Den jen prohlédnutý bez obchodu takhle poznat nejde.
+- Skutečné svíčky ani Filipovy obchody do testů nepatří, repozitář je veřejný. Testy mají vymyšlený den.
+
 ### 2026-12-23 — Claude: nový mentor jde zapnout i v novém vzhledu
 
 - Přepínač „Nový mentor“ byl jen v menu původní lišty, kterou nový vzhled v širokém okně nahrazuje, takže na live nešel

@@ -1,4 +1,5 @@
 import type { BacktestClosedTrade } from './backtestTypes';
+import { newYorkSessionHour } from './sessionCalendar';
 import type { MentorContext, MentorSide, MentorWatch, MentorWindow } from './mentorFacts';
 import type { MentorAnswer, MentorTopic } from './mentorTalk';
 
@@ -17,18 +18,33 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   /** Čeho se cena u hlídaného levelu dočkala do konce okna (0–5 kroků setupu). */
   | { kind: 'level'; watch: string; level: string; side: MentorSide; tags: string[]; steps: number }
   | { kind: 'answer'; answer: string; topic: MentorTopic; side: MentorSide; text: string; orderId?: string }
+  /** Zapomenutá odpověď nebo pravidlo. */
   | { kind: 'forget'; answer: string }
+  /** Pravidlo z rozhovoru, které Filip potvrdil. Platí ve všech backtestech. */
+  | { kind: 'rule'; text: string; replaces?: string; example?: MentorExample }
+  /** Filipův verdikt, jestli mentorův nakreslený pohled seděl. */
+  | { kind: 'view'; ok: boolean }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
+/** Situace, na které Filip pravidlo vysvětlil: jeho kresby a co bylo na trhu. */
+export interface MentorExample { at: string; price: number; window: MentorWindow | null; drawings: string[]; market: string }
+export interface MentorRule { id: string; text: string; at: number; example?: MentorExample }
 export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
-export interface MentorSource { id: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount'>[] }
+export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'>[] }
 
 export const MENTOR_TAGS = ['Likvidita', 'FVG z 15m', 'S trendem', 'Proti trendu', 'VWAP', 'Už tu reagovala'] as const;
 export const OWN_LEVEL = 'Vlastní hladina';
 /** Od kolika příprav smí mentor tipovat a od kolika obchodů smí oponovat výsledky. */
 export const GUESS_AFTER = 15;
 export const OPPOSE_AFTER = 10;
+
+/** Obchodní dny, které Filip už obchodoval v jiném backtestu: den → název backtestu. */
+export const playedDays = (others: readonly MentorSource[]): Map<string, string> => {
+  const days = new Map<string, string>();
+  for (const source of others) for (const trade of source.closedTrades ?? []) days.set(newYorkSessionHour(trade.entryTime).day, source.name || 'jiný backtest');
+  return days;
+};
 
 export const prepFor = (records: readonly MentorRecord[] | undefined, day: string, session: MentorWindow, cursor: number): MentorPrep | null => {
   let found: MentorPrep | null = null;
@@ -43,7 +59,7 @@ export const putRecord = (records: readonly MentorRecord[] | undefined, record: 
 
 /** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil a kolikrát přetočil, platí dál. */
 export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
-  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rewind'
+  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'view' || record.kind === 'rewind'
     || (record.time <= target && (record.kind !== 'entry' || keptOrderIds.has(record.orderId))));
 
 export interface MentorResult { n: number; wins: number; r: number }
@@ -54,14 +70,16 @@ export interface MentorHistory {
   /** Kolikrát cena hlídaný level sebrala a kolikrát z něj byl celý setup. */
   reached: Map<string, { n: number; swept: number; complete: number }>;
   answers: MentorAnswer[];
+  rules: MentorRule[];
   forgotten: Set<string>;
   rewinds: number;
+  views: { n: number; ok: number };
   /** Uzavřené obchody ze známých úseků. Do výsledků se nepočítají. */
   seenTrades: number;
 }
 
 export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
-  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], forgotten: new Set(), rewinds: 0, seenTrades: 0 };
+  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), rewinds: 0, views: { n: 0, ok: 0 }, seenTrades: 0 };
   const count = (map: Map<string, MentorResult>, key: string, r: number) => {
     const old = map.get(key) ?? { n: 0, wins: 0, r: 0 };
     map.set(key, { n: old.n + 1, wins: old.wins + (r > 0 ? 1 : 0), r: old.r + r });
@@ -79,6 +97,10 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     const preps = new Map<string, MentorPrep>();
     for (const record of source.mentor ?? []) {
       if (record.kind === 'forget') history.forgotten.add(record.answer);
+      else if (record.kind === 'rule') {
+        history.rules.push({ id: record.id, text: record.text, at: record.at, ...(record.example ? { example: record.example } : {}) });
+        if (record.replaces) history.forgotten.add(record.replaces);
+      }
       else if (record.kind === 'answer') {
         const r = record.orderId && !record.replayed ? resultOf(record.orderId) : null, old = answers.get(record.answer);
         answers.set(record.answer, {
@@ -86,7 +108,8 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
           recordedAt: Math.min(old?.recordedAt ?? Infinity, record.at), used: (old?.used ?? 0) + 1,
           results: r === null ? old?.results : { ...old?.results, [record.orderId!]: r },
         });
-      } else if (record.kind === 'rewind') history.rewinds += 1;
+      } else if (record.kind === 'view') history.views = { n: history.views.n + 1, ok: history.views.ok + (record.ok ? 1 : 0) };
+      else if (record.kind === 'rewind') history.rewinds += 1;
       else if (record.replayed) {
         if (record.kind === 'entry' && results.has(record.orderId)) history.seenTrades += 1;
       }
@@ -109,6 +132,7 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     history.preps.push(...preps.values());
   }
   history.answers = [...answers.values()].filter(answer => !history.forgotten.has(answer.id)).sort((a, b) => a.recordedAt - b.recordedAt);
+  history.rules = history.rules.filter(rule => !history.forgotten.has(rule.id)).sort((a, b) => a.at - b.at);
   return history;
 }
 
