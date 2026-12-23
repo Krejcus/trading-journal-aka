@@ -231,14 +231,15 @@ const findGap = (bars: readonly MentorBar[], sweep: number, extreme: number, cou
  * FVG, na kterou míří vstup: cena vstupu je na hraně nebo uvnitř. Rozdělanou FVG uzná jen
  * čekajícímu limitu, vstup za trh do běžícího pohybu je honění ceny.
  */
-export function entryGap(bars: readonly MentorBar[], cut: number, order: { side: MentorSide; entry: number; limit?: boolean }, setup?: MentorSetup): FoundGap | null {
+export function entryGap(bars: readonly MentorBar[], cut: number, order: { side: MentorSide; entry: number; limit?: boolean }, setup?: MentorSetup, trend?: MentorTrend): FoundGap | null {
   const count = replayCandleCountAt(bars as MarketCandle[], cut), long = order.side === 'long', near = 4 * TICK;
   if (count === 0) return null;
-  const since = setup ? setup.extreme.time : bars[count - 1].time - 60 * MINUTE;
+  // Po trendu platí jen 1m FVG z pohybu, který strukturu zlomil, ne libovolná starší.
+  const since = trend ? trend.breaks.at(-TREND_BREAKS)?.from ?? trend.breaks[0].from : setup ? setup.extreme.time : bars[count - 1].time - 60 * MINUTE;
   // Limit tick pod trhem není čekání na hranu, ale skoro vstup za trh.
   const waits = !!order.limit && (bars[count - 1].close - order.entry) * (long ? 1 : -1) >= near;
   const edge = ({ gap }: FoundGap) => Math.abs(order.entry - (long ? gap.top : gap.bottom));
-  return gapsSince(bars, since, count, long, [15, 5, 1])
+  return gapsSince(bars, since, count, long, trend ? [1] : [15, 5, 1])
     .filter(({ gap }) => order.entry >= gap.bottom - near && order.entry <= gap.top + near && (!gap.forming || waits))
     .sort((a, b) => Number(!!a.gap.forming) - Number(!!b.gap.forming) || edge(a) - edge(b))[0] ?? null;
 }

@@ -170,10 +170,11 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
   const best = mine.reduce<MentorSetup | undefined>((best, s) => (!best || mentorDone(s) > mentorDone(best)
     || (mentorDone(s) === mentorDone(best) && s.sweep.time > best.sweep.time) ? s : best), undefined);
   // Limit na hraně FVG už na návrat čeká, takže poslední krok plní sám vstup.
-  const free = entryGap(bars, facts.time, order), reversal = entryGap(bars, facts.time, order, best);
+  const move = facts.trend?.side === side && facts.trend.breaks.length >= TREND_BREAKS ? facts.trend : undefined;
+  const free = move && entryGap(bars, facts.time, order, undefined, move), reversal = entryGap(bars, facts.time, order, best);
   const complete = !!best && mentorDone(reversal ? { ...best, gap: reversal.gap, touch: reversal.touch ?? { time: facts.time } } : best) === 5;
-  const trend = facts.trend?.side === side && facts.trend.breaks.length >= TREND_BREAKS && !complete && (free || !best) ? facts.trend : undefined;
-  const aim = trend ? free : reversal;
+  const trend = move && !complete && (free || !best) ? move : undefined;
+  const aim = trend ? free ?? null : reversal;
   const setup = trend ? undefined : best && aim ? { ...best, gap: aim.gap, touch: aim.touch ?? { time: facts.time } } : best;
   const aimed = aim && `${order.limit ? 'Limit' : 'Vstup'} ${Math.abs(entry - (long ? aim.gap.top : aim.gap.bottom)) <= 1 ? 'na hraně' : 'v'} ${aim.gap.minutes}m FVG`;
   const opposite = setup || trend ? undefined : facts.focus && facts.focus.side !== side ? facts.focus : undefined;

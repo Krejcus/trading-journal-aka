@@ -157,6 +157,23 @@ describe('model po trendu', () => {
   it('limit na hraně FVG po dvou zlomech s TP na deviaci je validní a neptá se', () => {
     expect(enter(armed())).toMatchObject({ topic: 'valid', plan: true, asks: false, title: 'Validní long po trendu' });
   });
+  it('po trendu uzná jen 1m FVG z toho pohybu, ne rozdělanou 5m ani starší', () => {
+    let wider = 0;
+    for (let time = prague(9, 5); time <= tape.at(-1)!.time; time += 60) {
+      const now = readMentorFacts(tape, time)!;
+      if (now.trend?.side !== 'long' || now.trend.breaks.length < 2) continue;
+      const since = now.trend.breaks.at(-2)!.from;
+      for (let entry = now.price - 1; entry > now.price - 60; entry -= 1) {
+        const order = { side: 'long' as const, entry, limit: true }, any = entryGap(tape, time, order), own = entryGap(tape, time, order, undefined, now.trend);
+        if (own) expect(own.gap).toMatchObject({ minutes: 1 });
+        if (own) expect(own.gap.middle + 60).toBeGreaterThan(since);
+        if (!any || own) continue;
+        wider += 1;
+        expect(enter({ ...now, setups: [], focus: null, trend: { ...now.trend, gap: any.gap } }, { entry }).plan).toBe(false);
+      }
+    }
+    expect(wider).toBeGreaterThan(0);
+  });
   it('SL uvnitř FVG není podle plánu', () => {
     const now = armed();
     expect(enter(now, { stop: now.trend!.gap!.bottom + 0.25 })).toMatchObject({ topic: 'sl', plan: false });

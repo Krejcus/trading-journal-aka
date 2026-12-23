@@ -159,7 +159,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     window.addEventListener(macEvent, check);
     return () => window.removeEventListener(macEvent, check);
   }, [owner]);
-  useEffect(() => () => { call.current?.stop.abort(); call.current = null; }, [enabled, owner, run.id]);
+  useEffect(() => () => { call.current?.stop.abort(); call.current = null; setThinking(null); }, [enabled, owner, run.id]);
 
   const connect = useCallback(async () => {
     const stop = new AbortController();
