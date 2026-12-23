@@ -82,6 +82,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: mentor pozná přetočení replaye
+
+- Filip si často neuvědomí, že graf přetočil zpět. Když je kurzor pod `maxRevealedTime`, graf i panel ukazují, do kdy
+  úsek zná, a karta vstupu říká, že se obchod nepočítá. Výsledky levelů, důvodů i odpovědí takový obchod vynechají.
+- Přetočení je záznam `rewind` v `runtimeState.mentor` (víc kroků zpět za sebou = jedno), Paměť ukazuje jejich počet
+  a počet vyřazených obchodů. Session bez `maxRevealedTime` se neoznačí, tam to nejde zjistit.
+- Mentor dostává krok replaye až po kontrole v `handleReplayChange`, odmítnutý návrat proto není přetočení.
+
 ### 2026-12-23 — Claude: trénink mentora (příprava session, výsledky důvodů, tip mentora)
 
 - Filip chce mentora vytrénovat: na začátku session řekne, na co a proč kouká, časem má ukazovat a oponovat mentor.

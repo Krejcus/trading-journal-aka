@@ -34,6 +34,8 @@ export interface MentorNote extends InkStory {
   orderId?: string; plan?: boolean;
   /** Level, od kterého vstup je, a jestli ho Filip v přípravě označil. */
   level?: string; watch?: string;
+  /** Vstup v úseku, který už Filip po přetočení viděl: do kdy ho zná. */
+  seen?: number;
 }
 export interface MentorAnswer {
   id: string; topic: MentorTopic; side: MentorSide; text: string;

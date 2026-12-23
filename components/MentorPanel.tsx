@@ -30,7 +30,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
     <section className="mentor-ink mentor-panel" data-dark={dark || undefined} aria-label="Mentor" onKeyDown={event => event.stopPropagation()}>
       <header>
         <MentorMark size={32} />
-        <div><h3>Astra</h3><small>{facts ? facts.window === 'london' ? 'Londýn, okno je otevřené' : facts.window === 'ny' ? 'New York, okno je otevřené' : 'Mimo tvoje okna' : 'Čekám na svíčky'}</small></div>
+        <div><h3>Astra</h3><small>{mentor.seenUntil !== null ? `Přetočeno, do ${clock(mentor.seenUntil)} to už znáš` : facts ? facts.window === 'london' ? 'Londýn, okno je otevřené' : facts.window === 'ny' ? 'New York, okno je otevřené' : 'Mimo tvoje okna' : 'Čekám na svíčky'}</small></div>
         <button type="button" className="ink-chip" aria-pressed={memory} onClick={() => setMemory(!memory)}>Paměť</button>
       </header>
       {!preparing && <div className="setup-meter" role="img" aria-label={setup ? `Setup ${setup.side} ${setup.level.name}: ${total} z 5` : 'Setup zatím nezačal'}>
@@ -55,6 +55,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
           </div>
           <Results title="Levely" rows={history.levels} />
           <Results title="Důvody" rows={history.tags} />
+          {history.rewinds > 0 && <div className="mentor-results"><b>Přetáčení</b><p className="mentor-row"><span>Vrátil ses</span><span>{history.rewinds}×</span></p><p className="mentor-row"><span>Obchody ve známém úseku</span><span>{history.seenTrades}, nepočítám je</span></p></div>}
           {history.reached.size > 0 && <div className="mentor-results"><b>Co jsi hlídal</b>{[...history.reached].map(([name, row]) => <p key={name} className="mentor-row"><span>{name}</span><span>sebráno {row.swept} z {row.n}, celý setup {row.complete}×</span></p>)}</div>}
           {mentor.othersError && <p role="alert" className="mentor-alert">Zkušenosti z ostatních backtestů se nepodařilo načíst. Čísla jsou jen z tohohle.</p>}
           <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
@@ -101,13 +102,14 @@ function Step({ step, mentor, time }: { step: MentorStep; mentor: MentorApi; tim
   const row = (tag: string, body: React.ReactNode) => <div className="mentor-step"><div className="mentor-row"><span>{tag}</span><time>{time}</time></div>{body}</div>;
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
-    case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p><button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
+    case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
     case 'reply': case 'said': return <p className="ink-me">{step.text}</p>;
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row"><b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b><b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>
       <p>{step.next}</p>
     </div>);
-    case 'rewind': return <p className="mentor-dim mentor-line"><span>Vrátil ses z {mentor.clock(step.from)}</span><time>{time}</time></p>;
+    case 'jump': return <p className="mentor-dim mentor-line"><span>{step.to ? `Přeskočil jsi na ${mentor.clock(step.to)}` : 'Odtud to vidíš poprvé'}</span><time>{time}</time></p>;
+    case 'rewind': return <p className="mentor-dim mentor-line"><span>Přetočil jsi zpět, do {mentor.clock(step.from)} to už znáš</span><time>{time}</time></p>;
     default: return <p className="mentor-dim mentor-line"><span>{step.text}</span><time>{time}</time></p>;
   }
 }

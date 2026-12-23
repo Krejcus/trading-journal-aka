@@ -189,6 +189,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
               <motion.div key={mentor.why} className="ink-why" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} role="status">Zastavila jsem to: {mentor.why}</motion.div>
             )}
           </AnimatePresence>
+          {mentor.seenUntil !== null && !mentor.why && !note && <div className="ink-why ink-seen" role="status">Přetočeno: tohle už znáš do {mentor.clock(mentor.seenUntil)}, obchody nepočítám</div>}
         </div>
       </div>
     </>
@@ -382,6 +383,7 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
       {!min && (
         <div className="note-body">
           <p>{note.lead}</p>
+          {note.seen !== undefined && <p className="note-seen">Přetočil jsi. Tenhle úsek už znáš do {mentor.clock(note.seen)}, obchod do výsledků nepočítám.</p>}
           {note.steps && (
             <ol onMouseLeave={() => mentor.setFocus(null)}>
               {note.steps.map(step => (
