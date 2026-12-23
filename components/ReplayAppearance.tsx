@@ -1,6 +1,8 @@
-import React, { useLayoutEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useState } from 'react';
 import { Moon, Sun } from 'lucide-react';
 import { refreshGlass } from './at-glass/refreshGlass';
+import { turnTheme, warmThemeTurn } from './at-glass/themeTurn';
+import { useReplayFullLook } from '../services/replayFullLook';
 
 const key = 'alphatrade.replay.theme.v1';
 
@@ -38,9 +40,15 @@ export function useReplayTheme(fallback: boolean, enabled: boolean) {
   }, [enabled, dark]);
 
   const label = dark ? 'Přepnout na světlý režim' : 'Přepnout na tmavý režim';
-  const toggle = () => {
-    setDark(!dark);
-    try { localStorage.setItem(key, dark ? 'light' : 'dark'); } catch { /* session only */ }
+  const fullLook = useReplayFullLook();
+  useEffect(() => { if (enabled && fullLook) warmThemeTurn(); }, [enabled, fullLook]);
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
+    const next = dark ? 'light' : 'dark';
+    const apply = (theme: string) => setDark(theme === 'dark');
+    // Nový vzhled: přes obrazovku přejede stejná vlna jako ve zbytku appky.
+    if (fullLook) turnTheme(next, event.currentTarget, apply);
+    else apply(next);
+    try { localStorage.setItem(key, next); } catch { /* session only */ }
   };
   const button = enabled ? (
     <button type="button" aria-label={label} title={label}

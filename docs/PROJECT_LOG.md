@@ -93,7 +93,10 @@ ne úkoly.
 - Lupa kopíruje plátna grafu do 2D plátna; skleněná vrstva nad WebGL/2D plátny grafu ukazovala černo.
 - Denní stop, checklist a zkratky B/S z náhledu se nepřenesly, byly jen vymyšlené pro ukázku.
 - Produkční build bez GPU: 1 graf 60 posun / 57 přehrávání, 3 grafy 60 / 49 snímků/s. Hlavní balík beze změny (286,4 kB gzip).
-- Obchodní engine, kopírka a LIVE beze změny.
+- Po Filipově zkoušce: lišta oblíbených kreseb jde táhnout i za ikony (tažení nevybere nástroj, dřív jen 16px úchyt),
+  přepnutí motivu v novém vzhledu hraje `turnTheme`. Podklady popisků levelů zůstávaly po přepnutí motivu ve starých
+  barvách (i ve starém vzhledu): plátno teď čte `isDarkRef`. Graf je společný i pro LIVE, jde jen o barvu popisků.
+- Obchodní engine a kopírka beze změny.
 
 ### 2026-12-23 — Claude: nový vzhled ve skutečném replayi (za přepínačem, výchozí vypnuto)
 

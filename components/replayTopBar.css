@@ -22,3 +22,5 @@
 .rf-menu.replay-options [role^=menuitem] { height: 34px; padding-inline: 12px; font-size: 13px; }
 .rf-menu.replay-options [role^=menuitem][aria-checked=true] { color: inherit; background: rgb(127 127 127 / 18%); }
 .rf-menu.replay-options[data-glass-popup] { max-height: min(620px, var(--available-height, 78dvh)); }
+@keyframes rf-tab-in { from { opacity: 0; translate: 0 10px; filter: blur(6px); } }
+@keyframes rf-play-in { from { rotate: -90deg; scale: .7; } }

@@ -92,6 +92,8 @@
 [data-replay-full] .replay-tools .replay-drawing-items .alphatrade-chart-tool.is-magnet-active { background: var(--rg-selected-fill) !important; box-shadow: var(--rg-selected-rim) !important; }
 [data-replay-full] .alphatrade-chart-favorites-toolbar.replay-glass.replay-favorites { height: 32px; border-radius: 999px; }
 [data-replay-full] .alphatrade-chart-favorites-toolbar.replay-favorites > button:not(.alphatrade-chart-favorites-grip) { width: 26px; height: 26px; border-radius: 999px; }
+[data-replay-full] .alphatrade-chart-favorites-toolbar.replay-favorites > .alphatrade-chart-favorites-grip { width: 24px; height: 26px; margin-left: 2px; border-radius: 999px; opacity: .8; }
+[data-replay-full] .alphatrade-chart-favorites-toolbar.replay-favorites > button { touch-action: none; }
 
 /* Přehrávač: malé kapky v jedné skleněné buňce. */
 [data-replay-full] .replay-glass.replay-transport { --key-size: 24px; height: 32px; padding: 4px; gap: 3px; border-radius: 16px; }
@@ -241,8 +243,6 @@
 [data-replay-full] .replay-ticket-sides { display: grid; flex-shrink: 0; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; border-radius: 999px; background: var(--rf-well); }
 [data-replay-full] .replay-ticket-sides > button { display: inline-flex; height: 38px; align-items: center; justify-content: center; gap: 6px; border-radius: 999px; font-size: 14px; font-weight: 650; transition: background-color .18s, box-shadow .18s; }
 [data-replay-full] .replay-ticket-sides > button:not([aria-pressed=true]):hover { background: var(--rf-over); }
-[data-replay-full] .replay-ticket-sides > [data-side=buy][aria-pressed=true] { color: #fff; background: #059669; box-shadow: 0 6px 18px -4px rgb(5 150 105 / 60%); }
-[data-replay-full] .replay-ticket-sides > [data-side=sell][aria-pressed=true] { color: #fff; background: #e11d48; box-shadow: 0 6px 18px -4px rgb(225 29 72 / 60%); }
 [data-replay-full] [data-replay-ticket] :is(div.rounded-\[9px\], div.rounded-\[8px\], div.rounded-\[8px\] > button) { border-radius: 999px; }
 [data-replay-full] [data-replay-ticket] div:is(.rounded-\[9px\], .rounded-\[8px\], .rounded-\[10px\]) { border-color: var(--rf-hair); background: var(--rf-well); }
 [data-replay-full] [data-replay-ticket] .rounded-\[10px\] { border-radius: 14px; }
@@ -264,3 +264,17 @@
 }
 
 [data-replay-full] [data-replay-lens] { background: var(--rf-lens, #0b0d11); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 30%), inset 0 0 18px rgb(255 255 255 / 12%), 0 10px 30px rgb(0 0 0 / 40%); }
+
+/* Pohyb jako v náhledu: obsah záložky se prolne, směr přejede, ikona přehrávání se otočí. */
+[data-replay-full] :is(.replay-side-host > *, .replay-side-scroll, .replay-side [data-replay-ticket]) { animation: rf-tab-in .22s ease-out; }
+[data-replay-full] .replay-ticket-sides { position: relative; }
+[data-replay-full] .replay-ticket-sides::before { content: ''; position: absolute; inset: 3px calc(50% + 1.5px) 3px 3px; border-radius: 999px; opacity: 0; transition: translate .35s cubic-bezier(.34, 1.3, .64, 1), background-color .25s, opacity .18s; }
+[data-replay-full] .replay-ticket-sides:has([data-side=buy][aria-pressed=true])::before { opacity: 1; background: #059669; }
+[data-replay-full] .replay-ticket-sides:has([data-side=sell][aria-pressed=true])::before { opacity: 1; translate: calc(100% + 3px) 0; background: #e11d48; }
+[data-replay-full] .replay-ticket-sides > button { position: relative; }
+[data-replay-full] .replay-ticket-sides > button[aria-pressed=true] { color: #fff; }
+[data-replay-full] .replay-transport [data-replay-play] > svg { animation: rf-play-in .35s cubic-bezier(.34, 1.56, .64, 1); }
+@media (prefers-reduced-motion: reduce) {
+  [data-replay-full] :is(.replay-side-host > *, .replay-side-scroll, [data-replay-ticket], [data-replay-play] > svg) { animation: none !important; }
+  [data-replay-full] .replay-ticket-sides::before { transition: none; }
+}
