@@ -16,6 +16,7 @@ const CURSOR = Date.parse('2026-08-21T14:00:00Z') / 1000;
 const RUN_ID = '00000000-0000-4000-8000-000000000001';
 const ACCOUNT_ID = 'qa-performance-account';
 const indicatorMode = new URLSearchParams(location.search).get('indicators') ?? 'all';
+const singlePanel = new URLSearchParams(location.search).get('panels') === '1';
 const initialClosed: BacktestClosedTrade[] = Array.from({ length: 80 }, (_, index) => ({
   id: `00000000-0000-4000-8001-${String(index + 1).padStart(12, '0')}`, runId: RUN_ID, instrument: 'MNQ',
   direction: 'Long', quantity: 1, entryPrice: 100, exitPrice: 102,
@@ -34,14 +35,14 @@ const initialJournal: Trade[] = initialClosed.map(closed => ({
 const makeRun = (): BacktestRun => {
   const now = Date.now();
   const enabled = indicatorMode !== 'none';
-  const tree = buildChartWorkspaceLayout({ id: '3h', component: 'alphatrade-chart', panelIdPrefix: 'alphatrade-chart-',
-    panelTitle: n => `Graf ${n}`, configs: ['1m', '5m', '15m'].map(timeframe => ({ root: 'MNQ', timeframe,
+  const tree = buildChartWorkspaceLayout({ id: singlePanel ? '1' : '3h', component: 'alphatrade-chart', panelIdPrefix: 'alphatrade-chart-',
+    panelTitle: n => `Graf ${n}`, configs: (singlePanel ? ['1m'] : ['1m', '5m', '15m']).map(timeframe => ({ root: 'MNQ', timeframe,
       showFvg: enabled && indicatorMode !== 'levels', showLevels: enabled && indicatorMode !== 'fvg', showStructure: enabled && indicatorMode === 'all' })),
     global: { tabEnableClose: true, tabEnableRename: false, splitterSize: 2, tabSetMinWidth: 180, tabSetMinHeight: 140 } });
   return { id: RUN_ID, accountId: ACCOUNT_ID, name: `Performance · ${__PERF_VARIANT__}`, status: 'paused', initialCapital: 50_000,
     baseCurrency: 'USD', startAt: QA_START_MS, endAt: Date.parse('2026-09-01T20:00:00Z'), executionSymbol: 'MNQ', replayInterval: '1m', cursorAt: CURSOR * 1000,
     config: { ...DEFAULT_BACKTEST_CONFIG, instruments: ['MNQ'], timezone: 'UTC' },
-    workspaceState: { layoutId: '3h', layout: { version: 1, id: RUN_ID, name: 'Performance', panels: {}, tree },
+    workspaceState: { layoutId: singlePanel ? '1' : '3h', layout: { version: 1, id: RUN_ID, name: 'Performance', panels: {}, tree },
       syncSettings: { symbol: false, interval: false, crosshair: true, time: true, drawings: true },
       appearance: { chartSettings: { symbol: { timeZone: 'UTC' } } } },
     runtimeState: { ...createBacktestRuntime(50_000), balance: 50_000 + 80 * 3.26, equity: 50_000 + 80 * 3.26,

@@ -395,6 +395,8 @@ interface CandleKitTradeChartProps {
   phoneLayout?: boolean;
   /** Pozadí plátna místo barvy z Nastavení grafu (průsvitné u LIVE Aurora na telefonu). */
   canvasBackground?: string;
+  /** Výška lišty plovoucí nad grafem v px: automatické měřítko pod ní nechá místo. */
+  overlayTop?: number;
   replaySelecting?: boolean;
   replaySelectionCandles?: MarketCandle[];
   replaySelectionTime?: number | null;
@@ -648,7 +650,7 @@ const ChartIndicatorLegend: React.FC<{
   };
 
   return (
-    <div ref={containerRef} data-snapshot-hide style={offsetForToolbar ? undefined : { left: 'var(--chart-left-inset, 8px)', transition: 'left 260ms cubic-bezier(.22,.61,.36,1)' }} className={`absolute top-11 z-30 text-[9px] ${offsetForToolbar ? 'left-14' : ''}`}>
+    <div ref={containerRef} data-snapshot-hide data-replay-indicators-host="" style={offsetForToolbar ? undefined : { left: 'var(--chart-left-inset, 8px)', transition: 'left 260ms cubic-bezier(.22,.61,.36,1)' }} className={`absolute top-11 z-30 text-[9px] ${offsetForToolbar ? 'left-14' : ''}`}>
       <button
         type="button"
         onClick={() => { setOpen(value => !value); setSettingsFor(null); }}
@@ -1362,6 +1364,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
   const [toolSelections, setToolSelections] = useState(loadDrawingToolSelections);
   const [favoriteTools, setFavoriteTools] = useState(() => loadDrawingToolFavorites(liquidGlass));
   const beginFavoritesGrip = useReplayGrip();
+  // Lišta jde v replayi táhnout i za ikony; klik, který tažení ukončí, nástroj nevybere.
+  const favoritesDraggedRef = useRef(false);
   const [favoritesVisible, setFavoritesVisible] = useState(loadDrawingFavoritesVisible);
   const [favoritesPosition, setFavoritesPosition] = useState(() => loadDrawingFavoritesPosition(liquidGlass));
   const [favoritesLeaving, setFavoritesLeaving] = useState(false);
@@ -1419,7 +1423,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     // Keep an untouched tray centered as its contents or the chart width change.
     const desiredLeft = Number.isFinite(position.left)
       ? position.left : areaRect.left - hostRect.left + (areaRect.width - width) / 2;
-    const minTop = areaRect.top - hostRect.top + 4;
+    // Nový vzhled replaye: nad grafem plave horní lišta, oblíbené zůstávají pod ní.
+    const minTop = areaRect.top - hostRect.top + (host.closest('[data-replay-full]') ? 54 : 4);
     const maxLeft = Math.max(minLeft, areaRect.right - hostRect.left - width - 4);
     const maxTop = Math.max(minTop, areaRect.bottom - hostRect.top - height - 4);
     return {
@@ -1714,7 +1719,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     const host = favoritesHost;
     if (event.button !== 0 || !favoritesToolbarRef.current || !host) return;
     event.preventDefault();
-    event.stopPropagation();
+    // Stisk na ikoně musí dál doputovat k oknu, jinak by nezavřel otevřené nabídky kreslení.
+    if (event.currentTarget.classList.contains('alphatrade-chart-favorites-grip')) event.stopPropagation();
     const rect = favoritesToolbarRef.current.getBoundingClientRect();
     const offsetX = event.clientX - rect.left;
     const offsetY = event.clientY - rect.top;
@@ -1732,7 +1738,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
       try { window.localStorage.setItem(DRAWING_TOOL_FAVORITES_POSITION_STORAGE_KEY, JSON.stringify(position)); } catch { /* private storage */ }
     };
     if (liquidGlass) {
-      beginFavoritesGrip(event, move, commit => {
+      favoritesDraggedRef.current = false;
+      beginFavoritesGrip(event, next => { favoritesDraggedRef.current = true; move(next); }, commit => {
         if (commit) persist(last);
         else {
           favoritesDesiredRef.current = before;
@@ -1793,7 +1800,12 @@ export const AlphaTradeDrawingToolbar: React.FC<{
               key={toolId}
               type="button"
               className={activeTool === toolId ? 'is-active' : ''}
-              onClick={() => selectTool(toolId)}
+              onPointerDown={liquidGlass ? startFavoritesDrag : undefined}
+              onClick={event => {
+                const dragged = favoritesDraggedRef.current;
+                favoritesDraggedRef.current = false;
+                if (!dragged || event.detail === 0) selectTool(toolId);
+              }}
               title={tool.title}
               aria-label={`Oblíbený nástroj: ${tool.title}`}
               aria-pressed={activeTool === toolId}
@@ -2510,6 +2522,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   onIndicatorAppliedToAllPanels,
   phoneLayout = false,
   canvasBackground,
+  overlayTop = 0,
   hideOhlcLegend = false,
   chartSettingsRequest = 0,
   indicatorSettingsRequest = null,
@@ -2755,6 +2768,9 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
 
   // --- Nastavení grafu (pravé tlačítko → Nastavení) ---------------------------
   const chartSettingsSourceRef = useRef(Symbol('chart-settings'));
+  // Vrstvy kreslené do plátna vznikají jednou, motiv si proto čtou až při kreslení.
+  const isDarkRef = useRef(isDark);
+  isDarkRef.current = isDark;
   const [chartSettings, setChartSettings] = useState<ChartSettings>(() => loadChartSettings(isDark, settingsPanelId));
   const chartSettingsRef = useRef(chartSettings);
   chartSettingsRef.current = chartSettings;
@@ -4972,7 +4988,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
                 const samePriceCluster = Math.abs(py - previousY) < fontSize + 4;
                 const tx = samePriceCluster ? previousLabelLeft - 8 : labelAnchor;
                 if (tx - width < 0 || tx > mediaSize.width) return;
-                context.fillStyle = isDark ? '#101722' : '#ffffff'; context.fillRect(tx - width, py - fontSize / 2 - 2, width, fontSize + 4);
+                context.fillStyle = isDarkRef.current ? '#101722' : '#ffffff'; context.fillRect(tx - width, py - fontSize / 2 - 2, width, fontSize + 4);
                 context.fillStyle = level.swept ? colorWithOpacity(level.color, .4) : level.color; context.fillText(text, tx - 3, py);
                 previousY = py;
                 previousLabelLeft = tx - width;
@@ -4980,13 +4996,13 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
             }
             if (style.showBiasTable && result.biasRows.length) {
               const width = 220; const rowHeight = 21; const left = mediaSize.width - width - 8; const top = 8;
-              context.fillStyle = isDark ? 'rgba(15,23,42,.82)' : 'rgba(255,255,255,.88)'; context.fillRect(left, top, width, result.biasRows.length * rowHeight + 8);
+              context.fillStyle = isDarkRef.current ? 'rgba(15,23,42,.82)' : 'rgba(255,255,255,.88)'; context.fillRect(left, top, width, result.biasRows.length * rowHeight + 8);
               context.font = `500 10px ${chartStyle.fontFamily}`; context.textBaseline = 'middle';
               result.biasRows.forEach((row, index) => {
                 const cy = top + 5 + index * rowHeight + rowHeight / 2;
                 if (row.strong) { context.fillStyle = row.tone === 'bull' ? 'rgba(38,166,154,.25)' : row.tone === 'bear' ? 'rgba(239,83,80,.25)' : 'rgba(176,190,197,.25)'; context.fillRect(left + 3, cy - rowHeight / 2, width - 6, rowHeight); }
-                context.fillStyle = isDark ? '#cbd5e1' : '#64748b'; context.textAlign = 'left'; context.fillText(row.label, left + 8, cy);
-                context.fillStyle = row.tone === 'bull' ? '#26a69a' : row.tone === 'bear' ? '#ef5350' : row.tone === 'warning' ? '#ffb74d' : (isDark ? '#cbd5e1' : '#64748b');
+                context.fillStyle = isDarkRef.current ? '#cbd5e1' : '#64748b'; context.textAlign = 'left'; context.fillText(row.label, left + 8, cy);
+                context.fillStyle = row.tone === 'bull' ? '#26a69a' : row.tone === 'bear' ? '#ef5350' : row.tone === 'warning' ? '#ffb74d' : (isDarkRef.current ? '#cbd5e1' : '#64748b');
                 context.textAlign = 'right'; context.fillText(row.value, left + width - 8, cy);
               });
             }
@@ -5198,7 +5214,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
                   context.beginPath();
                   context.moveTo(startX, entryY);
                   context.lineTo(currentX, currentY);
-                  context.strokeStyle = isDark ? 'rgba(255,255,255,.78)' : 'rgba(51,65,85,.72)';
+                  context.strokeStyle = isDarkRef.current ? 'rgba(255,255,255,.78)' : 'rgba(51,65,85,.72)';
                   context.lineWidth = 1;
                   context.setLineDash([3, 4]);
                   context.stroke();
@@ -6069,8 +6085,27 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   }, [chartSettings.statusLine.volume, replayActive, replayCursorTime, showPaintedBarInLegend, updateOhlcLegend, visibleCandleLookup, visibleCandles]);
 
   // --- Promítnutí nastavení grafu do plátna ---------------------------------
+  // Lišta plovoucí nad grafem má pevnou výšku v px, okraj měřítka je podíl výšky grafu.
+  const [overlayMargin, setOverlayMargin] = useState(0);
+  useLayoutEffect(() => {
+    const root = chartRootRef.current;
+    if (!root || overlayTop <= 0) { setOverlayMargin(0); return; }
+    const measure = () => {
+      const height = root.clientHeight;
+      if (height > 0) setOverlayMargin(Math.round(Math.min(0.4, overlayTop / height) * 200) / 200);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [overlayTop]);
   const chartSettingsOptions = useMemo(() => {
     const canvas = chartCanvasOptions(chartSettings);
+    if (overlayMargin > 0) {
+      for (const scale of [canvas.rightPriceScale, canvas.leftPriceScale]) {
+        if (scale?.scaleMargins) scale.scaleMargins = { ...scale.scaleMargins, top: Math.min(0.9, (scale.scaleMargins.top ?? 0) + overlayMargin) };
+      }
+    }
     const { symbol, scales } = chartSettings;
     // Vestavěné čáry crosshairu zůstávají vypnuté (`chartCanvasOptions`) —
     // kreslí je jen vlastní vrstva, jinak by byly dva crosshairy.
@@ -6111,7 +6146,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         priceFormatter: chartPriceFormatter(symbol.precision, formatNqMnqTickPrice),
       },
     };
-  }, [canvasBackground, centeredTradeView, chartSettings, liveSeries, replayActive, timeframe]);
+  }, [canvasBackground, centeredTradeView, chartSettings, liveSeries, overlayMargin, replayActive, timeframe]);
 
   const appliedMarginRightRef = useRef<number | null>(null);
   useEffect(() => {
@@ -6848,6 +6883,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
       })()}
       {replaySelecting && (
         <div
+          data-replay-pick=""
           className="absolute left-0 top-0 z-[70] cursor-crosshair touch-none"
           style={{ right: replaySelectionInsets.right, bottom: replaySelectionInsets.bottom }}
           onPointerDown={handleReplaySelectionPointerDown}

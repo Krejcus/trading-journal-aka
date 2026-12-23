@@ -487,6 +487,11 @@ export const MORPH_GLOW: typeof GLOW = { ...GLOW, stack: 3.5, hold: 0.5 }
 export const MORPH_GLOW_SMALL: typeof GLOW = { ...GLOW_SMALL, stack: MORPH_GLOW.stack, hold: MORPH_GLOW.hold }
 
 /**
+ * AlphaTrade: where the rim light follows the mouse. Every move redraws all the glass on the page,
+ * so a page with a chart can say that moves over the chart do not count. null = everywhere, as in the original.
+ */
+export const CURSOR: { follows: ((e: PointerEvent) => boolean) | null } = { follows: null }
+/**
  * LIGHT, the light every glass takes under a press and the only one a surface takes (the rule is
  * above GLOW): glass lit from within, beginning where the press landed. A press (any
  * pointer, or Space / Enter on the focused control) brings it up, and it stays at that point of
@@ -3282,6 +3287,14 @@ function createEngine(): GlassEngine | null {
     'pointermove',
     (e) => {
       if (e.pointerType !== 'mouse') return
+      if (CURSOR.follows && !CURSOR.follows(e)) {
+        // The light goes out once and the glass rests; it does not follow the pointer there.
+        if (!pointer.active) return
+        pointer.active = false
+        pointer.moved = true
+        wake()
+        return
+      }
       pointer.x = e.clientX
       pointer.y = e.clientY
       pointer.active = true
@@ -3369,7 +3382,7 @@ function createEngine(): GlassEngine | null {
   window.addEventListener(
     'pointerdown',
     (e) => {
-      if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e)) return
+      if (!LIGHT.on || e.button !== 0 || HANDED_ON.has(e) || (CURSOR.follows && !CURSOR.follows(e))) return
       beam.x = e.clientX
       beam.y = e.clientY
       beam.over = e.target
@@ -3429,7 +3442,8 @@ function createEngine(): GlassEngine | null {
       return wake()
     }
     const focused = document.activeElement
-    if (!focused) return
+    // AlphaTrade: with nothing focused this is <body>, which contains every glass: a key shortcut would light them all.
+    if (!focused || focused === document.body) return
     // On a surface, the key chooses the focused choice: the light starts at its middle.
     const choice = focused.closest<HTMLElement>(CHOICES)
     const chosen = choice && !choice.matches('[data-disabled], [aria-disabled="true"]') ? choice : null
@@ -3471,7 +3485,7 @@ function createEngine(): GlassEngine | null {
     if (down && (!LIGHT.on || e.repeat)) return
     const focused = document.activeElement
     for (const [v, s] of lights) {
-      const held = down && !s.free && !!focused && focused.contains(v.canvas)
+      const held = down && !s.free && !!focused && focused !== document.body && focused.contains(v.canvas)
       if (held && !s.key && !s.press) {
         s.x = s.bodyX
         s.y = 0

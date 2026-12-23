@@ -4,6 +4,8 @@
 import type * as Kit from './kit';
 
 export let GlassLayer: typeof Kit.GlassLayer;
+export let GlassCounter: typeof Kit.GlassCounter;
+export let CURSOR: typeof Kit.CURSOR;
 export let GlassDock: typeof Kit.GlassDock;
 export let GlassPalette: typeof Kit.GlassPalette;
 export let GlassFilters: typeof Kit.GlassFilters;
@@ -32,6 +34,8 @@ export let GlassDialogDescription: typeof Kit.GlassDialogDescription;
 export let GlassDialogFooter: typeof Kit.GlassDialogFooter;
 export let GlassDialogTitle: typeof Kit.GlassDialogTitle;
 export let GlassMenu: typeof Kit.GlassMenu;
+export let GlassMenuCheckboxItem: typeof Kit.GlassMenuCheckboxItem;
+export let GlassMenuShortcut: typeof Kit.GlassMenuShortcut;
 export let GlassMenuContent: typeof Kit.GlassMenuContent;
 export let GlassMenuGroup: typeof Kit.GlassMenuGroup;
 export let GlassMenuItem: typeof Kit.GlassMenuItem;
@@ -49,6 +53,8 @@ export let Switch: typeof Kit.Switch;
 export function installKit(kit: typeof Kit) {
   ({
     GlassLayer,
+    GlassCounter,
+    CURSOR,
     GlassDock,
     GlassPalette,
     GlassFilters,
@@ -77,6 +83,8 @@ export function installKit(kit: typeof Kit) {
     GlassDialogFooter,
     GlassDialogTitle,
     GlassMenu,
+    GlassMenuCheckboxItem,
+    GlassMenuShortcut,
     GlassMenuContent,
     GlassMenuGroup,
     GlassMenuItem,

@@ -1,7 +1,7 @@
 import { ReplayContents } from './ReplayFold';
 import { GlassMenu, GlassMenuTrigger, GlassMenuContent, GlassMenuLabel, GlassMenuItem, GlassMenuRadioGroup, GlassMenuRadioItem, OVER_EDGE } from './at-glass/glassUi';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CalendarDays, Check, ChevronDown, ChevronUp, Flag, MousePointerClick, Shuffle } from 'lucide-react';
+import { CalendarDays, Check, ChevronDown, ChevronUp, Flag, MousePointerClick, Shuffle, Star } from 'lucide-react';
 import type { ReplayStartPreset } from '../services/chartReplay';
 import { wallClockToUnix, zonedClockParts } from '../services/replayGoTo';
 import { chartGlassMenu, chartGlassRow, chartGlassSelected } from '../services/chartGlass';
@@ -61,6 +61,14 @@ export interface ReplayChoiceOption<T extends string | number> {
   description?: string;
 }
 
+const readChoiceFavorites = (key?: string): string[] => {
+  if (!key) return [];
+  try {
+    const stored: unknown = JSON.parse(window.localStorage.getItem(key) || '[]');
+    return Array.isArray(stored) ? stored.filter((item): item is string => typeof item === 'string') : [];
+  } catch { return []; }
+};
+
 export const ReplayChoiceMenu = <T extends string | number>({
   value,
   options,
@@ -71,6 +79,7 @@ export const ReplayChoiceMenu = <T extends string | number>({
   ariaLabel,
   liquidGlass = false,
   title,
+  favoritesKey,
 }: {
   value: T;
   options: readonly ReplayChoiceOption<T>[];
@@ -81,15 +90,32 @@ export const ReplayChoiceMenu = <T extends string | number>({
   ariaLabel: string;
   liquidGlass?: boolean;
   title: string;
+  /** Nový vzhled replaye: hvězdička u voleb a oblíbené přímo v liště (klíč úložiště). */
+  favoritesKey?: string;
 }) => {
   const [open, setOpen] = useState(false);
   const { rootRef, menuRef, openUp } = useReplayMenu(open, setOpen);
   const current = options.find(option => option.value === value);
+  const [favorites, setFavorites] = useState(() => readChoiceFavorites(favoritesKey));
+  useEffect(() => setFavorites(readChoiceFavorites(favoritesKey)), [favoritesKey]);
+  const toggleFavorite = (key: string) => {
+    if (!favoritesKey) return;
+    const next = favorites.includes(key) ? favorites.filter(item => item !== key) : [...favorites, key];
+    setFavorites(next);
+    try { window.localStorage.setItem(favoritesKey, JSON.stringify(next)); } catch { /* jen do zavření stránky */ }
+  };
+  const favoriteOptions = options.filter(option => favorites.includes(String(option.value)));
 
   if (liquidGlass) return (
+    <>
+    {favoriteOptions.map(option => (
+      <button key={String(option.value)} type="button" className="replay-key replay-favorite-choice"
+        aria-label={`${ariaLabel}: ${option.label}`} aria-pressed={option.value === value}
+        onClick={() => onChange(option.value)}>{option.label}</button>
+    ))}
     <GlassMenu modal={false} tempo="default">
       <GlassMenuTrigger className="replay-choice" aria-label={ariaLabel} title={title}>
-        {current?.label ?? String(value)}
+        {favorites.includes(String(value)) ? <ChevronDown size={12} /> : current?.label ?? String(value)}
       </GlassMenuTrigger>
       <GlassMenuContent
         data-chart-overlay-menu=""
@@ -107,16 +133,29 @@ export const ReplayChoiceMenu = <T extends string | number>({
           }}
         >
           <GlassMenuLabel className="!px-3 !text-xs">{heading}</GlassMenuLabel>
-          {options.map(option => (
-            <GlassMenuRadioItem key={String(option.value)} value={String(option.value)} closeOnSelect className="!h-9 !px-3 !text-xs">
-              <span className="min-w-8 font-bold tabular-nums">{option.label}</span>
-              {option.description && <span className="text-[11px] opacity-75">{option.description}</span>}
-            </GlassMenuRadioItem>
-          ))}
+          {options.map(option => {
+            const key = String(option.value);
+            const favorite = favorites.includes(key);
+            const item = (
+              <GlassMenuRadioItem key={key} value={key} closeOnSelect className={`!h-9 !px-3 !text-xs ${favoritesKey ? 'flex-1' : ''}`}>
+                <span className="min-w-8 font-bold tabular-nums">{option.label}</span>
+                {option.description && <span className="text-[11px] opacity-75">{option.description}</span>}
+              </GlassMenuRadioItem>
+            );
+            return favoritesKey ? (
+              <div key={key} className="flex items-center gap-1">
+                {item}
+                <GlassMenuItem closeOnSelect={false} className={`!h-9 !px-2.5 ${favorite ? '!text-amber-400' : 'opacity-45'}`}
+                  aria-label={`${favorite ? 'Odebrat z oblíbených' : 'Přidat do oblíbených'}: ${option.label}`}
+                  onSelect={() => toggleFavorite(key)}><Star className="!size-3.5" fill={favorite ? 'currentColor' : 'none'} /></GlassMenuItem>
+              </div>
+            ) : item;
+          })}
         </GlassMenuRadioGroup>
         <ReplayContents />
       </GlassMenuContent>
     </GlassMenu>
+    </>
   );
 
   return (

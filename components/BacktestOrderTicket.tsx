@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, X } from 'lucide-react';
 import {
   bracketDisplayValue,
   bracketPriceFromInput,
@@ -22,6 +22,7 @@ import {
 } from '../lib/liveOrderTicket';
 import { backtestPositionDraftProblem, type BacktestPositionSummary } from '../lib/backtestChartTrading';
 import { NumberField, formatPrice, formatUsd } from './LiveOrderTicket';
+import { GlassCounter } from './at-glass/glassUi';
 
 /**
  * Panel Objednávka v backtest grafu — stejný postup jako LIVE (Koupit/Prodat →
@@ -56,10 +57,12 @@ interface Props {
   onSubmit: (draft: TicketDraft) => BacktestTicketSubmitResult;
   onNewDraft: (side: TicketSide) => void;
   onClose: () => void;
+  /** Nový vzhled replaye: Long/Short jako přepínač, cíl v R, panel už má vlastní hlavičku. */
+  replayLook?: boolean;
 }
 
 /** Karta otevřené pozice (jen zobrazení z enginu session). */
-const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary; muted: string; ink: string; field: string }> = ({ isDark, summary, muted, ink, field }) => {
+const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary; muted: string; ink: string; field: string; animated: boolean }> = ({ isDark, summary, muted, ink, field, animated }) => {
   const long = summary.side === 'long';
   const price = (value: number | null) => (value == null ? '—' : formatPrice(value));
   const progress = summary.mark != null && summary.stop != null && summary.target != null && summary.target !== summary.stop
@@ -68,19 +71,21 @@ const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary
   const entryAt = progress != null && summary.stop != null && summary.target != null
     ? Math.min(1, Math.max(0, (summary.entry - summary.stop) / (summary.target - summary.stop)))
     : null;
-  return <div className={`grid gap-1.5 rounded-[6px] border p-2.5 ${field}`}>
+  return <div data-position-card={animated ? (summary.openPnl != null && summary.openPnl < 0 ? 'loss' : 'win') : undefined} className={`grid gap-1.5 rounded-[6px] border p-2.5 ${field}`}>
     <div className="flex items-baseline gap-2">
       <b className={`text-[11px] font-black uppercase tracking-[0.06em] ${long ? 'text-blue-500' : 'text-rose-500'}`}>{long ? 'Long' : 'Short'} {summary.quantity}</b>
       <span className={`font-mono text-[10.5px] ${muted}`}>@ {price(summary.entry)}</span>
     </div>
     <div className="flex items-baseline gap-2">
-      <b className={`font-mono text-[22px] font-black leading-none ${summary.openPnl == null ? muted : summary.openPnl < 0 ? 'text-rose-500' : 'text-emerald-500'}`}>{formatUsd(summary.openPnl)}</b>
+      <b className={`font-mono text-[22px] font-black leading-none ${summary.openPnl == null ? muted : summary.openPnl < 0 ? 'text-rose-500' : 'text-emerald-500'}`}>{animated && summary.openPnl != null
+        ? <span className="inline-flex items-center">{summary.openPnl < 0 ? '−' : summary.openPnl > 0 ? '+' : ''}$<GlassCounter follow value={Math.abs(summary.openPnl)} locales="en-US" format={{ minimumFractionDigits: 2, maximumFractionDigits: 2 }} /></span>
+        : formatUsd(summary.openPnl)}</b>
       <span className={`text-[9.5px] font-bold ${muted}`} title="Otevřené P&L z ceny replaye, před poplatky">z replaye</span>
     </div>
     {progress != null && <div className={`relative flex h-1.5 overflow-hidden rounded-full ${isDark ? 'bg-white/[0.06]' : 'bg-slate-900/[0.06]'}`} title="Cena mezi SL a TP">
       <i className="block h-full bg-rose-500/45" style={{ width: `${(entryAt ?? 0) * 100}%` }} />
       <i className="block h-full flex-1 bg-emerald-500/35" />
-      <span className={`absolute top-0 h-full w-[2px] rounded transition-[left] duration-500 ${isDark ? 'bg-white' : 'bg-slate-900'}`} style={{ left: `calc(${progress * 100}% - 1px)` }} />
+      <span data-price-mark="" className={`absolute top-0 h-full w-[2px] rounded transition-[left] duration-500 ${isDark ? 'bg-white' : 'bg-slate-900'}`} style={{ left: `calc(${progress * 100}% - 1px)` }} />
     </div>}
     <div className={`flex gap-3 font-mono text-[10px] ${ink}`}>
       <span className="text-rose-500">SL {price(summary.stop)}</span><span className="text-emerald-500">TP {price(summary.target)}</span>
@@ -91,7 +96,7 @@ const PositionCard: React.FC<{ isDark: boolean; summary: BacktestPositionSummary
 
 const BacktestOrderTicket: React.FC<Props> = ({
   isDark, instrument, quote, quoteTime, timeZone, draft, onDraft, units, onUnits,
-  sessionName, balance, equity, position, onSubmit, onNewDraft, onClose,
+  sessionName, balance, equity, position, onSubmit, onNewDraft, onClose, replayLook = false,
 }) => {
   const tone = {
     dock: isDark ? 'border-white/10 bg-[#0d1219] text-slate-200' : 'border-slate-200 bg-white text-slate-800',
@@ -134,7 +139,12 @@ const BacktestOrderTicket: React.FC<Props> = ({
     else setResult({ key: draftKey, text: outcome.text });
   };
   const shownResult = result && result.key === draftKey ? result : null;
-  const sideColor = draft?.side === 'sell' ? '#e11d48' : '#2563eb';
+  const sideColor = draft?.side === 'sell' ? '#e11d48' : replayLook ? '#059669' : '#2563eb';
+  // Cíl v násobku rizika (jen nový vzhled): počítá se ze vzdálenosti vstup–SL.
+  // U Marketu je vstup aktuální cena; draft.price tam může být stará cena limitu.
+  const riskDistance = draft && m && draft.stopLoss != null ? Math.abs(m.entry - draft.stopLoss) : 0;
+  const targetAt = (multiple: number) => draft && m ? snapToTick(m.entry + (draft.side === 'buy' ? 1 : -1) * riskDistance * multiple, instrument.tickSize) : 0;
+  const isTarget = (multiple: number) => riskDistance > 0 && draft?.takeProfit != null && Math.abs(draft.takeProfit - targetAt(multiple)) < instrument.tickSize / 2;
 
   const setType = (type: TicketOrderType) => {
     if (!draft || !quote || type === draft.type) return;
@@ -166,8 +176,8 @@ const BacktestOrderTicket: React.FC<Props> = ({
     ? new Date(quoteTime * 1_000).toLocaleString('cs-CZ', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit', timeZone })
     : null;
 
-  return <div className={`flex h-full min-h-0 flex-col gap-2.5 overflow-hidden border-l p-2.5 ${tone.dock}`}>
-    <div className="flex items-center gap-1.5">
+  return <div data-replay-ticket={replayLook ? '' : undefined} className={`flex h-full min-h-0 flex-col gap-2.5 overflow-hidden border-l p-2.5 ${tone.dock}`}>
+    {!replayLook && <><div className="flex items-center gap-1.5">
       <h3 className={`m-0 flex-1 truncate text-[12.5px] font-black ${tone.ink}`}>
         Objednávka<small className={`ml-1.5 font-bold ${tone.muted}`}>{instrument.symbol}</small>
         <span className="ml-1.5 rounded border border-amber-500/45 px-1 align-[1px] text-[8.5px] font-black uppercase tracking-[0.06em] text-amber-500">backtest</span>
@@ -185,14 +195,20 @@ const BacktestOrderTicket: React.FC<Props> = ({
         <small className={label}>Equity</small>
         <b className={`font-mono text-[11px] font-bold ${equity < balance ? 'text-rose-500' : tone.ink}`} title={`Balance ${formatUsd(balance, false)}`}>{formatUsd(equity, false)}</b>
       </span>
-    </div>
+    </div></>}
+    {replayLook && <h3 className={`m-0 text-[15px] font-bold ${tone.ink}`}>{position ? 'Pozice a nový příkaz' : 'Nový obchod'}</h3>}
 
     <div className="live-ticket-stagger -mx-2.5 flex min-h-0 flex-1 flex-col gap-2.5 overflow-auto px-2.5 pb-0.5">
-      {position && <PositionCard isDark={isDark} summary={position} muted={tone.muted} ink={tone.ink} field={tone.field} />}
+      {position && <PositionCard animated={replayLook} isDark={isDark} summary={position} muted={tone.muted} ink={tone.ink} field={tone.field} />}
       {!quote ? (
         <p className={`m-0 py-6 text-center text-[11px] ${tone.muted}`}>Spusť replay — panel potřebuje cenu svíčky.</p>
       ) : <>
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
+        {replayLook ? <div role="group" aria-label="Směr" className="replay-ticket-sides">
+          {(['buy', 'sell'] as const).map(side => <button key={side} type="button" data-side={side} aria-pressed={draft?.side === side}
+            onClick={() => (draft ? onDraft(withSide(draft, side, quote, instrument)) : onNewDraft(side))}>
+            {side === 'buy' ? <ArrowUpRight size={15} /> : <ArrowDownRight size={15} />}{side === 'buy' ? 'Long' : 'Short'}
+          </button>)}
+        </div> : <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-1.5">
           {(['sell', 'buy'] as const).map((side, index) => {
             const on = draft?.side === side;
             const color = side === 'sell' ? 'rose' : 'blue';
@@ -211,10 +227,10 @@ const BacktestOrderTicket: React.FC<Props> = ({
               ? <React.Fragment key={side}>{tile}<span className={`font-mono text-[9.5px] ${tone.muted}`} title="Replay nemá bid/ask — obě strany jsou závěr svíčky">0.00</span></React.Fragment>
               : tile;
           })}
-        </div>
-        <div className={`-mt-1.5 text-center text-[9.5px] ${tone.muted}`} title="Market se vyplní za závěr svíčky replaye (+ skluz session), Limit/Stop podle dalších svíček.">
+        </div>}
+        {!replayLook && <div className={`-mt-1.5 text-center text-[9.5px] ${tone.muted}`} title="Market se vyplní za závěr svíčky replaye (+ skluz session), Limit/Stop podle dalších svíček.">
           Závěr svíčky replaye{quoteClock ? ` · ${quoteClock}` : ''}
-        </div>
+        </div>}
 
         {formDraft && formMetrics ? <div className={draft ? 'contents' : 'pointer-events-none flex select-none flex-col gap-2.5 opacity-45'} inert={!draft} aria-hidden={!draft || undefined}>{((draft: TicketDraft, m: NonNullable<typeof formMetrics>) => <>
           <div className={`flex h-[30px] rounded-[9px] border p-0.5 ${tone.seg}`}>
@@ -293,7 +309,16 @@ const BacktestOrderTicket: React.FC<Props> = ({
             </div>
           </div>
 
-          <div className={`grid gap-1.5 rounded-[10px] border px-2.5 py-2 ${tone.field}`}>
+          {replayLook && <div className="flex items-center justify-between gap-2">
+            <span className={label}>Cíl</span>
+            <div className={`flex h-[28px] w-[190px] rounded-[8px] border p-0.5 ${tone.seg}`}>
+              {[1, 1.5, 2, 3].map(multiple => <button key={multiple} type="button" disabled={!riskDistance} title={riskDistance ? undefined : 'Nejdřív zapni stop loss'}
+                onClick={() => onDraft({ ...draft, takeProfit: targetAt(multiple) })}
+                className={`${seg(isTarget(multiple))} disabled:opacity-40`}>{String(multiple).replace('.', ',')}R</button>)}
+            </div>
+          </div>}
+
+          <div data-ticket-summary="" className={`grid gap-1.5 rounded-[10px] border px-2.5 py-2 ${tone.field}`}>
             <div className={`flex items-baseline justify-between text-[11px] ${tone.muted}`}><span>Stop loss</span><b className="font-mono text-[12px] text-rose-500">{formatUsd(m.stopLossUsd)}</b></div>
             <div className={`flex items-baseline justify-between text-[11px] ${tone.muted}`}><span>Take profit</span><b className="font-mono text-[12px] text-emerald-500">{formatUsd(m.takeProfitUsd)}</b></div>
             <div className={`flex items-baseline justify-between text-[11px] ${tone.muted}`}><span>Poměr R:R</span><b className={`font-mono text-[12px] ${tone.ink}`}>{m.riskReward != null ? `1 : ${m.riskReward.toFixed(2)}` : '—'}</b></div>
@@ -324,7 +349,7 @@ const BacktestOrderTicket: React.FC<Props> = ({
     </div>}
     {!draft && !sentFlash && quote && <div className={`grid shrink-0 gap-1.5 border-t pt-2 ${tone.line}`}>
       <div className={`grid h-[44px] place-items-center rounded-[8px] border border-dashed text-[11.5px] font-bold ${tone.field} ${tone.muted}`}>
-        Vyber Koupit nebo Prodat
+        {replayLook ? 'Vyber Long nebo Short' : 'Vyber Koupit nebo Prodat'}
       </div>
     </div>}
     {!draft && sentFlash && <div className={`grid shrink-0 gap-1.5 border-t pt-2 ${tone.line}`}>

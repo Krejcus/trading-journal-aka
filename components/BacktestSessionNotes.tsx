@@ -1,5 +1,6 @@
 import { validBox, boxText, boxResult } from '../services/replayBox';
 import { closeFrames, ruleLabel, rulePrice, type CloseRule } from '../services/replayCloseRule';
+import { createPortal } from 'react-dom';
 import { FoldAnchor, ReplayFold } from './ReplayFold';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ReplayDecisions } from './ReplayDecisions';
@@ -151,6 +152,9 @@ export const BacktestNotesBarControls: React.FC<ControlsProps> = ({ runtime, isD
 };
 
 interface LayerProps extends ControlsProps {
+  /** Nový vzhled replaye: místo v pravém panelu pro deník a plán (null = panel se teprve kreslí). */
+  dock?: HTMLElement | null;
+  sideOpen?: boolean;
   boxBars?: readonly import('../services/replayMentor').MentorBar[];
   boxResults?: Record<string,import('../services/replayBox').BoxResult>;
   study?: StudyBook;
@@ -209,11 +213,21 @@ export const BacktestSessionNotesLayer: React.FC<LayerProps> = props => {
     return () => window.removeEventListener('keydown', handle);
   }, [cursor, onUi]);
 
-  const side = ui.journal ? 'right-[332px]' : 'right-3';
+  const docked = props.dock !== undefined;
+  const side = docked ? props.sideOpen ? 'right-[392px]' : 'right-3' : ui.journal ? 'right-[332px]' : 'right-3';
+  // Karta nad grafem: s otevřeným pravým panelem se vystředí jen nad graf, ať panel nezakryje.
+  const middle = docked && props.sideOpen
+    ? 'left-[calc((100vw-380px)/2)] max-w-[calc(100vw-404px)]'
+    : 'left-1/2 max-w-[calc(100vw-24px)]';
   return (
     <div data-backtest-notes-layer>
-      <ReplayFold place="journal" open={ui.journal}><JournalPanel {...props} /></ReplayFold>
-      {ui.plan && cursor !== null && (
+      {docked
+        ? props.dock && <>
+          {ui.journal && createPortal(<JournalPanel {...props} />, props.dock)}
+          {ui.plan && cursor !== null && createPortal(<PlanCard {...props} cursor={cursor} onClose={() => onUi({ plan: false })} />, props.dock)}
+        </>
+        : <ReplayFold place="journal" open={ui.journal}><JournalPanel {...props} /></ReplayFold>}
+      {!docked && ui.plan && cursor !== null && (
         <div className={`fixed bottom-[58px] z-[520] w-[340px] max-w-[calc(100vw-24px)] ${side}`}>
           <PlanCard {...props} cursor={cursor} onClose={() => onUi({ plan: false })} />
         </div>
@@ -224,12 +238,12 @@ export const BacktestSessionNotesLayer: React.FC<LayerProps> = props => {
         </div>
       )}
       {ui.entry && (
-        <div className="fixed bottom-[112px] left-1/2 z-[530] w-[640px] max-w-[calc(100vw-24px)] -translate-x-1/2">
+        <div className={`fixed bottom-[112px] z-[530] w-[640px] -translate-x-1/2 ${middle}`}>
           <EntryCard key={ui.entry.orderId} {...props} orderId={ui.entry.orderId} late={ui.entry.late} onClose={() => onUi({ entry: null })} />
         </div>
       )}
       {!ui.entry && moveTarget.event && (
-        <div className="fixed bottom-[112px] left-1/2 z-[525] w-[460px] max-w-[calc(100vw-24px)] -translate-x-1/2">
+        <div className={`fixed bottom-[112px] z-[525] w-[460px] -translate-x-1/2 ${middle}`}>
           <MoveCard
             key={moveTarget.event.id} {...props} event={moveTarget.event} late={moveTarget.late}
             onEngage={() => setMoveEngaged(moveTarget.event?.id ?? null)}
@@ -641,7 +655,7 @@ const JournalPanel: React.FC<LayerProps> = ({ runtime, isDark, timeZone, prefs, 
             {!row.hasPlan && <span className="normal-case tracking-normal text-amber-500">bez plánu</span>}
           </div>
         ) : (
-          <div key={row.key} className={`grid grid-cols-[40px_1fr] gap-x-2 border-b px-3.5 py-2 ${isDark ? 'border-white/[0.06]' : 'border-slate-100'}`}>
+          <div key={row.key} data-note-row="" className={`grid grid-cols-[40px_1fr] gap-x-2 border-b px-3.5 py-2 ${isDark ? 'border-white/[0.06]' : 'border-slate-100'}`}>
             <time className="pt-px font-mono text-[10.5px] text-slate-500">{clock(row.time, timeZone)}</time>
             <div className="min-w-0">{body(row)}</div>
           </div>

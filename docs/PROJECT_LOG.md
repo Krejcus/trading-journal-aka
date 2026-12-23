@@ -82,6 +82,58 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: nový vzhled replaye srovnaný s náhledem (Filip: „hodně věcí je tam jiných“)
+
+- V širokém okně (≥ 1024 px) má replay vlastní horní lištu (`components/ReplayTopBar.tsx`) a pravý panel se záložkami
+  Astra / Obchod / Session / Obchody / Plán (`components/ReplaySideDock.tsx`). Užší okno nechává původní lištu a plovoucí panely.
+- Obsah panelu jsou **stejné komponenty jako dřív** přes portál (deník, plán, mentor, objednávka). Objednávka má původní pole,
+  navíc jen přepínač Long/Short a cíle 1R–3R. Cíle se počítají z `ticketMetrics().entry`, ne z `draft.price`: u Marketu tam
+  zůstává stará cena limitu.
+- Souhrn session počítá `services/replaySessionStats.ts` (částečné výstupy jedné pozice = jeden obchod).
+- Lupa kopíruje plátna grafu do 2D plátna; skleněná vrstva nad WebGL/2D plátny grafu ukazovala černo.
+- Denní stop, checklist a zkratky B/S z náhledu se nepřenesly, byly jen vymyšlené pro ukázku.
+- Produkční build bez GPU: 1 graf 60 posun / 57 přehrávání, 3 grafy 60 / 49 snímků/s. Hlavní balík beze změny (286,4 kB gzip).
+- Po Filipově zkoušce: lišta oblíbených kreseb jde táhnout i za ikony (tažení nevybere nástroj, dřív jen 16px úchyt),
+  přepnutí motivu v novém vzhledu hraje `turnTheme`. Podklady popisků levelů zůstávaly po přepnutí motivu ve starých
+  barvách (i ve starém vzhledu): plátno teď čte `isDarkRef`. Graf je společný i pro LIVE, jde jen o barvu popisků.
+- Obchodní engine a kopírka beze změny.
+- Animace z náhledu (tlačítka, popisky, čas a P&L, karta pozice, panel, seznamy) jen pod `[data-replay-full]`.
+  Za přehrávání se čas neprotáčí a dvojtečka nebliká: spolu to u 3 grafů ubíralo ~10 snímků/s. Neudělané: potvrzení
+  před ukončením, odchod staré záložky, karta hodnocení po obchodu, kreslení Astry, pohyb pozadí.
+
+### 2026-12-23 — Claude: nový vzhled ve skutečném replayi (za přepínačem, výchozí vypnuto)
+
+- Vzhled z náhledu `mockups/replay-glass` je v replayi backtestu: **Workspace → Nový vzhled replaye**
+  (`services/replayFullLook.ts`, klíč `alphatrade.replay.fullLook`). Platí jen pro `replayGlass` (backtest session
+  se sklem), LIVE, deník ani kopírka ho nečtou. Styl je celý v `components/replayFullLook.css` pod `[data-replay-full]`.
+- Graf jde pod horní lištu; automatické měřítko dostalo okraj navíc (`overlayTop` v `CandleKitTradeChart`, výchozí 0).
+  Od 1024 px jsou rozsahy, účet a session v jednom spodním řádku, pod tím zůstávají řádky dva.
+- Rychlost a interval mají v novém vzhledu hvězdičky (`alphatrade.replay.speedFavorites`, `…stepFavorites`).
+- **Výkon:** brzdilo skládání skla nad plátnem grafu, ne React. Nový vzhled nepoužívá `ReplayPrism`, plátna tlačítek
+  jsou v klidu skrytá a odlesk nesleduje myš nad grafem (`CURSOR.follows`). Produkční build, stroj bez GPU, starý → nový:
+  1 graf posun 39 → 60, přehrávání 42 → 60; 3 grafy posun 30 → 55, přehrávání 31 → 48 snímků/s. Na Macu neměřeno.
+  Dev build Reactu výsledek zkresluje, měř produkční (`tests/qa/performance.html?panels=1`).
+- Změna `components/liquid-glass/engine.ts` platí i mimo replay: mezerník/Enter bez fokusu už nerozsvítí všechna tlačítka.
+- Testy: 3 selhání (`rithmicAlwaysTrading`, `rithmicServiceRecovery`, `rithmicTradingConfig`) jsou stejná i na `main`
+  v cloudovém kontejneru (chybí zsh, běží pod rootem). Nenasazeno, návratový bod je `main`.
+
+### 2026-12-22 — Náhled grafu replaye: všechny funkce grafu z appky (Claude)
+
+- Jen náhled `mockups/replay-glass/`, appky se netýká. Přidány layouty až čtyř grafů se synchronizací,
+  workspace, zpět a dopředu, nastavení grafu, úprava kreseb, pravé tlačítko, výběr startu a nevzaté obchody.
+- Okna nastavení, lišty kreseb a spodní řádek jsou komponenty z appky, jen přebarvené v CSS náhledu,
+  aby se při napojení nepřepisovaly dvě verze. Celé rozložení je jeden objekt (`workspace.ts`), takže
+  uložení, export i historie berou stejná data.
+- Společné kresby panelů: jeden `DrawingEngine` a přes něj pohled panelu (`engineView`), protože position
+  box a Fibonacci si v kresbě nesou timeframe a zavření panelu by jinak kresby zničilo.
+- Účet, Plán, Nevzal, Deník a Stav session jsou v jednom řádku s rozsahy grafu (`AccountRow.tsx`), ne nahoře.
+  Horní lišta se skládá podle změřeného místa (`data-fold`), ne podle šířky okna: šířku mění i oblíbené.
+- Sekání náhledu: `live` u skla překresluje v každém snímku i v klidu. Desky lišt se proto obnovují jen při pohybu
+  grafu (`glassRefresh.ts`). V `components/liquid-glass/engine.ts` přibyl `CURSOR.follows` (výchozí null = beze změny)
+  a oprava: mezerník bez zaměřeného prvku rozsvítil všechna skleněná tlačítka na stránce.
+- V okně nastavení zatím nic nedělají: zámek poměru ceny, tlačítko plus, navigační a panelová tlačítka,
+  utlumení a začátek čekajícího boxu, ticky z dávky a čára jen od svíčky.
+
 ### 2026-12-20 · Codex · Plynulost grafů Backtestu
 
 - Oddělené webové vydání na žádost uživatele. U tří panelů při přehrávání 10× trávil WebKit čas snímáním grafu pro průhledné ovládací prvky. Pevné pásy používají stávající CSS, kreslicí menu se aktivují až při použití.

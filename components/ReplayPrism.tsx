@@ -1,14 +1,18 @@
 import React, { useLayoutEffect, useRef } from 'react';
+import { useReplayFullLook } from '../services/replayFullLook';
 import './replayPrism.css';
 
 // The trigger may wrap its label. Bind to the actual glass surface,
 // including when the favorites toolbar is rendered through a portal.
 export function ReplayPrism() {
+  // Nový vzhled má lišty z matného skla: lom ani odlesk nepotřebuje a nad jedoucím grafem jsou drahé.
+  const matte = useReplayFullLook();
   const marker = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const host = marker.current?.closest<HTMLElement>('[data-glass-host]');
-    if (host) return attachPrism(host);
-  }, []);
+    if (!host || matte && !host.closest('.rm-anchor')) return;
+    return attachPrism(host);
+  }, [matte]);
   return <span hidden ref={marker} aria-hidden="true" style={{ display: 'none' }} />;
 }
 
