@@ -82,6 +82,18 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: s novým mentorem jde mluvit přímo v replayi
+
+- Podnět: Filip nechce mentora učit přes vývojové vlákno, chce mu věci vysvětlovat rovnou v replayi.
+- Model jde přes stávající Astru na Macu (v28, port 4721, ChatGPT z předplatného) a `askChatGPT` v režimu `chat`. Na Macu se nic
+  neinstaluje. Bez připojení mentor funguje jako dřív a zprávy si jen zapíše. Claude zatím napojený není.
+- `services/mentorChat.ts`: podklady (svíčky 1m/5m/15m, fakta, pásma VWAP, příkazy, kresby, příprava, posledních 16 replik, pravidla),
+  vše znovu uříznuté na `facts.time`, a čtení odpovědi. Značka mimo odkryté svíčky se zahodí.
+- Pravidlo z rozhovoru je návrh. Platí až po potvrzení, záznam `rule` v `runtimeState.mentor` (účet, všechny backtesty).
+- Mentor se modelu ptá po zprávě, po odpovědi na kartu a u každého vstupu. U událostí trhu jen s aspoň jedním pravidlem
+  a nejvýš jednou za 20 s. Model nic neovládá, neumí zadat příkaz ani hýbat replayem.
+- QA: `/tests/qa/mentor.html?ai=1` má předepsané odpovědi. Se skutečným modelem to v cloudu vyzkoušet nešlo.
+
 ### 2026-12-23 — Claude: mentor zná model po trendu a deviace VWAP
 
 - Podnět: první Filipova session. Mentor označil jeho platný long za obchod „proti deviaci Asie high“. „Deviace“ jsou pro

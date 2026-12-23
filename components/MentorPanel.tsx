@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowUp, EyeOff, Trash2 } from 'lucide-react';
+import { ArrowUp, EyeOff, Laptop, Trash2 } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import { TREND_BREAKS, mentorSteps } from '../services/mentorFacts';
 import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR, nextBand } from '../services/mentorTalk';
@@ -8,6 +8,8 @@ import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentor
 import { GUESS_AFTER, OPPOSE_AFTER, type MentorResult } from '../services/mentorTraining';
 import { MentorMark } from './MentorInk';
 import { MentorPrep } from './MentorPrep';
+import { MAX_MESSAGE, MAX_RULE } from '../services/mentorChat';
+import { canLink } from '../services/replayMac';
 
 const STEPS = ['Sebrání', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
 
@@ -21,7 +23,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   const { facts, steps, answers, clock, prep, history, agreement } = mentor;
   const session = facts?.session ?? null;
   const preparing = !memory && !!session && mentor.ready && (!prep || editing === session.start);
-  const count = steps.length;
+  const count = steps.length + (mentor.thinking ? 1 : 0);
   useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory]);
   const setup = facts?.focus, done = setup ? mentorSteps(setup) : [];
   const total = done.filter(Boolean).length;
@@ -62,6 +64,11 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
           {history.rewinds > 0 && <div className="mentor-results"><b>Přetáčení</b><p className="mentor-row"><span>Vrátil ses</span><span>{history.rewinds}×</span></p><p className="mentor-row"><span>Obchody ve známém úseku</span><span>{history.seenTrades}, nepočítám je</span></p></div>}
           {history.reached.size > 0 && <div className="mentor-results"><b>Co jsi hlídal</b>{[...history.reached].map(([name, row]) => <p key={name} className="mentor-row"><span>{name}</span><span>sebráno {row.swept} z {row.n}, celý setup {row.complete}×</span></p>)}</div>}
           {mentor.othersError && <p role="alert" className="mentor-alert">Zkušenosti z ostatních backtestů se nepodařilo načíst. Čísla jsou jen z tohohle.</p>}
+          <div><h4>Tvoje pravidla</h4><p className="mentor-dim">{history.rules.length ? 'Podle nich čtu trh a kontroluju tvoje vstupy, ve všech backtestech.' : 'Zatím žádná. Vysvětli mi něco v rozhovoru a já navrhnu pravidlo, které potvrdíš.'}</p></div>
+          {[...history.rules].reverse().map(rule => (
+            <div key={rule.id} className="mentor-memory"><p>{rule.text}</p>
+              <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
+          ))}
           <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
           {!answers.length && <p>Zatím nic. Odpověz mi na kartu u vstupu nebo u levelu.</p>}
           {[...answers].reverse().map(answer => (
@@ -75,6 +82,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
         <div ref={log} className="mentor-log" role="log" aria-label="Deník kroků">
           {!count && <p className="mentor-dim">Pusť replay. Ozvu se, až se cena přiblíží k levelu, sebere ho, nebo když zadáš vstup.</p>}
           {steps.slice(-120).map(step => <Step key={step.id} step={step} mentor={mentor} time={clock(step.time)} />)}
+          {mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">Koukám na graf…</p>}
         </div>
       )}
       <footer>
@@ -85,13 +93,33 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
           {mentor.shown ? <button type="button" onClick={mentor.closeNote}><EyeOff className="size-3.5" />Skrýt kresby</button>
             : <button type="button" onClick={() => setNewMentor(false)}>Původní Astra</button>}
         </div>
+        {mentor.chatError && <p role="alert" className="mentor-alert">{mentor.chatError}</p>}
+        {!mentor.linked && canLink() && <div className="mentor-link"><p>Aby ti rozuměl a odpovídal, připoj ChatGPT přes svůj Mac.</p>
+          <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button></div>}
         <div className="note-input">
-          <textarea value={draft} onChange={event => setDraft(event.target.value)} rows={1} aria-label="Poznámka k téhle chvíli" placeholder="Co teď vidíš? Zapíšu to k téhle chvíli"
+          <textarea value={draft} onChange={event => setDraft(event.target.value)} rows={1} maxLength={MAX_MESSAGE} aria-label="Zpráva mentorovi" placeholder={mentor.linked ? 'Napiš mi, co vidíš a proč' : 'Co teď vidíš? Zapíšu to k téhle chvíli'}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } }} />
-          <button type="button" onClick={send} disabled={!draft.trim()} aria-label="Zapsat"><ArrowUp className="size-4" /></button>
+          <button type="button" onClick={send} disabled={!draft.trim()} aria-label={mentor.linked ? 'Odeslat' : 'Zapsat'}><ArrowUp className="size-4" /></button>
         </div>
       </footer>
     </section>
+  );
+}
+
+/** Návrh pravidla z rozhovoru. Bez potvrzení se nikam nezapíše. */
+function RuleOffer({ step, rule, mentor }: { step: string; rule: { text: string; replaces?: string }; mentor: MentorApi }) {
+  const [text, setText] = useState(rule.text), [gone, setGone] = useState(false);
+  const saved = mentor.history.rules.find(known => known.id === `rule:${step}`), forgotten = mentor.history.forgotten.has(`rule:${step}`);
+  const old = rule.replaces && mentor.history.rules.find(known => known.id === rule.replaces);
+  if (gone || forgotten) return null;
+  if (saved) return <div className="mentor-review"><b className="good">Pamatuju si</b><p>{saved.text}</p></div>;
+  return (
+    <div className="mentor-review">
+      <b>Mám si zapamatovat?</b>
+      {old && <p className="mentor-dim">Nahradí: {old.text}</p>}
+      <textarea className="rule-text" value={text} maxLength={MAX_RULE} rows={3} aria-label="Znění pravidla" onChange={event => setText(event.target.value)} />
+      <div className="note-quick"><button type="button" disabled={!text.trim()} onClick={() => mentor.learnRule(step, { ...rule, text: text.trim() })}>Ano, platí to</button><button type="button" onClick={() => setGone(true)}>Ne</button></div>
+    </div>
   );
 }
 
@@ -107,6 +135,7 @@ function Step({ step, mentor, time }: { step: MentorStep; mentor: MentorApi; tim
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}{step.note.seen === undefined && step.note.played && <p className="mentor-dim">Den už znáš z „{step.note.played}“, nepočítám ho.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
+    case 'astra': return row('Astra', <><p className="mentor-say">{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
     case 'reply': case 'said': return <p className="ink-me">{step.text}</p>;
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row"><b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b><b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>

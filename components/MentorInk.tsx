@@ -364,6 +364,8 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
   const short = H < 580;
   const min = !(open ?? !(moved || compact));
   const reply = mentor.replyTo(note.id);
+  // Když mluví model, je jeho poslední slovo důležitější než připravená otázka.
+  const heard = mentor.steps.findLast(step => step.kind === 'astra' && step.note === note.id), said = heard?.kind === 'astra' ? heard.text : null;
   const again = !!note.recalled && !mentor.asking.has(note.id);
   const { question, quick } = again || !note.fresh ? note : note.fresh;
   const send = (text: string) => { if (text.trim()) { mentor.reply(note, text); setDraft(''); } };
@@ -400,12 +402,14 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
       )}
       {(!min || !moved) && (
         <footer>
-          <p className="note-q">{question}</p>
+          <p className="note-q">{said ?? question}</p>
+          {mentor.thinking && mentor.thinking !== 'market' && <p className="note-answer" role="status">Koukám na graf…</p>}
           {reply !== undefined ? <>
             <p className="note-me">{reply}</p>
-            <p className="note-answer">{note.orderId ? 'Zapsáno k obchodu i do paměti. Budu počítat, jak ti s tímhle důvodem obchody vychází.' : 'Zapsáno. Příště u levelu ti to připomenu.'}</p>
+            {!mentor.linked && <p className="note-answer">{note.orderId ? 'Zapsáno k obchodu i do paměti. Budu počítat, jak ti s tímhle důvodem obchody vychází.' : 'Zapsáno. Příště u levelu ti to připomenu.'}</p>}
+            {mentor.linked && <p className="note-answer">Pokračuj v rozhovoru vpravo.</p>}
           </> : <>
-            {quick.length > 0 && <div className="note-quick">{quick.map(text => <button type="button" key={text} onClick={() => send(text)}>{text}</button>)}</div>}
+            {!said && quick.length > 0 && <div className="note-quick">{quick.map(text => <button type="button" key={text} onClick={() => send(text)}>{text}</button>)}</div>}
             {!again && <div className="note-input">
               <textarea aria-label="Tvoje odpověď" value={draft} onChange={event => setDraft(event.target.value)} rows={1} placeholder="Nebo mi to vysvětli po svém"
                 onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(draft); } }} />

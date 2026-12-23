@@ -183,12 +183,12 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
     : !!trend && !!aim && (long ? stop >= aim.gap.bottom : stop <= aim.gap.top));
   const plan = (setup ? done === 5 : !!trend && !!aim) && facts.window !== null && stop !== undefined && !stopShort;
 
-  const title = trend ? !facts.window ? `${upper(S)} mimo okno` : aim ? `Validní ${S} po trendu` : `${upper(S)} po trendu, ale mimo FVG`
+  const title = trend ? !facts.window ? `${upper(S)} mimo okno` : aim ? stopShort ? `${upper(S)} po trendu, SL je moc blízko` : `Validní ${S} po trendu` : `${upper(S)} po trendu, ale mimo FVG`
     : opposite ? `${upper(S)} proti sebranému levelu`
     : !setup ? `${upper(S)} bez setupu`
       : !facts.window ? `${upper(S)} mimo okno`
         : !setup.back || !setup.shift ? `Předčasný ${S}`
-          : done < 5 ? `${upper(S)} dává smysl, ale je brzy` : `Validní ${S}`;
+          : done < 5 ? `${upper(S)} dává smysl, ale je brzy` : stopShort ? `${upper(S)} sedí, SL je moc blízko` : `Validní ${S}`;
   const lead = trend ? `Struktura se ${trend.breaks.length}× po sobě zlomila ${breakWord(side)}.${aimed ? ` ${aimed} sedí.` : ' Vstup ale není ve FVG.'}${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`
     : opposite ? `Cena sebrala ${opposite.level.name} a vrátila se, to ukazuje na ${sideName(opposite.side)}. Tenhle vstup jde proti tomu.`
     : !setup ? facts.window ? `${aimed ? `${aimed} sedí, ale v` : 'V'} tomhle okně zatím nikdo nesebral level, od kterého by šel tvůj setup.` : 'Jsi mimo okno Londýna i New Yorku a žádný setup neběží.'

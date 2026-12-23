@@ -1,0 +1,119 @@
+import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
+import type { MentorStep } from './mentorJournal';
+import type { InkMark, InkStory, MentorClock } from './mentorTalk';
+import type { MentorRule } from './mentorTraining';
+
+/**
+ * Rozhovor s mentorem přes model z předplatného. Tady jen skládání podkladů a čtení odpovědi,
+ * volání dělá `replayCloud`. Model dostane výhradně svíčky do `cut` a nic neovládá: smí mluvit,
+ * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
+ */
+export type ChatTrigger = 'message' | 'entry' | 'market';
+export interface ChatReply { say: string | null; story?: InkStory; rule?: { text: string; replaces?: string } }
+
+/** Kolik textu se vejde do jedné zprávy: přenos dovolí 3 000 znaků i s pokyny. */
+export const MAX_MESSAGE = 1_200;
+export const MAX_RULE = 280;
+const MAX_CONTEXT = 46_000;
+
+const GUIDE = [
+  'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, nejvýš 4 krátké věty, bez Markdownu.',
+  'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
+  '„Deviace“ jsou pásma VWAP v bands. Když mi nerozumíš nebo něco chybí, polož jednu konkrétní otázku a nehádej. Když se mnou nesouhlasíš, řekni proč, podle dat.',
+  'Odpověz jen JSON: {"say": text, "draw": [], "rule": null, "replaces": null}.',
+  'draw je nejvýš 5 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1.',
+  `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces.`,
+].join(' ');
+const TASK: Record<ChatTrigger, string> = {
+  message: 'Moje zpráva: ',
+  entry: 'Právě jsem zadal vstup, je v orders. Řekni, jestli sedí na moje pravidla a co na něm nesedí. Když mu nerozumíš, zeptej se. Událost: ',
+  market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Událost: ',
+};
+export const chatQuestion = (trigger: ChatTrigger, text: string): string => `${GUIDE}\n\n${TASK[trigger]}${text.trim().slice(0, MAX_MESSAGE)}`;
+
+const round = (value: number) => Math.round(value * 100) / 100;
+const frame = (bars: readonly MentorBar[], minutes: number, keep: number, clock: MentorClock) => {
+  const size = minutes * 60, rows: MentorBar[] = [];
+  for (const bar of bars) {
+    const time = Math.floor(bar.time / size) * size, last = rows.at(-1);
+    if (last?.time === time) { last.high = Math.max(last.high, bar.high); last.low = Math.min(last.low, bar.low); last.close = bar.close; }
+    else rows.push({ time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
+  }
+  return rows.slice(-keep).map(b => [clock(b.time), b.open, b.high, b.low, b.close]);
+};
+
+/** Co už v rozhovoru zaznělo. Události trhu tu nejsou, ty nesou `facts`. */
+const talk = (steps: readonly MentorStep[], clock: MentorClock) => steps.flatMap((step): { who: string; at: string; text: string }[] => {
+  const at = clock(step.time);
+  if (step.kind === 'said' || step.kind === 'reply') return [{ who: 'já', at, text: step.text }];
+  if (step.kind === 'astra') return [{ who: 'ty', at, text: step.text }];
+  if (step.kind === 'note') return [{ who: 'ty', at, text: `${step.note.title}. ${step.note.lead} ${step.note.question}` }];
+  if (step.kind === 'review') return [{ who: 'výsledek', at, text: step.r === null ? 'obchod bez SL' : `${round(step.r)} R` }];
+  return [];
+}).slice(-16);
+
+export interface ChatInput {
+  symbol: string; bars: readonly MentorBar[]; facts: MentorFacts; steps: readonly MentorStep[]; rules: readonly MentorRule[]; clock: MentorClock;
+  orders: readonly { side: MentorSide; entry: number; stop?: number; target?: number; state: string }[];
+  prep?: { bias: string; watch: { name: string; price: number; why: string; tags: string[] }[] } | null;
+  drawings?: readonly unknown[]; frame?: string;
+}
+
+/** Podklady pro model. Nic po `facts.time`: svíčky se tu řežou znovu, i kdyby volající poslal víc. */
+export function chatContext(input: ChatInput): string {
+  const { facts, clock } = input;
+  const seen = input.bars.filter(bar => bar.time <= facts.time);
+  const build = (minutes: number, rules: number) => JSON.stringify({
+    cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
+    rules: input.rules.slice(-rules).map(rule => ({ id: rule.id, text: rule.text })),
+    facts: {
+      levels: facts.levels.map(l => [l.name, round(l.price)]), bands: facts.bands.map(b => [b.name, round(b.price)]),
+      trend: facts.trend && {
+        side: facts.trend.side, breaks: facts.trend.breaks.slice(-4).map(b => [b.type, clock(b.time), round(b.level)]),
+        fvg1m: facts.trend.gap && { from: clock(facts.trend.gap.middle), top: facts.trend.gap.top, bottom: facts.trend.gap.bottom, touched: !!facts.trend.touch },
+        bounce: facts.trend.bounce && [facts.trend.bounce.band, clock(facts.trend.bounce.time)],
+      },
+      sweeps: facts.setups.slice(-4).map(s => ({ level: s.level.name, at: clock(s.sweep.time), back: s.back && clock(s.back.time), breakout: !!s.broken })),
+    },
+    prep: input.prep ?? undefined, orders: input.orders, chart: { frame: input.frame, drawings: input.drawings },
+    talk: talk(input.steps, clock),
+    m1: frame(seen.slice(-minutes), 1, minutes, clock), m5: frame(seen.slice(-400), 5, 60, clock), m15: frame(seen.slice(-900), 15, 48, clock),
+  });
+  // Přenos má pevný strop. Napřed se zkrátí minutové svíčky, pravidla až nakonec.
+  for (const [minutes, rules] of [[150, 80], [90, 80], [60, 50], [45, 25]]) {
+    const text = build(minutes, rules);
+    if (text.length <= MAX_CONTEXT) return text;
+  }
+  throw new Error('Podklady jsou moc velké. Smaž pár kreseb a zkus to znovu.');
+}
+
+const text = (value: unknown, limit: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, limit) : null);
+
+/**
+ * Přečte odpověď modelu. Značka se vezme, jen když její čas je mezi odkrytými svíčkami a cena
+ * v jejich okolí. Vymyšlenou značku je lepší zahodit než nakreslit.
+ */
+export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'facts' | 'clock' | 'rules'>): ChatReply {
+  const from = raw.indexOf('{'), to = raw.lastIndexOf('}');
+  let data: Record<string, unknown> | null = null;
+  try { data = JSON.parse(raw.slice(from, to + 1)) as Record<string, unknown>; } catch { /* Model odpověděl prostým textem. */ }
+  if (!data || typeof data !== 'object') return { say: from >= 0 ? null : text(raw, 1_500) };
+  const seen = input.bars.filter(bar => bar.time <= input.facts.time).slice(-150);
+  const times = new Map(seen.map(bar => [input.clock(bar.time), bar.time]));
+  const high = Math.max(...seen.map(b => b.high)), low = Math.min(...seen.map(b => b.low)), room = Math.max(high - low, input.facts.pace * 10);
+  const marks: InkMark[] = [];
+  for (const item of Array.isArray(data.draw) ? data.draw.slice(0, 5) as Record<string, unknown>[] : []) {
+    const kind = item?.kind, start = times.get(String(item?.from)), end = times.get(String(item?.to ?? item?.from)), a = Number(item?.top), b = Number(item?.bottom ?? item?.top);
+    if ((kind !== 'line' && kind !== 'zone' && kind !== 'candle') || start === undefined || end === undefined) continue;
+    const bar = kind === 'candle' ? seen.find(row => row.time === start)! : null;
+    const top = bar ? bar.high : Math.max(a, b), bottom = bar ? bar.low : kind === 'line' ? top : Math.min(a, b);
+    if (!Number.isFinite(top) || !Number.isFinite(bottom) || top > high + room || bottom < low - room) continue;
+    marks.push({ id: `ai${marks.length}`, kind, from: Math.min(start, end), to: bar ? start : Math.max(start, end), top, bottom, label: text(item.label, 24) ?? undefined, step: marks.length + 1 });
+  }
+  const rule = text(data.rule, MAX_RULE), replaces = input.rules.find(known => known.id === data.replaces)?.id;
+  return {
+    say: text(data.say, 1_500),
+    ...(marks.length ? { story: { from: Math.min(...marks.map(m => m.from)) - 5 * 60, to: input.facts.time + 8 * 60, marks } } : {}),
+    ...(rule ? { rule: { text: rule, ...(replaces ? { replaces } : {}) } } : {}),
+  };
+}
