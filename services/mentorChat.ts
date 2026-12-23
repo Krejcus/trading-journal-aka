@@ -1,33 +1,36 @@
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
 import type { MentorStep } from './mentorJournal';
 import type { InkMark, InkStory, MentorClock } from './mentorTalk';
-import type { MentorRule } from './mentorTraining';
+import type { MentorExample, MentorRule } from './mentorTraining';
 
 /**
  * Rozhovor s mentorem přes model z předplatného. Tady jen skládání podkladů a čtení odpovědi,
  * volání dělá `replayCloud`. Model dostane výhradně svíčky do `cut` a nic neovládá: smí mluvit,
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
-export type ChatTrigger = 'message' | 'entry' | 'market';
+export type ChatTrigger = 'message' | 'entry' | 'market' | 'view';
 export interface ChatReply { say: string | null; story?: InkStory; rule?: { text: string; replaces?: string } }
 
 /** Kolik textu se vejde do jedné zprávy: přenos dovolí 3 000 znaků i s pokyny. */
 export const MAX_MESSAGE = 1_200;
 export const MAX_RULE = 280;
 const MAX_CONTEXT = 46_000;
+/** U kolika nejnovějších pravidel jde s textem i příklad. */
+const EXAMPLES = 12;
 
 const GUIDE = [
   'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, nejvýš 4 krátké věty, bez Markdownu.',
   'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
   '„Deviace“ jsou pásma VWAP v bands. Když mi nerozumíš nebo něco chybí, polož jednu konkrétní otázku a nehádej. Když se mnou nesouhlasíš, řekni proč, podle dat.',
   'Odpověz jen JSON: {"say": text, "draw": [], "rule": null, "replaces": null}.',
-  'draw je nejvýš 5 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1.',
+  'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
   `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces.`,
 ].join(' ');
 const TASK: Record<ChatTrigger, string> = {
   message: 'Moje zpráva: ',
   entry: 'Právě jsem zadal vstup, je v orders. Řekni, jestli sedí na moje pravidla a co na něm nesedí. Když mu nerozumíš, zeptej se. Událost: ',
   market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Událost: ',
+  view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
 };
 export const chatQuestion = (trigger: ChatTrigger, text: string): string => `${GUIDE}\n\n${TASK[trigger]}${text.trim().slice(0, MAX_MESSAGE)}`;
 
@@ -65,7 +68,7 @@ export function chatContext(input: ChatInput): string {
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   const build = (minutes: number, rules: number) => JSON.stringify({
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
-    rules: input.rules.slice(-rules).map(rule => ({ id: rule.id, text: rule.text })),
+    rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
     facts: {
       levels: facts.levels.map(l => [l.name, round(l.price)]), bands: facts.bands.map(b => [b.name, round(b.price)]),
       trend: facts.trend && {
@@ -87,6 +90,19 @@ export function chatContext(input: ChatInput): string {
   throw new Error('Podklady jsou moc velké. Smaž pár kreseb a zkus to znovu.');
 }
 
+/** Kresby a trh ve chvíli vysvětlení, krátce a čitelně, aby šly uložit k pravidlu. */
+export function chatExample({ facts, clock }: Pick<ChatInput, 'facts' | 'clock'>, drawings: readonly { tool: string; points: readonly (readonly number[])[] }[] = []): MentorExample {
+  const { trend } = facts, day = new Date(facts.time * 1000).toISOString().slice(0, 10);
+  return {
+    at: `${day} ${clock(facts.time)}`, price: facts.price, window: facts.window,
+    drawings: drawings.slice(-6).map(d => `${d.tool} ${d.points.slice(0, 4).map(([time, price]) => `${clock(time)} ${round(price)}`).join(', ')}`),
+    market: [
+      trend && `${trend.breaks.length}× zlom ${trend.side}`, trend?.gap && `1m FVG ${trend.gap.bottom} až ${trend.gap.top}`,
+      trend?.bounce && `odraz ${trend.bounce.band}`, ...facts.bands.map(b => `${b.name} ${round(b.price)}`), ...facts.setups.slice(-2).map(s => `${s.broken ? 'průraz' : 'sebráno'} ${s.level.name}`),
+    ].filter(Boolean).join(', '),
+  };
+}
+
 const text = (value: unknown, limit: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, limit) : null);
 
 /**
@@ -102,11 +118,11 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
   const times = new Map(seen.map(bar => [input.clock(bar.time), bar.time]));
   const high = Math.max(...seen.map(b => b.high)), low = Math.min(...seen.map(b => b.low)), room = Math.max(high - low, input.facts.pace * 10);
   const marks: InkMark[] = [];
-  for (const item of Array.isArray(data.draw) ? data.draw.slice(0, 5) as Record<string, unknown>[] : []) {
+  for (const item of Array.isArray(data.draw) ? data.draw.slice(0, 6) as Record<string, unknown>[] : []) {
     const kind = item?.kind, start = times.get(String(item?.from)), end = times.get(String(item?.to ?? item?.from)), a = Number(item?.top), b = Number(item?.bottom ?? item?.top);
-    if ((kind !== 'line' && kind !== 'zone' && kind !== 'candle') || start === undefined || end === undefined) continue;
+    if ((kind !== 'line' && kind !== 'zone' && kind !== 'candle' && kind !== 'break') || start === undefined || end === undefined) continue;
     const bar = kind === 'candle' ? seen.find(row => row.time === start)! : null;
-    const top = bar ? bar.high : Math.max(a, b), bottom = bar ? bar.low : kind === 'line' ? top : Math.min(a, b);
+    const top = bar ? bar.high : Math.max(a, b), bottom = bar ? bar.low : kind === 'line' || kind === 'break' ? top : Math.min(a, b);
     if (!Number.isFinite(top) || !Number.isFinite(bottom) || top > high + room || bottom < low - room) continue;
     marks.push({ id: `ai${marks.length}`, kind, from: Math.min(start, end), to: bar ? start : Math.max(start, end), top, bottom, label: text(item.label, 24) ?? undefined, step: marks.length + 1 });
   }

@@ -12,7 +12,7 @@ import {
   type MentorBias, type MentorPrep, type MentorRecord, type MentorSource,
 } from '../services/mentorTraining';
 import { newYorkSessionHour } from '../services/sessionCalendar';
-import { MAX_MESSAGE, chatContext, chatQuestion, readChatReply, type ChatTrigger } from '../services/mentorChat';
+import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, readChatReply, type ChatTrigger } from '../services/mentorChat';
 import { askChatGPT, cloudError, mentorStatus } from '../services/replayCloud';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
@@ -177,7 +177,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const now = last.current, at = head.current.cursor;
     if (!hasMac(owner) || !now || at === null) return;
     if (call.current) {
-      if (trigger === 'market' || call.current.trigger === 'message') return;
+      if ((trigger === 'market' || call.current.trigger === 'message' || call.current.trigger === 'view') && trigger !== 'message') return;
       call.current.stop.abort();
     }
     if (trigger === 'market' && Date.now() - quiet.current < QUIET_MS) return;
@@ -204,7 +204,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const answer = readChatReply(raw, input);
       if (!answer.say) { if (trigger !== 'market') setChatError('Odpověď nešla přečíst. Zkus to napsat znovu.'); return; }
       const id = `astra:${Date.now()}`;
-      add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, note: noteId }]);
+      add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, note: noteId, ...(answer.rule ? { example: chatExample(input, input.drawings) } : {}), ...(trigger === 'view' ? { view: true } : {}) }]);
       // Kreslí se jen k chvíli, ve které replay pořád je.
       if (answer.story && head.current.cursor !== null && head.current.cursor >= at && head.current.cursor - at <= MARKS_SECONDS) show(answer.story, at, noteId);
     } catch (error) {
@@ -418,8 +418,20 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   }, [add, ask, owner, pauseReplay]);
   /** Potvrzené pravidlo platí hned a uloží se do účtu. */
   const learnRule = useCallback((step: string, rule: { text: string; replaces?: string }) => {
-    onRecord({ id: `rule:${step}`, kind: 'rule', time: head.current.cursor ?? 0, at: Date.now(), ...rule });
+    const said = live.current.steps.find(known => known.id === step);
+    onRecord({ id: `rule:${step}`, kind: 'rule', time: head.current.cursor ?? 0, at: Date.now(), ...rule, ...(said?.kind === 'astra' && said.example ? { example: said.example } : {}) });
   }, [onRecord]);
+  /** Mentor nakreslí svůj pohled. Verdikt říká, jak často se dívá stejně jako Filip. */
+  const look = useCallback(() => {
+    const moving = head.current.playing;
+    if (moving) pauseReplay.current?.();
+    setTimeout(() => void ask('view', ''), moving ? 700 : 0);
+  }, [ask, pauseReplay]);
+  const judge = useCallback((step: string, ok: boolean) => onRecord({ id: `view:${step}`, kind: 'view', time: head.current.cursor ?? 0, at: Date.now(), ok }), [onRecord]);
+  const verdict = useCallback((step: string) => {
+    const found = records?.find(record => record.id === `view:${step}`);
+    return found?.kind === 'view' ? found.ok : undefined;
+  }, [records]);
   const forget = useCallback((id: string) => {
     learn(list => list.filter(a => a.id !== id));
     onRecord({ id: `forget:${id}`, kind: 'forget', time: head.current.cursor ?? 0, at: Date.now(), answer: id });
@@ -456,11 +468,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
 
   return useMemo(() => ({
     seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
-    linked, linking, connect, thinking, chatError, learnRule,
+    linked, linking, connect, thinking, chatError, learnRule, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [linked, linking, connect, thinking, chatError, learnRule, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [linked, linking, connect, thinking, chatError, learnRule, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }

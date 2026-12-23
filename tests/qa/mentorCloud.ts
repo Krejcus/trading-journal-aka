@@ -17,6 +17,7 @@ export async function askChatGPT(_owner: string | null, question: string, sight:
   await new Promise(done => setTimeout(done, 1800));
   if (question.includes('Neptám se')) return JSON.stringify({ say: 'Tohle je přesně tvoje pravidlo: druhý zlom a čerstvá FVG.', draw: [], rule: null });
   if (question.includes('Právě jsem zadal vstup')) return JSON.stringify({ say: 'Vstup na hraně FVG sedí. Jen nevím, proč míříš TP právě sem. Je tam deviace, nebo level?', draw: [] });
+  if (question.includes('Nakresli do draw')) return JSON.stringify({ say: 'Podle tvého pravidla bych čekala tady. Cena se vrací do FVG a struktura drží nahoru. Že dojde až na další deviaci, je můj odhad.', draw: [{ kind: 'zone', from: bar[0], to: last[0], top: bar[2], bottom: bar[3], label: 'FVG' }, { kind: 'break', from: context.m1.at(-20)[0], to: bar[0], top: context.m1.at(-20)[2], label: 'BoS' }] });
   return JSON.stringify({
     say: 'Rozumím, bereš druhý zlom struktury a limit na hraně 1m FVG. Musí předtím přijít odraz od deviace, nebo stačí samotná struktura?',
     draw: [{ kind: 'zone', from: bar[0], to: last[0], top: bar[2], bottom: bar[3], label: 'tady čekám' }, { kind: 'line', from: 'zítra', to: last[0], top: 1, bottom: 1, label: 'vymyšlené' }],

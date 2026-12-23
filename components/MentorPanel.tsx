@@ -23,8 +23,8 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   const { facts, steps, answers, clock, prep, history, agreement } = mentor;
   const session = facts?.session ?? null;
   const preparing = !memory && !!session && mentor.ready && (!prep || editing === session.start);
-  const count = steps.length + (mentor.thinking ? 1 : 0);
-  useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory]);
+  const count = steps.length;
+  useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking]);
   const setup = facts?.focus, done = setup ? mentorSteps(setup) : [];
   const total = done.filter(Boolean).length;
   const trend = facts?.trend && facts.trend.breaks.length >= TREND_BREAKS ? facts.trend : null;
@@ -64,9 +64,10 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
           {history.rewinds > 0 && <div className="mentor-results"><b>Přetáčení</b><p className="mentor-row"><span>Vrátil ses</span><span>{history.rewinds}×</span></p><p className="mentor-row"><span>Obchody ve známém úseku</span><span>{history.seenTrades}, nepočítám je</span></p></div>}
           {history.reached.size > 0 && <div className="mentor-results"><b>Co jsi hlídal</b>{[...history.reached].map(([name, row]) => <p key={name} className="mentor-row"><span>{name}</span><span>sebráno {row.swept} z {row.n}, celý setup {row.complete}×</span></p>)}</div>}
           {mentor.othersError && <p role="alert" className="mentor-alert">Zkušenosti z ostatních backtestů se nepodařilo načíst. Čísla jsou jen z tohohle.</p>}
+          {history.views.n > 0 && <div className="mentor-results"><b>Můj pohled na graf</b><p className="mentor-row"><span>Viděla jsem to jako ty</span><span>{history.views.ok} z {history.views.n}</span></p></div>}
           <div><h4>Tvoje pravidla</h4><p className="mentor-dim">{history.rules.length ? 'Podle nich čtu trh a kontroluju tvoje vstupy, ve všech backtestech.' : 'Zatím žádná. Vysvětli mi něco v rozhovoru a já navrhnu pravidlo, které potvrdíš.'}</p></div>
           {[...history.rules].reverse().map(rule => (
-            <div key={rule.id} className="mentor-memory"><p>{rule.text}</p>
+            <div key={rule.id} className="mentor-memory"><div><p>{rule.text}</p>{rule.example && <small>Příklad: {rule.example.at}{rule.example.drawings.length > 0 && `, tvoje kresby: ${rule.example.drawings.length}`}</small>}</div>
               <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
           ))}
           <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
@@ -96,14 +97,21 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
         {mentor.chatError && <p role="alert" className="mentor-alert">{mentor.chatError}</p>}
         {!mentor.linked && canLink() && <div className="mentor-link"><p>Aby ti rozuměl a odpovídal, připoj ChatGPT přes svůj Mac.</p>
           <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button></div>}
+        {mentor.linked && !preparing && !memory && <div className="note-quick mentor-look"><button type="button" disabled={!!mentor.thinking && mentor.thinking !== 'market'} onClick={mentor.look}>Co vidíš ty?</button></div>}
         <div className="note-input">
-          <textarea value={draft} onChange={event => setDraft(event.target.value)} rows={1} maxLength={MAX_MESSAGE} aria-label="Zpráva mentorovi" placeholder={mentor.linked ? 'Napiš mi, co vidíš a proč' : 'Co teď vidíš? Zapíšu to k téhle chvíli'}
+          <textarea data-say value={draft} onChange={event => setDraft(event.target.value)} rows={1} maxLength={MAX_MESSAGE} aria-label="Zpráva mentorovi" placeholder={mentor.linked ? 'Napiš mi, co vidíš a proč' : 'Co teď vidíš? Zapíšu to k téhle chvíli'}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } }} />
           <button type="button" onClick={send} disabled={!draft.trim()} aria-label={mentor.linked ? 'Odeslat' : 'Zapsat'}><ArrowUp className="size-4" /></button>
         </div>
       </footer>
     </section>
   );
+}
+
+/** Seděl mentorův pohled? Oprava jde rovnou do rozhovoru. */
+function Verdict({ ok, onPick }: { ok: boolean | undefined; onPick: (ok: boolean) => void }) {
+  if (ok !== undefined) return <p className="mentor-dim">{ok ? 'Sedělo ti to.' : 'Nesedělo. Napiš mi dole, co vidíš jinak.'}</p>;
+  return <div className="note-quick"><button type="button" onClick={() => onPick(true)}>Sedí, vidím to stejně</button><button type="button" onClick={() => onPick(false)}>Nesedí</button></div>;
 }
 
 /** Návrh pravidla z rozhovoru. Bez potvrzení se nikam nezapíše. */
@@ -135,7 +143,7 @@ function Step({ step, mentor, time }: { step: MentorStep; mentor: MentorApi; tim
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}{step.note.seen === undefined && step.note.played && <p className="mentor-dim">Den už znáš z „{step.note.played}“, nepočítám ho.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
-    case 'astra': return row('Astra', <><p className="mentor-say">{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
+    case 'astra': return row('Astra', <><p className="mentor-say">{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
     case 'reply': case 'said': return <p className="ink-me">{step.text}</p>;
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row"><b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b><b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>

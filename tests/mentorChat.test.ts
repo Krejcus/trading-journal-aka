@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_MESSAGE, chatContext, chatQuestion, readChatReply } from '../services/mentorChat';
+import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, readChatReply } from '../services/mentorChat';
 import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
 import { mentorClock } from '../services/mentorTalk';
 import { mentorHistory, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
@@ -18,7 +18,7 @@ describe('rozhovor s mentorem', () => {
     expect(chatContext(input)).toBe(chatContext({ ...input, bars: bars.filter(b => b.time <= cut) }));
   });
   it('vejde se do přenosu i s nejdelší zprávou a spoustou pravidel', () => {
-    for (const trigger of ['message', 'entry', 'market'] as const) expect(chatQuestion(trigger, 'x'.repeat(5_000)).length).toBeLessThanOrEqual(3_000);
+    for (const trigger of ['message', 'entry', 'market', 'view'] as const) expect(chatQuestion(trigger, 'x'.repeat(5_000)).length).toBeLessThanOrEqual(3_000);
     expect(chatQuestion('message', 'x'.repeat(MAX_MESSAGE))).toContain('x'.repeat(MAX_MESSAGE));
     const rules = Array.from({ length: 200 }, (_, i) => ({ id: `r${i}`, text: 'p'.repeat(280), at: i }));
     expect(chatContext({ ...input, rules }).length).toBeLessThanOrEqual(46_000);
@@ -40,6 +40,20 @@ describe('rozhovor s mentorem', () => {
     expect(readChatReply('{"say":null}', input).say).toBeNull();
     expect(readChatReply('Prostě ahoj', input).say).toBe('Prostě ahoj');
     expect(readChatReply('{"say":"useknut', input).say).toBeNull();
+  });
+});
+
+describe('příklady a vlastní pohled', () => {
+  it('příklad nese Filipovy kresby a vrátí se modelu u pravidla', () => {
+    const example = chatExample(input, [{ tool: 'Rectangle', points: [[cut, 25_000.123], [cut, 24_990]] }]);
+    expect(example).toMatchObject({ at: '2025-11-12 09:40', drawings: ['Rectangle 09:40 25000.12, 09:40 24990'] });
+    const history = mentorHistory([{ id: 'a', mentor: [{ id: 'r', kind: 'rule', time: 1, at: 1, text: 'x', example }] }]);
+    expect(JSON.parse(chatContext({ ...input, rules: history.rules })).rules[0].example).toEqual(example);
+  });
+  it('počítá, jak často pohled seděl, a přetočení verdikt nesmaže', () => {
+    const view = (id: string, ok: boolean): MentorRecord => ({ id, kind: 'view', time: 50, at: 1, ok });
+    expect(mentorHistory([{ id: 'a', mentor: [view('1', true), view('2', false)] }]).views).toEqual({ n: 2, ok: 1 });
+    expect(trimMentorRecords([view('1', true)], 10, new Set())).toHaveLength(1);
   });
 });
 

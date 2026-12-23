@@ -21,11 +21,15 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   /** Zapomenutá odpověď nebo pravidlo. */
   | { kind: 'forget'; answer: string }
   /** Pravidlo z rozhovoru, které Filip potvrdil. Platí ve všech backtestech. */
-  | { kind: 'rule'; text: string; replaces?: string }
+  | { kind: 'rule'; text: string; replaces?: string; example?: MentorExample }
+  /** Filipův verdikt, jestli mentorův nakreslený pohled seděl. */
+  | { kind: 'view'; ok: boolean }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
-export interface MentorRule { id: string; text: string; at: number }
+/** Situace, na které Filip pravidlo vysvětlil: jeho kresby a co bylo na trhu. */
+export interface MentorExample { at: string; price: number; window: MentorWindow | null; drawings: string[]; market: string }
+export interface MentorRule { id: string; text: string; at: number; example?: MentorExample }
 export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
 export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'>[] }
 
@@ -55,7 +59,7 @@ export const putRecord = (records: readonly MentorRecord[] | undefined, record: 
 
 /** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil a kolikrát přetočil, platí dál. */
 export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
-  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'rewind'
+  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'view' || record.kind === 'rewind'
     || (record.time <= target && (record.kind !== 'entry' || keptOrderIds.has(record.orderId))));
 
 export interface MentorResult { n: number; wins: number; r: number }
@@ -69,12 +73,13 @@ export interface MentorHistory {
   rules: MentorRule[];
   forgotten: Set<string>;
   rewinds: number;
+  views: { n: number; ok: number };
   /** Uzavřené obchody ze známých úseků. Do výsledků se nepočítají. */
   seenTrades: number;
 }
 
 export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
-  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), rewinds: 0, seenTrades: 0 };
+  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), rewinds: 0, views: { n: 0, ok: 0 }, seenTrades: 0 };
   const count = (map: Map<string, MentorResult>, key: string, r: number) => {
     const old = map.get(key) ?? { n: 0, wins: 0, r: 0 };
     map.set(key, { n: old.n + 1, wins: old.wins + (r > 0 ? 1 : 0), r: old.r + r });
@@ -93,7 +98,7 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     for (const record of source.mentor ?? []) {
       if (record.kind === 'forget') history.forgotten.add(record.answer);
       else if (record.kind === 'rule') {
-        history.rules.push({ id: record.id, text: record.text, at: record.at });
+        history.rules.push({ id: record.id, text: record.text, at: record.at, ...(record.example ? { example: record.example } : {}) });
         if (record.replaces) history.forgotten.add(record.replaces);
       }
       else if (record.kind === 'answer') {
@@ -103,7 +108,8 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
           recordedAt: Math.min(old?.recordedAt ?? Infinity, record.at), used: (old?.used ?? 0) + 1,
           results: r === null ? old?.results : { ...old?.results, [record.orderId!]: r },
         });
-      } else if (record.kind === 'rewind') history.rewinds += 1;
+      } else if (record.kind === 'view') history.views = { n: history.views.n + 1, ok: history.views.ok + (record.ok ? 1 : 0) };
+      else if (record.kind === 'rewind') history.rewinds += 1;
       else if (record.replayed) {
         if (record.kind === 'entry' && results.has(record.orderId)) history.seenTrades += 1;
       }

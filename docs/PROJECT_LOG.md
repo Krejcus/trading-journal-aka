@@ -90,6 +90,8 @@ ne úkoly.
 - `services/mentorChat.ts`: podklady (svíčky 1m/5m/15m, fakta, pásma VWAP, příkazy, kresby, příprava, posledních 16 replik, pravidla),
   vše znovu uříznuté na `facts.time`, a čtení odpovědi. Značka mimo odkryté svíčky se zahodí.
 - Pravidlo z rozhovoru je návrh. Platí až po potvrzení, záznam `rule` v `runtimeState.mentor` (účet, všechny backtesty).
+- K pravidlu se ukládá příklad (Filipovy kresby a trh ve chvíli vysvětlení) a u 12 nejnovějších jde i modelu. „Co vidíš ty?“ nechá
+  mentora nakreslit vlastní pohled, verdikt sedí/nesedí se počítá (záznam `view`). Samotný rozhovor je jen v prohlížeči.
 - Mentor se modelu ptá po zprávě, po odpovědi na kartu a u každého vstupu. U událostí trhu jen s aspoň jedním pravidlem
   a nejvýš jednou za 20 s. Model nic neovládá, neumí zadat příkaz ani hýbat replayem.
 - QA: `/tests/qa/mentor.html?ai=1` má předepsané odpovědi. Se skutečným modelem to v cloudu vyzkoušet nešlo.
