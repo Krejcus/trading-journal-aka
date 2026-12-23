@@ -3710,6 +3710,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           workspace={{
             onSave: saveWorkspace, onLoad: loadWorkspace, onReset: resetWorkspace, onExport: exportWorkspace, onImport: () => fileInputRef.current?.click(),
             onRecover: recoverWorkspace, onAdoptStyle: adoptJournalStyle, onOldLook: () => setReplayFullLook(false),
+            newMentor: backtestSession?.mentor ? { on: newMentorWanted, onChange: setNewMentor } : undefined,
           }}
           lens={lens}
           onLens={() => setLens(on => !on)}

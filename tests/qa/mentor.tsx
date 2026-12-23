@@ -16,7 +16,7 @@ document.documentElement.classList.toggle('light-theme', !dark);
 document.documentElement.classList.toggle('dark', dark);
 const [hour, minute] = (query.get('at') ?? '8:55').split(':').map(Number);
 const cursor = Date.UTC(2025, 10, 12, hour - 1, minute) / 1000, id = crypto.randomUUID(); // nový replay při každém otevření, jinak by mentor události bral jako viděné
-if (!query.has('old')) { setGlassMode(true); setReplayFullLook(true); setNewMentor(true); if (query.has('arrow')) setMentorArrow(query.get('arrow') === '1'); }
+if (!query.has('old')) { setGlassMode(true); setReplayFullLook(true); setNewMentor(!query.has('off')); if (query.has('arrow')) setMentorArrow(query.get('arrow') === '1'); }
 
 const tree = buildChartWorkspaceLayout({ id: '1', component: 'alphatrade-chart', panelIdPrefix: 'alphatrade-chart-', panelTitle: n => `Graf ${n}`,
   configs: [{ root: 'MNQ', timeframe: query.get('tf') ?? '1m', showFvg: false, showLevels: false, showStructure: false }],
