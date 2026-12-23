@@ -395,6 +395,8 @@ interface CandleKitTradeChartProps {
   phoneLayout?: boolean;
   /** Pozadí plátna místo barvy z Nastavení grafu (průsvitné u LIVE Aurora na telefonu). */
   canvasBackground?: string;
+  /** Výška lišty plovoucí nad grafem v px: automatické měřítko pod ní nechá místo. */
+  overlayTop?: number;
   replaySelecting?: boolean;
   replaySelectionCandles?: MarketCandle[];
   replaySelectionTime?: number | null;
@@ -648,7 +650,7 @@ const ChartIndicatorLegend: React.FC<{
   };
 
   return (
-    <div ref={containerRef} data-snapshot-hide style={offsetForToolbar ? undefined : { left: 'var(--chart-left-inset, 8px)', transition: 'left 260ms cubic-bezier(.22,.61,.36,1)' }} className={`absolute top-11 z-30 text-[9px] ${offsetForToolbar ? 'left-14' : ''}`}>
+    <div ref={containerRef} data-snapshot-hide data-replay-indicators-host="" style={offsetForToolbar ? undefined : { left: 'var(--chart-left-inset, 8px)', transition: 'left 260ms cubic-bezier(.22,.61,.36,1)' }} className={`absolute top-11 z-30 text-[9px] ${offsetForToolbar ? 'left-14' : ''}`}>
       <button
         type="button"
         onClick={() => { setOpen(value => !value); setSettingsFor(null); }}
@@ -1419,7 +1421,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     // Keep an untouched tray centered as its contents or the chart width change.
     const desiredLeft = Number.isFinite(position.left)
       ? position.left : areaRect.left - hostRect.left + (areaRect.width - width) / 2;
-    const minTop = areaRect.top - hostRect.top + 4;
+    // Nový vzhled replaye: nad grafem plave horní lišta, oblíbené zůstávají pod ní.
+    const minTop = areaRect.top - hostRect.top + (host.closest('[data-replay-full]') ? 54 : 4);
     const maxLeft = Math.max(minLeft, areaRect.right - hostRect.left - width - 4);
     const maxTop = Math.max(minTop, areaRect.bottom - hostRect.top - height - 4);
     return {
@@ -2510,6 +2513,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   onIndicatorAppliedToAllPanels,
   phoneLayout = false,
   canvasBackground,
+  overlayTop = 0,
   hideOhlcLegend = false,
   chartSettingsRequest = 0,
   indicatorSettingsRequest = null,
@@ -6069,8 +6073,27 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
   }, [chartSettings.statusLine.volume, replayActive, replayCursorTime, showPaintedBarInLegend, updateOhlcLegend, visibleCandleLookup, visibleCandles]);
 
   // --- Promítnutí nastavení grafu do plátna ---------------------------------
+  // Lišta plovoucí nad grafem má pevnou výšku v px, okraj měřítka je podíl výšky grafu.
+  const [overlayMargin, setOverlayMargin] = useState(0);
+  useLayoutEffect(() => {
+    const root = chartRootRef.current;
+    if (!root || overlayTop <= 0) { setOverlayMargin(0); return; }
+    const measure = () => {
+      const height = root.clientHeight;
+      if (height > 0) setOverlayMargin(Math.round(Math.min(0.4, overlayTop / height) * 200) / 200);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    return () => observer.disconnect();
+  }, [overlayTop]);
   const chartSettingsOptions = useMemo(() => {
     const canvas = chartCanvasOptions(chartSettings);
+    if (overlayMargin > 0) {
+      for (const scale of [canvas.rightPriceScale, canvas.leftPriceScale]) {
+        if (scale?.scaleMargins) scale.scaleMargins = { ...scale.scaleMargins, top: Math.min(0.9, (scale.scaleMargins.top ?? 0) + overlayMargin) };
+      }
+    }
     const { symbol, scales } = chartSettings;
     // Vestavěné čáry crosshairu zůstávají vypnuté (`chartCanvasOptions`) —
     // kreslí je jen vlastní vrstva, jinak by byly dva crosshairy.
@@ -6111,7 +6134,7 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
         priceFormatter: chartPriceFormatter(symbol.precision, formatNqMnqTickPrice),
       },
     };
-  }, [canvasBackground, centeredTradeView, chartSettings, liveSeries, replayActive, timeframe]);
+  }, [canvasBackground, centeredTradeView, chartSettings, liveSeries, overlayMargin, replayActive, timeframe]);
 
   const appliedMarginRightRef = useRef<number | null>(null);
   useEffect(() => {

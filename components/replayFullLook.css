@@ -1,0 +1,140 @@
+/* Nový vzhled replaye (services/replayFullLook.ts): graf přes celou plochu, nad ním matné
+   skleněné lišty. Platí jen pod [data-replay-full], tedy v backtest session se zapnutým přepínačem. */
+[data-replay-full] {
+  --rf-bar: rgb(255 255 255 / 66%);
+  --rf-rim: rgb(15 23 42 / 11%);
+  --rf-hair: rgb(15 23 42 / 9%);
+  --rf-drop: rgb(15 23 42 / 6%);
+  --rf-shade: rgb(15 23 42 / 13%);
+  --rf-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --rg-selected-ink: #0f172a;
+  --rg-selected-fill: rgb(15 23 42 / 11%);
+  --rg-selected-rim: inset 0 1px 1px rgb(255 255 255 / 60%), inset 0 0 0 1px rgb(15 23 42 / 8%);
+}
+[data-replay-full].dark {
+  --rf-bar: rgb(34 35 38 / 58%);
+  --rf-rim: rgb(255 255 255 / 26%);
+  --rf-hair: rgb(255 255 255 / 9%);
+  --rf-drop: rgb(0 0 0 / 38%);
+  --rf-shade: rgb(0 0 0 / 30%);
+  --rg-selected-ink: #fff;
+  --rg-selected-fill: rgb(255 255 255 / 16%);
+  --rg-selected-rim: inset 0 1px 1px rgb(255 255 255 / 30%), inset 0 0 0 1px rgb(255 255 255 / 10%);
+}
+[data-replay-full] :is(.replay-glass, .replay-strip) {
+  --rg-selected-ink: inherit;
+  --rg-selected-fill: inherit;
+  --rg-selected-rim: inherit;
+}
+
+/* Jedno matné sklo pro horní lištu, kreslení, oblíbené i přehrávač. */
+[data-replay-full] :is(.replay-top > .replay-strip-lens, .replay-drawing-lens, .replay-favorites, .replay-transport) {
+  background: var(--rf-bar) !important;
+  -webkit-backdrop-filter: blur(14px) saturate(150%) !important;
+  backdrop-filter: blur(14px) saturate(150%) !important;
+  box-shadow: inset 0 0 0 1px var(--rf-rim), 0 10px 26px -8px var(--rf-shade) !important;
+}
+[data-replay-full] :is(.replay-drawing-lens, .replay-favorites, .replay-transport)::after { box-shadow: none !important; }
+
+/* Horní lišta plave nad grafem, graf začíná až u horní hrany okna. */
+[data-replay-full] > .replay-top {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  right: 8px;
+  height: 38px;
+  margin: 0;
+  border-radius: 19px;
+}
+[data-replay-full] .replay-top button { border-radius: 999px !important; }
+[data-replay-full] .replay-rail-host { top: 50px; }
+[data-replay-full] .alphatrade-candlekit-workspace, [data-replay-full] .alphatrade-workspace-panel { border-radius: 0; }
+[data-replay-full] .alphatrade-workspace-panel[data-top-edge] { --chart-top-inset: 48px; }
+[data-replay-full] .alphatrade-workspace-panel [data-chart-legend] { top: calc(6px + var(--chart-top-inset, 0px)); }
+[data-replay-full] .alphatrade-workspace-panel [data-replay-indicators-host] { top: calc(44px + var(--chart-top-inset, 0px)); }
+[data-replay-full] .alphatrade-workspace-panel.is-active::after { border-color: rgb(148 163 184 / 45%) !important; }
+
+[data-replay-full] [data-price-scale-modes] button[class*="bg-[#2962ff]"] { color: var(--rg-selected-ink); background: var(--rg-selected-fill); }
+
+/* Timeframy: malé kapky, oblíbené přepíná skleněná čočka. */
+[data-replay-full] .tf-bar > [role=radiogroup] { padding: 2px; }
+[data-replay-full] .tf-bar :is(label, [role=radio]) { height: 22px; min-width: 24px; padding: 0 6px; justify-content: center; }
+[data-replay-full] .tf-bar > :is([role=radiogroup], .tf-more) { font: 700 10.5px/1 var(--rf-mono); }
+[data-replay-full] .tf-bar > [role=radiogroup] * { font: inherit; }
+[data-replay-full] .tf-bar > .tf-more { min-width: 26px; height: 26px !important; }
+[data-replay-full] .tf-more svg { width: 12px; height: 12px; }
+
+/* Kreslení a oblíbené nástroje. */
+[data-replay-full] .alphatrade-chart-drawing-bar.is-docked.replay-tools { width: 52px; padding: 4px 0 6px; align-items: center; background: transparent; box-shadow: none; }
+[data-replay-full] .replay-tools .replay-drawing-lens { width: 40px; border-radius: 20px; }
+[data-replay-full] .replay-drawing-items { padding: 4px; gap: 2px; }
+[data-replay-full] .replay-tools.is-docked .replay-drawing-lens .alphatrade-chart-tool { width: 32px; height: 32px; min-height: 32px; border-radius: 999px; }
+[data-replay-full] .replay-tools .replay-marker { left: 4px; width: 32px; height: 32px; border-radius: 999px; }
+[data-replay-full] .alphatrade-chart-rail-toggle.replay-drawing-toggle:not(.is-collapsed) { left: 46px; }
+[data-replay-full] .replay-tools.is-docked .replay-drawing-items .alphatrade-chart-tool:is(.is-magnet-active, .is-active):not(.alphatrade-chart-tool-favorites-toggle) { color: var(--rg-selected-ink) !important; }
+[data-replay-full] .replay-tools.is-docked .replay-drawing-items > .alphatrade-chart-tool.is-active:not(.alphatrade-chart-tool-favorites-toggle),
+[data-replay-full] .replay-tools .replay-drawing-items .alphatrade-chart-tool.is-magnet-active { background: var(--rg-selected-fill) !important; box-shadow: var(--rg-selected-rim) !important; }
+[data-replay-full] .alphatrade-chart-favorites-toolbar.replay-glass.replay-favorites { height: 32px; border-radius: 999px; }
+[data-replay-full] .alphatrade-chart-favorites-toolbar.replay-favorites > button:not(.alphatrade-chart-favorites-grip) { width: 26px; height: 26px; border-radius: 999px; }
+
+/* Přehrávač: malé kapky v jedné skleněné buňce. */
+[data-replay-full] .replay-glass.replay-transport { --key-size: 24px; height: 32px; padding: 4px; gap: 3px; border-radius: 16px; }
+[data-replay-full] .replay-transport > span.w-px { display: none; }
+[data-replay-full] .replay-transport :is(.replay-key, .replay-command, .replay-choice) {
+  min-width: 24px;
+  padding: 0 8px;
+  border-radius: 999px !important;
+  color: var(--rg-ink) !important;
+  background: var(--rf-drop) !important;
+  border: 0;
+  box-shadow: inset 0 0 0 1px var(--rf-hair) !important;
+}
+[data-replay-full] .replay-transport .replay-choice::after { display: none; }
+[data-replay-full] .replay-transport .replay-key:not(.replay-favorite-choice) { width: 28px; padding: 0 !important; }
+[data-replay-full] .replay-transport :is(.replay-command, .replay-choice, .replay-favorite-choice) { font: 700 10px/1 var(--rf-mono); letter-spacing: .01em; }
+[data-replay-full] .replay-transport .replay-command span { font: inherit; }
+[data-replay-full] .replay-transport :is(.replay-key, .replay-command, .replay-choice):enabled:is(:hover, :focus-visible, [aria-expanded=true]),
+[data-replay-full] .replay-transport :is([data-replay-play=playing], .replay-favorite-choice[aria-pressed=true]) {
+  background: var(--rg-selected-fill) !important;
+  box-shadow: var(--rg-selected-rim) !important;
+  filter: none !important;
+}
+[data-replay-full] .replay-transport .replay-favorite-choice { padding: 0 6px !important; opacity: .65; }
+[data-replay-full] .replay-transport .replay-favorite-choice:is(:hover, [aria-pressed=true]) { opacity: 1; }
+@media (pointer: coarse) { [data-replay-full] .replay-glass.replay-transport { --key-size: 32px; height: 40px; border-radius: 20px; } }
+
+/* Skleněné plátno tlačítka je potřeba jen při rozbalování nabídky. V klidu se nad grafem neskládá. */
+[data-replay-full] :is(.replay-transport, .replay-strip, .replay-tools) button:not([data-glass-morphing]) > canvas { visibility: hidden; }
+
+/* Spodní řádek: rozsahy, účet a session i hodiny vedle sebe, bez dalšího pruhu. */
+[data-replay-full] .replay-one-row > [role=toolbar] { height: 36px; }
+[data-replay-full] .replay-footer.replay-strip.is-one-row { left: 192px; right: 112px; bottom: 0; height: 36px; border-radius: 0; }
+[data-replay-full] .replay-footer.is-one-row > .replay-strip-lens { display: none; }
+[data-replay-full] .replay-footer.is-one-row [data-bt-metrics] { padding: 0; gap: 10px; }
+[data-replay-full] .replay-footer.is-one-row [data-bt-metrics] > div:first-child { gap: 11px; scrollbar-width: none; }
+[data-replay-full] .replay-footer.is-one-row [data-bt-metric] { flex-direction: row; align-items: baseline; gap: 5px; }
+[data-replay-full] .replay-footer.is-one-row [data-bt-metric] > b { margin: 0; font-size: 11px; }
+[data-replay-full] .replay-footer.is-one-row [data-bt-metric] > span { font-size: 10px; font-weight: 600; letter-spacing: 0; text-transform: none; }
+/* Užší řádek (menší okno nebo otevřená Objednávka): nejdřív ustoupí Balance, pak Realized. */
+@container replay-footer (max-width: 860px) {
+  [data-replay-full] .is-one-row [data-bt-metric]:nth-child(1) { display: none; }
+}
+@container replay-footer (max-width: 730px) {
+  [data-replay-full] .is-one-row [data-bt-metric]:nth-child(3) { display: none; }
+}
+[data-replay-full] .replay-footer [data-bt-metrics] > div:first-child > button:first-child {
+  height: 26px;
+  border-radius: 7px;
+  color: var(--strip-ink);
+  background: var(--strip-wash);
+  box-shadow: inset 0 0 0 1px var(--strip-line);
+}
+[data-replay-full] .replay-footer [data-backtest-notes-controls] button { height: 26px; border-radius: 7px; }
+
+/* Panely vedle grafu začínají pod plovoucí lištou. */
+[data-replay-full] [data-replay-fold=order] { top: 52px; }
+[data-replay-full] .replay-work-area > .live-chart-ticket-dock:not(:has([data-replay-fold])) { padding-top: 50px; }
+@media (prefers-reduced-transparency: reduce) {
+  [data-replay-full] { --rf-bar: #fff; }
+  [data-replay-full].dark { --rf-bar: #17191d; }
+}

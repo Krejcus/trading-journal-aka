@@ -82,6 +82,22 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: nový vzhled ve skutečném replayi (za přepínačem, výchozí vypnuto)
+
+- Vzhled z náhledu `mockups/replay-glass` je v replayi backtestu: **Workspace → Nový vzhled replaye**
+  (`services/replayFullLook.ts`, klíč `alphatrade.replay.fullLook`). Platí jen pro `replayGlass` (backtest session
+  se sklem), LIVE, deník ani kopírka ho nečtou. Styl je celý v `components/replayFullLook.css` pod `[data-replay-full]`.
+- Graf jde pod horní lištu; automatické měřítko dostalo okraj navíc (`overlayTop` v `CandleKitTradeChart`, výchozí 0).
+  Od 1024 px jsou rozsahy, účet a session v jednom spodním řádku, pod tím zůstávají řádky dva.
+- Rychlost a interval mají v novém vzhledu hvězdičky (`alphatrade.replay.speedFavorites`, `…stepFavorites`).
+- **Výkon:** brzdilo skládání skla nad plátnem grafu, ne React. Nový vzhled nepoužívá `ReplayPrism`, plátna tlačítek
+  jsou v klidu skrytá a odlesk nesleduje myš nad grafem (`CURSOR.follows`). Produkční build, stroj bez GPU, starý → nový:
+  1 graf posun 39 → 60, přehrávání 42 → 60; 3 grafy posun 30 → 55, přehrávání 31 → 48 snímků/s. Na Macu neměřeno.
+  Dev build Reactu výsledek zkresluje, měř produkční (`tests/qa/performance.html?panels=1`).
+- Změna `components/liquid-glass/engine.ts` platí i mimo replay: mezerník/Enter bez fokusu už nerozsvítí všechna tlačítka.
+- Testy: 3 selhání (`rithmicAlwaysTrading`, `rithmicServiceRecovery`, `rithmicTradingConfig`) jsou stejná i na `main`
+  v cloudovém kontejneru (chybí zsh, běží pod rootem). Nenasazeno, návratový bod je `main`.
+
 ### 2026-12-22 — Náhled grafu replaye: všechny funkce grafu z appky (Claude)
 
 - Jen náhled `mockups/replay-glass/`, appky se netýká. Přidány layouty až čtyř grafů se synchronizací,

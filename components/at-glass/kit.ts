@@ -19,3 +19,4 @@ export { GlassPopupSurface, GlassPopupAnchor, GlassPopupContext, OVER_EDGE, useG
 export { GlassButtonGroup, GlassButtonGroupItem, GlassButtonGroupSeparator } from '../liquid-glass/glass-button-group';
 export { GlassDropdownMenu, GlassDropdownMenuTrigger, GlassDropdownMenuContent, GlassDropdownMenuItem } from '../liquid-glass/glass-dropdown-menu';
 export { GlassLayer } from '../liquid-glass/glass-layer';
+export { CURSOR } from '../liquid-glass/engine';

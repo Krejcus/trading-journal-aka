@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FolderOpen, History, Paintbrush, RotateCcw, Save, Upload } from 'lucide-react';
+import { ChevronDown, Download, FolderOpen, History, Maximize2, Paintbrush, RotateCcw, Save, Upload } from 'lucide-react';
 import { useKeepInViewport } from '../hooks/useKeepInViewport';
 
 /**
  * Menu „Workspace“ v horní liště fullscreen grafu — jako u TradingView je
  * správa rozložení v jednom menu místo šesti tlačítek, aby se lišta vešla.
  */
-export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, onLoad, onReset, onExport, onImport, onRecover, onAdoptJournalStyle }: {
+export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, onLoad, onReset, onExport, onImport, onRecover, onAdoptJournalStyle, fullLook, onFullLookChange }: {
   isDark: boolean;
   buttonClassName: string;
   onSave: () => void;
@@ -17,6 +17,9 @@ export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, on
   onRecover: () => void;
   /** Jen backtest session: zkopírovat vzhled grafů z hlavní appky. */
   onAdoptJournalStyle?: () => void;
+  /** Jen replay: přepínač nového vzhledu (undefined = nenabízet). */
+  fullLook?: boolean;
+  onFullLookChange?: (next: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -85,6 +88,14 @@ export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, on
               <div className={divider} />
               <button type="button" role="menuitem" className={item} onClick={run(onAdoptJournalStyle)} title="Zkopíruje do session vzhled grafu, indikátorů a kreseb z hlavní appky. Rozložení, kresby ani obchody se nemění.">
                 <Paintbrush size={14} /> Převzít styl z hlavní appky
+              </button>
+            </>
+          )}
+          {fullLook !== undefined && onFullLookChange && (
+            <>
+              <div className={divider} />
+              <button type="button" role="menuitemcheckbox" aria-checked={fullLook} className={item} onClick={run(() => onFullLookChange(!fullLook))}>
+                <Maximize2 size={14} /> Nový vzhled replaye<span className={hint}>{fullLook ? 'Zapnuto' : 'Vypnuto'}</span>
               </button>
             </>
           )}
