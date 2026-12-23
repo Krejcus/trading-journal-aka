@@ -15,7 +15,7 @@ import { flashReplayPoint } from '../services/replayPointer';
 import { timeframeBucketStart } from '../services/marketDataCalculations';
 import { sketchChanges, type SketchSink } from '../services/replaySketches';
 import { animateChartGoTo } from '../lib/chartGoToMotion';
-import { sharedRevealedCandles } from '../services/chartReplayPaint';
+import { seriesReady, sharedRevealedCandles } from '../services/chartReplayPaint';
 import ChartJumpToNow from './day/ChartJumpToNow';
 import TradeProgress from './TradeProgress';
 import ChartWorkspaceMenu from './ChartWorkspaceMenu';
@@ -1186,7 +1186,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
       chartApi,
       rawCandles,
       liveRawCandles,
-      ready: () => committedSeries.current === candles,
+      ready: seriesReady(committedSeries, candles),
       getCandles,
       getIndicatorState,
       applyIndicatorState,
