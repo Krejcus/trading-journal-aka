@@ -308,7 +308,8 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
     const names = now.levels.filter(level => !level.side && !level.key.startsWith('day')).map(level => level.name);
     onRecord({
       id: `prep:${now.session.start}:${at}`, kind: 'prep', time: now.time, at, day: now.session.day, session: now.session.window,
-      bias, watch: chosen, skipped, market: readMentorContext(source, now.time, now),
+      // `facts` na obrazovce můžou být o pár minut starší. Nový level platí až od téhle svíčky, ne zpětně.
+      bias, watch: chosen.map(item => ({ ...item, since: old?.watch.find(known => known.id === item.id && known.price === item.price && known.side === item.side)?.since ?? now.time })), skipped, market: readMentorContext(source, now.time, now),
       guess: old && !old.skipped ? old.guess : skipped ? [] : guessWatch(past, now.session.window, names),
     });
     setWhy(null);
@@ -327,7 +328,7 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   return useMemo(() => ({
-    enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
+    price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },

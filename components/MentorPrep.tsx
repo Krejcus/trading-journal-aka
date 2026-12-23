@@ -20,7 +20,7 @@ export function MentorPrep({ mentor, onDone }: { mentor: MentorApi; onDone: () =
   for (const drawn of drawnLevels(mentor.steps, mentor.cursor ?? 0)) {
     const line = { id: drawn.id, price: Math.round(drawn.price * 4) / 4 };
     // Čára přes známý level je tentýž level.
-    if (!named.some(level => Math.abs(level.price - line.price) < 1)) options.push({ id: line.id, name: OWN_LEVEL, price: line.price, side: line.price < facts!.price ? 'long' : 'short', own: true });
+    if (!named.some(level => Math.abs(level.price - line.price) < 1)) options.push({ id: line.id, name: OWN_LEVEL, price: line.price, side: line.price < (mentor.price ?? facts!.price) ? 'long' : 'short', own: true });
   }
   // Vybraná hladina zůstane v nabídce, i když čáru mezitím smazal.
   for (const watch of chosen) if (!options.some(option => option.id === watch.id)) options.push(watch);
