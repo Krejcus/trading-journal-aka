@@ -38,20 +38,30 @@ export const DEFAULT_CHART_REPLAY_STATE: ChartReplayState = {
 export const chartReplayDelayMs = (speed: ChartReplaySpeed): number =>
   Math.max(50, Math.round(1_000 / speed));
 
-const upperBound = (candles: MarketCandle[], unixSeconds: number): number => {
+const replayTimeBound = (
+  candles: readonly { time: number }[], unixSeconds: number, inclusive: boolean,
+): number => {
   let low = 0;
   let high = candles.length;
   while (low < high) {
     const middle = low + Math.floor((high - low) / 2);
-    if (candles[middle].time <= unixSeconds) low = middle + 1;
+    const time = candles[middle].time;
+    if (time < unixSeconds || (inclusive && time === unixSeconds)) low = middle + 1;
     else high = middle;
   }
   return low;
 };
 
+const upperBound = (candles: readonly MarketCandle[], time: number) => replayTimeBound(candles, time, true);
+
+/** Count completed bars strictly before an entry. Also the first index at or
+ * after a time, including in a gap. Requires ascending, immutable source data. */
+export const replayCandleCountBefore = (candles: readonly { time: number }[], time: number) =>
+  replayTimeBound(candles, time, false);
+
 /** Number of source candles that are safe to expose at this replay cursor. */
 export const replayCandleCountAt = (
-  candles: MarketCandle[],
+  candles: readonly MarketCandle[],
   cursorTime: number | null,
 ): number => cursorTime === null ? 0 : upperBound(candles, cursorTime);
 
@@ -241,6 +251,16 @@ export interface ReplayLogicalRange {
   from: number;
   to: number;
 }
+
+/** Never let an already applied range overwrite the user's next wheel/drag. */
+export const pendingReplayViewport = (
+  requested: ReplayLogicalRange | null,
+  applied: ReplayLogicalRange | null,
+): ReplayLogicalRange | null => {
+  if (requested && applied && Math.abs(requested.from - applied.from) < 0.0001
+    && Math.abs(requested.to - applied.to) < 0.0001) return null;
+  return requested;
+};
 
 /**
  * Keeps the newest replay candle at the same screen position as bars append.

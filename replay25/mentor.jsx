@@ -1,3 +1,6 @@
+import { ReplayPractice } from './components/ReplayPractice';
+import { practiceReport } from './services/replayPractice';
+import { methodText } from './services/replayStrategy';
 import React, { useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import {
@@ -82,13 +85,47 @@ async function fresh(day, strategy, time) {
   };
   return saveBacktestRunLocal(run, { runtimeState: run.runtimeState, cursorAt: t * 1000 });
 }
+async function compareRuns(run, attempts, samples, until, alive = () => true) {
+  const report = practiceReport(run, until, samples);
+  let previous, tape;
+  for (const other of attempts) {
+    if (!alive()) return;
+    if ((other.runtimeState.replay.cursorTime ?? Infinity) > until) continue;
+    const day = findDay(other);
+    try {
+      if (!tape || !day || previous !== day.id) {
+        tape = await load(day);
+        previous = day.id;
+      }
+    } catch {
+      tape = undefined;
+    }
+    report.add(other, tape);
+  }
+  return report.summary();
+}
 async function play(run, all) {
-  await activate(findDay(run));
+  const before = (await activate(findDay(run))).filter((b) => b.time * 1000 < run.startAt);
   run.runtimeState.replay.playing = false;
   const earlier = all
     .filter((o) => o.id !== run.id && sameStrategy(o, run) && o.endAt <= run.startAt)
     .sort((a, b) => a.createdAt - b.createdAt);
-  const prev = recap(earlier);
+  const until = Math.floor(run.startAt / 1000) - 1;
+  const prev = recap(earlier, until);
+  let analytics;
+  if (earlier.length)
+    void compareRuns(run, earlier, [], until)
+      .then((report) => {
+        if (report)
+          analytics = {
+            attempts: report.count,
+            rows: report.rows.slice(0, 7),
+            interpretation:
+              'Seskupeno podle seance a směru. TP a SL u Nevzal jsou simulace. wouldTp a wouldSl sledují vývoj po ručním výstupu, vždy jen do odkryté minuty. MFE a MAE jsou průměry v R jen u jednoduchých pozic s ověřeným rizikem.',
+          };
+      })
+      .catch(() => {});
+
   const priorStats = (at) =>
     run.startAt <= at * 1000 && earlier.length
       ? {
@@ -96,6 +133,7 @@ async function play(run, all) {
           sessions: earlier.length,
           groups: prev.rows.map(({ label, wins, losses, n }) => ({ label, wins, losses, n })),
           missing: prev.gaps,
+          practice: analytics,
         }
       : undefined;
   root.render(
@@ -103,6 +141,7 @@ async function play(run, all) {
       key={run.id}
       run={run}
       priorStats={priorStats}
+      mentorHistory={before}
       onShot={saveShot}
       isDark
       onTradesDiscarded={async () => {}}
@@ -158,8 +197,12 @@ function Review({ run, all, back, resume }) {
   const [multi, toggle] = useState(false),
     [assets, show] = useState(null),
     [zoom, setZoom] = useState(null);
-  const relevant = all.filter((o) => sameStrategy(o, run)).sort((a, b) => a.createdAt - b.createdAt);
-  const rows = recap(multi ? relevant : [run], Infinity, assets?.samples),
+  const at = run.runtimeState.replay.cursorTime ?? 0;
+  const [history, showHistory] = useState();
+  const relevant = all
+    .filter((o) => sameStrategy(o, run) && (o.runtimeState.replay.cursorTime ?? Infinity) <= at)
+    .sort((a, b) => a.createdAt - b.createdAt);
+  const rows = recap(multi ? relevant : [run], at, assets?.samples),
     s = run.runtimeState,
     day = findDay(run);
   useEffect(() => {
@@ -171,7 +214,7 @@ function Review({ run, all, back, resume }) {
     ])
       .then(([images, book, bars]) => {
         const raw = book ?? emptyPlaybook(),
-          view = playbookView(raw, Number.MAX_SAFE_INTEGER, Date.now(), 'summary', []);
+          view = playbookView(raw, at, Date.now(), 'summary', []);
         const saved = new Set(
           (s.orderEvents ?? [])
             .map((e) => e.id)
@@ -183,6 +226,11 @@ function Review({ run, all, back, resume }) {
         if (mounted)
           show({
             samples: raw.samples,
+            practice: (() => {
+              const p = practiceReport(run, at, raw.samples);
+              p.add(run, bars);
+              return p.summary();
+            })(),
             images: images
               .filter((x) => x && saved.has(x.id) && x.time <= s.replay.cursorTime)
               .sort((a, b) => a.time - b.time),
@@ -196,6 +244,20 @@ function Review({ run, all, back, resume }) {
       mounted = false;
     };
   }, [run]);
+  useEffect(() => {
+    if (!multi || !assets?.samples || history) return;
+    let live = true;
+    void compareRuns(run, relevant, assets.samples, at, () => live)
+      .then((x) => {
+        if (live) showHistory(x);
+      })
+      .catch(() => {
+        if (live) showHistory({ error: true });
+      });
+    return () => {
+      live = false;
+    };
+  }, [run, multi, assets, at, history]);
   const groups = assets?.view?.groups ?? [];
   const net = s.closedTrades.reduce((a, t) => a + t.pnl, 0);
   const boxes = (s.notes ?? []).filter(
@@ -251,9 +313,19 @@ function Review({ run, all, back, resume }) {
             </button>
           </div>
           <Table data={rows} />
+          <small>
+            Srovnání zahrnuje jen pokusy do {fmt(at)} v den tohoto replaye nebo starší. Každý pokus končí u
+            svého kurzoru.
+          </small>
+          {!assets?.error &&
+            (multi && history?.error ? (
+              <p>Porovnání se nepodařilo načíst.</p>
+            ) : (
+              <ReplayPractice report={multi ? history : assets?.practice} />
+            ))}
           {!!boxes.length && assets?.bars && (
             <>
-              <h3>Nevzal · simulace mimo P/L</h3>
+              <h3>Nevzal v tomto pokusu · simulace mimo P/L</h3>
               <p>
                 TP {tp} · SL {sl} · Bez jistého výsledku {valid.length - tp - sl}
               </p>
@@ -278,12 +350,15 @@ function Review({ run, all, back, resume }) {
             Co si Astra pamatuje
           </h2>
           {assets?.error && <p>Podklady se nepodařilo načíst.</p>}
+          {methodText(assets?.view?.method)?.map((text) => (
+            <p key={text}>✓ {text}</p>
+          ))}
           <p>{assets?.view?.general?.text || 'V Playbooku zatím chybí vlastní popis strategie.'}</p>
           <small>
             {assets?.shared
               ? 'Sdílení v chatu je povolené.'
               : 'Pro využití v chatu zapni v Playbooku „Používat Playbook v chatu“.'}{' '}
-            Rozbor ukazuje celou paměť strategie. Při replayi zůstávají pozdější situace skryté.
+            Potvrzené principy platí pro všechna data. Ostatní zápisy se ukazují jen do času replaye.
           </small>
           {groups.map((g) => (
             <details key={g.key}>

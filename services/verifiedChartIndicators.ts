@@ -9,10 +9,22 @@ function verifyPrefix(previous: { input: Float64Array } | null, candles: MarketC
   const prefixLength = Math.max(0, Math.min(candles.length, (previous?.input.length ?? 0) / 6) - 1);
   for (let i = 0; i < candles.length; i++) {
     const c = candles[i];
-    const row = [c.time, c.open, c.high, c.low, c.close, c.volume];
-    for (let j = 0; j < 6; j++) {
-      input[i * 6 + j] = row[j];
-      if (reusable && i < prefixLength && row[j] !== previous!.input[i * 6 + j]) reusable = false;
+    const offset = i * 6;
+    input[offset] = c.time;
+    input[offset + 1] = c.open;
+    input[offset + 2] = c.high;
+    input[offset + 3] = c.low;
+    input[offset + 4] = c.close;
+    input[offset + 5] = c.volume ?? NaN;
+    // The full prefix still has to be checked, including historical edits.
+    // Missing archive volume is stored as NaN by Float64Array.
+    if (reusable && i < prefixLength) {
+      const prior = previous!.input;
+      if (c.time !== prior[offset] || c.open !== prior[offset + 1] ||
+          c.high !== prior[offset + 2] || c.low !== prior[offset + 3] ||
+          c.close !== prior[offset + 4] || !Object.is(input[offset + 5], prior[offset + 5])) {
+        reusable = false;
+      }
     }
   }
   return { reusable, input };

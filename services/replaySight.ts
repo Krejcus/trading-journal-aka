@@ -1,3 +1,7 @@
+import { isMarketTimeframe, timeframeBucketStart } from './marketDataCalculations';
+import { readMinutes } from './replayCandleEvidence';
+import { methodText, type Principle } from './replayStrategy';
+import { marketEvidence, minuteEnd } from './replayEvidence';
 import type { Drawing } from '@getcandlekit/charts';
 import { studyExamples, type StudyNote } from './replayStudy';
 import type { BacktestOrderEvent } from './backtestTypes';
@@ -24,6 +28,18 @@ type Panel = {
   animating?: boolean;
   screenshot: () => HTMLCanvasElement;
 };
+// A higher timeframe can have the correct timestamp and still contain a final,
+// unrevealed high or low. Check the panel against the visible 1m prefix as well.
+export function paneMatchesTape(pane: Panel, bars: readonly MentorBar[], cursor: number, symbol: string) {
+  if (
+    pane.market !== symbol ||
+    !isMarketTimeframe(pane.frame) ||
+    pane.bucket !== timeframeBucketStart(cursor, pane.frame)
+  )
+    return false;
+  const through = readMinutes(bars, pane.bucket, (cursor - pane.bucket) / 60 + 1);
+  return !!through && (['open', 'high', 'low', 'close'] as const).every((k) => through[k] === pane.last[k]);
+}
 export type ReadMentorChart = (cursor: number) => Panel | undefined;
 export type ReplaySight = {
   context: string;
@@ -124,7 +140,7 @@ function sketch(t: Turn, cursor: number) {
 }
 
 // Only the active replay canvas. Never capture the browser, DOM or other chart panels.
-function jpeg(source: HTMLCanvasElement, limit: number) {
+export function jpeg(source: HTMLCanvasElement, limit: number) {
   if (!source.width || !source.height || limit < 6000) return;
   const canvas = document.createElement('canvas');
   const g = canvas.getContext('2d');
@@ -144,7 +160,40 @@ function jpeg(source: HTMLCanvasElement, limit: number) {
     if (url.startsWith('data:image/jpeg;base64,') && url.length <= limit) return url;
   }
 }
-function chartAt(options: SightOptions) {
+export function visibleDrawings(pane: Panel, time: number) {
+  const { selected } = pane;
+  return pane.drawings
+    .filter(
+      (d) =>
+        d.points.length &&
+        (!d.id.startsWith('auto-') ||
+          (d.id.startsWith('auto-managed-position-') && ['ShortPosition', 'LongPosition'].includes(d.tool))),
+    )
+    .sort((a, b) => Number(a.id === selected) - Number(b.id === selected))
+    .slice(-14)
+    .map((d) => {
+      const result = { tool: d.tool, selected: d.id === selected, points: prices(d.points, time) };
+      const [entry, target, stop] = d.points;
+      // Box width is a drawing projection. These are visible plan levels, never fills.
+      if (
+        !['LongPosition', 'ShortPosition'].includes(d.tool) ||
+        !(entry.time <= time) ||
+        ![entry, target, stop].every((p) => Number.isFinite(p?.price))
+      )
+        return result;
+      return {
+        ...result,
+        boxLevels: {
+          source: d.id.startsWith('auto-') ? 'managed' : 'manual',
+          entry: entry.price,
+          takeProfit: target.price,
+          stopLoss: stop.price,
+        },
+      };
+    })
+    .filter((d) => d.points.length);
+}
+function chartAt(options: SightOptions, end: number) {
   const {
     ctx: { time },
     read,
@@ -157,8 +206,11 @@ function chartAt(options: SightOptions) {
   }
   try {
     const pane = read?.(time);
-    if (pane) {
-      const { last, painted, bucket, market, frame, selected } = pane;
+    if (
+      pane &&
+      paneMatchesTape(pane, options.bars.slice(Math.max(0, end - 1441), end), time, options.ctx.symbol)
+    ) {
+      const { last, painted, bucket, market, frame } = pane;
       // Only accept a partial bar from the replay animator, bounded by the committed bar.
       const keys = ['open', 'high', 'low', 'close'] as const;
       const matches = keys.every((k) => painted[k] === last[k]);
@@ -177,37 +229,7 @@ function chartAt(options: SightOptions) {
         (matches || partial) &&
         keys.every((k) => Number.isFinite(last[k]) && Number.isFinite(painted[k]))
       ) {
-        const drawings = pane.drawings
-          .filter(
-            (d) =>
-              d.points.length &&
-              (!d.id.startsWith('auto-') ||
-                (d.id.startsWith('auto-managed-position-') &&
-                  ['ShortPosition', 'LongPosition'].includes(d.tool))),
-          )
-          .sort((a, b) => Number(a.id === selected) - Number(b.id === selected))
-          .slice(-14)
-          .map((d) => {
-            const result = { tool: d.tool, selected: d.id === selected, points: prices(d.points, time) };
-            const [entry, target, stop] = d.points;
-            // Box width is a drawing projection. These are visible plan levels, never fills.
-            if (
-              !['LongPosition', 'ShortPosition'].includes(d.tool) ||
-              !(entry.time <= time) ||
-              ![entry, target, stop].every((p) => Number.isFinite(p?.price))
-            )
-              return result;
-            return {
-              ...result,
-              boxLevels: {
-                source: d.id.startsWith('auto-') ? 'managed' : 'manual',
-                entry: entry.price,
-                takeProfit: target.price,
-                stopLoss: stop.price,
-              },
-            };
-          })
-          .filter((d) => d.points.length);
+        const drawings = visibleDrawings(pane, time);
         const source = shareImage ? pane.screenshot() : undefined;
         const image = source && jpeg(source, imageLimit);
         if (image && source) options.receive?.(source);
@@ -251,6 +273,7 @@ type SightOptions = {
   voice?: boolean;
   examples?: StudyNote[];
   includePlaybook?: boolean;
+  approved?: Principle[];
   priorStats?: (at: number) => unknown;
   playbookFor?: (at: number) => ReturnType<typeof import('./replayPlaybook').playbookContext>;
 };
@@ -268,12 +291,23 @@ export function replaySight(o: SightOptions): ReplaySight {
       anchor.time <= c.time &&
       o.review.selected &&
       JSON.parse(evidencePrompt(anchor, o.review.selected, o.review.question, c));
-    if (frozen || selected) {
+    if (frozen || selected || (anchor && anchor.time < c.time)) {
+      const known = selected || anchor ? anchor?.time : frozen && frozen.decisionTime;
+      const at = typeof known === 'number' && known <= c.time ? known : undefined;
+      const market =
+        at && anchor?.symbol === c.symbol && o.review.selected?.status !== 'forming'
+          ? marketEvidence(o.bars, at)
+          : undefined;
+      const approved = at && o.includePlaybook ? methodText(o.approved) : undefined;
       return {
         context: JSON.stringify({
           symbol: selected ? anchor!.symbol : c.symbol,
           cursor: c.time,
           ...(selected || frozen),
+          market,
+          confirmedPrinciples: approved,
+          selectedPoint:
+            !selected && anchor && at ? { time: at, frame: anchor.frame, price: anchor.price } : undefined,
         }),
         reason: selected
           ? 'Posílám označenou svíčku a její tehdejší kontext bez pozdějšího grafu.'
@@ -284,20 +318,15 @@ export function replaySight(o: SightOptions): ReplaySight {
       };
     }
   }
-  const chart = chartAt(o);
+  const visibleEnd = minuteEnd(o.bars, c.time);
+  const chart = chartAt(o, visibleEnd);
   // During smooth playback the last minute is committed but still animating on screen.
   // Only include the prices visible at capture and the preceding fully painted minutes.
   const closedThrough = chart.forming ? c.time - 60 : c.time;
   const frames = chart.forming
     ? c.frames.map(({ minutes }) => ({ minutes, bar: closedBar(o.bars, closedThrough, minutes) }))
     : c.frames;
-  let end = o.bars.length,
-    start = 0;
-  while (start < end) {
-    const mid = (start + end) >>> 1;
-    if (o.bars[mid].time <= closedThrough) start = mid + 1;
-    else end = mid;
-  }
+  const end = chart.forming ? minuteEnd(o.bars, closedThrough) : visibleEnd;
   const recent = [];
   for (let i = end - 1; i >= 0 && recent.length < (voice ? 24 : 60); i--) {
     const { time, open, high, low, close } = o.bars[i];
@@ -366,6 +395,8 @@ export function replaySight(o: SightOptions): ReplaySight {
       drawingPoints: '[unix time, price], projections beyond cursor omitted',
     },
     closed: frames,
+    market: !voice && o.review ? marketEvidence(o.bars, closedThrough) : undefined,
+    drawingOrigin: chart.drawings?.map((d) => ('boxLevels' in d ? d.boxLevels?.source : 'manual')),
     last1m_T_O_H_L_C: recent.reverse(),
     selected:
       anchor && anchor.time <= c.time
@@ -470,6 +501,8 @@ export function replaySight(o: SightOptions): ReplaySight {
         timezone: o.zone,
         shortened: true,
         closed: frames,
+        market: data.market,
+        playbook: data.playbook,
         chart: { market: chart.market, frame: chart.frame, image: !!chart.image, forming: chart.forming },
         selected: data.selected,
         currentPlan: data.currentPlan,

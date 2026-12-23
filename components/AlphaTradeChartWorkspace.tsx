@@ -1,6 +1,7 @@
 import { useReplayFolds } from './ReplayFold';
 import { ReplayPrism, ReplayStrip } from './ReplayGlassSurfaces';
 import type { ReadMentorChart } from '../services/replaySight';
+import { ReplayAstraOverlay } from './ReplayAstraOverlay';
 import { ReplayStudyInk } from './ReplayStudyInk';
 import type { Anchor as ReplayAnchor } from '../services/replayMentor';
 import { flashReplayPoint } from '../services/replayPointer';
@@ -230,6 +231,7 @@ export type MarketRoot = 'MNQ' | 'NQ';
 export interface BacktestChartSessionBridge {
   sketchSink?: React.MutableRefObject<SketchSink | null>;
   mentorChart?: React.MutableRefObject<ReadMentorChart | null>;
+  astraInk?: {symbol:string; tools:import('./ReplayAstraChart').DrawingController};
   mentorInk?: import('../services/replayStudy').StudyInk;
   mentorMinuteClosed?: (time: number) => void;
   pickDecision?: (point:import('../services/replayMentor').Anchor) => void;
@@ -1226,7 +1228,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
     const measure = () => {
       const shell = pane.closest('.alphatrade-candlekit-workspace');
       if (!shell) return;
-      setAtLeftEdge(pane.getBoundingClientRect().left - shell.getBoundingClientRect().left < 8);
+      setAtLeftEdge(pane.getBoundingClientRect().left - shell.getBoundingClientRect().left < 4);
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -1258,6 +1260,8 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
       data-panel-timeframe={config.timeframe}
     >
       <div ref={chartAreaRef} data-chart-area className="relative flex-1 min-h-0">
+        {chartApi && backtestSession?.astraInk && config.root === backtestSession.astraInk.symbol &&
+          <ReplayAstraOverlay api={chartApi} frame={config.timeframe} tools={backtestSession.astraInk.tools} dark={context.isDark} />}
         {chartApi && backtestSession?.mentorInk && config.root === backtestSession.mentorInk.anchor.symbol &&
           <ReplayStudyInk api={chartApi} frame={config.timeframe} ink={backtestSession.mentorInk} dark={context.isDark} />}
         {backtestSession?.pickDecision && chartApi && (
@@ -1433,6 +1437,7 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
           {(context.tradingSettings.tradeLines || context.tradingSettings.executionMarkers) && chartApi && config.root === context.backtestSession?.executionInstrument && (context.backtestSession.fills?.length || context.backtestSession.closedTrades?.length) ? (
             <BacktestTradeExecutionsOverlay
               api={chartApi}
+              timeframe={config.timeframe}
               trades={context.backtestSession.closedTrades ?? []}
               fills={context.backtestSession.fills ?? []}
               isDark={context.isDark}
@@ -3563,12 +3568,12 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   positionQuickOrderRef.current = submitSelectedPositionQuickOrder;
   return (
     <React.Profiler id="chart-workspace" onRender={devWorkspaceProfilerOnRender}>
-    <div data-bt-workspace={backtestSession ? '' : undefined} onPointerDownCapture={() => backtestCandleSettleRef.current?.()} className={`${embedded ? 'relative isolate h-full w-full overflow-hidden' : 'fixed inset-0 z-[300]'} flex flex-col ${replayGlass ? `replay-look ${isDark ? 'dark text-slate-100' : 'text-slate-900'}` : isDark ? 'dark bg-[#070a0f] text-slate-100' : 'bg-[#f4f6f8] text-slate-900'}`}>
+    <div data-bt-workspace={backtestSession ? '' : undefined} onPointerDownCapture={() => backtestCandleSettleRef.current?.()} className={`${embedded ? 'relative isolate h-full w-full overflow-hidden' : 'fixed inset-0 z-[300]'} flex flex-col ${isDark ? 'dark bg-[#070a0f] text-slate-100' : 'bg-[#f4f6f8] text-slate-900'}`}>
       {/* Review: řádek týdne a statistik nahoře, lišta grafu přímo nad grafem. */}
       {review && <div ref={reviewHeaderRef} className="shrink-0" />}
       <div data-glass-skip={replayGlass ? '' : undefined}
         className={`relative z-[660] shrink-0 flex items-center gap-1 ${replayGlass ? 'replay-top replay-strip' : `h-10 border-b ${toolbarSurface}`}`}>
-        {replayGlass && <ReplayStrip dark={isDark} height={38} />}
+        {replayGlass && <ReplayStrip />}
         <div className={`relative z-[120] flex h-full items-center gap-2 pl-2 pr-1 min-w-0 ${toolbarSurface}`}>
           <img
             src="/logos/at_logo_light_clean.png"
@@ -3768,8 +3773,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
       <div className={`flex flex-1 min-h-0 ${replayGlass ? 'replay-work-area' : ''}`}>
       {review && <div ref={reviewLeftRef} className="shrink-0 flex min-h-0" />}
       <WorkspaceDataContext.Provider value={context}>
-        <div ref={workspaceViewportRef} className={`relative flex-1 min-w-0 min-h-0 ${replayGlass ? 'replay-viewport' : isDark ? 'bg-[#070a0f]' : 'bg-white'}`}>
-          {replayGlass && <div aria-hidden="true" className="replay-card" />}
+        <div ref={workspaceViewportRef} className={`relative flex-1 min-w-0 min-h-0 ${isDark ? 'bg-[#070a0f]' : 'bg-white'}`}>
           {quickOrderFeedback && <div
             role="status"
             className={`pointer-events-none absolute left-1/2 top-11 z-[700] -translate-x-1/2 rounded-md border px-3 py-2 text-[11px] font-bold shadow-lg ${quickOrderFeedback.ok
@@ -3819,7 +3823,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           {/* Lišta kreslení plave nad grafem jako přehrávání a oblíbené — graf
               jde až k levému okraji a prosvítá pod sklem. Nad odznaky panelu
               (z-650), pod horní lištou a jejími popupy (z-660). */}
-          <div className={`pointer-events-none absolute left-0 top-0 z-[655] w-[60px] ${replayGlass ? 'replay-rail-host' : ''} ${tradingPanel ? 'bottom-[72px]' : 'bottom-7'}`}>
+          <div className={`pointer-events-none absolute left-0 top-0 z-[655] w-[60px] ${tradingPanel ? 'bottom-[72px]' : 'bottom-7'}`}>
             <AlphaTradeDrawingToolbar
               isDark={isDark}
               drawingEngine={activeControl?.drawingEngine ?? null}
@@ -3845,7 +3849,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           >
             <FlexLayoutAdapter key={workspaceMountVersion} workspace={workspace} hideToolbar />
           </div>
-          <div className={`absolute left-0 right-0 z-40 ${replayGlass ? 'replay-status' : ''} ${tradingPanel ? 'bottom-[44px]' : 'bottom-0'}`}>
+          <div className={`absolute left-0 right-0 z-40 ${tradingPanel ? 'bottom-[44px]' : 'bottom-0'}`}>
             <ChartWorkspaceStatusRow
               onRange={showActiveRange}
               onGoToTime={goToActiveTime}
@@ -3858,7 +3862,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           {tradingPanel && (
             <div data-glass-skip={replayGlass ? '' : undefined}
               className={`absolute bottom-0 left-0 right-0 z-40 h-[44px] ${replayGlass ? 'replay-footer replay-strip' : `border-t ${isDark ? 'border-white/10 bg-[#0d1219]' : 'border-slate-200 bg-white'}`}`}>
-              {replayGlass && <ReplayStrip dark={isDark} height={39} />}
+              {replayGlass && <ReplayStrip />}
               {tradingPanel}
             </div>
           )}

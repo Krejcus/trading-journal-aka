@@ -1,11 +1,21 @@
+import { watchMinute, type CoachNudge } from '../services/replayCoach';
 import { get, update } from 'idb-keyval';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type MutableRefObject } from 'react';
+import {
+  useRef,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  type MutableRefObject,
+} from 'react';
 import type { BacktestRun } from '../services/backtestTypes';
 import { backtestNoteSessionAt, createBacktestNoteId } from '../services/backtestSessionNotes';
 import { mentorContext, mentorMemoryKey, type Anchor, type MentorBar } from '../services/replayMentor';
 import { replaySight, type ReadMentorChart } from '../services/replaySight';
 import { askChatGPT, MentorFailure, mentorStatus } from '../services/replayCloud';
-import { supportsLocalModels } from '../services/replayAccess';
+import { strategyAccount } from '../services/replayPersonal';
+import { hasMac, macEvent } from '../services/replayMac';
 import { useReplayPlaybook } from './useReplayPlaybook';
 import { explainWithPlaybook, playbookContext } from '../services/replayPlaybook';
 import {
@@ -39,7 +49,7 @@ export type StudyTarget = {
 export type Retention = 'private' | 'run' | 'playbook';
 export type StudyDraft = { setup: StudySetup; highlight: StudyIdea['highlight']; retention: Retention };
 type Access = 'off' | 'missing' | 'astra';
-export type StudyBook = ReturnType<typeof useReplayStudy>;
+export type StudyBook = ReturnType<typeof useReplayStudy> & { draw?: (source?:string,mode?:import('../services/replayAstraInk').ViewMode)=>void };
 
 export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled }: Settings) {
   const { id, accountId, executionSymbol: symbol, runtimeState: runtime } = run;
@@ -94,10 +104,14 @@ export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled 
   useEffect(() => {
     // The local loopback preview can retain an authenticated plan across runs.
     // Checking availability never starts a model request or turns on automatic review.
-    if (!key || !owner || supportsLocalModels || disabled) return;
+    if (!key || !owner || disabled) return;
     let active: AbortController | undefined;
     function check() {
       active?.abort();
+      if (owner !== 'preview' && !hasMac(owner)) {
+        setAccess('off');
+        return;
+      }
       const request = new AbortController();
       active = request;
       void mentorStatus(owner, request.signal)
@@ -110,9 +124,11 @@ export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled 
         });
     }
     check();
+    window.addEventListener(macEvent, check);
     window.addEventListener('focus', check);
     return () => {
       active?.abort();
+      window.removeEventListener(macEvent, check);
       window.removeEventListener('focus', check);
     };
   }, [key, owner, setAccess, disabled]);
@@ -128,7 +144,7 @@ export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled 
   const skipped = useMemo(() => (runtime.notes ?? []).filter((n) => n.kind === 'skip'), [runtime.notes]);
   const playbook = useReplayPlaybook({
     owner,
-    account: accountId,
+    account: strategyAccount(run),
     run: id,
     strategy: run.config.strategy,
     symbol,
@@ -248,28 +264,55 @@ export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled 
     },
     [current, id, symbol],
   );
+  const [nudge, notify] = useState<CoachNudge>();
+  const lastNudge = useRef<CoachNudge | undefined>(undefined);
+  const checked = useRef<number | undefined>(undefined);
+  const coach = playbook.activeCoach && !!playbook.method?.length;
+  useLayoutEffect(() => {
+    checked.current = undefined;
+    lastNudge.current = undefined;
+    notify(undefined);
+  }, [key, scope?.day, scope?.session, coach, playbook.method]);
   const onSettled = useCallback(
     (time: number) => {
-      if (!following || !ready || hidden) return;
+      if (!ready || hidden) return;
+      if (coach && checked.current !== time) {
+        const snap = current();
+        if (
+          snap &&
+          snap.time === time &&
+          snap.state.maxRevealedTime != null &&
+          snap.state.maxRevealedTime <= time &&
+          !snap.state.positions.length &&
+          !snap.pane?.animating &&
+          (!snap.state.replay.playing || snap.pane)
+        ) {
+          checked.current = time;
+          const found = watchMinute(snap.bars, time, playbook.method ?? [], lastNudge.current);
+          if (found) {
+            lastNudge.current = found;
+            notify(found);
+          }
+        }
+      }
+      if (!following) return;
       const setup = read({ side: following });
       if (setup && setup.at === time && setup.anchor.time === time) {
         const ink = observedInk(setup);
         if (ink) observe({ setup, ink });
       }
     },
-    [following, ready, hidden, read],
+    [following, ready, hidden, read, coach, playbook.method, current],
   );
   // Manual steps and unanimated bars are complete after the chart commits.
   // The smooth animator calls onSettled itself after painting the final tick.
   useEffect(() => {
-    if (!following || !ready || hidden || cursor === null) {
-      observe(undefined);
-      return;
-    }
+    if (!following || !ready || hidden || cursor === null) observe(undefined);
+    if ((!following && !coach) || !ready || hidden || cursor === null) return;
     observe((old) => (old && old.setup.anchor.time > cursor ? undefined : old));
     const frame = window.requestAnimationFrame(() => onSettled(cursor));
     return () => window.cancelAnimationFrame(frame);
-  }, [cursor, following, hidden, onSettled, ready, runtime.replay.playing]);
+  }, [cursor, following, coach, hidden, onSettled, ready, runtime.replay.playing]);
   const revise = useCallback(
     (change: (notes: StudyNote[]) => StudyNote[]) => {
       setBook((prev) => (prev && prev.key === key ? { ...prev, notes: change(prev.notes) } : prev));
@@ -362,7 +405,7 @@ export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled 
     }
     const view = playbook.forSetup(setup);
     const shared = playbook.share ? playbookContext(view, setup) : undefined;
-    const input = studyRequest(setup, visible, picture, shared);
+    const input = studyRequest(setup, visible, picture, shared, snap.bars);
     const reply = await askChatGPT(
       owner,
       'Pomoz mi pojmenovat důvod tohoto rozhodnutí.',
@@ -396,7 +439,20 @@ export function useReplayStudy({ run, owner, readCurrent, mentorChart, disabled 
     following,
     follow,
     recent: live?.setup,
-    onSettled: following && !hidden ? onSettled : undefined,
+    onSettled: (following || coach) && !hidden ? onSettled : undefined,
+    nudge:
+      coach &&
+      !hidden &&
+      !following &&
+      !runtime.positions.length &&
+      cursor != null &&
+      (runtime.maxRevealedTime ?? Infinity) <= cursor &&
+      nudge &&
+      nudge.time <= cursor &&
+      cursor - nudge.time < 300
+        ? nudge
+        : undefined,
+    dismissNudge: () => notify(undefined),
     read,
     setPreview,
     remember,

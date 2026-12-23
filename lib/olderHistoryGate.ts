@@ -56,3 +56,10 @@ export function settleOlderHistory(gate: OlderHistoryGate): void {
   gate.armed = false;
   gate.requestedBefore = null;
 }
+
+// The execution canvas is visually above the chart but pointer-events:none.
+// Mark only the native event that hit a reviewable trade. No DOM state or
+// timeout can accidentally swallow the following click on empty space.
+const tradeSelections = new WeakSet<PointerEvent>();
+export const registerTradeSelection = (event: PointerEvent) => { tradeSelections.add(event); };
+export const isTradeSelection = (event: PointerEvent) => tradeSelections.has(event);

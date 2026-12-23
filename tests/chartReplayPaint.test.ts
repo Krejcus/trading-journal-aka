@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { retainEqualNumbers, sharedRevealedCandles, uniqueStructureEvents } from '../services/chartReplayPaint';
+import { matchesReplayBar, replayAxisBuffer, retainEqualNumbers, sharedRevealedCandles, uniqueStructureEvents } from '../services/chartReplayPaint';
 import { aggregateCandles, updateFairValueGapAccumulator, type FairValueGapAccumulator, type MarketCandle, type MarketStructureEvent, type MarketTimeframe } from '../services/marketDataCalculations';
 import { previousDayCloseAnchor, sessionBreakTimes, updateSessionBreakAccumulator, visibleHighLowAnchors } from '../services/chartSettingsApply';
 
@@ -111,5 +111,47 @@ describe('FVG open-bar checkpoint', () => {
     const next = updateFairValueGapAccumulator(previous, changed);
     expect(next.gaps).toEqual(updateFairValueGapAccumulator(null, changed).gaps);
     expect(updateFairValueGapAccumulator(next, candles).gaps).toEqual(updateFairValueGapAccumulator(null, candles).gaps);
+  });
+});
+
+describe('replay OHLC legend', () => {
+  it('only reads the selected bar and its predecessor with logarithmic lookup, including after a rewind', async () => {
+    const { replayLegendLookup } = await import('../services/chartReplayPaint');
+    const source = synthetic(100_000);
+    const tracked = trackReads(source);
+    const lookup = replayLegendLookup(tracked.input);
+    expect(tracked.reads()).toBe(0);
+    expect(lookup.get(source[67000].time)).toEqual({candle:source[67000],previousClose:source[66999].close});
+    expect(tracked.reads()).toBeLessThan(30);
+    expect(lookup.get(source[0].time)?.previousClose).toBeUndefined();
+    expect(lookup.get(source[1].time+1)).toBeUndefined();
+    expect(replayLegendLookup(source.slice(0,20)).get(source[20].time)).toBeUndefined();
+    expect(replayLegendLookup([]).get(0)).toBeUndefined();
+  });
+});
+
+describe('replay chart append', () => {
+  it('only skips an identical candle including time, OHLC and volume', () => {
+    const [bar] = synthetic(1);
+    const shown = { ...bar, ts: bar.time * 1000 };
+    expect(matchesReplayBar(shown, bar)).toBe(true);
+    for (const key of ['time', 'open', 'high', 'low', 'close', 'volume'] as const) {
+      expect(matchesReplayBar(shown, { ...bar, [key]: bar[key] + 1 })).toBe(false);
+    }
+    expect(matchesReplayBar(undefined, bar)).toBe(false);
+  });
+
+  it('keeps at least 120 future ticks and reseeds on a weekend, rewind, jump or new interval', () => {
+    const first = replayAxisBuffer(null, 600, 60, 120);
+    let next = first;
+    for (let i = 1; i <= 32; i++) {
+      next = replayAxisBuffer(next, 600 + i * 60, 60, 120);
+      expect(next.end).toBe(first.end);
+      expect(next.end - next.last).toBeGreaterThanOrEqual(120 * 60);
+    }
+    expect(replayAxisBuffer(next, next.last + 60, 60, 120).end).toBeGreaterThan(first.end);
+    for (const [time, interval] of [[600 + 2 * 86400, 60], [540, 60], [780, 60], [600, 300]]) {
+      expect(replayAxisBuffer(first, time, interval, 120)).toEqual(replayAxisBuffer(null, time, interval, 120));
+    }
   });
 });

@@ -32,14 +32,16 @@ type Props = {
   icon: React.ReactNode;
   children: React.ReactNode;
   inCall: boolean;
+  drawings?: ()=>void;
 };
 
 function Launcher({
   motion,
+  drawings,
   icon,
   planLabel,
   choose,
-}: Pick<Props, 'motion' | 'icon' | 'planLabel' | 'choose'>) {
+}: Pick<Props, 'motion' | 'icon' | 'planLabel' | 'choose' | 'drawings'>) {
   const [menu, setMenu] = useState(false);
   const pending = useRef<string | null>(null);
   // The glass engine releases the menu when its spring has settled back in the button.
@@ -52,7 +54,7 @@ function Launcher({
     const selection = pending.current;
     if (expanded || !selection) return;
     pending.current = null;
-    choose(selection);
+    if(selection==='astra'&&drawings) drawings(); else choose(selection);
   };
   const select = (id: string) => {
     pending.current = id;
@@ -60,6 +62,7 @@ function Launcher({
   };
   const items = [
     { value: 'chat', label: 'Chat s Mentorem', icon: <MessageCircle /> },
+    ...(drawings?[{value:'astra',label:'Kresby Astry',icon:<PencilRuler/>}]:[]),
     { value: 'study', label: 'Rozbor vstupu', icon: <ScanLine /> },
     { value: 'playbook', label: 'Playbook', icon: <BookOpen /> },
     { value: 'plan', label: planLabel, icon: <NotepadText /> },
@@ -154,7 +157,7 @@ function Panel({
   );
 }
 
-export function MentorPopover({ open, toggle, motion, icon, planLabel, choose, inCall, children }: Props) {
+export function MentorPopover({ open, toggle, motion, icon, planLabel, choose, inCall, drawings, children }: Props) {
   const [present, setPresent] = useState(open);
   useEffect(() => {
     if (open) setPresent(true);
@@ -162,6 +165,7 @@ export function MentorPopover({ open, toggle, motion, icon, planLabel, choose, i
   if (!open && !present && !inCall) {
     return (
       <Launcher
+        drawings={drawings}
         icon={icon}
         motion={motion}
         planLabel={planLabel}

@@ -1,4 +1,4 @@
-import { apiUrl } from '../utils/runtimeConfig';
+import { canLink } from './replayMac';
 import { supabase } from './supabase';
 
 export const supportsLocalModels = true;
@@ -9,10 +9,9 @@ export async function replayAccess(owner: string | null) {
     data: { session },
   } = await supabase.auth.getSession();
   if (!owner || !session || session.user.id !== owner) return null;
-  return {
-    url: apiUrl('/api/ai/replay-mentor'),
-    headers: { Authorization: 'Bearer ' + session.access_token },
-  };
+  // No Supabase access token or API key is ever passed to the Mac.
+  if (!canLink()) return null;
+  return { url: '', headers: {}, desktop: true };
 }
 
 export function watchReplayOwner(owner: string | null, stop: () => void) {

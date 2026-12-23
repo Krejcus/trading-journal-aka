@@ -352,3 +352,40 @@
     padding: 4px 6px;
   }
 }
+
+.pb-method {
+  border: 1px solid var(--hair);
+  border-radius: 14px;
+  padding: 11px 12px;
+}
+.pb-method small {
+  display: block;
+  line-height: 1.42;
+  margin-top: 4px;
+}
+.pb-method .pb-principle,
+.pb-method label {
+  border-top: 1px solid var(--hair);
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.pb-method p {
+  margin: 2px 0;
+}
+.pb-method summary,
+.at-approve summary {
+  color: var(--violet, inherit);
+  cursor: pointer;
+  padding: 8px 0 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.pb-method button {
+  flex-shrink: 0;
+}
+.at-reflect .at-approve label {
+  display: flex;
+  gap: 7px;
+  align-items: baseline;
+  margin: 6px 0;
+}

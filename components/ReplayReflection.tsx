@@ -1,3 +1,6 @@
+import { readDecision } from '../services/replayDiscussion';
+import { ApprovePrinciples } from './ReplayPrinciples';
+import { mentions, type Principle } from '../services/replayStrategy';
 import React, { useEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, Pencil, Sparkles } from 'lucide-react';
 import type { StudyBook } from '../hooks/useReplayStudy';
@@ -22,6 +25,8 @@ type Props = {
   hidden: boolean;
   dark: boolean;
   connect: () => void;
+  discuss: (source: string) => void;
+  suggest: (question: string) => void;
   clock: (t: number) => string;
 };
 export function ReplayReflection(props: Props) {
@@ -53,7 +58,8 @@ export function ReplayReflection(props: Props) {
   useEffect(() => {
     if (usable && active !== current?.source) select(current?.source);
   }, [usable, current?.source, active]);
-  if (!usable || (!queue.length && !notice)) return null;
+  const nudge = study.nudge;
+  if (!usable || (!queue.length && !notice && !nudge)) return null;
   return (
     <aside
       aria-label="Rozbor vstupu"
@@ -79,6 +85,36 @@ export function ReplayReflection(props: Props) {
         />
       ) : notice ? (
         <span role="status">{notice}</span>
+      ) : nudge ? (
+        <div>
+          <header>
+            <Sparkles size={15} />
+            Podobná situace · {props.clock(nudge.time)}
+            <button aria-label="Skrýt podobnou situaci" onClick={study.dismissNudge}>
+              <ChevronDown size={16} />
+            </button>
+          </header>
+          <p>{nudge.facts}</p>
+          <p>{nudge.question}</p>
+          <footer>
+            <button
+              className="accept"
+              onClick={() => {
+                props.suggest(
+                  'V ' +
+                    props.clock(nudge.time) +
+                    ' jsem zaznamenal ' +
+                    nudge.facts +
+                    '. Co z toho je jen kontext a co ještě potřebuji ověřit před rozhodnutím?',
+                );
+                study.dismissNudge();
+              }}
+            >
+              Probrat s Astrou
+            </button>
+            <button onClick={study.dismissNudge}>Zavřít</button>
+          </footer>
+        </div>
       ) : (
         <button
           onClick={() =>
@@ -108,6 +144,8 @@ function Card({
   saved,
   owner,
   bars,
+  run,
+  discuss,
   connect,
 }: Props & {
   entry: ClosedEntry;
@@ -121,6 +159,8 @@ function Card({
   const [result, set] = useState<ReturnType<typeof parseReflection>>();
   const [draft, edit] = useState<string>();
   const [error, warn] = useState('');
+  const [approved, choose] = useState<Principle[]>([]);
+  const [receipt, describe] = useState('');
   const [loading, wait] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const sent = useRef(false);
@@ -133,12 +173,26 @@ function Card({
     wait(true);
     warn('');
     try {
+      const shot = await readDecision(owner, entry);
+      ctrl.signal.throwIfAborted();
       const input = reflectionInput(
         entry,
         original,
         book.viewAt(entry.time),
         bars,
         study.visible.find((n) => n.id === original?.note)?.marks,
+        { run, shot, withImage: book.reviewImage },
+      );
+      const sent = JSON.parse(input.context);
+      describe(
+        [
+          input.image ? 'Ověřený snímek' : 'Bez snímku',
+          sent.chart ? 'Kresby ' + sent.chart.drawings.length : undefined,
+          sent.plan ? 'Plán' : undefined,
+          'Principy ' + (sent.confirmedPrinciples?.length ?? 0),
+        ]
+          .filter(Boolean)
+          .join(' · '),
       );
       const raw = await askChatGPT(owner, reflectionPrompt, input, ctrl.signal, () => {});
       if (ctrl.signal.aborted) return;
@@ -163,11 +217,12 @@ function Card({
       controller.current = null;
       wait(false);
     }
+    wait(false);
     return () => {
       controller.current?.abort();
       controller.current = null;
     };
-  }, [enabled]);
+  }, [enabled, book.reviewImage]);
   useEffect(() => {
     if (!enabled || !start || sent.current || draft !== undefined || book.pending) return;
     const timer = setTimeout(() => void ask(), 250);
@@ -182,6 +237,7 @@ function Card({
         original,
         value,
         !result?.summary ? 'manual' : value === result.summary ? 'confirmed' : 'corrected',
+        approved.filter((k) => mentions(value + ' ' + (original?.reason ?? '')).includes(k)),
       )
     )
       saved();
@@ -202,6 +258,7 @@ function Card({
         {entry.target != null ? ' · TP ' + entry.target : ''}
         {total > 1 ? ' · Čeká ' + total : ''}
       </small>
+      {receipt && <small style={{ display: 'block' }}>{receipt}</small>}
       {original && (
         <details>
           <summary>Tvůj původní důvod</summary>
@@ -225,8 +282,19 @@ function Card({
                 ? 'V Playbooku je vypnuté sdílení s Astrou.'
                 : !enabled
                   ? 'Připoj ChatGPT pro výklad Astry. Důvod můžeš zapsat i teď.'
-                  : 'Astra porovná vstup a původní SL a TP se svíčkami a Playbookem. Každý rozbor čerpá limit ChatGPT.'}
+                  : 'Astra porovná vstup, plán, SL, TP a kresby se svíčkami a Playbookem. Každý rozbor čerpá limit ChatGPT.'}
             </p>
+            {book.share && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={book.reviewImage}
+                  disabled={!!book.pending}
+                  onChange={(e) => void book.setReviewImage(e.target.checked)}
+                />{' '}
+                Přikládat ověřený snímek vstupu
+              </label>
+            )}
             {book.share && (
               <label>
                 <input
@@ -256,9 +324,19 @@ function Card({
           </small>
         </>
       )}
+      {(draft !== undefined || result?.summary) && (
+        <ApprovePrinciples
+          book={book}
+          selection={approved}
+          onChange={choose}
+          text={(draft ?? result?.summary ?? '') + ' ' + (original?.reason ?? '')}
+        />
+      )}
       {error && <p role="alert">{error}</p>}
       {!loading && (
         <footer>
+          {study.draw && <button onClick={()=>study.draw?.(entry.source)}>Kresby Astry</button>}
+          {draft === undefined && <button onClick={() => discuss(entry.source)}>Probrat obchod</button>}
           {draft !== undefined ? (
             <>
               <button disabled={!!book.pending || !draft.trim()} className="accept" onClick={submit}>

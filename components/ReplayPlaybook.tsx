@@ -1,3 +1,4 @@
+import { ReplayPrinciples } from './ReplayPrinciples';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -465,6 +466,8 @@ export function PlaybookPanel({ book, active, access, clock, zone, study, chat, 
                 <small>Zápisy</small>
               </div>
             </div>
+            <ReplayPrinciples book={book} />
+            <small>Podrobný popis a příklady od data zápisu</small>
             <Rule book={book} />
             {view.groups.length ? (
               <>
@@ -527,9 +530,20 @@ export function PlaybookPanel({ book, active, access, clock, zone, study, chat, 
                       onChange={(e) => void book.setAfterTrade(e.target.checked)}
                     />
                   </label>
+                  <label className="pb-row">
+                    <strong>Přiložit snímek při rozboru vstupu</strong>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      checked={book.reviewImage}
+                      disabled={!!book.pending}
+                      onChange={(e) => void book.setReviewImage(e.target.checked)}
+                    />
+                  </label>
                   <small>
-                    Po uzavření pozice pošle Astře vstup, původní SL a TP, svíčky a výběr z Playbooku. Každý
-                    rozbor čerpá limit ChatGPT. Platí pro tuto strategii a trh.
+                    Astra obdrží kontext vstupu, plán, původní SL a TP, uzavřené svíčky, kresby a výběr z
+                    Playbooku. Snímek jen při zapnutí a ověření času. Každý rozbor čerpá limit ChatGPT. Platí
+                    pro tuto strategii a trh.
                   </small>
                 </>
               )}

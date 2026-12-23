@@ -214,6 +214,7 @@ export function createMentorProvider(deps: MentorDeps) {
     const { mode, question, context, image, sdp } = value as Record<string, unknown>;
     const key = deps.key()?.trim();
     if (mode === 'status') return json(200, { configured: Boolean(key) });
+    let drawingChoice = false;
     const astraOnly = mode === 'study' || mode === 'playbook';
     if (mode !== 'voice' && mode !== 'chat' && !astraOnly) return bad();
     // This route is exclusive to a signed-in plan. Never charge the API key
@@ -243,6 +244,21 @@ export function createMentorProvider(deps: MentorDeps) {
         return bad();
       try {
         const c = JSON.parse(context);
+        drawingChoice = mode === 'chat' && c.task === 'drawingChoice';
+        if (drawingChoice) {
+          if (!deps.planModel || !deps.planAstra) return error(403, 'plan');
+          if (
+            image !== undefined ||
+            !Array.isArray(c.groups) ||
+            !c.groups.length ||
+            c.groups.length > 3 ||
+            !Array.isArray(c.m1) ||
+            !c.m1.length ||
+            c.m1.length > 60 ||
+            c.m1.some((bar: { time?: number }) => !Number.isSafeInteger(bar?.time) || bar.time! > c.cursor)
+          )
+            return bad();
+        }
         if (!Number.isSafeInteger(c.cursor) || !['MNQ', 'NQ'].includes(c.symbol)) return bad();
         if (
           mode === 'playbook' &&
@@ -340,7 +356,7 @@ export function createMentorProvider(deps: MentorDeps) {
         headers: { ...headers, 'Content-Type': 'application/json', Accept: 'text/event-stream' },
         redirect: 'error',
         body: JSON.stringify({
-          model: astraOnly ? 'gpt-6.3-astra' : (deps.planModel ?? 'chat-latest'),
+          model: astraOnly || drawingChoice ? 'gpt-6.3-astra' : (deps.planModel ?? 'chat-latest'),
           store: false,
           stream: true,
           max_output_tokens: deps.planModel ? undefined : 1800,
@@ -351,7 +367,9 @@ export function createMentorProvider(deps: MentorDeps) {
               ? playbookInstructions
               : mode === 'study'
                 ? studyInstructions
-                : 'Piš česky v krátkých odstavcích, bez tabulek. Odpověz nejprve na otázku.'),
+                : drawingChoice
+                  ? 'Vrať pouze JSON objekt s jediným polem choices. Vyber právě jedno ID pro každou skupinu z jejích kandidátů. Při nejistotě smíš vrátit prázdné pole. Bez souřadnic, komentářů a Markdownu.'
+                  : 'Piš česky v krátkých odstavcích, bez tabulek. Odpověz nejprve na otázku.'),
           input: [
             {
               role: 'user',

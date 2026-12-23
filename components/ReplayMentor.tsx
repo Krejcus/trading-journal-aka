@@ -1,4 +1,6 @@
-import {ReplayReflection} from './ReplayReflection';
+import {drawingCommand} from '../services/replayAstraInk';
+import { ReplayTradeChat } from './ReplayTradeChat';
+import { ReplayReflection } from './ReplayReflection';
 import { pairGroups, type PairGroup } from '../services/replayDecisionPair';
 import {
   jointCases,
@@ -83,7 +85,7 @@ type Props = {
   readCurrent: () => { run: BacktestRun; bars: readonly MentorBar[] };
   interrupt: React.MutableRefObject<(() => void) | null>;
   mentorChart?: React.MutableRefObject<import('../services/replaySight').ReadMentorChart | null>;
-  priorStats?:(at:number)=>unknown;
+  priorStats?: (at: number) => unknown;
   onPlan: (note: BacktestPlanNote) => void;
   sketchSink?: React.MutableRefObject<SketchSink | null>;
   point?: Anchor;
@@ -94,6 +96,7 @@ type Props = {
   owner: string | null;
   bars: readonly MentorBar[];
   minuteSources?: MinuteSources;
+  orderDockOpen?: boolean;
   dark: boolean;
   open: boolean;
   toggle: (value: boolean) => void;
@@ -341,10 +344,12 @@ export function ReplayMentor({
   clearPoint,
   picking,
   pick,
-  run,priorStats,
+  run,
+  priorStats,
   owner,
   bars,
   minuteSources,
+  orderDockOpen,
   dark,
   open,
   toggle,
@@ -374,6 +379,7 @@ export function ReplayMentor({
   const [edit, setEdit] = useState<Thesis>(blank);
   const [cloudPanel, setCloudPanel] = useState(false);
   const [cloud, setCloud] = useState(false);
+  const [discussion, setDiscussion] = useState<string>();
   const [shareImage, setShareImage] = useState(true);
   const [partial, setPartial] = useState<{ question: string; reply: string }>();
   const [motion, setMotion] = useState(initialMotion);
@@ -484,6 +490,7 @@ export function ReplayMentor({
   useLayoutEffect(() => {
     if (time < previousTime.current || previousScope.current !== scope || cursor === null) {
       abort.current?.abort('scope');
+      setDiscussion(undefined);
       setPartial(undefined);
       setCloudPanel(false);
       setSettings(false);
@@ -572,6 +579,7 @@ export function ReplayMentor({
     setChangeReason('');
   }, [open, ready, ctx, tab, planOrigin]);
   const changeTab = (value: string) => {
+    if (value !== 'chat') setDiscussion(undefined);
     setCaptured(undefined);
     setCloudPanel(false);
     if (value === 'plan' && tab !== 'plan') editingOrigin.current = undefined;
@@ -693,8 +701,9 @@ export function ReplayMentor({
       receive,
       voice: voiceLimit !== undefined,
       examples: study.includeExamples && study.access !== 'off' ? study.visible : undefined,
-      priorStats:chatBook?priorStats:undefined,
+      priorStats: chatBook ? priorStats : undefined,
       includePlaybook: chatBook,
+      approved: chatBook ? study.playbook.view.method : undefined,
       playbookFor: chatBook ? study.playbook.chatContext : undefined,
       linked: drawing,
       anchor: pinned,
@@ -739,6 +748,7 @@ export function ReplayMentor({
   useLayoutEffect(() => {
     interrupt.current = () => {
       abort.current?.abort('scope');
+      setDiscussion(undefined);
       setPartial(undefined);
       setCloudPanel(false);
       hangUp('Při návratu v čase hovor skončil. Pro nový kontext spusť nový hovor.');
@@ -763,6 +773,8 @@ export function ReplayMentor({
   );
   const send = async (kind: 'chat' | 'plan' | 'view' | 'recap') => {
     if (!ctx || !ready || busy || (cloud && cursor === null) || (kind === 'plan' && badPrice)) return;
+    const drawMode=kind==='chat'&&!target&&!anchor&&drawingCommand(draft);
+    if(drawMode&&study.draw){setDraft('');study.draw(undefined,drawMode);return}
     const frame = currentFrame();
     if (cursor !== null && !frame) {
       setNotice('Replay změnil čas nebo session. Zkontroluj graf a zkus to znovu.');
@@ -2116,6 +2128,19 @@ export function ReplayMentor({
               ))}
               <p>Čas označuje začátek svíčky. Zaměření posune graf bez přetočení Replaye.</p>
             </div>
+          ) : discussion !== undefined ? (
+            <ReplayTradeChat
+              run={run}
+              owner={owner}
+              study={study}
+              bars={bars}
+              source={discussion}
+              clock={clock}
+              select={setDiscussion}
+              close={() => setDiscussion(undefined)}
+              connect={showCloud}
+              enabled={study.access === 'astra'}
+            />
           ) : (
             <>
               <div className="rm-log" ref={log} role="log" aria-label="Zápisy mentora">
@@ -2268,6 +2293,13 @@ export function ReplayMentor({
                 <button disabled={busy} onClick={() => send('view')}>
                   {anchor ? 'Rozebrat svíčku' : 'Tvůj pohled'}
                 </button>
+                {(runtime.closedTrades.length > 0 ||
+                  runtime.notes?.some((n) => n.kind === 'skip' && n.marketTime <= time)) && (
+                  <button disabled={busy} onClick={() => setDiscussion('')}>
+                    Probrat obchod
+                  </button>
+                )}
+                {study.draw&&<button disabled={busy} onClick={()=>study.draw?.()}>Kresby Astry</button>}
                 <button disabled={busy} onClick={() => send('recap')}>
                   Shrnutí
                 </button>
@@ -2356,12 +2388,29 @@ export function ReplayMentor({
               </form>
             </>
           )}
-          {ready && tab === 'chat' && !cloud && !model && (
+          {ready && tab === 'chat' && discussion === undefined && !cloud && !model && (
             <div className="flex items-center justify-between gap-2">
-              <small>Pravidla · ChatGPT je vypnutý</small>{cloudButton}
+              {study.access === 'astra' ? (
+                <>
+                  <small>Připojeno · chat běží místně</small>
+                  <button
+                    onClick={() => {
+                      setShareImage(false);
+                      setCloud(true);
+                    }}
+                  >
+                    Zapnout ChatGPT
+                  </button>
+                </>
+              ) : (
+                <>
+                  <small>Pravidla · ChatGPT je vypnutý</small>
+                  {cloudButton}
+                </>
+              )}
             </div>
           )}
-          {ready && tab === 'chat' && cloud && study.access !== 'off' ? (
+          {ready && tab === 'chat' && (cloud || discussion !== undefined) && study.access !== 'off' ? (
             <small>
               Tarif ChatGPT · {chatBook && 'Playbook zapnutý · '}
               <ManagePlanUsage />
@@ -2383,7 +2432,7 @@ export function ReplayMentor({
   );
   if (picking)
     return (
-      <div className="rm-anchor">
+      <div className="rm-anchor" data-order-docked={orderDockOpen || undefined}>
         {callControls}
         <button
           className="rounded-full bg-blue-700 px-4 py-2 text-sm text-white shadow-xl"
@@ -2394,8 +2443,33 @@ export function ReplayMentor({
       </div>
     );
   return (
-    <div className="rm-anchor">
-      <ReplayReflection run={run} study={study} owner={owner} bars={bars} hidden={open || !!voice || !!callNotice} dark={dark} clock={clock} connect={()=>{toggle(true);showCloud()}} />
+    <div className="rm-anchor" data-order-docked={orderDockOpen || undefined}>
+      <ReplayReflection
+        suggest={(question) => {
+          changeTab('chat');
+          setDiscussion(undefined);
+          setTarget(undefined);
+          clearPoint();
+          setDraft((old) => (old.trim() ? old : question));
+          toggle(true);
+        }}
+        discuss={(id) => {
+          changeTab('chat');
+          setDiscussion(id);
+          toggle(true);
+        }}
+        run={run}
+        study={study}
+        owner={owner}
+        bars={bars}
+        hidden={open || !!voice || !!callNotice}
+        dark={dark}
+        clock={clock}
+        connect={() => {
+          toggle(true);
+          showCloud();
+        }}
+      />
       {!open && callControls}
       {!open && !voice && !hint && !callNotice && study.playbook.receipt && (
         <div className={'rs-following rs-receipt' + (dark ? ' is-dark' : '')} role="status">
@@ -2488,6 +2562,7 @@ export function ReplayMentor({
         )}
       {glass ? (
         <MentorPopover
+          drawings={study.draw}
           open={open}
           toggle={toggle}
           choose={changeTab}

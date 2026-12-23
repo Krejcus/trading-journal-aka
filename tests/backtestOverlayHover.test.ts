@@ -70,6 +70,47 @@ describe('backtestTradeIdAtPointer', () => {
     })).toBe(trade.id);
   });
 
+  const overlapping = {
+    id: 'exit-fill', instrument: 'MNQ' as const, time: trade.exitTime, side: 'sell' as const,
+    quantity: 1, price: trade.exitPrice, pointsUp: false, color: '#059669',
+  };
+  const clicked = {
+    coordinates: [{ id: 'another', entryX: 10, entryY: 60, exitX: 110, exitY: 60 }],
+    markers: [{ ...overlapping, x: 40, y: 60 }], executionMarkers: [overlapping], rect,
+    pointer: { clientX: 140, clientY: 110 },
+  };
+
+  it('opens the actual exit order when a visible marker overlaps another line at the same time and price', () => {
+    const other = { ...trade, id: 'another', exitOrderId: 'earlier' };
+    const exact = { ...trade, exitOrderId: 'later' };
+    const fill = {
+      id: overlapping.id, runId: trade.runId, instrument: 'MNQ' as const, side: 'sell' as const,
+      orderId: 'later', quantity: 1, price: overlapping.price, realizedPnl: 20,
+      commission: .37, filledAt: trade.exitTime, reason: 'manual' as const,
+    };
+    expect(backtestTradeIdAtPointer({ ...clicked, trades: [other, exact], fills: [fill] })).toBe(trade.id);
+    expect(backtestTradeIdAtPointer({ ...clicked, trades: [other], fills: [fill] })).toBeNull();
+    expect(backtestTradeIdAtPointer({ ...clicked, trades: [{ ...exact, runId: 'foreign' }], fills: [fill] })).toBeNull();
+  });
+
+  it('does not attribute an entry to an unrelated position closed on the same candle', () => {
+    const fill = {
+      id: overlapping.id, runId: trade.runId, instrument: 'MNQ' as const, side: 'sell' as const,
+      positionId: 'new-short', quantity: 1, price: overlapping.price, realizedPnl: 0,
+      commission: .37, filledAt: trade.exitTime, reason: 'entry' as const,
+    };
+    expect(backtestTradeIdAtPointer({ ...clicked, trades: [trade], fills: [fill] })).toBeNull();
+    const short = { ...trade, id: 'next', direction: 'Short' as const, positionId: 'new-short',
+      entryTime: trade.exitTime, entryPrice: overlapping.price, exitTime: trade.exitTime + 60 };
+    expect(backtestTradeIdAtPointer({ ...clicked, trades: [trade, short], fills: [fill] })).toBe(short.id);
+  });
+
+  it('does not pick an unrelated legacy exit by timestamp alone', () => {
+    const other = { ...trade, id: 'another', exitPrice: 19990 };
+    expect(backtestTradeIdAtPointer({ ...clicked, coordinates: [], trades: [other, trade] })).toBe(trade.id);
+    expect(backtestTradeIdAtPointer({ ...clicked, coordinates: [], trades: [other] })).toBeNull();
+  });
+
   it('does not steal ordinary chart clicks', () => {
     expect(backtestTradeIdAtPointer({
       coordinates: [{ id: trade.id, entryX: 10, entryY: 20, exitX: 110, exitY: 20 }],

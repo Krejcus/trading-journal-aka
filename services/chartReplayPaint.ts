@@ -1,3 +1,4 @@
+import { nearestCandleIndex } from './candleSearch';
 import type { MarketCandle, MarketStructureEvent } from './marketDataCalculations';
 
 // Panels sharing one source and cursor can share its immutable revealed prefix.
@@ -26,3 +27,40 @@ export const uniqueStructureEvents = (events: MarketStructureEvent[]): MarketStr
 
 export const retainEqualNumbers = (previous: number[], next: number[]): number[] =>
   previous.length === next.length && previous.every((value, index) => value === next[index]) ? previous : next;
+
+/** Exact OHLC lookup. Never substitute a nearby candle in a gap or future space. */
+export function replayLegendLookup(candles: readonly MarketCandle[]) {
+  return {
+    get(time: number) {
+      const index = nearestCandleIndex(candles, time);
+      const candle = candles[index];
+      if (!candle || candle.time !== time) return undefined;
+      return { candle, previousClose: candles[index - 1]?.close };
+    },
+  };
+}
+
+// A controller receives millisecond timestamps. Do not send an unchanged
+// matching bar before each append — each update invalidates every series.
+export const matchesReplayBar = (
+  shown: { ts: number; open: number; high: number; low: number; close: number; volume?: number } | undefined,
+  next: MarketCandle,
+): boolean => !!shown && shown.ts === next.time * 1000 && shown.open === next.open && shown.high === next.high
+  && shown.low === next.low && shown.close === next.close && shown.volume === next.volume;
+
+export interface ReplayAxisBuffer {
+  last: number;
+  interval: number;
+  end: number;
+}
+
+// A contiguous advance replaces whitespace with actual candles on exactly
+// the same timestamps. Reseed after a gap, rewind or timeframe change so there
+// are no leftover whitespace slots between real bars.
+export function replayAxisBuffer(
+  previous: ReplayAxisBuffer | null, last: number, interval: number, minimum: number,
+): ReplayAxisBuffer {
+  if (previous && previous.interval === interval && (last === previous.last || last === previous.last + interval)
+    && last + interval * minimum <= previous.end) return { ...previous, last };
+  return { last, interval, end: last + interval * (minimum + 32) };
+}

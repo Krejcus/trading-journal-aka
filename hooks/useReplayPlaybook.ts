@@ -1,3 +1,5 @@
+import { noInk, type InkMemory } from '../services/replayInkMemory';
+import { setMethod, type Principle } from '../services/replayStrategy';
 import { acceptReflection, type ClosedEntry } from '../services/replayReflection';
 import { get, update } from 'idb-keyval';
 import { useState, useRef, useMemo, useEffect, useCallback, useLayoutEffect } from 'react';
@@ -244,6 +246,13 @@ export function useReplayPlaybook({
       return project();
     },
     propose,
+    method: data.method,
+    activeCoach: ready && data.activeCoach === true,
+    setActiveCoach: (enabled: boolean) => change((prev) => ({ ...prev, activeCoach: enabled })),
+    reviewImage: ready && data.useWithAstra && data.reviewImage === true,
+    setReviewImage: (enabled: boolean) =>
+      change((prev) => ({ ...prev, reviewImage: enabled && prev.useWithAstra })),
+    approve: (key: Principle, add: boolean) => change((prev) => setMethod(prev, [key], add)),
     afterTrade: ready && data.useWithAstra && data.afterTrade === true,
     setAfterTrade: (enabled: boolean) =>
       change((prev) => ({ ...prev, afterTrade: enabled && prev.useWithAstra })),
@@ -252,11 +261,18 @@ export function useReplayPlaybook({
       original: PlaybookExample | undefined,
       value: string,
       kind: 'confirmed' | 'corrected' | 'manual',
+      approved: Principle[] = [],
     ) => {
       if (cursor == null || entry.run !== run || entry.symbol !== symbol) return Promise.resolve(false);
-      return change((prev) => acceptReflection(prev, entry, original, value, cursor, Date.now(), kind));
+      return change((prev) => {
+        const updated = acceptReflection(prev, entry, original, value, cursor, Date.now(), kind);
+        return updated === prev ? prev : setMethod(updated, approved, true);
+      });
     },
     canPropose,
+    drawings: ready ? data.drawings ?? noInk : noInk,
+    saveDrawings: (before: InkMemory, after: InkMemory) => change(prev =>
+      JSON.stringify(prev.drawings ?? noInk)===JSON.stringify(before) ? {...prev,drawings:after}:prev),
     playing,
     forSetup,
     run,

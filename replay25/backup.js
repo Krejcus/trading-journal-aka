@@ -26,8 +26,18 @@ async function api(action, body = {}) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ action, ...body }),
   });
-  if (!res.ok) throw new Error('Záloha na disk selhala. Zkontroluj server v25 a místo na disku.');
+  if (!res.ok) throw new Error('Záloha na disk selhala. Zkontroluj server Replaye a místo na disku.');
   return res.json();
+}
+export async function vaultRows() {
+  const snapshot = await api('load');
+  if (
+    snapshot?.version !== 25 ||
+    !Array.isArray(snapshot.rows) ||
+    snapshot.rows.some((row) => !Array.isArray(row) || !allowed(row[0]))
+  )
+    throw Error('Neplatná záloha Replaye. Původní soubor zůstává na disku.');
+  return snapshot.rows;
 }
 const hashes = new Map();
 async function backup() {
@@ -65,7 +75,8 @@ export async function download() {
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
 export async function restore(file) {
-  const data = file ? JSON.parse(await file.text()) : await api('load');
+  const data = file ? JSON.parse(await file.text()) : { version: 25, rows: await vaultRows() };
+  if (!file && data.rows.length === 0) return 0;
   if (data.version !== 25 || !Array.isArray(data.rows) || !data.rows.length)
     throw Error('Záloha neobsahuje žádná data.');
   const existing = new Set(await keys()),

@@ -1542,6 +1542,13 @@ html.light-theme[data-accent="cyan"] .border-slate-100 {
   letter-spacing: 0.04em;
 }
 
+/* Chart panes are positioned to fill the parent. A transient scrollbar
+   during the first chart draw resized both panes twice in WebKit. Keep
+   actual scrolling in the ticket / menus, outside this tab wrapper. */
+[data-bt-workspace] .alphatrade-candlekit-workspace .flexlayout__tab_moveable {
+  overflow: clip;
+}
+
 .alphatrade-candlekit-workspace .flexlayout__splitter:hover {
   box-shadow: 0 0 0 1px rgba(59, 130, 246, 0.55);
 }
@@ -1746,6 +1753,24 @@ html.light-theme[data-accent="cyan"] .border-slate-100 {
 .alphatrade-chart-drawing-bar.is-docked.is-dark .alphatrade-chart-tool.alphatrade-chart-tool-favorites-toggle.is-active,
 .alphatrade-chart-drawing-bar.is-docked.is-dark .alphatrade-chart-tool.alphatrade-chart-tool-favorites-toggle.is-active:hover {
   color: #fbbf24;
+}
+
+/* Keep replay labels out of the price scale, including in a narrow pane
+   on a wide screen. Preserve the OHLC line even when space is tight. */
+[data-bt-workspace] [data-chart-area] {
+  container: replay-pane / inline-size;
+}
+[data-bt-workspace] [data-chart-legend] {
+  overflow: hidden;
+}
+@container replay-pane (max-width: 470px) {
+  [data-chart-legend] [data-instrument-name] { display: none; }
+  [data-chart-ohlc] { font-size: 9px; gap: 4px; }
+  [data-chart-ohlc] > span:nth-child(2) { display: none; }
+}
+@container replay-pane (max-width: 380px) {
+  [data-chart-ohlc] { height: 22px; line-height: 11px; }
+  [data-chart-ohlc] > span:first-child { white-space: pre; }
 }
 
 /* Panel u levého okraje: legenda, logo a odznaky začínají za plovoucí lištou. */
@@ -5514,6 +5539,12 @@ html.boot-pre [data-boot] { opacity: 0; }
 [data-bt-ticket] input { font-size: 12px; }
 [data-bt-ticket] header { padding-top: 14px; padding-bottom: 14px; }
 [data-bt-review] { border-radius: 12px; }
+/* Touch layouts already disable backdrop blur to avoid a WebKit scroll
+   penalty. Keep text from the underlying chart out of the review form. */
+@media (pointer: coarse), (max-width: 760px), (prefers-reduced-transparency: reduce) {
+  .td-modal[data-bt-review] { background: var(--bg-card); }
+  .td-modal[data-bt-review] :is(input, textarea) { font-size: 16px; }
+}
 [data-bt-review] > header { padding: 17px 22px; }
 [data-bt-review] > header h2 { font-size: 19px; letter-spacing: -.02em; font-weight: 750; }
 [data-bt-review] .td-side { padding: 20px; }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { aggregateCandles, type MarketCandle } from '../services/marketData';
 import {
+  replayCandleCountBefore,
   rewindReplayTimeByInterval,
   replayViewportAfterStepBack,
   advanceReplayTime,
@@ -16,6 +17,7 @@ import {
   replayLogicalRangeAfterPrepend,
   replayStartPresetTime,
   replayViewportAfterBarsUpdate,
+  pendingReplayViewport,
   revealReplayCandles,
 } from '../services/chartReplay';
 
@@ -88,6 +90,16 @@ describe('chart replay timeline', () => {
   it('detects the end of available data', () => {
     expect(isReplayAtLatestCandle(candles, 599)).toBe(false);
     expect(isReplayAtLatestCandle(candles, 600)).toBe(true);
+  });
+
+  it('retires the native append target before the next gesture, including floating point noise', () => {
+    const target = replayViewportAfterBarsUpdate({ from: 16499, to: 16565 }, 16561, 16562);
+    expect(pendingReplayViewport(target, { from: 16500, to: 16566 })).toBeNull();
+    expect(pendingReplayViewport(target, { from: 16500.000001, to: 16565.999999 })).toBeNull();
+    expect(pendingReplayViewport(null, target)).toBeNull();
+    expect(pendingReplayViewport(target, null)).toBe(target);
+    expect(pendingReplayViewport(target, { from: 16499.75, to: 16565.75 })).toBe(target);
+    expect(pendingReplayViewport(target, { from: 16500, to: 16565.5 })).toBe(target);
   });
 
   it('keeps a visible newest replay bar at the same screen position', () => {
@@ -282,5 +294,15 @@ describe('replayViewportAfterStepBack — krok zpět posune graf', () => {
   });
   it('odscrollovaný do historie zůstane', () => {
     expect(replayViewportAfterStepBack({ from: 10, to: 60 }, 100, 99)).toEqual({ from: 10, to: 60 });
+  });
+});
+
+describe('replayCandleCountBefore', () => {
+  it('excludes the entry and every duplicate without rounding a fractional time', () => {
+    const bars = [0, 60, 120, 120, 120.5, 720].map(time => ({ time }));
+    for (const cursor of [-1, 0, 1, 60, 100, 120, 120.01, 120.5, 121, 720, 721]) {
+      expect(replayCandleCountBefore(bars, cursor)).toBe(bars.filter(b => b.time < cursor).length);
+    }
+    expect(replayCandleCountBefore([], 0)).toBe(0);
   });
 });

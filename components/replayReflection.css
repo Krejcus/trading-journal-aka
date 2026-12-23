@@ -100,3 +100,18 @@
 .rm-anchor .at-reflect button:hover {
   filter: brightness(1.13);
 }
+.rm-panel .rm-decision {
+  width: 100%;
+  background: var(--wash);
+  color: inherit;
+  border-radius: 12px;
+  padding: 8px;
+  border: 1px solid #8195bd50;
+  font-size: 13px;
+}
+.rm-panel .rm-decision-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+}

@@ -33,7 +33,7 @@ const apiKey = plan
     : process.env.OPENAI_API_KEY?.trim();
 const provide = createMentorProvider({ fetch, key: () => apiKey, now: Date.now });
 const types: Record<string, string> = {
-  gz:'application/gzip',
+  gz: 'application/gzip',
   js: 'text/javascript',
   css: 'text/css',
   woff2: 'font/woff2',
@@ -60,7 +60,8 @@ const server = createServer(async (req, res) => {
   if (req.headers.host !== host || req.socket.remoteAddress !== '127.0.0.1') return fail(403);
   const path = req.url ?? '';
   try {
-    if(path==='/replay-vault' && process.argv.includes('--vault'))return await replayVault(req,res,origin,port);
+    if (path === '/replay-vault' && process.argv.includes('--vault'))
+      return await replayVault(req, res, origin, port);
     const cookie = 'replayPlan' + port;
     const browser = req.headers.cookie
       ?.split('; ')
@@ -77,7 +78,7 @@ const server = createServer(async (req, res) => {
       return res.end(
         '<!doctype html><html lang="cs"><title>Replay Mentor</title><body style="font:18px system-ui;background:#0d1522;color:#edf6ff;padding:12vw"><h2>AlphaTrade · Replay Mentor</h2><p>' +
           (path === '/auth/done'
-            ? 'Připojeno. Vrať se na kartu Replaye a zvol Ověřit snímek.'
+            ? 'Připojeno. Vrať se do okna Astry. Tam můžeš ověřit kreslení nebo propojit Replay.'
             : 'Přihlášení nebylo dokončeno. Vrať se na kartu Replaye pro podrobnosti.') +
           '</p></body></html>',
       );

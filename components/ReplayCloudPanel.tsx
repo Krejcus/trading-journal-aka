@@ -1,3 +1,6 @@
+import { disconnectMac, hasMac, macEvent } from '../services/replayMac';
+import { linkReplay } from '../services/replayProfile';
+import { exampleReflection, parseReflection, reflectionPrompt } from '../services/replayReflection';
 import React, { useEffect, useState } from 'react';
 import {
   Check,
@@ -15,7 +18,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { exportChart, type ReplaySight, type CaptureReplay } from '../services/replaySight';
-import { cloudError, mentorStatus, planAction, checkChartImage } from '../services/replayCloud';
+import { askChatGPT, cloudError, mentorStatus, planAction, checkChartImage } from '../services/replayCloud';
 import type { VoiceUI } from '../services/replayVoiceTurns';
 import type { ReplayPlaybook } from '../hooks/useReplayPlaybook';
 
@@ -109,6 +112,7 @@ export function ReplayCloudPanel({
   playbook: ReplayPlaybook;
   backLabel: string;
 }) {
+  const desktop = !!owner && owner !== 'preview';
   const [sight, setSight] = useState<ReplaySight>();
   const [zoom, setZoom] = useState(false);
   const [attempt, retry] = useState(0);
@@ -123,6 +127,12 @@ export function ReplayCloudPanel({
   const work = React.useRef<AbortController | null>(null);
   useEffect(() => () => work.current?.abort(), []);
   const [status, setStatus] = useState<string | null>();
+  useEffect(() => {
+    if (!desktop) return;
+    const check = () => retry((v) => v + 1);
+    window.addEventListener(macEvent, check);
+    return () => window.removeEventListener(macEvent, check);
+  }, [desktop]);
   useEffect(() => {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10000);
@@ -139,21 +149,23 @@ export function ReplayCloudPanel({
         setStatus(
           data.configured
             ? ''
-            : data.reason === 'renewal'
-              ? 'Připojení se teď nepodařilo obnovit. Zkus to za chvíli.'
-              : data.reason === 'revocation'
-                ? 'Místně odpojeno. OpenAI nepotvrdilo odpojení. Přístup můžeš odebrat v nastavení ChatGPT.'
-                : data.reason === 'permission'
-                  ? 'Účet nepovolil použití tarifu.'
-                  : data.reason === 'catalog'
-                    ? 'Nepodařilo se načíst model pro obrázky.'
-                    : data.reason === 'expired'
-                      ? 'Přihlášení vypršelo.'
-                      : data.reason === 'login_expired'
-                        ? 'Přihlašovací okno vypršelo. Otevři nové tlačítkem níže.'
-                        : data.reason
-                          ? 'Přihlášení se nezdařilo. Zkus to znovu.'
-                          : null,
+            : data.reason === 'not_paired'
+              ? 'Na Macu spusť Spustit-Replay-Mentora.command a připoj tuto kartu. Přihlášení k ChatGPT zůstane na Macu.'
+              : data.reason === 'renewal'
+                ? 'Připojení se teď nepodařilo obnovit. Zkus to za chvíli.'
+                : data.reason === 'revocation'
+                  ? 'Místně odpojeno. OpenAI nepotvrdilo odpojení. Přístup můžeš odebrat v nastavení ChatGPT.'
+                  : data.reason === 'permission'
+                    ? 'Účet nepovolil použití tarifu.'
+                    : data.reason === 'catalog'
+                      ? 'Nepodařilo se načíst model pro obrázky.'
+                      : data.reason === 'expired'
+                        ? 'Přihlášení vypršelo.'
+                        : data.reason === 'login_expired'
+                          ? 'Přihlašovací okno vypršelo. Otevři nové tlačítkem níže.'
+                          : data.reason
+                            ? 'Přihlášení se nezdařilo. Zkus to znovu.'
+                            : null,
         );
       })
       .catch((err) => {
@@ -196,6 +208,28 @@ export function ReplayCloudPanel({
     };
   }, [waiting, owner, action]);
   async function connect(mode: 'login' | 'logout') {
+    if (desktop) {
+      if (mode === 'logout' || hasMac(owner)) {
+        disconnectMac(owner);
+        onPlanAccess('off');
+        if (chat) setChat(false, true);
+        return;
+      }
+      const controller = new AbortController();
+      work.current = controller;
+      setAction(true);
+      setStatus('Potvrď propojení v okně Astry na Macu.');
+      try {
+        await linkReplay('mentor', controller.signal, owner);
+        retry((v) => v + 1);
+      } catch (error) {
+        if (!controller.signal.aborted)
+          setStatus(error instanceof Error ? error.message : 'Spojení se nepodařilo.');
+      } finally {
+        setAction(false);
+      }
+      return;
+    }
     const popup = mode === 'login' ? window.open('about:blank', '_blank') : null;
     if (mode === 'login' && !popup) {
       setResult('Povol otevření přihlašovacího okna a zkus to znovu.');
@@ -222,6 +256,33 @@ export function ReplayCloudPanel({
       popup?.close();
       setResult(cloudError(error));
     } finally {
+      setAction(false);
+    }
+  }
+  async function verifyReflection() {
+    if (action || status !== '' || !plan) return;
+    const controller = new AbortController();
+    work.current = controller;
+    setAction(true);
+    setResult('Ověřuji rozbor fiktivního vstupu…');
+    const timer = setTimeout(() => controller.abort('timeout'), 65000);
+    try {
+      const raw = await askChatGPT(owner, reflectionPrompt, exampleReflection(), controller.signal, () => {});
+      if (controller.signal.aborted) return;
+      const parsed = parseReflection(raw);
+      setResult(
+        parsed
+          ? ['Ověřeno přes ChatGPT · fiktivní obchod', parsed.summary, parsed.question]
+              .filter(Boolean)
+              .join('\n')
+          : 'ChatGPT odpověděl, ale rozbor se nepodařilo načíst. Zkus test znovu.',
+      );
+    } catch (error) {
+      if (controller.signal.reason === 'timeout') setResult('Čas pro test vypršel.');
+      else if (!controller.signal.aborted) setResult(cloudError(error));
+    } finally {
+      clearTimeout(timer);
+      if (work.current === controller) work.current = null;
       setAction(false);
     }
   }
@@ -399,7 +460,7 @@ export function ReplayCloudPanel({
                 Obnovit připojení
               </button>
               <button disabled={action} onClick={() => connect('logout')}>
-                Odpojit ChatGPT
+                {desktop ? 'Odpojit tuto kartu' : 'Odpojit ChatGPT'}
               </button>
             </div>
           ) : status !== '' ? (
@@ -409,7 +470,13 @@ export function ReplayCloudPanel({
                 disabled={action || status === undefined}
                 onClick={() => connect('login')}
               >
-                {waiting ? 'Zkusit přihlášení znovu' : 'Pokračovat s ChatGPT'}
+                {desktop
+                  ? hasMac(owner)
+                    ? 'Odpojit Astru na Macu'
+                    : 'Připojit Astru na Macu'
+                  : waiting
+                    ? 'Zkusit přihlášení znovu'
+                    : 'Pokračovat s ChatGPT'}
               </button>
             </div>
           ) : (
@@ -437,14 +504,26 @@ export function ReplayCloudPanel({
                   </label>
                   <small>
                     Uloží volbu i pro další pokusy se stejnou strategií. Do chatu s Astrou přidá popis
-                    strategie a výběr až čtyř situací. V místním replayi může přidat souhrn úspěšnosti z dřívějších dnů stejné strategie.
+                    strategie a výběr až čtyř situací. V místním replayi může přidat souhrn úspěšnosti z
+                    dřívějších dnů stejné strategie.
                   </small>
                 </>
               )}
               {playbook.error && <small role="alert">{playbook.error}</small>}
+              {model === 'gpt-6.3-astra' && (
+                <>
+                  <button disabled={action} onClick={verifyReflection}>
+                    Ověřit rozbor nanečisto
+                  </button>
+                  <small>
+                    Jeden dotaz z limitu ChatGPT s fiktivním obchodem. Žádné osobní zápisy, snímky ani změny
+                    Playbooku.
+                  </small>
+                </>
+              )}
               <small>
-                Test načte nový snímek a odešle ho se symbolem a časem kurzoru. Seznam kreseb, plán a chat
-                vynechá.
+                Test snímku načte aktivní graf a odešle ho se symbolem a časem kurzoru. Seznam kreseb, plán a
+                chat vynechá.
               </small>
               <div className="rm-cloud-actions">
                 <button
@@ -464,7 +543,7 @@ export function ReplayCloudPanel({
                   : 'Po vypršení přístupu se přihlas znovu.'}
               </small>
               <button disabled={action} onClick={() => connect('logout')}>
-                Odpojit ChatGPT
+                {desktop ? 'Odpojit tuto kartu' : 'Odpojit ChatGPT'}
               </button>
             </>
           )}

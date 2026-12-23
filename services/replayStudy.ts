@@ -1,3 +1,4 @@
+import { marketEvidence } from './replayEvidence';
 import { backtestNoteSessionAt, type BacktestNote } from './backtestSessionNotes';
 import type { Anchor, MentorBar } from './replayMentor';
 import type { BacktestOrderType } from './backtestTypes';
@@ -499,6 +500,7 @@ export function studyRequest(
   notes: StudyNote[],
   image?: string,
   playbook?: ReturnType<typeof import('./replayPlaybook').playbookContext>,
+  tape?: readonly MentorBar[],
 ) {
   const { anchor, side, marks, plan, shapes, candles } = setup;
   const confirmed = studyExamples(notes, anchor.symbol, anchor.time, setup.created, patternFor(setup));
@@ -517,7 +519,10 @@ export function studyRequest(
       playbook,
       marks,
       drawings: shapes,
-      minutes: candles,
+      minutes: candles
+        .filter((b) => b.time <= anchor.time)
+        .map(({ time, open, high, low, close }) => ({ time, open, high, low, close })),
+      market: tape ? marketEvidence(tape, anchor.time) : undefined,
       chart: { image: !!image },
     }),
   };

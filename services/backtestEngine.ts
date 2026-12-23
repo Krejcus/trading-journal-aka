@@ -45,6 +45,7 @@ export const createBacktestRuntime = (initialCapital: number): BacktestRuntimeSt
 export const positionEventOwnerId = (instrument: BacktestInstrument) => `position:${instrument}`;
 
 interface OrderEventInput {
+  submitted?: BacktestOrderEvent['submitted'];
   positionId?: string;
   closedPositionId?: string;
   orderId: string;
@@ -86,6 +87,7 @@ const appendOrderEvent = (
   };
   // Nedefinovaná pole se vynechávají, ať journal nenafukuje uložený blob
   // stovkami `null` u událostí, které cenu ani wall clock nemají.
+  if (input.submitted) event.submitted = input.submitted;
   if (input.recordedAt !== undefined) event.recordedAt = input.recordedAt;
   if (input.price !== undefined) event.price = input.price;
   if (input.previousPrice !== undefined) event.previousPrice = input.previousPrice;
@@ -745,6 +747,7 @@ export const enqueueBacktestOrder = (
   {
     orderId: order.id, kind: 'created', instrument: order.instrument, marketTime: order.createdAt,
     recordedAt, side: order.side, quantity: order.quantity,
+    submitted: { type: order.type, stopLoss: order.stopLoss, takeProfit: order.takeProfit },
     price: order.type === 'limit' ? order.limitPrice : order.type === 'stop' ? order.stopPrice : undefined,
   },
 );

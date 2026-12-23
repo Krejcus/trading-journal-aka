@@ -1,3 +1,4 @@
+import { hasMac, localModelRequest } from './replayMac';
 import { replayAccess } from './replayAccess';
 import type { ReplaySight } from './replaySight';
 
@@ -48,19 +49,30 @@ async function post(owner: string | null, data: object, signal: AbortSignal) {
   const access = await replayAccess(owner);
   if (!access) throw new MentorFailure('Přihlas se jako vlastník tohoto Replaye.');
   signal.throwIfAborted();
-  const response = await fetch(access.url, {
-    method: 'POST',
-    signal,
-    headers: { ...access.headers, 'Content-Type': 'application/json' },
-    body: JSON.stringify(data),
-    cache: 'no-store',
-    redirect: 'error',
-  });
+  const desktop = 'desktop' in access && access.desktop === true;
+  if (desktop && !hasMac(owner)) {
+    if ('mode' in data && data.mode === 'status')
+      return Response.json({ configured: false, plan: true, reason: 'not_paired' });
+    throw new MentorFailure('Připoj Astru na Macu. Zpráva se neodeslala.', 409);
+  }
+  const response =
+    desktop && owner
+      ? await localModelRequest(owner, data, signal)
+      : await fetch(access.url, {
+          method: 'POST',
+          signal,
+          headers: { ...access.headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify(data),
+          cache: 'no-store',
+          redirect: 'error',
+        });
   if (!response.ok) {
     const code = await response
       .json()
       .then((r) => r?.error)
       .catch(() => undefined);
+    if (code === 'not_paired')
+      throw new MentorFailure('Astra na Macu se odpojila. Zkus ji znovu připojit.', 409);
     checkPlanIssue(code);
     throw new MentorFailure(
       response.status === 401

@@ -1,3 +1,5 @@
+import { validInk, inkPrinciples, type InkMemory } from './replayInkMemory';
+import { isMethod, methodText, type Principle } from './replayStrategy';
 import {
   backtestNoteSessionAt,
   type BacktestNoteSession,
@@ -43,12 +45,16 @@ export type PlaybookRule = {
   written: number;
 };
 export type PlaybookData = {
+  drawings?: InkMemory;
   version: 1;
   samples: PlaybookExample[];
   rules: PlaybookRule[];
   useWithAstra: boolean;
   useInChat?: boolean;
   afterTrade?: boolean;
+  method?: Principle[];
+  activeCoach?: boolean;
+  reviewImage?: boolean;
 };
 export type PlaybookGroup = {
   key: string;
@@ -65,6 +71,8 @@ export type PlaybookGroup = {
   rule?: PlaybookRule;
 };
 export type PlaybookView = {
+  drawingRules?: string[];
+  method?: Principle[];
   groups: PlaybookGroup[];
   general?: PlaybookRule;
   total: number;
@@ -82,7 +90,7 @@ export function setPlaybookSharing(
   if (target === 'chat') return { ...data, useInChat: enabled && data.useWithAstra };
   return {
     ...data,
-    ...(enabled ? {} : { afterTrade: false }),
+    ...(enabled ? {} : { afterTrade: false, ...(data.reviewImage ? { reviewImage: false } : {}) }),
     useWithAstra: enabled,
     useInChat: enabled && data.useInChat === true,
   };
@@ -134,9 +142,13 @@ export function validPlaybook(value: unknown): value is PlaybookData {
   return (
     !!b &&
     b.version === 1 &&
+    (b.drawings === undefined || validInk(b.drawings)) &&
     typeof b.useWithAstra === 'boolean' &&
     (b.useInChat === undefined || typeof b.useInChat === 'boolean') &&
     (b.afterTrade === undefined || typeof b.afterTrade === 'boolean') &&
+    (b.method === undefined || isMethod(b.method)) &&
+    (b.activeCoach === undefined || typeof b.activeCoach === 'boolean') &&
+    (b.reviewImage === undefined || typeof b.reviewImage === 'boolean') &&
     Array.isArray(b.rules) &&
     b.rules.every(ruleValid) &&
     Array.isArray(b.samples) &&
@@ -382,6 +394,8 @@ export function playbookView(
   const groups = [...rows].map(([key, list]) => groupFrom(key, list, rules.get(key)));
   return {
     groups,
+    ...(data.drawings && data.useWithAstra && Object.keys(data.drawings.rules).length ? {drawingRules:inkPrinciples(data.drawings.rules)}:{}),
+    ...(data.method?.length && isMethod(data.method) ? { method: [...data.method] } : {}),
     general: rules.get('general'),
     total: samples.length,
     attempts: new Set(samples.map((e) => e.run)).size,
@@ -527,8 +541,10 @@ export function playbookContext(view: PlaybookView, setup?: StudySetup) {
       ? [exact]
       : []
     : [...view.groups].sort((a, b) => Number(!!b.rule) - Number(!!a.rule)).slice(0, 4);
-  if (!view.general && !selected.length) return;
+  if (!view.general && !selected.length && !view.method?.length && !view.drawingRules?.length) return;
   return {
+    ...(view.drawingRules?.length ? { confirmedDrawingRules: view.drawingRules } : {}),
+    ...(view.method?.length ? { confirmedPrinciples: methodText(view.method) } : {}),
     strategy: view.general?.text,
     patterns: selected.map((g) => ({
       direction: g.side,
@@ -554,6 +570,8 @@ export function synthesisEvidence(view: PlaybookView, key: string) {
     : view.groups.filter((g) => g.pattern && g.key === key);
   if (!groups.some((g) => g.examples.length)) return;
   const playbook = {
+    ...(view.drawingRules?.length ? { confirmedDrawingRules: view.drawingRules } : {}),
+    ...(view.method?.length ? { confirmedPrinciples: methodText(view.method) } : {}),
     strategy: view.general?.text,
     patterns: groups.map((g) => ({
       direction: g.side,
@@ -623,7 +641,7 @@ export function localPlaybookReply(view: PlaybookView, question: string) {
     );
   });
   return (
-    [view.general?.text, ...lines].filter(Boolean).join('\n\n') ||
+    [methodText(view.method)?.join(' '), view.general?.text, ...lines].filter(Boolean).join('\n\n') ||
     'V Playbooku zatím nemám žádný dostupný příklad. Ve Vstupu popiš svůj důvod a zvol Playbook.'
   );
 }

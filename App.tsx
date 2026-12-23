@@ -35,6 +35,7 @@ import {
 import { createBacktestTradeHydrator } from './services/backtestTradeHydration';
 import { lookupBacktestTradeIdentities } from './services/backtestTradeIdentityLookup';
 import { getBacktestRunOwnerId } from './services/backtestRunService';
+import { isMacCopy } from './services/replayPersonal';
 import { safeSetItem } from './utils/safeStorage';
 import { isSidebarToggleShortcut, readSidebarHidden, writeSidebarHidden } from './lib/sidebarMode';
 import { readRestoredNavigation, saveNavigation } from './lib/navigationRestore';
@@ -107,7 +108,7 @@ const DailyJournal = React.lazy(() => import('./components/DailyJournal'));
 const DayJournalView = React.lazy(() => import('./components/day/DayJournalView'));
 const BacktestSessionsView = React.lazy(() => import('./components/BacktestSessionsView'));
 const BacktestSessionsManager = React.lazy(() => import('./components/BacktestSessionsManager'));
-const BacktestWorkspace = React.lazy(() => import('./components/BacktestWorkspace'));
+const BacktestWorkspace = React.lazy(() => import('./components/ReplayWorkspace'));
 const BacktestBlindReview = React.lazy(() => import('./components/BacktestBlindReview'));
 const UserProfileModal = React.lazy(() => import('./components/UserProfileModal'));
 const NetworkHub = React.lazy(() => import('./components/NetworkHub'));
@@ -4076,7 +4077,7 @@ const App: React.FC = () => {
               onClose={(savedRun) => {
                 // Session je uložená; graf se ještě složí do karty a pak zmizí.
                 setActivePage('accounts');
-                setActiveAccountId(savedRun.accountId);
+                if (!isMacCopy(savedRun)) setActiveAccountId(savedRun.accountId);
                 window.dispatchEvent(new CustomEvent('alphatrade:backtest-run-saved', { detail: savedRun.id }));
                 setClosingBacktestRun(true);
               }}

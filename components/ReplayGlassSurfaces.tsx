@@ -1,27 +1,25 @@
 import { ReplayContents } from './ReplayFold';
 import React, { useLayoutEffect, useRef } from 'react';
 import { ChevronRight } from 'lucide-react';
-import { GlassLayer, GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuLabel, GlassMenuTrigger } from './at-glass/glassUi';
+import { GlassPopupAnchor, GlassPopupContext, GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuLabel, GlassMenuTrigger } from './at-glass/glassUi';
 import './replayGlassSurfaces.css';
-import './replayLook.css';
 
 export { ReplayPrism } from './ReplayPrism';
 import { ReplayPrism } from './ReplayPrism';
 
-// The fixed top and bottom strips retain their existing glass material.
-const webkit = typeof CSS !== 'undefined' && CSS.supports('-webkit-touch-callout', 'none');
-
-// Keep the lens behind the controls. A menu can extend beyond the bar and
-// retains its original anchor, stacking context and keyboard behaviour.
-export function ReplayStrip({ dark, height }: { dark: boolean; height: number }) {
-  return (
-    <div aria-hidden="true" data-glass-host="" data-glass-skip="" className="replay-glass replay-strip-lens">
-      {!webkit && <GlassLayer key={dark ? 'dark' : 'light'} material="clear" tint={0.6} blur={0}
-        swell={false} pull={false} restHeight={height}
-        optics={{ tintColor: dark ? '#000000' : '#ffffff', shadowOffset: 1, shadowSoftness: 1 }} />}
-    </div>
-  );
+// These full-width strips never move relative to the chart. Reuse the
+// existing WebKit material so pointer moves do not read back the canvas.
+// Interactive menus keep their own glass surfaces and spring animations.
+export function ReplayStrip() {
+  return <div aria-hidden="true" data-glass-host="" data-glass-skip="" className="replay-glass replay-strip-lens" />;
 }
+
+// Each drawing rail owns one expanded menu. A focus change alone is not
+// sufficient to dismiss another non-modal menu (especially with a keyboard).
+const DrawingMenus = React.createContext<{
+  current: string | null;
+  select: React.Dispatch<React.SetStateAction<string | null>>;
+} | null>(null);
 
 type DrawingGroupProps = {
   enabled: boolean;
@@ -31,6 +29,8 @@ type DrawingGroupProps = {
 };
 
 export function DrawingGlassGroup({ enabled, selection, children }: DrawingGroupProps) {
+  const [current, select] = React.useState<string | null>(null);
+  const menus = React.useMemo(() => ({ current, select }), [current]);
   const panel = useRef<HTMLDivElement>(null);
   const marker = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
@@ -53,7 +53,7 @@ export function DrawingGlassGroup({ enabled, selection, children }: DrawingGroup
       <ReplayPrism />
       <div ref={panel} className="replay-drawing-items">
         <span ref={marker} className="replay-marker" aria-hidden="true" />
-        {children}
+        <DrawingMenus.Provider value={menus}>{children}</DrawingMenus.Provider>
       </div>
     </div>
   );
@@ -70,21 +70,48 @@ type DrawingFlyoutProps = {
   children: React.ReactNode | ((dismiss: () => void) => React.ReactNode);
 };
 
+// The rail already draws its background. At rest the ten tool canvases
+// are transparent, but the glass engine would still sample the chart for
+// each one. Keep the same button and focus target throughout. Once a tool
+// is used, retain its anchor for the entire menu animation and return.
+function DrawingTrigger({ label, icon, active, disabled, open }:
+  Pick<DrawingFlyoutProps, 'label' | 'icon' | 'active' | 'disabled'> & { open: boolean }) {
+  const popup = React.useContext(GlassPopupContext);
+  const [ready, setReady] = React.useState(false);
+  const prepare = () => setReady(true);
+  return (
+    <GlassMenuTrigger asChild disabled={disabled} aria-label={label} title={label}>
+      <button type="button" data-glass-host=""
+        className={`inline-flex shrink-0 cursor-pointer items-center justify-center rounded-full select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] disabled:cursor-not-allowed disabled:opacity-40 alphatrade-chart-tool replay-flyout-button ${active ? 'is-active' : ''}`}
+        onPointerEnter={prepare} onPointerDownCapture={prepare} onFocus={prepare} onClickCapture={prepare}>
+        {popup && (ready || open) && <GlassPopupAnchor popup={popup} />}
+        <span className="inline-flex items-center gap-[inherit]">
+          {icon}
+          <ChevronRight className="replay-flyout-chevron" size={9} aria-hidden />
+        </span>
+      </button>
+    </GlassMenuTrigger>
+  );
+}
+
 // Keep the trigger and the menu mounted together for the entire return trip.
 // Non-modal menus leave the other drawing tools available for a direct switch.
 export function DrawingFlyout({ label, heading, icon, active, collapsed, disabled, quickAction, children }: DrawingFlyoutProps) {
-  const [open, setOpen] = React.useState(false);
+  const id = React.useId();
+  const menus = React.useContext(DrawingMenus);
+  const open = menus?.current === id;
+  const select = menus?.select;
+  const setOpen = React.useCallback((next: boolean) => {
+    // A previous surface may finish closing after its neighbour opens.
+    select?.(current => next ? id : current === id ? null : current);
+  }, [id, select]);
   useLayoutEffect(() => {
-    if (collapsed || disabled) setOpen(false);
-  }, [collapsed, disabled]);
+    if (open && (collapsed || disabled)) setOpen(false);
+  }, [open, collapsed, disabled, setOpen]);
   return (
     <div className={`alphatrade-chart-tool-group replay-flyout ${quickAction ? 'replay-split' : ''}`}>
-      <GlassMenu modal={false} tempo="default" open={open} onOpenChange={setOpen}>
-        <GlassMenuTrigger className={`alphatrade-chart-tool replay-flyout-button ${active ? 'is-active' : ''}`}
-          aria-label={label} title={label} disabled={disabled}>
-          {icon}
-          <ChevronRight className="replay-flyout-chevron" size={9} strokeWidth={2} aria-hidden />
-        </GlassMenuTrigger>
+      <GlassMenu modal={false} tempo="quick" open={open} onOpenChange={setOpen}>
+        <DrawingTrigger label={label} icon={icon} active={active} disabled={disabled} open={open} />
         <GlassMenuContent side="right" align="start" sideOffset={14} data-chart-overlay-menu=""
           aria-label={heading} className="replay-options replay-drawing-menu !z-[805]">
           <GlassMenuGroup>

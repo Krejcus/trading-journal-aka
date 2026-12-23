@@ -1,3 +1,7 @@
+import { ReplayMacControl } from './ReplayMacControl';
+import { replayProfile } from '../services/replayProfile';
+import { macCopies } from '../services/replayTransfer';
+import { isMacCopy } from '../services/replayPersonal';
 import { backtestSessionStats } from '../services/backtestSessionStats';
 import { bindResearchRule, type BacktestResearchBinding } from '../services/backtestResearchCases';
 import { useWorkspaceLibrary } from '../hooks/useWorkspaceLibrary';
@@ -115,20 +119,34 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
 
   // „Načítám…“ jen při prvním načtení (výchozí stav). Obnova po zavření grafu
   // nechá karty stát — graf se do své karty skládá a seznam neproblikne.
+  const request = useRef(0);
   const loadRuns = useCallback(async () => {
+    const generation = ++request.current;
     try {
-      const [nextRuns, copies] = await Promise.all([listBacktestRuns(), listBacktestRunConflictCopies()]);
-      setRuns(nextRuns); setConflictCopies(copies); setError(null);
+      const profile = await replayProfile().catch(() => null);
+      const [history, conflicts, archive] = await Promise.allSettled([
+        listBacktestRuns(), listBacktestRunConflictCopies(), profile ? macCopies(profile.owner) : Promise.resolve([]),
+      ]);
+      if (profile && (await replayProfile())?.owner !== profile.owner) return;
+      if (generation !== request.current) return;
+      const web = history.status === 'fulfilled' ? history.value : [];
+      const local = archive.status === 'fulfilled' ? archive.value : [];
+      const ids = new Set(web.map(r => r.id));
+      setRuns([...web, ...local.filter(r => !ids.has(r.id))].sort((a,b) => b.lastOpenedAt - a.lastOpenedAt));
+      setConflictCopies(conflicts.status === 'fulfilled' ? conflicts.value : []);
+      setError(history.status === 'rejected' ? 'Nepodařilo se načíst webové session. Místní kopie jsou dostupné dál.'
+        : archive.status === 'rejected' ? 'Nepodařilo se načíst kopie z Macu.'
+        : conflicts.status === 'rejected' ? 'Kopie při konfliktu se nepodařilo načíst.' : null);
     }
-    catch (reason) { setError(reason instanceof Error ? reason.message : 'Session se nepodařilo načíst.'); }
-    finally { setLoadingRuns(false); }
+    catch (reason) { if (generation === request.current) setError(reason instanceof Error ? reason.message : 'Session se nepodařilo načíst.'); }
+    finally { if (generation === request.current) setLoadingRuns(false); }
   }, []);
 
   useEffect(() => {
     void loadRuns();
     const refresh = () => void loadRuns();
     window.addEventListener('alphatrade:backtest-run-saved', refresh);
-    return () => window.removeEventListener('alphatrade:backtest-run-saved', refresh);
+    return () => { request.current++; window.removeEventListener('alphatrade:backtest-run-saved', refresh); };
   }, [loadRuns]);
 
   useEffect(() => {
@@ -171,7 +189,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
       const full = await storageService.getTradesWithDataByAccounts(ids, undefined, { strict:true, ...(typeof owner === 'string' ? { expectedOwnerId:owner } : {}) });
       if (full.length === 0) return;
       if (owner !== chartAppearanceUserId()) throw new Error('Uživatel se změnil. Export zrušen.');
-      const out = buildBacktestAiExport(sess, full, runs);
+      const out = buildBacktestAiExport(sess, full, runs.filter(run=>!isMacCopy(run)));
       const stamp = new Date().toISOString().slice(0, 10);
       const namePart = single && sess[0] ? sess[0].name.replace(/[^\w-]+/g, '_') : 'vse';
       downloadJSON(`backtest-${namePart}-${stamp}.json`, out);
@@ -334,6 +352,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
         </div>
       </div>
 
+      {!showCreateForm && <ReplayMacControl refresh={loadRuns}/>}
       {blindReview && onOpenBlindReview && (() => {
         const progress = blindReviewProgress(blindReview);
         return (
@@ -556,7 +575,7 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
                     <div className="flex items-center gap-2">
                       <h3 className="truncate text-[13.5px] font-bold text-[var(--text-primary)]">{run.name}</h3>
                       <span className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-semibold ${status.tone}`}>
-                        <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />{status.label}
+                        <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />{isMacCopy(run) ? 'Z Macu' : status.label}
                       </span>
                     </div>
                     <p className="mt-0.5 truncate text-[11.5px] text-[var(--text-secondary)]">${run.initialCapital.toLocaleString('en-US')} · {run.config.instruments.join(' + ')}</p>
@@ -608,8 +627,10 @@ const BacktestSessionsManager: React.FC<Props> = ({ theme, accounts, trades, onU
                     }}
                     className="bt-session-card__open inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md px-3 text-xs font-semibold text-white transition-[transform,filter] active:scale-[0.98]"
                   ><Play size={13} fill="currentColor" />{run.cursorAt ? 'Pokračovat' : 'Spustit'}</button>
+                  {isMacCopy(run) ? <span className="text-[11px] text-[var(--text-secondary)]">Jen v prohlížeči</span> : <>
                   <button onClick={() => void duplicateRun(run)} disabled={creating} className={iconBtn} title="Duplikovat session" aria-label="Duplikovat session"><Copy size={15} /></button>
                   <button onClick={() => void changeStatus(run, run.status === 'completed' ? 'archived' : 'completed')} className={iconBtn} title={run.status === 'completed' ? 'Archivovat' : 'Dokončit'} aria-label={run.status === 'completed' ? 'Archivovat' : 'Dokončit'}>{run.status === 'completed' ? <Archive size={15} /> : <CheckCircle2 size={15} />}</button>
+                  </>}
                 </footer>
               </article>
             );

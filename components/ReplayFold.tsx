@@ -79,6 +79,12 @@ function followLens(marker: HTMLSpanElement | null) {
   const list = marker?.closest<HTMLElement>('[data-glass-list]');
   const shadow = panel?.querySelector<HTMLElement>(':scope > [data-glass-card-shadow]');
   if (!panel || !list || !shadow) return;
+  // A touch can arrive a frame after the finger first hits the screen. Do not
+  // move another timeframe under it while a short choice menu expands.
+  // At the start of the spring, moving rows can pass over the drawing
+  // rail even when transparent and intercept a rapid click on the next tool.
+  const fixedRows = panel.matches('.replay-drawing-menu')
+    || (panel.matches('.replay-options') && window.matchMedia?.('(any-pointer: coarse)').matches);
   const draw = () => {
     const bounds = shadow.style;
     if (!bounds.inset) return;
@@ -92,12 +98,13 @@ function followLens(marker: HTMLSpanElement | null) {
     const visible = progress * progress * (3 - 2 * progress);
     // Uniform scaling preserves type proportions. Round off the corners in
     // local coordinates so even a tall order form stays inside the lens.
-    const scale = Math.max(.45, Math.min(1, fraction));
+    const scale = fixedRows ? 1 : Math.max(.45, Math.min(1, fraction));
     const radius = (parseFloat(bounds.borderRadius) || 0) / scale;
     const style = list.style;
     style.setProperty('--replay-size', String(scale));
-    style.setProperty('--replay-shift', (left - right) / 2 + 'px ' + (top - bottom) / 2 + 'px');
-    style.setProperty('--replay-mask', 'inset(0 round ' + radius + 'px)');
+    style.setProperty('--replay-shift', fixedRows ? '0 0' : (left - right) / 2 + 'px ' + (top - bottom) / 2 + 'px');
+    const inset = fixedRows ? [top, right, bottom, left].map(n => Math.max(0, n) + 'px').join(' ') : '0';
+    style.setProperty('--replay-mask', 'inset(' + inset + ' round ' + radius + 'px)');
     style.setProperty('--replay-reveal', String(visible));
   };
   const observer = new MutationObserver(draw);
