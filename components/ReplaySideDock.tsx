@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { GlassCounter, GlassTabs } from './at-glass/glassUi';
 import type { BacktestClosedTrade } from '../services/backtestTypes';
+import { blurAfterClick } from '../services/blurAfterClick';
 import { replaySessionStats } from '../services/replaySessionStats';
 import { formatUsd } from './LiveOrderTicket';
 
@@ -32,7 +33,7 @@ export function ReplaySideDock({ tab, onTab, onClose, trades, planned, children,
   return (
     <div className="replay-side" data-leaving={leaving ? '' : undefined} data-open={tab ? '' : undefined} data-tab={tab ?? undefined} inert={!tab}>
       <div className="replay-side-body">
-        {tab && <div className="replay-side-head">
+        {tab && <div className="replay-side-head" onClickCapture={blurAfterClick}>
           <GlassTabs aria-label="Panel" size="sm" highlightClassName="bg-white dark:bg-[#3b4157]" value={tab} onValueChange={onTab} className="min-w-0 flex-1 [&>*]:flex-1"
             options={[
               { value: 'astra', label: 'Astra' },

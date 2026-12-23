@@ -2984,7 +2984,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   useEffect(() => {
     if (replay.phase !== 'active') return;
     const handleReplayKey = (event: KeyboardEvent) => {
-      if (replayInteractionPausedRef.current) return;
+      // Šipku už mohl použít přepínač (timeframy, záložky panelu), pak nepatří replayi.
+      if (replayInteractionPausedRef.current || event.defaultPrevented) return;
       // `instanceof Element` není zbytečné: cílem může být i window (událost
       // poslaná programově), a ten `closest` nemá — výjimka by zkratku shodila.
       const target = event.target;
@@ -3701,6 +3702,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           onSettings={() => activeControl?.openChartSettings()}
           mentor={backtestSession.mentor}
           end={toolbarFixedEnd}
+          status={status}
         /> : <>
         <div className={`relative z-[120] flex h-full items-center gap-2 pl-2 pr-1 min-w-0 ${toolbarSurface}`}>
           <img

@@ -1337,8 +1337,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     setMentorOpen(tab === 'astra');
     patchNotesUi({ journal: tab === 'trades', plan: tab === 'plan' });
     setSessionInfoOpen(tab === 'session');
-    setTicketOpen(tab === 'trade');
-  }, [patchNotesUi, setTicketOpen]);
+    setTicketOpenState(tab === 'trade'); // záložky nepřepisují uloženou volbu objednávky
+  }, [patchNotesUi]);
   // Záložku otevře i tlačítko dole, zkratka nebo klik do grafu: ostatní se tím zavřou.
   const sideBefore = useRef(sideOpen);
   useLayoutEffect(() => {

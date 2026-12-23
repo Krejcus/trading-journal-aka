@@ -1719,7 +1719,8 @@ export const AlphaTradeDrawingToolbar: React.FC<{
     const host = favoritesHost;
     if (event.button !== 0 || !favoritesToolbarRef.current || !host) return;
     event.preventDefault();
-    event.stopPropagation();
+    // Stisk na ikoně musí dál doputovat k oknu, jinak by nezavřel otevřené nabídky kreslení.
+    if (event.currentTarget.classList.contains('alphatrade-chart-favorites-grip')) event.stopPropagation();
     const rect = favoritesToolbarRef.current.getBoundingClientRect();
     const offsetX = event.clientX - rect.left;
     const offsetY = event.clientY - rect.top;

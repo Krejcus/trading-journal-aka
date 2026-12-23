@@ -5,6 +5,7 @@ import {
   Camera, ChevronDown, ChevronLeft, Download, Flag, FolderOpen, History, Keyboard, Layers, Maximize2, Minimize2,
   MoveRight, Paintbrush, Redo2, RotateCcw, Save, Search, Settings2, SquareFunction, Star, Undo2, Upload,
 } from 'lucide-react';
+import { blurAfterClick } from '../services/blurAfterClick';
 import './replayTopBar.css';
 import type { IndicatorController } from '@getcandlekit/charts/react';
 import {
@@ -216,6 +217,21 @@ export interface ReplayTopBarProps {
   mentor?: { open: boolean; toggle: () => void };
   /** Přepínač motivu a případné připnuté kresby Astry. */
   end?: ReactNode;
+  /** Hlášky grafu (Go To, chyba načtení dat…); ukážou se na chvíli pod lištou. */
+  status: string;
+}
+
+function StatusNote({ status }: { status: string }) {
+  const first = useRef(status);
+  const [shown, setShown] = useState<string | null>(null);
+  useEffect(() => {
+    if (status === first.current) return;
+    first.current = '';
+    setShown(status);
+    const timer = window.setTimeout(() => setShown(null), 5_000);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+  return <div role="status" className="rf-status">{shown && <span key={shown}>{shown}</span>}</div>;
 }
 
 export function ReplayTopBar(props: ReplayTopBarProps) {
@@ -254,7 +270,8 @@ export function ReplayTopBar(props: ReplayTopBarProps) {
 
   const divider = <span aria-hidden="true" className="rf-line" />;
   return (
-    <div ref={row} className="rf-row">
+    <div ref={row} className="rf-row" onClickCapture={blurAfterClick}>
+      <StatusNote status={props.status} />
       <button type="button" className="rf-drop rf-round" onClick={props.onClose} aria-label="Zpět na sessions" title="Zpět na sessions (Esc)"><ChevronLeft /></button>
       <div className="rf-left">
         <GlassMenu modal={false}>

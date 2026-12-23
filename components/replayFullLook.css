@@ -309,3 +309,5 @@
 [data-replay-full] .rf-row button:is(:hover, :focus-visible) > .rf-reveal { max-width: 90px; margin-left: 6px; opacity: 1; }
 [data-replay-full] .rm-docked .rm-log > * { animation: rf-tab-in .28s ease-out backwards; }
 @media (prefers-reduced-motion: reduce) { [data-replay-full] .rm-docked .rm-log > * { animation: none; } [data-replay-full] .rf-row .rf-reveal { transition: none; } }
+[data-replay-full] .rf-status { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 20; pointer-events: none; white-space: nowrap; }
+[data-replay-full] .rf-status > span { display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 650; color: var(--rf-ink); background: var(--rf-glass-over); box-shadow: var(--rf-edge); animation: rf-tab-in .22s ease-out; }
