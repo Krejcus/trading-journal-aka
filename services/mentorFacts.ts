@@ -6,7 +6,8 @@ import { calculateMarketStructure, type MarketCandle, type MarketStructureEvent 
  * Fakta trhu pro mentora v replayi: co se s Filipovým setupem stalo DO KURZORU.
  *
  * Setup (Filip 15. 12.): v okně Londýna nebo NY cena sebere extrém předchozí session
- * (deviace), closem se vrátí zpět, na 1m se změní struktura a cena se vrátí do FVG 5m/15m.
+ * (deviace), closem se vrátí zpět, na 1m se změní struktura a cena se vrátí do FVG 5m/15m,
+ * nebo do 1m FVG z pohybu, který strukturu zlomil (tak Filip opravdu vstupuje: limit na bližší hraně).
  *
  * Čistý výpočet bez modelu a bez stavu. Nikdy nečte svíčku za `cut`, takže stejný kurzor
  * dává vždy stejnou odpověď a mentor nemůže znát budoucnost.
@@ -21,7 +22,11 @@ export interface MentorLevel {
   price: number;
 }
 
-export interface MentorGap { minutes: 5 | 15; from: number; middle: number; closedAt: number; top: number; bottom: number }
+export interface MentorGap {
+  minutes: 1 | 5 | 15; from: number; middle: number; closedAt: number; top: number; bottom: number;
+  /** Třetí svíčka ještě běží: bližší hrana se může posunout. */
+  forming?: boolean;
+}
 
 export interface MentorSetup {
   window: MentorWindow;
@@ -111,8 +116,8 @@ const previousDay = (bars: readonly MentorBar[], count: number) => {
   return extremes(bars, start, end);
 };
 
-/** Uzavřené svíčky vyššího rámce. Rozpracovaná svíčka se nevrací. */
-const closedFrames = (bars: readonly MentorBar[], from: number, count: number, minutes: number): MentorBar[] => {
+/** Svíčky vyššího rámce: uzavřené a zvlášť rozpracovaná, jak vypadá do kurzoru. */
+const framesOf = (bars: readonly MentorBar[], from: number, count: number, minutes: number): { closed: MentorBar[]; open?: MentorBar } => {
   const size = minutes * MINUTE;
   const frames: MentorBar[] = [];
   for (let i = from; i < count; i += 1) {
@@ -122,21 +127,20 @@ const closedFrames = (bars: readonly MentorBar[], from: number, count: number, m
     } else frames.push({ time, open: bar.open, high: bar.high, low: bar.low, close: bar.close });
   }
   const last = frames[frames.length - 1];
-  if (last && bars[count - 1].time + MINUTE < last.time + size) frames.pop();
-  return frames;
+  const open = last && bars[count - 1].time + MINUTE < last.time + size ? frames.pop() : undefined;
+  return { closed: frames, open };
 };
 
-const findGap = (
-  bars: readonly MentorBar[], sweep: number, count: number, long: boolean,
-): { gap: MentorGap; touch?: { time: number } } | null => {
-  let best: { gap: MentorGap; touch?: { time: number } } | null = null;
-  for (const minutes of [5, 15] as const) {
+type FoundGap = { gap: MentorGap; touch?: { time: number } };
+/** Neporušené FVG ve směru obchodu, jejichž prostřední svíčka nekončí před `since`. */
+const gapsSince = (bars: readonly MentorBar[], since: number, count: number, long: boolean, sizes: readonly MentorGap['minutes'][]): FoundGap[] => {
+  const found: FoundGap[] = [];
+  for (const minutes of sizes) {
     const size = minutes * MINUTE;
-    const start = indexFrom(bars, Math.floor(bars[sweep].time / size) * size - 2 * size);
-    const frames = closedFrames(bars, start, count, minutes);
+    const { closed: frames, open } = framesOf(bars, indexFrom(bars, Math.floor(since / size) * size - 2 * size), count, minutes);
     for (let i = 2; i < frames.length; i += 1) {
       const a = frames[i - 2], b = frames[i - 1], c = frames[i];
-      if (b.time + size <= bars[sweep].time || c.time - a.time !== 2 * size) continue;
+      if (b.time + size <= since || c.time - a.time !== 2 * size) continue;
       const top = long ? c.low : a.low, bottom = long ? a.high : c.high;
       if (top - bottom < 4 * TICK) continue;
       const closedAt = c.time + size;
@@ -146,13 +150,41 @@ const findGap = (
       for (let j = indexFrom(bars, closedAt); j < count; j += 1) {
         if (long ? bars[j].low <= top : bars[j].high >= bottom) { touch = { time: bars[j].time }; break; }
       }
-      const gap: MentorGap = { minutes, from: a.time, middle: b.time, closedAt, top, bottom };
-      // Přednost má FVG, do které se cena už vrátila, jinak ta novější.
-      if (!best || (!!touch && !best.touch) || (!!touch === !!best.touch && closedAt > best.gap.closedAt)) best = { gap, touch };
+      found.push({ gap: { minutes, from: a.time, middle: b.time, closedAt, top, bottom }, touch });
     }
+    // Třetí svíčka teprve běží. Bližší hrana je zatím její dosavadní extrém, před první minutou close prostřední svíčky.
+    const a = frames[frames.length - 2], b = frames[frames.length - 1];
+    if (!a || !b || b.time - a.time !== size || b.time + size <= since || (open && open.time !== b.time + size)) continue;
+    const top = long ? Math.min(b.close, open?.low ?? b.close) : a.low, bottom = long ? a.high : Math.max(b.close, open?.high ?? b.close);
+    if (top - bottom >= 8 * TICK) found.push({ gap: { minutes, from: a.time, middle: b.time, closedAt: b.time + 2 * size, top, bottom, forming: true } });
   }
-  return best;
+  return found;
 };
+
+/** 1m FVG platí jen z pohybu od extrému po zlom struktury, jinak by ji mentor viděl skoro pořád. */
+const findGap = (bars: readonly MentorBar[], sweep: number, extreme: number, count: number, long: boolean, shift?: number): FoundGap | null => {
+  const minute = shift === undefined ? [] : gapsSince(bars, bars[extreme].time, count, long, [1]).filter(({ gap }) => gap.middle <= shift + MINUTE);
+  return [...gapsSince(bars, bars[sweep].time, count, long, [5, 15]), ...minute].filter(({ gap }) => !gap.forming)
+    // Přednost má FVG, do které se cena už vrátila, jinak ta novější.
+    .reduce<FoundGap | null>((best, next) => (!best || (!!next.touch && !best.touch)
+      || (!!next.touch === !!best.touch && next.gap.closedAt > best.gap.closedAt) ? next : best), null);
+};
+
+/**
+ * FVG, na kterou míří vstup: cena vstupu je na hraně nebo uvnitř. Rozdělanou FVG uzná jen
+ * čekajícímu limitu, vstup za trh do běžícího pohybu je honění ceny.
+ */
+export function entryGap(bars: readonly MentorBar[], cut: number, order: { side: MentorSide; entry: number; limit?: boolean }, setup?: MentorSetup): FoundGap | null {
+  const count = replayCandleCountAt(bars as MarketCandle[], cut), long = order.side === 'long', near = 4 * TICK;
+  if (count === 0) return null;
+  const since = setup ? setup.extreme.time : bars[count - 1].time - 60 * MINUTE;
+  // Limit tick pod trhem není čekání na hranu, ale skoro vstup za trh.
+  const waits = !!order.limit && (bars[count - 1].close - order.entry) * (long ? 1 : -1) >= near;
+  const edge = ({ gap }: FoundGap) => Math.abs(order.entry - (long ? gap.top : gap.bottom));
+  return gapsSince(bars, since, count, long, [15, 5, 1])
+    .filter(({ gap }) => order.entry >= gap.bottom - near && order.entry <= gap.top + near && (!gap.forming || waits))
+    .sort((a, b) => Number(!!a.gap.forming) - Number(!!b.gap.forming) || edge(a) - edge(b))[0] ?? null;
+}
 
 const readSetup = (
   bars: readonly MentorBar[], window: MentorWindow, level: MentorLevel, side: MentorSide, start: number, end: number, count: number,
@@ -183,7 +215,7 @@ const readSetup = (
   const wanted = long ? 'bullish' : 'bearish', until = bars[count - 1].time;
   const shift = structure.find(event => event.direction === wanted && event.breakTime > bars[extreme].time && event.breakTime <= until);
   if (shift) setup.shift = { time: shift.breakTime, level: shift.price };
-  const found = findGap(bars, sweep, count, long);
+  const found = findGap(bars, sweep, extreme, count, long, shift?.breakTime);
   if (found) { setup.gap = found.gap; setup.touch = found.touch; }
   return setup;
 };

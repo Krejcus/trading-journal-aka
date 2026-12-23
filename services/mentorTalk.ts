@@ -1,15 +1,18 @@
-import { mentorDone, mentorSetupKey, type MentorBar, type MentorFacts, type MentorLevel, type MentorSetup, type MentorSide } from './mentorFacts';
+import { entryGap, mentorDone, mentorSetupKey, type MentorBar, type MentorFacts, type MentorLevel, type MentorSetup, type MentorSide } from './mentorFacts';
 
 /**
  * Co mentor říká a kreslí. Všechno je složené z `mentorFacts`, bez modelu: když tu něco není,
  * mentor to neví a radši se zeptá. Texty jsou prosté řetězce, aby šly uložit do deníku kroků.
  */
-export interface GhostBar { time: number; open: number; close: number; high: number; low: number; label?: string; below?: boolean }
+/** `slot` = kolikátá svíčka za kurzorem, ať scénář drží tvar na každém timeframu. */
+export interface GhostBar { slot: number; open: number; close: number; high: number; low: number; label?: string; below?: boolean }
 /** Kresba mentora. `step` = pořadí v příběhu, kreslí se postupně. */
 export interface InkMark {
   id: string; kind: 'zone' | 'candle' | 'line' | 'gap' | 'ghost';
   from: number; to: number; top: number; bottom: number;
   label?: string; step?: number; ghosts?: GhostBar[]; up?: boolean;
+  /** FVG ve scénáři, `slot` jako u svíček. */
+  ghostGap?: { slot: number; top: number; bottom: number };
 }
 export interface InkStory { from: number; to: number; marks: InkMark[] }
 
@@ -35,7 +38,7 @@ export interface MentorAnswer {
   /** Výsledky obchodů s tímhle důvodem: id obchodu → R. */
   results?: Record<string, number>;
 }
-export interface MentorOrder { id: string; side: MentorSide; entry: number; stop?: number; target?: number }
+export interface MentorOrder { id: string; side: MentorSide; entry: number; stop?: number; target?: number; /** Limit, který při zadání ještě čekal na cenu. */ limit?: boolean }
 
 export const MENTOR_TOPICS: Record<MentorTopic, string> = {
   scenario: 'Vstup u levelu', revenge: 'Vstup hned po ztrátě', 'no-setup': 'Vstup bez deviace', against: 'Vstup proti deviaci',
@@ -130,8 +133,12 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
   const { side, entry, stop, target } = order;
   const long = side === 'long', dir = long ? 1 : -1, S = sideName(side);
   const mine = facts.setups.filter(s => s.side === side && s.window === (facts.window ?? facts.focus?.window));
-  const setup = mine.reduce<MentorSetup | undefined>((best, s) => (!best || mentorDone(s) > mentorDone(best)
+  const best = mine.reduce<MentorSetup | undefined>((best, s) => (!best || mentorDone(s) > mentorDone(best)
     || (mentorDone(s) === mentorDone(best) && s.sweep.time > best.sweep.time) ? s : best), undefined);
+  // Limit na hraně FVG už na návrat čeká, takže poslední krok plní sám vstup.
+  const aim = entryGap(bars, facts.time, order, best);
+  const setup = best && aim ? { ...best, gap: aim.gap, touch: aim.touch ?? { time: facts.time } } : best;
+  const aimed = aim && `${order.limit ? 'Limit' : 'Vstup'} ${Math.abs(entry - (long ? aim.gap.top : aim.gap.bottom)) <= 1 ? 'na hraně' : 'v'} ${aim.gap.minutes}m FVG`;
   const opposite = setup ? undefined : facts.focus && facts.focus.side !== side ? facts.focus : undefined;
   const done = setup ? mentorDone(setup) : 0;
   const stopShort = !!setup && stop !== undefined && (long ? stop >= setup.extreme.price : stop <= setup.extreme.price);
@@ -143,10 +150,11 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
         : !setup.back || !setup.shift ? `Předčasný ${S}`
           : done < 5 ? `${upper(S)} dává smysl, ale je brzy` : `Validní ${S}`;
   const lead = opposite ? `Deviace ${opposite.level.name} ukazuje na ${sideName(opposite.side)}. Tenhle vstup jde proti ní.`
-    : !setup ? facts.window ? 'V tomhle okně zatím nikdo nesebral level, od kterého by šel tvůj setup.' : 'Jsi mimo okno Londýna i New Yorku a žádný setup neběží.'
+    : !setup ? facts.window ? `${aimed ? `${aimed} sedí, ale v` : 'V'} tomhle okně zatím nikdo nesebral level, od kterého by šel tvůj setup.` : 'Jsi mimo okno Londýna i New Yorku a žádný setup neběží.'
       : `${upper(setup.level.name)} sebrali o ${mentorPoints(setup.extreme.depth)}${!setup.back ? ', ale cena se closem ještě nevrátila zpět.'
-        : !setup.shift ? ' a cena je zpět, struktura na 1m se ale ještě nezměnila.'
-          : done < 5 ? ` a struktura se změnila. Chybí ${setup.gap ? 'návrat do FVG' : 'FVG'}.` : ' a struktura se změnila. Všechny kroky máš za sebou.'}`;
+        : !setup.shift ? `${aimed ? ` a ${aimed[0].toLowerCase()}${aimed.slice(1)} sedí` : ' a cena je zpět'}, struktura na 1m se ale ještě nezměnila.`
+          : done < 5 ? ` a struktura se změnila. Chybí ${setup.gap ? 'návrat do FVG' : 'FVG'}.` : aim?.gap.forming ? ` a struktura se změnila. ${aim.gap.minutes}m FVG se právě tvoří a limit v ní už čeká na návrat.`
+            : order.limit && !aim?.touch ? ' a struktura se změnila. Limit ve FVG čeká na návrat, přesně jak vstupuješ.' : ' a struktura se změnila. Všechny kroky máš za sebou.'}`;
 
   const ahead = facts.levels.filter(l => (l.price - entry) * dir > 2).sort((a, b) => (a.price - b.price) * dir);
   const near = ahead[0];
@@ -192,7 +200,9 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
     const price = setup.extreme.price - dir;
     story.marks.push({ id: 'stop', kind: 'line', from: setup.extreme.time + 3 * 60, to: facts.time, top: price, bottom: price, label: 'SL patří sem', step: last });
   }
+  if (aim && aimed) for (const mark of story.marks) if (mark.id === 'gap') mark.label = `4 ${order.limit ? 'limit' : 'vstup'} v ${aim.gap.minutes}m FVG`;
   const steps = setup ? setupSteps(setup, clock) : undefined;
+  if (steps && aim && aimed) steps[3] = { ...steps[3], label: aimed, at: aim.gap.forming ? 'vzniká' : aim.touch ? steps[3].at : 'čeká' };
   if (steps) steps.push({ label: 'SL za extrémem deviace', ok: stop !== undefined && !stopShort, at: 'ano', step: stopShort ? last : undefined });
   return withRecall({
     ...story, id: `entry:${order.id}`, orderId: order.id, time: facts.time, price: entry, side, topic, title, lead, steps, question, quick, plan,
@@ -200,23 +210,30 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
   }, answers);
 }
 
-/** Level je blízko: obrysové svíčky ukazují, co musí cena udělat, aby byl vstup validní. Kreslí se až za kurzor `now`. */
+/** Průběh scénáře v jednotkách tempa, `+` = ve směru obchodu: open, close, knot ve směru, knot proti. */
+const scenarioPath = (start: number, level: string, side: MentorSide): [number, number, number, number, string?, boolean?][] => {
+  const over = side === 'long' ? 'nad' : 'pod';
+  return [
+    [start, start * 0.62, 1.4, 1], [start * 0.62, start * 0.72, 1.8, 1.6], [start * 0.72, start * 0.3, 0.8, 1.3], [start * 0.3, -1.5, 1.1, 1.6],
+    [-1.5, -6.5, 1.2, 4.6, `1 sebrat ${level}`, true], [-6.5, -3.4, 1.6, 2.4], [-3.4, 3.2, 1.3, 0.9, `2 close zpět ${over}`, true], [3.2, 1.8, 1.8, 2],
+    // Velká svíčka nechá mezi osmou a desátou FVG 5 až 12.
+    [1.8, 14.2, 1.2, 0.7, '3 struktura'], [14.2, 17.4, 2.1, 2.2], [17.4, 14.6, 1.7, 1.4], [14.6, 11, 0.9, 1.6, '4 zpět do FVG', true],
+    [11, 13.2, 1.1, 2.6], [13.2, 21, 1.4, 0.7, `teprve teď ${sideName(side)}`],
+  ];
+};
+
+/** Level je blízko: mentor nakreslí, co musí cena udělat, aby byl vstup validní. Kreslí se až za kurzor `now`. */
 export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[], now = facts.time): MentorNote | null {
   if (!facts.next) return null;
   const { level, side, distance } = facts.next;
   const long = side === 'long', dir = long ? 1 : -1, zero = level.price;
   // Velikost svíček podle tempa trhu, ať scénář není miniatura ani přes půl grafu.
-  const k = Math.max(0.5, facts.pace / 8), P = distance / k;
-  const path: [open: number, close: number, label?: string, tail?: boolean][] = [
-    [P, P * 0.55], [P * 0.55, P * 0.2], [P * 0.2, -4], [-4, -8, `1 sebrat ${level.name}`, true], [-8, -5],
-    [-5, 3, `2 close zpět ${long ? 'nad' : 'pod'}`, true], [3, 12], [12, 21, '3 struktura'], [21, 17], [17, 10, '4 zpět do FVG', true],
-    [10, 18, `teprve teď ${sideName(side)}`],
-  ];
-  const ghosts = path.map(([o, c, label, tail], i): GhostBar => {
-    const open = zero + dir * o * k, close = zero + dir * c * k, wick = 1.6 * k, long3 = i === 3 ? 4 * k : wick;
+  const k = Math.max(0.5, facts.pace / 8), at = (units: number) => zero + dir * units * k;
+  const ghosts = scenarioPath(distance / k, level.name, side).map(([o, c, ahead, against, label, tail], i): GhostBar => {
+    const open = at(o), close = at(c);
     return {
-      time: now + (i + 1) * 60, open, close, label, below: label ? (long ? !!tail : !tail) : undefined,
-      high: Math.max(open, close) + (long ? wick : long3), low: Math.min(open, close) - (long ? long3 : wick),
+      slot: i + 1, open, close, label, below: label ? (long ? !!tail : !tail) : undefined,
+      high: Math.max(open, close) + (long ? ahead : against) * k, low: Math.min(open, close) - (long ? against : ahead) * k,
     };
   });
   return withRecall({
@@ -224,10 +241,11 @@ export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[
     title: `${upper(level.name)} je blízko`,
     lead: `Zbývá ${mentorPoints(distance)}. Nakreslila jsem, co bych potřebovala vidět, než vstoupíš do ${long ? 'longu' : 'shortu'}. Není to předpověď.`,
     question: 'Čekáš na totéž, nebo bys vstoupil jinak?', quick: ['Přesně na tohle čekám', 'Vstoupím už po close zpět'], asks: true,
-    from: now - 16 * 60, to: now + 17 * 60,
+    from: now - 16 * 60, to: now + 19 * 60,
     marks: [
-      { id: 'level', kind: 'line', from: now - 14 * 60, to: now + 16 * 60, top: zero, bottom: zero, label: level.name },
-      { id: 'ghost', kind: 'ghost', from: now + 60, to: now + 12 * 60, top: Math.max(...ghosts.map(g => g.high)), bottom: Math.min(...ghosts.map(g => g.low)), ghosts, up: long },
+      { id: 'level', kind: 'line', from: now - 14 * 60, to: now + 17 * 60, top: zero, bottom: zero, label: level.name },
+      { id: 'ghost', kind: 'ghost', from: now, to: now + 16 * 60, top: Math.max(...ghosts.map(g => g.high)), bottom: Math.min(...ghosts.map(g => g.low)), ghosts, up: long,
+        ghostGap: { slot: 8, top: Math.max(at(5), at(12)), bottom: Math.min(at(5), at(12)) } },
     ],
   }, answers);
 }
@@ -258,7 +276,7 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
     }
     if (setup.back && !old.back) say('back', 'Close zpět', `Close zpět přes ${setup.level.name} v ${clock(setup.back.time)}. Deviace byla ${mentorPoints(setup.extreme.depth)}. ${setup.shift ? 'Struktura už se změnila, hlídám FVG.' : 'Teď struktura a FVG.'}`);
     if (setup.shift && !old.shift) say('shift', 'Změna struktury', `Close přes swing ${mentorPrice(setup.shift.level)} v ${clock(setup.shift.time)}. ${setup.touch ? '' : setup.gap ? 'Chybí návrat do FVG.' : 'Teď hledám FVG.'}`.trim());
-    if (setup.gap && !old.gap) say('gap', 'FVG', `Na ${setup.gap.minutes}m vznikla FVG ${mentorPrice(setup.gap.bottom)} až ${mentorPrice(setup.gap.top)}. Vstup teď by byl honění ceny, čekej na návrat.`);
+    if (setup.gap && !old.gap) say('gap', 'FVG', `Na ${setup.gap.minutes}m vznikla FVG ${mentorPrice(setup.gap.bottom)} až ${mentorPrice(setup.gap.top)}. Za trh by to teď bylo honění ceny, limit na ${setup.side === 'long' ? 'horní' : 'spodní'} hranu dává smysl.`);
     if (mentorDone(setup) === 5 && mentorDone(old) < 5) say('done', 'Setup je kompletní', `Všech pět kroků pro ${side} od ${setup.level.name} je splněných. Rozhodnutí je tvoje.`, 'setup je kompletní');
   }
   return events;

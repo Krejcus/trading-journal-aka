@@ -82,6 +82,18 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: mentor zná vstup limitem na hranu 1m FVG, scénář svíčkami nebo šipkou
+
+- Filip: mentor se ptal, proč nečeká na FVG, i když dával limit na hranu FVG, kterou právě tvořila svíčka. Mentor znal
+  jen uzavřené 5m/15m FVG. Všech 154 jeho replay vstupů s rozpoznaným `fvg_edge` je přitom na bližší hraně **1m** FVG.
+- `entryGap` (`services/mentorFacts.ts`) páruje cenu vstupu s FVG 1m/5m/15m. Limit na hraně plní poslední krok setupu.
+  FVG, jejíž třetí svíčka ještě běží, uzná jen čekajícímu limitu aspoň 1 bod od trhu; vstup za trh je dál honění ceny.
+  Do faktů trhu se 1m FVG počítá jen z pohybu od extrému po zlom struktury.
+- Scénář u levelu kreslí plné svíčky v barvách grafu za tečkovanou čárou „scénář, ne data“, nebo jen šipku
+  (panel mentora → Scénář šipkou). Svíčky mají pořadí (`slot`) místo času, takže sedí i na 5m.
+- Písmo se vybírá: lišta ve zkušební stránce (`tests/qa/mentorPick.css`, `tests/qa/fonts`). Po výběru přesunout jedno
+  do `components/fonts` a lištu smazat.
+
 ### 2026-12-23 — Claude: nový mentor ve skutečném replayi (za přepínačem, výchozí vypnuto)
 
 - **Workspace → Nový mentor** (`services/mentorLook.ts`), jen s novým vzhledem replaye a od 1024 px. Vypnutý nechává

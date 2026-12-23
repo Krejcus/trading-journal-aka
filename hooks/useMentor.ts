@@ -172,7 +172,7 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
       const loss = runtime.closedTrades.findLast(t => t.pnl < 0 && t.exitTime <= cursor);
       const note = entryNote({
         facts: now, bars: live.current.bars, clock, answers: live.current.answers, lossAt: loss?.exitTime,
-        order: { id: order.id, side: order.side === 'buy' ? 'long' : 'short', entry, stop: order.stopLoss, target: order.takeProfit },
+        order: { id: order.id, side: order.side === 'buy' ? 'long' : 'short', entry, stop: order.stopLoss, target: order.takeProfit, limit: order.type === 'limit' && order.status !== 'filled' },
       });
       add([{ id: `note:${note.id}`, kind: 'note', time: cursor, at: Date.now(), note }]);
       openNote(note, cursor);

@@ -6,7 +6,7 @@
 .mentor-ink { --ink: #2748b8; --ink-edge: #fff; --ink-on: #fff; --ink-wash: rgba(39,72,184,.12); --card: #fff; --card-ink: #131a2e; --card-dim: #55607a; --card-line: rgba(15,23,42,.12); --good: #047857; --bad: #be123c; }
 .mentor-ink[data-dark] { --ink: #ffe6bd; --ink-edge: #0a0f20; --ink-on: #241a08; --ink-wash: rgba(255,230,189,.16); --card: #151c31; --card-ink: #f4f1ea; --card-dim: #a9b1c6; --card-line: rgba(255,255,255,.1); --good: #3ddbb0; --bad: #ff7d92; }
 
-.ink-word { font: 600 16px/1 'Shantell Sans', 'Segoe Print', cursive; fill: var(--ink); paint-order: stroke; stroke: var(--ink-edge); stroke-width: 5px; stroke-linejoin: round; }
+.ink-word { font: var(--ink-font, 600 16px/1 'Shantell Sans', 'Segoe Print', cursive); fill: var(--ink); paint-order: stroke; stroke: var(--ink-edge); stroke-width: 5px; stroke-linejoin: round; }
 .ink-veil { position: absolute; inset: 0 auto 28px 0; background: linear-gradient(90deg, rgba(248,250,255,.78) calc(100% - 90px), transparent); }
 .mentor-veil-box[data-dark] .ink-veil { background: linear-gradient(90deg, rgba(8,12,26,.74) calc(100% - 90px), transparent); }
 .ink-name { position: absolute; left: 18px; top: 17px; padding: 3px 9px; border-radius: 4px 11px 11px; font: 600 13px/18px Inter, system-ui, sans-serif; white-space: nowrap; color: var(--ink-on); background: var(--ink); }

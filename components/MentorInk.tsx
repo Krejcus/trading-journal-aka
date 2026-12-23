@@ -5,6 +5,7 @@ import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
+import { useMentorArrow } from '../services/mentorLook';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
 import './mentor.css';
 
@@ -28,6 +29,11 @@ const smooth = (p: P[]) => {
   const e = p[p.length - 1];
   return `${d}L${f(e.x)} ${f(e.y)}`;
 };
+/** Hladká čára, která opravdu projde všemi body (Catmull-Rom). */
+const through = (p: P[]) => p.slice(1).reduce((d, b, i) => {
+  const a = p[i], before = p[i - 1] ?? a, after = p[i + 2] ?? b;
+  return `${d}C${f(a.x + (b.x - before.x) / 6)} ${f(a.y + (b.y - before.y) / 6)} ${f(b.x - (after.x - a.x) / 6)} ${f(b.y - (after.y - a.y) / 6)} ${f(b.x)} ${f(b.y)}`;
+}, `M${f(p[0].x)} ${f(p[0].y)}`);
 /** Kroužek, který se na konci kousek překryje, jako když ho nakreslí ruka. */
 const loop = (c: P, rx: number, ry: number, seed: string) => {
   const r = rnd(seed), out: P[] = [], a0 = -1.1 - r() * 0.5;
@@ -83,6 +89,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   const [view, setView] = useState({ W: 0, H: 0, x: 0, y: 0, key: '' });
   const still = useReducedMotion();
   const { shown, note } = mentor;
+  const arrow = useMentorArrow();
   const marks = shown?.marks ?? NONE;
   const latest = useRef({ marks, shown });
   latest.current = { marks, shown };
@@ -136,7 +143,9 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     const chart = api.controller.getChart(), bars = api.controller.getBars(), scale = chart.timeScale(), width = scale.width();
     const project = projector(api, frame), card = shown.note && width > 620 ? left + CARD_W + 30 : 0;
     const seen = shown.marks.filter(m => m.kind !== 'line').flatMap(m => [project(m.from, m.top), project(m.to, m.bottom)]);
-    if (seen.every(p => p && p.x > card && p.x < width - 20)) { refresh.current(); return; }
+    const spacing = scale.options().barSpacing, ghosts = shown.marks.find(m => m.ghosts), ghost0 = ghosts && project(ghosts.from, ghosts.top);
+    const fits = !ghosts || (!!ghost0 && ghost0.x + (ghosts.ghosts!.length + 3) * spacing < width - 20);
+    if (fits && seen.every(p => p && p.x > card && p.x < width - 20)) { refresh.current(); return; }
     const lastTime = (bars.at(-1)?.ts ?? 0) / 1000, step = timeframeMinutes(frame) * 60;
     const index = (time: number) => {
       const bucket = timeframeBucketStart(time, frame);
@@ -144,7 +153,8 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       const found = bars.findIndex(bar => bar.ts / 1000 >= bucket);
       return found < 0 ? bars.length - 1 : found;
     };
-    const from = index(shown.from), to = Math.max(index(shown.to), from + 24), share = Math.min(0.55, card / width);
+    const after = ghosts ? index(ghosts.from) + ghosts.ghosts!.length + 5 : 0;
+    const from = index(shown.from), to = Math.max(index(shown.to), from + 24, after), share = Math.min(0.55, card / width);
     scale.setVisibleLogicalRange({ from: from - ((to - from) * share) / (1 - share), to });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při novém příběhu, ne při každém pohybu grafu
   }, [api, frame, shown?.key, wide]);
@@ -160,7 +170,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     return () => timers.forEach(window.clearTimeout);
   }, [shown?.key, count, still]);
 
-  const drawing = marks.length && W ? draw({ project: projector(api, frame), api, mentor, marks, at, count, W, H, left, top, compact, frame, still: !!still }) : null;
+  const drawing = marks.length && W ? draw({ project: projector(api, frame), api, mentor, marks, at, count, W, H, left, top, compact, frame, still: !!still, arrow }) : null;
   return (
     <>
       <div className="mentor-veil-box" data-snapshot-hide="" data-dark={dark || undefined} aria-hidden>
@@ -194,9 +204,9 @@ const NONE: InkMark[] = [];
 
 interface Scene {
   project: Project; api: ChartViewApi; mentor: MentorApi; marks: InkMark[]; at: number; count: number;
-  W: number; H: number; left: number; top: number; compact: boolean; frame: MarketTimeframe; still: boolean;
+  W: number; H: number; left: number; top: number; compact: boolean; frame: MarketTimeframe; still: boolean; arrow: boolean;
 }
-function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still }: Scene) {
+function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still, arrow }: Scene) {
   const { note, shown: story, focus } = mentor;
   const dimOf = (m: InkMark) => focus !== null && m.step !== undefined && m.step !== focus;
   // Popisky hledají volné místo: skórují se překryvy se svíčkami, štítky příkazů, kartou i mezi sebou.
@@ -210,8 +220,9 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
   // Vpravo u ceny sedí štítky příkazů.
   if (note?.ladder) for (const price of [note.ladder.entry, note.ladder.stop, note.ladder.target]) {
     const p = price === undefined ? null : project(since, price);
-    if (p) taken.push({ x: W - 218, y: p.y - 15, w: 218, h: 30 });
+    if (p) taken.push({ x: W - 218, y: p.y - 15, w: 218, h: 30 }, { x: 0, y: p.y - 1, w: W, h: 2 });
   }
+  const plan = marks.find(m => m.ghosts), planned = plan ? (project(plan.from, plan.top)?.x ?? 0) + (plan.ghosts!.length + 3) * api.controller.getChart().timeScale().options().barSpacing : 0;
   type Spot = { x: number; y: number; anchor: 'start' | 'middle' | 'end' };
   const spot = (s: string, opts: Spot[]): Spot => {
     const w = textW(s);
@@ -254,7 +265,8 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y), w = Math.max(14, Math.abs(b.x - a.x)), hh = Math.max(4, Math.abs(b.y - a.y));
         const hatch: string[] = [];
         for (let k = 10; k < w + hh; k += 13) hatch.push(`M${f(x + Math.min(k, w))} ${f(y + Math.max(0, k - w))}L${f(x + Math.max(0, k - hh))} ${f(y + Math.min(k, hh))}`);
-        const p = m.label ? spot(m.label, [{ x: x + w - 6, y: y + hh - 9, anchor: 'end' }, { x: x + w - 6, y: y + hh + 19, anchor: 'end' }, { x: x + 6, y: y + 20, anchor: 'start' }, { x: x + 6, y: y - 8, anchor: 'start' }, { x: x + 6, y: y + hh + 19, anchor: 'start' }]) : null;
+        const p = m.label ? spot(m.label, [{ x: x + w - 6, y: y + hh - 9, anchor: 'end' }, { x: x + w - 6, y: y + hh + 19, anchor: 'end' }, { x: x + 6, y: y + 20, anchor: 'start' }, { x: x + 6, y: y - 8, anchor: 'start' }, { x: x + 6, y: y + hh + 19, anchor: 'start' },
+          { x: x + w + 8, y: y + hh + 34, anchor: 'middle' }, { x: x + w + 8, y: y + hh + 56, anchor: 'middle' }, { x: x + w + 8, y: y - 30, anchor: 'middle' }, { x: x + w + 8, y: y - 56, anchor: 'middle' }]) : null;
         drawn.push(
           <g key={key}>
             <motion.path d={hatch.join('')} stroke="var(--ink)" strokeWidth={1} initial={{ opacity: 0 }} animate={{ opacity: dim ? 0.06 : 0.26 }} transition={{ delay: 0.3 }} />
@@ -263,7 +275,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
           </g>);
         if (m.step === Math.min(at, count) || !m.step) pen = { x: x + w, y: y + hh };
       } else if (m.kind === 'line') {
-        const x1 = Math.max(note && !compact ? left + CARD_W + 26 : left + 8, Math.min(a.x, b.x)), x2 = Math.min(W - 12, Math.max(a.x, b.x));
+        const x1 = Math.max(note && !compact ? left + CARD_W + 26 : left + 8, Math.min(a.x, b.x)), x2 = Math.min(W - 12, Math.max(a.x, b.x, planned));
         if (x2 - x1 < 20) continue;
         const p = m.label ? spot(m.label, [{ x: x1 + 2, y: a.y - 8, anchor: 'start' }, { x: x1 + 2, y: a.y + 20, anchor: 'start' }, { x: x2 - 2, y: a.y + 20, anchor: 'end' }, { x: x2 - 2, y: a.y - 8, anchor: 'end' }, { x: x2 - 2, y: a.y + 42, anchor: 'end' }, { x: x1 - 8, y: a.y + 5, anchor: 'end' }]) : null;
         drawn.push(<g key={key}><Stroke d={line({ x: x1, y: a.y }, { x: x2, y: a.y }, m.id)} dim={dim} w={1.8} />{p && <Word {...p} delay={0.3} dim={dim}>{m.label!}</Word>}</g>);
@@ -274,32 +286,46 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         drawn.push(<g key={key}><Stroke d={line(dn, up, m.id)} /><Stroke d={head(up, -Math.PI / 2, 8) + head(dn, Math.PI / 2, 8)} delay={0.4} dur={0.2} />{m.label && <Word x={a.x - 12} y={(up.y + dn.y) / 2 + 6} anchor="end" delay={0.45}>{m.label}</Word>}</g>);
         pen = { x: up.x + 4, y: up.y + 6 };
       } else if (m.kind === 'ghost' && m.ghosts) {
-        // Svíčky, které mentor potřebuje vidět. Obrysem, ať je jasné, že to nejsou data.
-        const cw = Math.max(5, Math.abs((project(m.from + timeframeMinutes(frame) * 60, m.top)?.x ?? 0) - a.x) * 0.62);
+        // Co mentor potřebuje vidět: svíčky v barvách grafu, nebo jen šipka. Za kurzorem, takže se s daty nepotkají.
+        const start = timeframeBucketStart(m.from, frame), step = timeframeMinutes(frame) * 60;
+        const lastBar = (bars.at(-1)?.ts ?? 0) / 1000, slot = (n: number, price: number) => project(start + n * step, price);
+        const cw = Math.max(3, Math.abs((slot(2, m.top)?.x ?? 0) - (slot(1, m.top)?.x ?? 0)) * 0.72);
+        const colors = (api.controller.getSeries() as ISeriesApi<'Candlestick'>).options();
         const pts = m.ghosts.flatMap((g, i) => {
-          const o = project(g.time, g.open), c = project(g.time, g.close), hi = project(g.time, g.high), lo = project(g.time, g.low);
-          return o && c && hi && lo ? [{ g, i, x: o.x, top: Math.min(o.y, c.y), bot: Math.max(o.y, c.y), hi: hi.y, lo: lo.y }] : [];
+          const o = slot(g.slot, g.open), c = slot(g.slot, g.close), hi = slot(g.slot, g.high), lo = slot(g.slot, g.low);
+          // Kam už došel replay, tam platí skutečná svíčka.
+          return o && c && hi && lo && start + g.slot * step > lastBar ? [{ g, i, x: o.x, top: Math.min(o.y, c.y), bot: Math.max(o.y, c.y), hi: hi.y, lo: lo.y, close: c.y }] : [];
         });
+        if (!pts.length) continue;
         pts.forEach(q => taken.push({ x: q.x - cw / 2, y: q.hi, w: cw, h: q.lo - q.hi }));
+        const gap = m.ghostGap, g0 = gap && start + gap.slot * step > lastBar ? slot(gap.slot, gap.top) : null, g1 = gap && slot(gap.slot + 5, gap.bottom);
+        if (g0 && g1) taken.push({ x: g0.x, y: g0.y, w: g1.x - g0.x, h: g1.y - g0.y });
+        const a0 = slot(0, m.top), a1 = slot(1, m.top), now = a0 && a1 && start >= lastBar ? (a0.x + a1.x) / 2 : null;
         const e = pts[pts.length - 1], sg = m.up ? -1 : 1;
         const y0 = e ? (m.up ? e.hi - 4 : e.lo + 4) : 0, end = e ? { x: e.x + 26, y: y0 + sg * 52 } : null;
         if (end) taken.push({ x: e.x, y: Math.min(y0, end.y), w: 30, h: 52 });
         const words = pts.filter(q => q.g.label).map(q => ({ q, p: spot(q.g.label!, q === e && end
           ? [{ x: end.x - 4, y: end.y + (m.up ? -10 : 22), anchor: 'middle' }, { x: end.x + 8, y: end.y + (m.up ? -10 : 22), anchor: 'end' }]
-          : q.g.below ? [...(q.i < 5 ? [{ x: q.x + 6, y: q.lo + 21, anchor: 'end' as const }] : [{ x: q.x - 8, y: q.lo + 21, anchor: 'start' as const }]), { x: q.x + 10, y: q.lo + 12, anchor: 'start' }, { x: q.x + 2, y: q.lo + 42, anchor: 'middle' }, { x: q.x - 12, y: q.lo + 8, anchor: 'end' }]
+          : q.g.below ? [...(q.i < 7 ? [{ x: q.x + 6, y: q.lo + 21, anchor: 'end' as const }] : [{ x: q.x - 8, y: q.lo + 21, anchor: 'start' as const }]), { x: q.x + 10, y: q.lo + 12, anchor: 'start' }, { x: q.x + 2, y: q.lo + 42, anchor: 'middle' }, { x: q.x - 12, y: q.lo + 8, anchor: 'end' }]
           : [{ x: q.x, y: q.hi - 11, anchor: 'middle' }, { x: q.x - 10, y: q.top + 6, anchor: 'end' }, { x: q.x - 4, y: q.hi - 8, anchor: 'end' }]) }));
         drawn.push(
           <g key={key}>
-            {pts.map(({ g, i, x, top, bot, hi, lo }) => (
-              <motion.g key={i} initial={still ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 + i * 0.13, duration: 0.2 }}>
-                <path d={`M${f(x)} ${f(hi)}V${f(top)}M${f(x)} ${f(bot)}V${f(lo)}`} stroke="var(--ink)" strokeWidth={1.4} strokeLinecap="round" />
-                <rect x={x - cw / 2} y={top} width={cw} height={Math.max(2, bot - top)} rx={1.5} fill={g.close >= g.open ? 'var(--ink-wash)' : 'transparent'} stroke="var(--ink)" strokeWidth={1.4} strokeDasharray="4 2.5" />
-              </motion.g>
-            ))}
+            {g0 && g1 && <motion.rect x={g0.x} y={g0.y} width={Math.max(0, g1.x - g0.x)} height={Math.max(2, g1.y - g0.y)} fill="var(--ink-wash)" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: still ? 0 : 1.3, duration: 0.3 }} />}
+            {now !== null && <path d={`M${f(now)} ${top + 40}V${H}`} stroke="var(--ink)" strokeWidth={1} strokeDasharray="2 5" opacity={0.45} />}
+            {now !== null && <text x={now + 9} y={top + 52} fontSize={12} fill="var(--ink)" opacity={0.75}>scénář, ne data</text>}
+            {arrow ? <Stroke d={through(end ? [...route(pts), end] : route(pts))} w={2.8} delay={0.2} dur={1.7} /> : pts.map(({ g, i, x, top, bot, hi, lo }) => {
+              const up = g.close >= g.open;
+              return (
+                <motion.g key={i} initial={still ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 + i * 0.11, duration: 0.2 }}>
+                  <path d={`M${f(x)} ${f(hi)}V${f(lo)}`} stroke={up ? colors.wickUpColor : colors.wickDownColor} strokeWidth={1} />
+                  <rect x={x - cw / 2} y={top} width={cw} height={Math.max(1, bot - top)} fill={up ? colors.upColor : colors.downColor} stroke={colors.borderVisible ? up ? colors.borderUpColor : colors.borderDownColor : 'none'} strokeWidth={1} />
+                </motion.g>
+              );
+            })}
             {words.map(({ q, p }) => <Word key={q.g.label} {...p} delay={0.35 + q.i * 0.13}>{q.g.label!}</Word>)}
-            {end && (<><Stroke d={`M${f(e.x + 4)} ${f(y0)}Q${f(e.x + 8)} ${f(y0 + sg * 34)} ${f(end.x)} ${f(end.y)}`} delay={0.35 + pts.length * 0.13} w={2.8} /><Stroke d={head(end, Math.atan2(sg * 18, 18), 12)} delay={0.75 + pts.length * 0.13} dur={0.2} w={2.8} /></>)}
+            {end && (<>{!arrow && <Stroke d={`M${f(e.x + 4)} ${f(y0)}Q${f(e.x + 8)} ${f(y0 + sg * 34)} ${f(end.x)} ${f(end.y)}`} delay={0.35 + pts.length * 0.13} w={2.8} />}<Stroke d={head(end, Math.atan2(sg * 18, 18), 12)} delay={0.75 + pts.length * 0.13} dur={0.2} w={2.8} /></>)}
           </g>);
-        if (pts.length) pen = { x: pts[0].x, y: pts[0].top };
+        pen = { x: pts[0].x, y: pts[0].top };
       }
     }
   }
@@ -308,6 +334,12 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
   const first = note ? Math.min(...marks.filter(m => m.step || m.kind === 'ghost').map(m => project(m.from, m.top)?.x ?? Infinity)) : Infinity;
   return { nodes: drawn, pen, veil: Number.isFinite(first) ? Math.max(0, first - (ghost ? 190 : 46)) : 0 };
 }
+
+/** Trasa šipky přes zlomové body scénáře: špička deviace, struktura, návrat do FVG a konec. */
+const route = (pts: { x: number; hi: number; lo: number; close: number; g: { label?: string; below?: boolean } }[]): P[] =>
+  pts.filter((q, i) => i === 0 || i === pts.length - 1 || q.g.label).map((q, i, all) => ({
+    x: q.x, y: i === 0 || i === all.length - 1 ? q.close : q.g.label?.startsWith('2') ? q.close : q.g.below ? q.lo : q.hi,
+  }));
 
 /** Podpis mentora: kroužek a zaškrtnutí jedním tahem. */
 export function MentorMark({ size = 32 }: { size?: number }) {
@@ -401,7 +433,7 @@ function Ladder({ entry, stop, target, near }: NonNullable<MentorNote['ladder']>
         <u style={{ left: `${pos(0)}%` }} />
         {nearby !== null && <em style={{ left: `${pos(nearby)}%` }} />}
       </div>
-      {near && nearby !== null && <div className="ladder-near"><span style={pos(nearby) > 60 ? { right: `${100 - pos(nearby)}%`, transform: 'translateX(min(40px, 50%))' } : { left: `${pos(nearby)}%`, transform: 'translateX(-50%)' }}>{near.name} {mentorR(nearby)}</span></div>}
+      {near && nearby !== null && <div className="ladder-near"><span style={pos(nearby) > 60 ? { right: `${100 - pos(nearby)}%`, transform: pos(nearby) > 85 ? undefined : 'translateX(min(40px, 50%))' } : { left: `${pos(nearby)}%`, transform: 'translateX(-50%)' }}>{near.name} {mentorR(nearby)}</span></div>}
     </div>
   );
 }

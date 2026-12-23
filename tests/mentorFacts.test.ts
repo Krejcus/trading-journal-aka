@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mentorDone, readMentorFacts, type MentorBar } from '../services/mentorFacts';
+import { entryGap, mentorDone, readMentorFacts, type MentorBar } from '../services/mentorFacts';
 import { entryNote, marketEvents, mentorClock, scenarioNote, type MentorAnswer } from '../services/mentorTalk';
 import { generateDay } from '../mockups/replay-glass/data';
 
@@ -95,6 +95,44 @@ describe('co mentor řekne ke vstupu', () => {
   });
 });
 
+describe('vstup na hranu FVG', () => {
+  // Impuls 101 → 108: první svíčka má high 101, třetí low 106 (FVG 101 až 106).
+  const bar = (i: number, open: number, high: number, low: number, close: number): MentorBar => ({ time: prague(9, 30 + i), open, high, low, close });
+  const impulse = [bar(0, 100, 101, 99, 100.5), bar(1, 100.5, 108.5, 100, 108), bar(2, 108, 110, 106, 109), bar(3, 109, 109.5, 107, 108)];
+  const limit = { side: 'long' as const, entry: 106, limit: true };
+  it('pozná limit na bližší hraně 1m FVG', () => {
+    expect(entryGap(impulse, prague(9, 32), limit)?.gap).toMatchObject({ minutes: 1, top: 106, bottom: 101 });
+    expect(entryGap(impulse, prague(9, 33), limit)?.touch).toBeUndefined();
+  });
+  it('uzná limit i ve chvíli, kdy třetí svíčka FVG teprve vzniká, vstup za trh ne', () => {
+    expect(entryGap(impulse, prague(9, 31), limit)?.gap).toMatchObject({ minutes: 1, forming: true, bottom: 101 });
+    expect(entryGap(impulse, prague(9, 31), { side: 'long', entry: 108 })).toBeNull();
+  });
+  it('vstup mimo FVG a zavřenou FVG neuzná', () => {
+    expect(entryGap(impulse, prague(9, 33), { ...limit, entry: 109 })).toBeNull();
+    expect(entryGap([...impulse, bar(4, 108, 108, 99, 100)], prague(9, 34), limit)).toBeNull();
+  });
+  it('nečte za kurzor', () => {
+    for (let i = 0; i < 4; i += 1) expect(entryGap(impulse, prague(9, 30 + i), limit)).toEqual(entryGap(impulse.slice(0, i + 1), prague(9, 30 + i), limit));
+  });
+  it('po zlomu struktury je limit na hraně podle plánu, ne brzy', () => {
+    let checked = 0;
+    for (let time = prague(9); time < prague(11); time += 60) {
+      const now = facts(time), setup = long(now);
+      if (!setup?.shift) continue;
+      for (let entry = now.price - 0.25; entry > now.price - 40; entry -= 0.25) {
+        const found = entryGap(bars, now.time, { side: 'long', entry, limit: true }, setup);
+        if (!found || found.touch) continue;
+        const card = note(now, { entry, limit: true, stop: setup.extreme.price - 1, target: entry + 100 });
+        expect(card).toMatchObject({ plan: true, title: 'Validní long' });
+        expect(card.steps![3]).toMatchObject({ ok: true, at: found.gap.forming ? 'vzniká' : 'čeká' });
+        checked += 1; break;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+});
+
 describe('události trhu', () => {
   it('každý krok ohlásí právě jednou', () => {
     let before = facts(prague(8, 59));
@@ -110,6 +148,6 @@ describe('události trhu', () => {
   it('scénář se kreslí až za poslední svíčku', () => {
     const now = facts(prague(9));
     const scenario = scenarioNote(now, [])!;
-    expect(scenario.marks.find(m => m.kind === 'ghost')!.ghosts!.every(g => g.time > now.time)).toBe(true);
+    expect(scenario.marks.find(m => m.kind === 'ghost')!.ghosts!.every(g => g.slot > 0)).toBe(true);
   });
 });

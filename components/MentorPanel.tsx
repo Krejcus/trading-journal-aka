@@ -4,7 +4,7 @@ import type { MentorApi } from '../hooks/useMentor';
 import { mentorSteps } from '../services/mentorFacts';
 import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR } from '../services/mentorTalk';
 import type { MentorStep } from '../services/mentorJournal';
-import { setMentorPause, setNewMentor, useMentorPause } from '../services/mentorLook';
+import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentorPause } from '../services/mentorLook';
 import { MentorMark } from './MentorInk';
 
 const STEPS = ['Deviace', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
@@ -13,7 +13,7 @@ const STEPS = ['Deviace', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
 export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean }) {
   const [draft, setDraft] = useState('');
   const [memory, setMemory] = useState(false);
-  const mayPause = useMentorPause();
+  const mayPause = useMentorPause(), arrow = useMentorArrow();
   const log = useRef<HTMLDivElement>(null);
   const { facts, steps, answers, clock } = mentor;
   const count = steps.length;
@@ -57,6 +57,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
         {mentor.saveError && <p role="alert" className="mentor-alert">Deník kroků se nepodařilo uložit. Zkontroluj místo v prohlížeči.</p>}
         <div className="mentor-row">
           <label><input type="checkbox" checked={mayPause} onChange={event => setMentorPause(event.target.checked)} /> Smí zastavit replay</label>
+          <label><input type="checkbox" checked={arrow} onChange={event => setMentorArrow(event.target.checked)} /> Scénář šipkou</label>
           {mentor.shown ? <button type="button" onClick={mentor.closeNote}><EyeOff className="size-3.5" />Skrýt kresby</button>
             : <button type="button" onClick={() => setNewMentor(false)}>Původní Astra</button>}
         </div>
