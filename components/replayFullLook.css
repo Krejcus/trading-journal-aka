@@ -178,7 +178,6 @@
 [data-replay-full] .rf-row .rf-group > button:enabled:hover { background: var(--rf-over); }
 [data-replay-full] .rf-row .rf-group > button[aria-pressed=true] { color: var(--rg-selected-ink); background: var(--rg-selected-fill); box-shadow: var(--rg-selected-rim); }
 [data-replay-full] .rf-row :is(button, [role=button]):focus-visible { outline: 2px solid currentColor; outline-offset: 1px; }
-[data-replay-full]:not(.dark) .rf-drop.rf-leave { color: #fff !important; background: #0f172a !important; }
 [data-replay-full] .rf-row[data-fold]:not([data-fold="0"]) .fold-tpl,
 [data-replay-full] .rf-row[data-fold]:not([data-fold="0"], [data-fold="1"]) .fold-end,
 [data-replay-full] .rf-row[data-fold]:not([data-fold="0"], [data-fold="1"], [data-fold="2"]) .fold-keys,

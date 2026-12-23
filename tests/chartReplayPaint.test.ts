@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { matchesReplayBar, replayAxisBuffer, retainEqualNumbers, sharedRevealedCandles, uniqueStructureEvents } from '../services/chartReplayPaint';
+import { matchesReplayBar, replayAxisBuffer, retainEqualNumbers, seriesReady, sharedRevealedCandles, uniqueStructureEvents } from '../services/chartReplayPaint';
 import { aggregateCandles, updateFairValueGapAccumulator, type FairValueGapAccumulator, type MarketCandle, type MarketStructureEvent, type MarketTimeframe } from '../services/marketDataCalculations';
 import { previousDayCloseAnchor, sessionBreakTimes, updateSessionBreakAccumulator, visibleHighLowAnchors } from '../services/chartSettingsApply';
 
@@ -153,5 +153,15 @@ describe('replay chart append', () => {
     for (const [time, interval] of [[600 + 2 * 86400, 60], [540, 60], [780, 60], [600, 300]]) {
       expect(replayAxisBuffer(first, time, interval, 120)).toEqual(replayAxisBuffer(null, time, interval, 120));
     }
+  });
+
+  it('řada panelu je připravená, jen dokud je v grafu právě ona', () => {
+    const [shown, next] = [[], []];
+    const committed = { current: shown };
+    const ready = seriesReady(committed, shown);
+    expect(ready()).toBe(true);
+    committed.current = next;
+    expect(ready()).toBe(false);
+    expect(seriesReady(committed, next)()).toBe(true);
   });
 });
