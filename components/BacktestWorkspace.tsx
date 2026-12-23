@@ -3,9 +3,12 @@ import {recordChange} from '../services/replayRecord';
 import { useReplayTheme } from './ReplayAppearance';
 import { useReplayGlassStatus } from './at-glass/glassMode';
 import { FoldAnchor, ReplayFold, ReplayFolds, useReplayFolds } from './ReplayFold';
+import { putRecord, type MentorRecord } from '../services/mentorTraining';
 import { ReplaySessionCard, ReplaySideDock, type ReplaySideTab } from './ReplaySideDock';
 import { useReplayFullLook, useReplayWideRow } from '../services/replayFullLook';
 import { ReplayMentor } from './ReplayMentor';
+import { useMentor } from '../hooks/useMentor';
+import { useNewMentor } from '../services/mentorLook';
 import { storeShot } from '../services/replayPersonal';
 import { useReplayAstraDesk } from '../hooks/useReplayAstraDesk';
 import { useReplayStudy } from '../hooks/useReplayStudy';
@@ -38,6 +41,7 @@ import { backtestResearchRecordedAt } from '../services/backtestResearchClock';
 import { type BacktestAnalyticsRefreshCandidate } from '../services/backtestAnalyticsRefresh';
 import { buildBacktestTradeRecalculationUpdates } from '../services/backtestTradeRecalculation';
 import type { BacktestTagSuggestions } from '../services/backtestTagCatalog';
+import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Info, Loader2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { Trade } from '../types';
@@ -199,6 +203,8 @@ interface Props {
     onWorkspaceState?: (state: BacktestWorkspaceState) => void;
   };
 }
+
+const MentorPanel = React.lazy(() => import('./MentorPanel').then(module => ({ default: module.MentorPanel })));
 
 const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRun) => void }> = ({
   run: initialRun,
@@ -732,9 +738,11 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     return () => { disposed = true; controller.abort(); window.clearInterval(timer); };
   }, [analyticsWorker, loading, updateRun]);
 
+  const mentorStep = useRef<((cursor: number | null, playing: boolean) => void) | null>(null);
   const handleReplayChange = useCallback((replay: ChartReplayState) => {
     if (restoringRef.current) return;
     scratchRef.current?.onReplay?.(replay);
+    mentorStep.current?.(replay.cursorTime, replay.playing);
     const currentRuntime = runRef.current.runtimeState;
     const hasExecution = currentRuntime.orders.length || currentRuntime.fills.length || currentRuntime.positions.length || currentRuntime.closedTrades.length;
     if (hasExecution && replay.cursorTime !== null && currentRuntime.replay.cursorTime !== null && replay.cursorTime < currentRuntime.replay.cursorTime) {
@@ -890,6 +898,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const patchNotesUi = useCallback((patch: Partial<BacktestNotesUiState>) => setNotesUi(current => ({ ...current, ...(patch.skip!==undefined?{box:undefined}:{}), ...patch })), []);
   const [notesPrefs, setNotesPrefs] = useState<BacktestNotesPrefs>(readBacktestNotesPrefs);
   const notesPrefsRef = useRef(notesPrefs);
+  const newMentorRef = useRef(false);
   notesPrefsRef.current = notesPrefs;
   const changeNotesPrefs = useCallback((prefs: BacktestNotesPrefs) => { setNotesPrefs(prefs); writeBacktestNotesPrefs(prefs); }, []);
   const addNote = useCallback((note: BacktestNote) => {
@@ -902,6 +911,14 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   }, [updateRun]);
   const removeNote = useCallback((id: string) => {
     updateRun(current => ({ ...current, runtimeState: removeBacktestNote(current.runtimeState, id), updatedAt: Date.now() }));
+  }, [updateRun]);
+
+  const addMentorRecord = useCallback((record: MentorRecord) => {
+    updateRun(current => {
+      const runtime = current.runtimeState, cursor = runtime.replay.cursorTime ?? record.time;
+      const stamped = { ...record, replayed: (runtime.maxRevealedTime ?? cursor) > cursor };
+      return { ...current, runtimeState: { ...runtime, mentor: putRecord(runtime.mentor, stamped) }, updatedAt: Date.now() };
+    });
   }, [updateRun]);
 
   const executeOrder = useCallback((input: {
@@ -937,7 +954,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
       return { ...current, runtimeState: runtime, updatedAt: Date.now() };
     });
     // Důvod vstupu se ptá hned při zadání — u limitu tedy v okamžiku rozhodnutí, ne až při plnění.
-    if (!input.reduceOnly && notesPrefsRef.current.ask) setNotesUi(current => ({ ...current, plan: false, skip: false, entry: { orderId: order.id, late: false } }));
+    // Nový mentor má u vstupu vlastní kartu s otázkou, dvě okna by se překrývala.
+    if (!input.reduceOnly && notesPrefsRef.current.ask && !newMentorRef.current) setNotesUi(current => ({ ...current, plan: false, skip: false, entry: { orderId: order.id, late: false } }));
     return order;
   }, [emitClosedTrades, updateRun]);
 
@@ -1348,8 +1366,15 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     const open = (Object.keys(sideOpen) as ReplaySideTab[]).filter(tab => sideOpen[tab]);
     if (open.length > 1) showSide(open.find(tab => !before[tab]) ?? open[0]);
   });
+  // Nový mentor (přepínač v menu Workspace): vlastní vrstva v grafu a panel místo původní Astry.
+  const newMentor = useNewMentor() && docked;
+  newMentorRef.current = newMentor;
+  const pauseReplay = useRef<(() => void) | null>(null);
+  const openMentorPrep = useCallback(() => showSide('astra'), [showSide]);
+  const mentor = useMentor({ enabled: newMentor, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: openMentorPrep });
+  mentorStep.current = newMentor ? mentor.onStep : null;
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
-  const astra = useReplayAstraDesk({run,bars:mentorBars,owner:getBacktestRunOwnerId(initialRun),study:baseStudy,enabled:!scratch,dark:isDark,chart:mentorChart,
+  const astra = useReplayAstraDesk({run,bars:mentorBars,owner:getBacktestRunOwnerId(initialRun),study:baseStudy,enabled:!scratch && !newMentor,dark:isDark,chart:mentorChart,
     pause:()=>updateRun(current=>({...current,runtimeState:{...current.runtimeState,replay:{...current.runtimeState.replay,playing:false}}})),
     closeMentor:()=>setMentorOpen(false),focus:t=>decisionFocus.current?.(t)});
   const study = astra.draw ? {...baseStudy,draw:astra.draw} : baseStudy;
@@ -1413,9 +1438,11 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     decisionFocus,
     sketchSink: scratch ? undefined : sketchSink,
     mentorChart: scratch ? undefined : mentorChart,
-    mentorInk: scratch ? undefined : study.ink,
-    astraInk: astra.layer,
-    mentorMinuteClosed: scratch ? undefined : study.onSettled,
+    mentorInk: scratch || newMentor ? undefined : study.ink,
+    astraInk: newMentor ? undefined : astra.layer,
+    mentorMinuteClosed: scratch ? undefined : newMentor ? undefined : study.onSettled,
+    pauseReplay: newMentor ? pauseReplay : undefined,
+    guide: newMentor ? mentor : undefined,
     pickDecision:picking ? selected=>{
       const cursor=runRef.current.runtimeState.replay.cursorTime;
       if(cursor===null || selected.time>cursor) return;
@@ -1446,7 +1473,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     registerWorkspaceCheckpoint,
     maxRevealedTime: run.runtimeState.maxRevealedTime,
     mentor: docked ? { open: mentorOpen, toggle: () => setMentorOpen(!mentorOpen) } : undefined,
-    pauseReplayForDialog: picking || mentorOpen || evidenceOpen || (sessionInfoOpen && !docked) || rewindRequest !== null
+    pauseReplayForDialog: picking || (mentorOpen && !newMentor) || evidenceOpen || (sessionInfoOpen && !docked) || rewindRequest !== null
       || notesUi.plan || notesUi.skip || (notesUi.entry !== null && (notesUi.entry.late || notesPrefs.pauseOnEntry)),
     onSaveWorkspace: async () => ({ localSaved: await flush({ cloud: true }), cloudSaved: !personalCopy && !cloudDirtyRef.current && !conflictRef.current }),
     onQuickOrder: ({ drawing, candle, instrument }) => executeQuickOrder(drawing, candle, instrument),
@@ -1511,7 +1538,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         <LiveTradeToasts events={undefined} copierArmed={false} isDark={isDark} extra={toasts} placement={{ left: 68, bottom: 84 }} />
       </>
     ),
-  }), [docked, sideTab, showSide, sessionPlanned, saving, localSaveError, cloudSaveError, cloudConflict, restoring, journalQueueError, analyticsQueueError, analyticsSyncState, journalSyncState, shotError, chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
+  }), [mentor, newMentor, docked, sideTab, showSide, sessionPlanned, saving, localSaveError, cloudSaveError, cloudConflict, restoring, journalQueueError, analyticsQueueError, analyticsSyncState, journalSyncState, shotError, chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
 
   const syntheticTrade = useMemo<Trade>(() => ({
     id: `backtest-${run.id}`,
@@ -1600,7 +1627,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         </section>
       </div>}
       <AlphaTradeChartWorkspace
-        toolbarFixedEnd={<>{astra.toolbar}{themeButton}</>}
+        toolbarFixedEnd={<>{newMentor ? null : astra.toolbar}{themeButton}</>}
         trade={syntheticTrade}
         entryMs={run.startAt}
         exitMs={run.endAt}
@@ -1612,8 +1639,9 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         tradeIndicators={startIndicators}
         embedded={Boolean(scratch)}
       />
-      {astra.surface}
-      {!scratch && <ReplayMentor dock={docked ? sideHost : undefined} orderDockOpen={docked ? sideTab !== null : ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
+      {newMentor ? null : astra.surface}
+      {newMentor && mentorOpen && sideHost && createPortal(<React.Suspense fallback={null}><MentorPanel mentor={mentor} dark={isDark} /></React.Suspense>, sideHost)}
+      {!scratch && !newMentor && <ReplayMentor dock={docked ? sideHost : undefined} orderDockOpen={docked ? sideTab !== null : ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
         study={study}
         readCurrent={readMentorRun} interrupt={interruptMentor}
         mentorChart={mentorChart} sketchSink={sketchSink} point={point} clearPoint={clearMentorPoint} picking={picking}

@@ -1,0 +1,138 @@
+import type { BacktestClosedTrade } from './backtestTypes';
+import type { MentorContext, MentorSide, MentorWatch, MentorWindow } from './mentorFacts';
+import type { MentorAnswer, MentorTopic } from './mentorTalk';
+
+/**
+ * Trénink mentora: co Filip na začátku session označil a proč, co z toho bylo a jak mu to vychází.
+ *
+ * Záznamy leží ve stavu session (`runtimeState.mentor`), takže se ukládají do účtu spolu s backtestem
+ * a nepotřebují vlastní tabulku. Všechno ostatní (statistika, tip, shoda) se z nich jen počítá.
+ */
+export type MentorBias = 'long' | 'short' | 'neutral';
+export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: number; /** Den už byl jednou odkrytý, do statistik nepatří. */ replayed?: boolean } & (
+  | { kind: 'prep'; day: string; session: MentorWindow; bias: MentorBias; watch: MentorWatch[]; market: MentorContext | null;
+      /** Mentorův tip zapsaný dřív, než viděl Filipovu volbu. Prázdný = ještě neměl z čeho tipovat. */
+      guess: string[]; skipped?: boolean }
+  | { kind: 'entry'; orderId: string; side: MentorSide; level: string | null; watch: string | null; tags: string[]; plan: boolean }
+  /** Čeho se cena u hlídaného levelu dočkala do konce okna (0–5 kroků setupu). */
+  | { kind: 'level'; watch: string; level: string; side: MentorSide; tags: string[]; steps: number }
+  | { kind: 'answer'; answer: string; topic: MentorTopic; side: MentorSide; text: string; orderId?: string }
+  | { kind: 'forget'; answer: string }
+);
+export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
+export interface MentorSource { id: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount'>[] }
+
+export const MENTOR_TAGS = ['Likvidita', 'FVG z 15m', 'S trendem', 'Proti trendu', 'VWAP', 'Už tu reagovala'] as const;
+export const OWN_LEVEL = 'Vlastní hladina';
+/** Od kolika příprav smí mentor tipovat a od kolika obchodů smí oponovat výsledky. */
+export const GUESS_AFTER = 15;
+export const OPPOSE_AFTER = 10;
+
+export const prepFor = (records: readonly MentorRecord[] | undefined, day: string, session: MentorWindow, cursor: number): MentorPrep | null => {
+  let found: MentorPrep | null = null;
+  for (const record of records ?? []) {
+    if (record.kind === 'prep' && record.day === day && record.session === session && record.time <= cursor && (!found || record.at >= found.at)) found = record;
+  }
+  return found;
+};
+
+export const putRecord = (records: readonly MentorRecord[] | undefined, record: MentorRecord): MentorRecord[] =>
+  [...(records ?? []).filter(old => old.id !== record.id), record];
+
+/** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil, platí dál. */
+export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
+  records?.filter(record => record.kind === 'answer' || record.kind === 'forget'
+    || (record.time <= target && (record.kind !== 'entry' || keptOrderIds.has(record.orderId))));
+
+export interface MentorResult { n: number; wins: number; r: number }
+export interface MentorHistory {
+  preps: MentorPrep[];
+  levels: Map<string, MentorResult>;
+  tags: Map<string, MentorResult>;
+  /** Kolikrát cena hlídaný level sebrala a kolikrát z něj byl celý setup. */
+  reached: Map<string, { n: number; swept: number; complete: number }>;
+  answers: MentorAnswer[];
+  forgotten: Set<string>;
+}
+
+export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
+  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], forgotten: new Set() };
+  const count = (map: Map<string, MentorResult>, key: string, r: number) => {
+    const old = map.get(key) ?? { n: 0, wins: 0, r: 0 };
+    map.set(key, { n: old.n + 1, wins: old.wins + (r > 0 ? 1 : 0), r: old.r + r });
+  };
+  const answers = new Map<string, MentorAnswer>();
+  for (const source of sources) {
+    const results = new Map<string, { pnl: number; risk: number }>();
+    for (const trade of source.closedTrades ?? []) {
+      if (!trade.positionId) continue;
+      const old = results.get(trade.positionId) ?? { pnl: 0, risk: 0 };
+      results.set(trade.positionId, { pnl: old.pnl + trade.pnl, risk: old.risk + (trade.riskAmount || NaN) });
+    }
+    // Pozice nese id příkazu, který ji otevřel.
+    const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && sum.risk > 0 ? sum.pnl / sum.risk : null; };
+    const preps = new Map<string, MentorPrep>();
+    for (const record of source.mentor ?? []) {
+      if (record.kind === 'forget') history.forgotten.add(record.answer);
+      else if (record.kind === 'answer') {
+        const r = record.orderId ? resultOf(record.orderId) : null, old = answers.get(record.answer);
+        answers.set(record.answer, {
+          id: record.answer, topic: record.topic, side: record.side, text: old?.text ?? record.text, marketTime: old?.marketTime ?? record.time,
+          recordedAt: Math.min(old?.recordedAt ?? Infinity, record.at), used: (old?.used ?? 0) + 1,
+          results: r === null ? old?.results : { ...old?.results, [record.orderId!]: r },
+        });
+      } else if (record.replayed) continue;
+      else if (record.kind === 'prep') {
+        const key = `${record.day}:${record.session}`, old = preps.get(key);
+        // Úprava hned po přípravě je oprava. Pozdější už ví, co trh udělal, a do učení nepatří.
+        if (!record.skipped && (!old || (record.at >= old.at && record.time - old.time <= 15 * 60))) {
+          preps.set(key, old ? { ...record, time: old.time, guess: old.guess } : record);
+        }
+      } else if (record.kind === 'level') {
+        const old = history.reached.get(record.level) ?? { n: 0, swept: 0, complete: 0 };
+        history.reached.set(record.level, { n: old.n + 1, swept: old.swept + (record.steps > 0 ? 1 : 0), complete: old.complete + (record.steps === 5 ? 1 : 0) });
+      } else if (record.kind === 'entry') {
+        const r = resultOf(record.orderId);
+        if (r === null) continue;
+        if (record.level) count(history.levels, record.level, r);
+        for (const tag of record.tags) count(history.tags, tag, r);
+      }
+    }
+    history.preps.push(...preps.values());
+  }
+  history.answers = [...answers.values()].filter(answer => !history.forgotten.has(answer.id)).sort((a, b) => a.recordedAt - b.recordedAt);
+  return history;
+}
+
+/** Název pro statistiku: vlastní hladiny se počítají dohromady, protože každá má jinou cenu. */
+export const watchGroup = (watch: Pick<MentorWatch, 'name' | 'own'>) => (watch.own ? OWN_LEVEL : watch.name);
+
+/**
+ * Na co by se podle dosavadních příprav Filip díval. Level se tipne, když si ho vybral aspoň
+ * v polovině stejných oken, kde byl k dispozici. Je to četnost, ne porozumění.
+ */
+export function guessWatch(history: MentorHistory, session: MentorWindow, available: readonly string[]): string[] {
+  const past = history.preps.filter(prep => prep.session === session && prep.market);
+  if (past.length < GUESS_AFTER) return [];
+  return available.filter(name => {
+    const offered = past.filter(prep => prep.market!.levels.some(level => level.name === name));
+    return offered.length >= 5 && offered.filter(prep => prep.watch.some(w => w.name === name)).length / offered.length >= 0.5;
+  });
+}
+
+/** V kolika přípravách mentor tipoval přesně tytéž levely (vlastní hladiny tipovat neumí). */
+export function mentorAgreement(history: MentorHistory): { n: number; same: number } {
+  const guessed = history.preps.filter(prep => prep.guess.length > 0);
+  const same = guessed.filter(prep => {
+    const chosen = new Set(prep.watch.map(w => w.name));
+    return chosen.size === prep.guess.length && prep.guess.every(name => chosen.has(name));
+  });
+  return { n: guessed.length, same: same.length };
+}
+
+/** Lokální a účtová paměť dohromady. Účet přidává to, co tenhle prohlížeč nezná. */
+export const mergeAnswers = (local: readonly MentorAnswer[], history: MentorHistory): MentorAnswer[] => {
+  const known = new Set(local.map(answer => answer.id));
+  return [...local.filter(answer => !history.forgotten.has(answer.id)), ...history.answers.filter(answer => !known.has(answer.id))]
+    .sort((a, b) => a.recordedAt - b.recordedAt);
+};

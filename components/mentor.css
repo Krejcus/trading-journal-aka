@@ -1,0 +1,108 @@
+/* Mentor v replayi (MentorInk.tsx, MentorPanel.tsx). */
+/* ── Astra (mentor): inkoust ─────────────────────────────────────────────
+   Vše, co mentor kreslí nebo říká v grafu, má jednu barvu. Data, indikátory a tvoje kresby ji nepoužívají. */
+.mentor-ink { --ink: #2748b8; --ink-edge: #fff; --ink-on: #fff; --ink-wash: rgba(39,72,184,.12); --card: #fff; --card-ink: #131a2e; --card-dim: #55607a; --card-line: rgba(15,23,42,.12); --good: #047857; --bad: #be123c; }
+.mentor-ink[data-dark] { --ink: #ffe6bd; --ink-edge: #0a0f20; --ink-on: #241a08; --ink-wash: rgba(255,230,189,.16); --card: #151c31; --card-ink: #f4f1ea; --card-dim: #a9b1c6; --card-line: rgba(255,255,255,.1); --good: #3ddbb0; --bad: #ff7d92; }
+
+.ink-word { font: 600 14px/1 Inter, system-ui, sans-serif; fill: var(--ink); paint-order: stroke; stroke: var(--ink-edge); stroke-width: 5px; stroke-linejoin: round; }
+.ink-veil { position: absolute; inset: 0 auto 28px 0; background: linear-gradient(90deg, rgba(248,250,255,.78) calc(100% - 90px), transparent); }
+.mentor-veil-box[data-dark] .ink-veil { background: linear-gradient(90deg, rgba(8,12,26,.74) calc(100% - 90px), transparent); }
+.ink-name { position: absolute; left: 18px; top: 17px; padding: 3px 9px; border-radius: 4px 11px 11px; font: 600 13px/18px Inter, system-ui, sans-serif; white-space: nowrap; color: var(--ink-on); background: var(--ink); }
+.ink-why { position: absolute; left: 50%; bottom: 96px; translate: -50% 0; max-width: calc(100% - 24px); padding: 5px 13px; border-radius: 999px; font: 600 13px/19px Inter, system-ui, sans-serif; color: var(--ink-on); background: var(--ink); }
+
+.note { position: absolute; left: 12px; top: 96px; display: flex; flex-direction: column; color: var(--card-ink); background: var(--card); border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.07); font: 400 14px/1.45 Inter, system-ui, sans-serif; overflow: hidden; }
+.mentor-ink:not([data-dark]) .note { box-shadow: 0 20px 50px rgba(15,23,42,.2), 0 0 0 1px rgba(15,23,42,.06); }
+.note header { display: flex; align-items: center; gap: 2px; padding: 12px 10px 0 16px; flex: none; }
+.note header:last-child { padding-bottom: 12px; }
+.note-title { flex: 1; display: flex; align-items: center; gap: 6px; text-align: left; min-width: 0; }
+.note-title svg { opacity: .55; }
+.note h3 { font-size: 20px; line-height: 1.15; font-weight: 700; letter-spacing: -.015em; }
+.note-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; color: var(--card-dim); flex: none; }
+.note-icon:hover { background: var(--card-line); color: var(--card-ink); }
+.note-body { padding: 6px 16px 14px; overflow-y: auto; min-height: 0; }
+.note-body > p { color: var(--card-dim); }
+.note ol { margin: 12px -8px 0; }
+.note li { display: flex; align-items: center; gap: 10px; padding: 3px 8px; border-radius: 9px; }
+.note li:hover { background: var(--card-line); }
+.note li time { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--card-dim); font-size: 13px; }
+.note li.miss { color: var(--card-dim); }
+.tick { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
+.tick svg { width: 16px; fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.miss .tick::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 1.5px dashed var(--card-dim); }
+.note footer { flex: none; padding: 12px 16px 14px; border-top: 1px solid var(--card-line); }
+.note-compact header + footer, .note header + footer { border-top: 0; padding-top: 6px; }
+.note-q { font-weight: 600; font-size: 15px; line-height: 1.38; }
+.note-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+@media (max-width: 700px), (max-height: 760px) { .note-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; } .note-quick button { flex: none; } }
+.note-quick button, .ink-chip { padding: 5px 12px; border-radius: 999px; font: 500 13px/18px Inter, system-ui, sans-serif; color: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent); transition: background .15s; }
+.note-quick button:hover, .ink-chip:hover { background: var(--ink-wash); }
+.note-input { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 4px 4px 12px; border-radius: 13px; background: var(--card-line); }
+.note-input:focus-within { box-shadow: 0 0 0 1.5px var(--ink); }
+.note-input textarea { flex: 1; min-width: 0; resize: none; background: none; outline: none; color: inherit; font-size: 14px; line-height: 20px; padding: 5px 0; field-sizing: content; max-height: 90px; }
+.note-input textarea::placeholder { color: var(--card-dim); }
+.note-input button { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--ink-on); background: var(--ink); }
+.note-input button:disabled { background: transparent; color: var(--card-dim); }
+.note-me, .ink-me { width: fit-content; margin: 8px 0 0 auto; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--ink-wash); }
+.mentor-log .ink-me { align-self: flex-end; max-width: 88%; margin: 0; overflow-wrap: anywhere; }
+.note-answer { margin-top: 10px; }
+
+/* Pravítko obchodu. */
+.ladder { margin-top: 14px; font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.ladder-top, .ladder-near { position: relative; height: 18px; }
+.ladder-top span, .ladder-near span { position: absolute; white-space: nowrap; }
+.ladder-top .mid { transform: translateX(-50%); }
+.ladder-bar { position: relative; height: 10px; margin: 5px 0; }
+.ladder-bar b { position: absolute; inset-block: 0; }
+.ladder-bar .loss { background: var(--bad); border-radius: 5px 0 0 5px; } .ladder-bar .gain { background: var(--good); border-radius: 0 5px 5px 0; }
+.ladder-bar u { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1.5px; background: var(--card-ink); border-radius: 2px; }
+.ladder-bar em { position: absolute; top: -5px; bottom: -5px; width: 3px; margin-left: -1.5px; background: var(--ink); border-radius: 2px; box-shadow: 0 0 0 2px var(--card); }
+.ladder-near span { color: var(--ink); font-weight: 600; }
+
+/* Panel. */
+.setup-meter { margin: 0 16px; padding-bottom: 14px; border-bottom: 1px solid var(--card-line); }
+.setup-steps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin-top: 8px; font-size: 12px; color: var(--card-dim); }
+.setup-steps i { display: block; height: 5px; border-radius: 3px; background: var(--card-line); margin-bottom: 5px; transition: background .4s; }
+.setup-steps .on { color: inherit; } .setup-steps .on i { background: var(--ink); }
+.ink-solid { background: var(--ink); color: var(--ink-on); }
+.ink-link { display: block; margin-top: 3px; font-weight: 600; font-size: 13px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+@media (max-width: 700px) { .note-input textarea { font-size: 16px; } }
+
+
+.note-compact { left: 8px; right: 8px; }
+.mentor-ink-box, .mentor-veil-box { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.mentor-veil-box { z-index: 5; }
+.mentor-ink-box { z-index: 640; }
+
+.mentor-panel { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; padding: 0 !important; color: var(--card-ink) !important; background: var(--card) !important; font: 400 14px/1.45 Inter, system-ui, sans-serif; }
+.mentor-panel > header { display: flex; align-items: center; gap: 10px; padding: 14px 16px 12px; }
+.mentor-panel > header > div { min-width: 0; flex: 1; line-height: 1.25; }
+.mentor-panel h3 { font-size: 16px; font-weight: 700; }
+.mentor-panel small, .mentor-dim { color: var(--card-dim); font-size: 12.5px; }
+.mentor-panel .ink-chip[aria-pressed=true] { color: var(--ink-on); background: var(--ink); }
+.mentor-row, .mentor-line { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.mentor-row > span, .mentor-row time { color: var(--card-dim); font-size: 12.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mentor-log { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 14px; overflow-y: auto; padding: 14px 16px; overscroll-behavior: contain; scrollbar-width: thin; }
+.mentor-panel h4 { font-size: 15px; font-weight: 700; }
+.mentor-results .mentor-row { margin-top: 4px; } .mentor-results .mentor-row > span:first-child { color: inherit; font-size: 14px; }
+.prep-now { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--card-line); } .prep-now .ink-link { margin: 0; }
+.mentor-prep .ink-chip[aria-pressed=true] { box-shadow: none; }
+.prep-level { margin-top: 6px; border-radius: 13px; background: var(--card-line); }
+.prep-level > button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; text-align: left; }
+.prep-level > button i { display: grid; place-items: center; width: 17px; height: 17px; flex: none; border-radius: 6px; box-shadow: inset 0 0 0 1.5px var(--card-dim); }
+.prep-level[data-on] > button i { color: var(--ink-on); background: var(--ink); box-shadow: none; }
+.prep-level time { margin-left: auto; color: var(--card-dim); font-variant-numeric: tabular-nums; }
+.prep-level > div { padding: 0 12px 12px; } .prep-level .note-quick { margin-top: 6px; flex-wrap: wrap; margin-inline: 0; padding-inline: 0; }
+.prep-level + .mentor-dim { margin-top: 8px; }
+.prep-send { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; } .prep-send small { width: 100%; }
+.prep-send .ink-solid { padding: 8px 16px; font-weight: 600; } .prep-send .ink-solid:hover { background: var(--ink); } .prep-send .ink-solid:disabled { opacity: .4; }
+.mentor-memory { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.mentor-memory b { font-size: 13px; }
+.mentor-review { margin-top: 4px; padding: 10px 12px; border-radius: 13px; background: var(--card-line); }
+.mentor-panel .good { color: var(--good); } .mentor-panel .bad { color: var(--bad); }
+.mentor-panel > footer { padding: 10px 14px 14px; border-top: 1px solid var(--card-line); }
+.mentor-panel > footer .mentor-row { align-items: center; color: var(--card-dim); font-size: 12.5px; }
+.mentor-panel > footer .mentor-row > * { display: flex; align-items: center; gap: 6px; }
+.mentor-panel > footer input { accent-color: var(--ink); }
+.mentor-panel > footer button:hover { color: var(--card-ink); }
+.mentor-panel > footer .note-input button:hover { color: var(--ink-on); }
+.mentor-alert { margin-bottom: 8px; color: var(--bad); font-size: 13px; }

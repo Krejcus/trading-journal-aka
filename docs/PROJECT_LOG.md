@@ -82,6 +82,51 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: trénink mentora (příprava session, výsledky důvodů, tip mentora)
+
+- Filip chce mentora vytrénovat: na začátku session řekne, na co a proč kouká, časem má ukazovat a oponovat mentor.
+- `components/MentorPrep.tsx`: před otevřením okna mentor zastaví replay a zeptá se na směr, levely (známé i nakreslená
+  vodorovná čára) a důvod. Označené levely čte `readMentorFacts` jako ostatní; vlastní hladina platí až od svíčky po označení.
+- `services/mentorTraining.ts`: záznamy jsou v `runtimeState.mentor`, takže se ukládají do účtu s backtestem **bez migrace**.
+  Zkušenost z ostatních backtestů čte `services/mentorHistory.ts` (jen čtení). Návrat replaye maže rozhodnutí za cílem,
+  vysvětlení nechává. Znovu přehraný den a úprava přípravy po víc než 15 minutách trhu se do učení nepočítají.
+- Od 15 příprav stejného okna mentor tipuje levely. Tip vznikne při uložení a ukáže se až potom, aby Filipovu volbu
+  neovlivnil a shoda šla měřit. Je to četnost voleb, ne porozumění. U vstupu oponuje, když jde proti přípravě, nebo když
+  level po aspoň 10 obchodech prodělává. AI model zatím chybí.
+
+### 2026-12-23 — Claude: mentor zná vstup limitem na hranu 1m FVG, scénář svíčkami nebo šipkou
+
+- Filip: mentor se ptal, proč nečeká na FVG, i když dával limit na hranu FVG, kterou právě tvořila svíčka. Mentor znal
+  jen uzavřené 5m/15m FVG. Všech 154 jeho replay vstupů s rozpoznaným `fvg_edge` je přitom na bližší hraně **1m** FVG.
+- `entryGap` (`services/mentorFacts.ts`) páruje cenu vstupu s FVG 1m/5m/15m. Limit na hraně plní poslední krok setupu.
+  FVG, jejíž třetí svíčka ještě běží, uzná jen čekajícímu limitu aspoň 1 bod od trhu; vstup za trh je dál honění ceny.
+  Do faktů trhu se 1m FVG počítá jen z pohybu od extrému po zlom struktury.
+- Scénář u levelu kreslí svíčky v barvách grafu za tečkovanou čárou „scénář, ne data“, nebo jen šipku
+  (panel mentora → Scénář šipkou). Svíčky mají pořadí (`slot`) místo času, takže sedí i na 5m.
+- Filipova volba: písmo jako appka (Inter), rovné čáry a ostré šipky. Zlom struktury je čára od swingu ke svíčce, která
+  ho prorazila (CHoCH/BoS podle `calculateMarketStructure`), ve scénáři i u skutečného setupu. Svíčky scénáře mají
+  průsvitné tělo s plným obrysem, aby se nepletly s daty.
+
+### 2026-12-23 — Claude: nový mentor ve skutečném replayi (za přepínačem, výchozí vypnuto)
+
+- **Workspace → Nový mentor** (`services/mentorLook.ts`), jen s novým vzhledem replaye a od 1024 px. Vypnutý nechává
+  původní Astru beze změny. Žádný model ani síť: všechno, co mentor říká, spočítá kód. Volné otázky proto zatím neumí,
+  poznámku jen zapíše.
+- `services/mentorFacts.ts` = fakta trhu do kurzoru: levely (Asie 1–9 Praha, Londýn 9:00 až otevření NY, PDH/PDL od 18:00 NY),
+  deviace, close zpět, změna struktury, FVG 5m/15m a návrat. Okno NY je v newyorském čase. **Struktura je tatáž
+  `calculateMarketStructure`, kterou kreslí graf**, vlastní pravidlo pro swing dávalo jiné zlomy než graf. Neúplná data
+  = level se neuvede. Test useká data v kurzoru a chce totožný výsledek (žádná budoucnost).
+- `services/mentorTalk.ts` skládá kartu u vstupu, scénář u levelu a hlášky. `services/mentorJournal.ts` je deník kroků
+  (IndexedDB, klíč uživatel + session, jen přidávání) a paměť odpovědí. Stejná otázka podruhé cituje minulou odpověď
+  a výsledky obchodů s tím důvodem. Kroky za kurzorem se po návratu replaye neukazují.
+- Při přehrávání mentor čte svíčky jen do `cursor - 60`, poslední se teprve kreslí. Krok bere z `handleReplayChange`,
+  protože `run` se za přehrávání překresluje jen dvakrát za sekundu.
+- Mentor nemění objednávky. Smí zastavit přehrávání (jde vypnout) a odpověď u vstupu uloží jako běžnou poznámku vstupu;
+  původní okno s dotazem na vstup je proto s ním vypnuté. LIVE ani kopírka beze změny, kreslení se stahuje až v replayi.
+- Zkouška bez účtu: `npx vite --config tests/qa/mentor.config.mjs` → `/tests/qa/mentor.html?at=8:55&theme=light`.
+  Produkční build bez GPU, přehrávání 5×: původní 54, nový 51 snímků/s. 3 selhání testů Rithmic v cloudu jsou stejná
+  jako na `main` (chybí zsh, root). Na Macu ani iPhonu nezkoušeno.
+
 ### 2026-12-23 — Claude: replay po delším přehrávání zpomaloval (únik paměti), Ukončit ve světlém režimu
 
 - **Příčina:** `control.ready` v `AlphaTradeWorkspacePanel` vznikalo uvnitř komponenty, takže drželo celé její vykreslení.

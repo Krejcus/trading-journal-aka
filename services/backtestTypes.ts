@@ -238,6 +238,8 @@ export interface BacktestRuntimeState {
   orderEvents?: BacktestOrderEvent[];
   /** Popisy rozhodnutí (plán session, vstupy, posuny, nevzaté obchody). */
   notes?: import('./backtestSessionNotes').BacktestNote[];
+  /** Trénink mentora: přípravy session, odpovědi a vazba vstupů na hlídané levely. */
+  mentor?: import('./mentorTraining').MentorRecord[];
   replay: ChartReplayState;
 }
 
