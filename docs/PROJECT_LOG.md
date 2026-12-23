@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: nový mentor jde zapnout i v novém vzhledu
+
+- Přepínač „Nový mentor“ byl jen v menu původní lišty, kterou nový vzhled v širokém okně nahrazuje, takže na live nešel
+  zapnout. Teď je v menu Workspace nové lišty (`ReplayTopBar`) a jako tlačítko nad původní Astrou v pravém panelu.
+- QA stránka mentora otevře vypnutý stav přes `?off=1`; zapnutí vždy zkoušet odtud, ne s předem zapnutým mentorem.
+
 ### 2026-12-23 — Claude: mentor pozná přetočení replaye
 
 - Filip si často neuvědomí, že graf přetočil zpět. Když je kurzor pod `maxRevealedTime`, graf i panel ukazují, do kdy

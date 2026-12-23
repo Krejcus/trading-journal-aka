@@ -1,3 +1,4 @@
+import { setNewMentor } from '../services/mentorLook';
 import { createPortal } from 'react-dom';
 import {drawingCommand} from '../services/replayAstraInk';
 import { ReplayTradeChat } from './ReplayTradeChat';
@@ -2565,7 +2566,7 @@ export function ReplayMentor({
           </div>
         )}
       {dock !== undefined ? (
-        open && dock && createPortal(<div className="rm-anchor rm-docked rm-glass">{panel}</div>, dock)
+        open && dock && createPortal(<div className="rm-anchor rm-docked rm-glass"><button type="button" className="rm-new-mentor" onClick={() => setNewMentor(true)}>Zapnout nového mentora</button>{panel}</div>, dock)
       ) : glass ? (
         <MentorPopover
           drawings={study.draw}
