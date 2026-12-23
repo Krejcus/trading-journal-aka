@@ -5,7 +5,9 @@ import { mentorSteps } from '../services/mentorFacts';
 import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR } from '../services/mentorTalk';
 import type { MentorStep } from '../services/mentorJournal';
 import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentorPause } from '../services/mentorLook';
+import { GUESS_AFTER, OPPOSE_AFTER, type MentorResult } from '../services/mentorTraining';
 import { MentorMark } from './MentorInk';
+import { MentorPrep } from './MentorPrep';
 
 const STEPS = ['Deviace', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
 
@@ -13,9 +15,12 @@ const STEPS = ['Deviace', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
 export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean }) {
   const [draft, setDraft] = useState('');
   const [memory, setMemory] = useState(false);
+  const [editing, setEditing] = useState<number | null>(null);
   const mayPause = useMentorPause(), arrow = useMentorArrow();
   const log = useRef<HTMLDivElement>(null);
-  const { facts, steps, answers, clock } = mentor;
+  const { facts, steps, answers, clock, prep, history, agreement } = mentor;
+  const session = facts?.session ?? null;
+  const preparing = !memory && !!session && mentor.ready && (!prep || editing === session.start);
   const count = steps.length;
   useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory]);
   const setup = facts?.focus, done = setup ? mentorSteps(setup) : [];
@@ -26,19 +31,33 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
       <header>
         <MentorMark size={32} />
         <div><h3>Astra</h3><small>{facts ? facts.window === 'london' ? 'Londýn, okno je otevřené' : facts.window === 'ny' ? 'New York, okno je otevřené' : 'Mimo tvoje okna' : 'Čekám na svíčky'}</small></div>
-        <button type="button" className="ink-chip" aria-pressed={memory} onClick={() => setMemory(!memory)}>Paměť{answers.length > 0 && ` ${answers.length}`}</button>
+        <button type="button" className="ink-chip" aria-pressed={memory} onClick={() => setMemory(!memory)}>Paměť</button>
       </header>
-      <div className="setup-meter" role="img" aria-label={setup ? `Setup ${setup.side} ${setup.level.name}: ${total} z 5` : 'Setup zatím nezačal'}>
+      {!preparing && <div className="setup-meter" role="img" aria-label={setup ? `Setup ${setup.side} ${setup.level.name}: ${total} z 5` : 'Setup zatím nezačal'}>
         <div className="mentor-row">
           <b>{setup ? `${setup.side === 'long' ? 'Long' : 'Short'} od ${setup.level.name}` : facts?.next ? `Nejblíž: ${facts.next.level.name} ${mentorPrice(facts.next.level.price)}` : 'Setup zatím nezačal'}</b>
           <span>{setup ? total === 5 ? 'kompletní' : `${total} z 5` : ''}</span>
         </div>
         <div className="setup-steps">{STEPS.map((label, index) => <div key={label} className={done[index] ? 'on' : ''}><i /><span>{label}</span></div>)}</div>
         {setup && <button type="button" className="ink-link" onClick={mentor.showSetup}>Ukázat setup v grafu</button>}
-      </div>
-      {memory ? (
+        {session && prep && <div className="prep-now">
+          <div className="mentor-row"><b>{prep.skipped ? 'Bez přípravy' : `Hlídám s tebou, čekáš ${prep.bias === 'neutral' ? 'obojí' : prep.bias}`}</b><button type="button" className="ink-link" onClick={() => setEditing(session.start)}>{prep.skipped ? 'Doplnit' : 'Upravit'}</button></div>
+          {prep.watch.map(watch => <p key={watch.id}>{watch.name} {mentorPrice(watch.price)}<span className="mentor-dim"> {[...watch.tags, watch.why].filter(Boolean).join(', ')}</span></p>)}
+          {prep.guess.length > 0 && <p className="mentor-dim">Já bych vybrala: {prep.guess.join(', ')}. Shodli jsme se {agreement.same}× z {agreement.n}.</p>}
+        </div>}
+      </div>}
+      {preparing ? <MentorPrep key={session.start} mentor={mentor} onDone={() => setEditing(null)} /> : memory ? (
         <div className="mentor-log">
-          <p className="mentor-dim">Co jsi mi vysvětlil. Příště se na to odkážu, místo abych se ptala znovu. Uložené je to jen v tomto prohlížeči.</p>
+          <div><h4>Jak ti to vychází</h4>
+            <p className="mentor-dim">{history.preps.length < GUESS_AFTER
+              ? `Mám ${history.preps.length} z ${GUESS_AFTER} příprav. Potom začnu tipovat, na co bys koukal.`
+              : agreement.n ? `Tipovala jsem ${agreement.n}×, shodli jsme se ${agreement.same}×.` : 'Od příští přípravy začnu tipovat, na co bys koukal.'} Když ti level po {OPPOSE_AFTER} obchodech nevychází, řeknu ti to u vstupu.</p>
+          </div>
+          <Results title="Levely" rows={history.levels} />
+          <Results title="Důvody" rows={history.tags} />
+          {history.reached.size > 0 && <div className="mentor-results"><b>Co jsi hlídal</b>{[...history.reached].map(([name, row]) => <p key={name} className="mentor-row"><span>{name}</span><span>sebráno {row.swept} z {row.n}, celý setup {row.complete}×</span></p>)}</div>}
+          {mentor.othersError && <p role="alert" className="mentor-alert">Zkušenosti z ostatních backtestů se nepodařilo načíst. Čísla jsou jen z tohohle.</p>}
+          <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
           {!answers.length && <p>Zatím nic. Odpověz mi na kartu u vstupu nebo u levelu.</p>}
           {[...answers].reverse().map(answer => (
             <div key={answer.id} className="mentor-memory">
@@ -69,6 +88,13 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
       </footer>
     </section>
   );
+}
+
+function Results({ title, rows }: { title: string; rows: Map<string, MentorResult> }) {
+  if (!rows.size) return null;
+  return <div className="mentor-results"><b>{title}</b>{[...rows].sort((a, b) => b[1].n - a[1].n).map(([name, row]) => (
+    <p key={name} className="mentor-row"><span>{name}</span><span>vyšlo {row.wins} z {row.n} <b className={row.r >= 0 ? 'good' : 'bad'}>{mentorR(row.r)}</b></span></p>
+  ))}</div>;
 }
 
 function Step({ step, mentor, time }: { step: MentorStep; mentor: MentorApi; time: string }) {

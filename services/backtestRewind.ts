@@ -1,3 +1,4 @@
+import { trimMentorRecords } from './mentorTraining';
 import { keepsPositionRecord, trimBacktestNotes } from './backtestSessionNotes';
 import type { BacktestClosedTrade, BacktestPosition, BacktestRuntimeState } from './backtestTypes';
 
@@ -83,6 +84,7 @@ export function applyBacktestRewind(runtime: BacktestRuntimeState, plan: Backtes
     orderEvents: runtime.orderEvents?.filter(event => event.marketTime <= target
       && (keptOrderIds.has(event.orderId) || keepsPositionRecord(event.orderId, event.positionId, removedPositionIds))),
     notes: trimBacktestNotes(runtime.notes, target, keptOrderIds, removedPositionIds),
+    mentor: trimMentorRecords(runtime.mentor, target, keptOrderIds),
     replay: { ...runtime.replay, cursorTime: target, startTime: target, playing: false, phase: 'active' },
   };
 }

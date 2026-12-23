@@ -1,3 +1,4 @@
+import { OPPOSE_AFTER } from './mentorTraining';
 import { entryGap, mentorDone, mentorSetupKey, type MentorBar, type MentorFacts, type MentorLevel, type MentorSetup, type MentorSide } from './mentorFacts';
 
 /**
@@ -18,7 +19,7 @@ export interface InkMark {
 }
 export interface InkStory { from: number; to: number; marks: InkMark[] }
 
-export type MentorTopic = 'scenario' | 'revenge' | 'no-setup' | 'against' | 'early' | 'sl-none' | 'sl' | 'tp-none' | 'tp-far' | 'tp-early' | 'tp-open' | 'valid';
+export type MentorTopic = 'scenario' | 'revenge' | 'no-setup' | 'against' | 'early' | 'sl-none' | 'sl' | 'tp-none' | 'tp-far' | 'tp-early' | 'tp-open' | 'bias' | 'record' | 'valid';
 export interface MentorNote extends InkStory {
   id: string; time: number; price: number; topic: MentorTopic; side: MentorSide;
   title: string; lead: string;
@@ -31,6 +32,8 @@ export interface MentorNote extends InkStory {
   /** Původní otázka, když se mentor napřed odkazuje na minulou odpověď. */
   fresh?: { question: string; quick: string[] };
   orderId?: string; plan?: boolean;
+  /** Level, od kterého vstup je, a jestli ho Filip v přípravě označil. */
+  level?: string; watch?: string;
 }
 export interface MentorAnswer {
   id: string; topic: MentorTopic; side: MentorSide; text: string;
@@ -45,7 +48,7 @@ export interface MentorOrder { id: string; side: MentorSide; entry: number; stop
 export const MENTOR_TOPICS: Record<MentorTopic, string> = {
   scenario: 'Vstup u levelu', revenge: 'Vstup hned po ztrátě', 'no-setup': 'Vstup bez deviace', against: 'Vstup proti deviaci',
   early: 'Vstup před potvrzením', 'sl-none': 'Vstup bez SL', sl: 'SL před extrémem deviace', 'tp-none': 'Vstup bez TP',
-  'tp-far': 'TP za nejbližší úrovní', 'tp-early': 'TP před nejbližší úrovní', 'tp-open': 'TP bez úrovně', valid: 'Validní vstup',
+  'tp-far': 'TP za nejbližší úrovní', 'tp-early': 'TP před nejbližší úrovní', 'tp-open': 'TP bez úrovně', bias: 'Vstup proti přípravě', record: 'Level, který nevychází', valid: 'Validní vstup',
 };
 export const REVENGE_SECONDS = 180;
 
@@ -132,8 +135,12 @@ const withRecall = (note: MentorNote, answers: readonly MentorAnswer[]): MentorN
 };
 
 /** Karta u vstupu: co je splněné, co se mi nezdá a jedna otázka. */
-export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
+export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, record }: {
   facts: MentorFacts; bars: readonly MentorBar[]; order: MentorOrder; clock: MentorClock; answers: readonly MentorAnswer[]; lossAt?: number;
+  /** Směr z přípravy téhle session. */
+  prep?: 'long' | 'short' | 'neutral';
+  /** Dosavadní výsledky vstupů od stejného levelu. */
+  record?: (level: MentorLevel) => { n: number; wins: number; r: number } | undefined;
 }): MentorNote {
   const { side, entry, stop, target } = order;
   const long = side === 'long', dir = long ? 1 : -1, S = sideName(side);
@@ -164,11 +171,15 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
   const ahead = facts.levels.filter(l => (l.price - entry) * dir > 2).sort((a, b) => (a.price - b.price) * dir);
   const near = ahead[0];
   const hit = target === undefined ? undefined : ahead.find(l => Math.abs(l.price - target) <= 3);
+  const past = setup && record?.(setup.level);
   let topic: MentorTopic = 'valid', question = 'Vidíš na tom ještě něco, co já ne?', quick: string[] = [];
   if (lossAt !== undefined && facts.time - lossAt <= REVENGE_SECONDS) {
     topic = 'revenge';
     question = `Poslední ztráta skončila v ${clock(lossAt)}. Je tohle nový setup, nebo si to chceš vzít zpátky?`;
     quick = ['Nový setup', 'Chci to vzít zpátky'];
+  } else if (prep && prep !== 'neutral' && prep !== side) {
+    topic = 'bias'; question = `Na začátku session jsi čekal ${prep}. Co se změnilo, že jdeš do ${long ? 'longu' : 'shortu'}?`;
+    quick = ['Změnila se struktura', 'Beru jen reakci'];
   } else if (opposite) {
     topic = 'against'; question = `Proč jdeš proti deviaci ${opposite.level.name}?`; quick = ['Čekám pokračování', 'Nevšiml jsem si jí'];
   } else if (!setup) {
@@ -181,6 +192,9 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
     topic = 'sl-none'; question = 'Nemáš SL. Kde ti obchod přestane dávat smysl?';
   } else if (stopShort) {
     topic = 'sl'; question = 'Proč SL není až za extrémem deviace?'; quick = ['Chci menší riziko', 'Je za swingem na 1m'];
+  } else if (past && past.n >= OPPOSE_AFTER && past.r < 0) {
+    topic = 'record'; question = `Od ${setup.level.name} ti to zatím nevychází: ${past.wins} z ${past.n}, celkem ${mentorR(past.r)}. Proč to má být teď jiné?`;
+    quick = ['Je to čistší než minule', 'Máš pravdu, vynechám to'];
   } else if (target === undefined) {
     topic = 'tp-none'; question = 'Nemáš TP. Kde bys bral zisk a proč?';
   } else if (near && (target - near.price) * dir > 3) {
@@ -212,6 +226,7 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt }: {
   return withRecall({
     ...story, id: `entry:${order.id}`, orderId: order.id, time: facts.time, price: entry, side, topic, title, lead, steps, question, quick, plan,
     ladder: { entry, stop, target, near }, asks: topic !== 'valid',
+    level: setup?.level.name, watch: setup?.level.mine?.id,
   }, answers);
 }
 
@@ -278,7 +293,7 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
       say('sweep', setup.attempt > 1 ? `Deviace, ${setup.attempt}. pokus` : 'Deviace',
         setup.attempt > 1
           ? `Cena udělala nový extrém za ${setup.level.name}. Předchozí pokus neplatí, začínáme znovu.`
-          : `Cena sebrala ${setup.level.name} (${mentorPrice(setup.level.price)}). Pro ${side} teď čekej na close zpět.`,
+          : `Cena sebrala ${setup.level.name} (${mentorPrice(setup.level.price)}). Pro ${side} teď čekej na close zpět.${setup.level.mine ? ` Tenhle level jsi chtěl hlídat${setup.level.mine.why ? `: „${setup.level.mine.why}“` : '.'}` : ''}`,
         `cena sebrala ${setup.level.name}`);
       continue;
     }

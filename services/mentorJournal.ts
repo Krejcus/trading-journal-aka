@@ -17,15 +17,17 @@ export type MentorStep = { id: string; time: number; at: number } & (
   /** Odpověď na kartu. `answer` je záznam v paměti mentora. */
   | { kind: 'reply'; note: string; text: string; answer: string }
   | { kind: 'said'; text: string }
-  | { kind: 'drawing'; text: string }
+  /** `level`: vodorovná hladina, kterou jde vybrat v přípravě. Bez ceny = smazaná. */
+  | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }
   | { kind: 'rewind'; from: number }
   | { kind: 'review'; r: number | null; plan: boolean | null; next: string }
 );
 export interface MentorMemory { answers: MentorAnswer[] }
 
-const MAX_STEPS = 1_500;
-const MAX_ANSWERS = 300;
+// Deník je jen obrazovka průběhu. Přípravy, odpovědi a výsledky drží stav session v účtu (`mentorTraining`).
+const MAX_STEPS = 3_000;
+const MAX_ANSWERS = 3_000;
 
 export const addSteps = (steps: readonly MentorStep[], added: readonly MentorStep[]): MentorStep[] => {
   const known = new Set(steps.map(step => step.id));
@@ -52,10 +54,17 @@ export const orderSteps = (events: readonly BacktestOrderEvent[] | undefined): M
   return [{ id: `order:${event.id}`, kind: 'order' as const, time: event.marketTime, at: event.recordedAt, text: `${text}${event.kind.endsWith('moved') ? price(event.price) : ''}.` }];
 });
 
+export const isLevel = (sketch: Sketch) => sketch.tool === 'HorizontalLine' || sketch.tool === 'HorizontalRay';
 const CHANGE: Record<Sketch['change'], string> = { created: 'Nakreslil jsi', moved: 'Posunul jsi', removed: 'Smazal jsi' };
 export const drawingStep = (time: number, sketch: Sketch, at = Date.now()): MentorStep => ({
   id: `drawing:${sketch.drawingId}:${at}`, kind: 'drawing', time, at, text: `${CHANGE[sketch.change]}: ${sketchLabel(sketch)}`,
+  ...(isLevel(sketch) ? { level: { id: sketch.drawingId, price: sketch.after[0]?.price ?? null } } : {}),
 });
+export const drawnLevels = (steps: readonly MentorStep[], cursor: number): { id: string; price: number }[] => {
+  const levels = new Map<string, number | null>();
+  for (const step of visibleSteps(steps, cursor)) if (step.kind === 'drawing' && step.level) levels.set(step.level.id, step.level.price);
+  return [...levels].flatMap(([id, price]) => (price === null ? [] : [{ id, price }]));
+};
 
 const stepsKey = (owner: string | null, run: string) => `at:mentor:v1:${owner ?? 'local'}:steps:${run}`;
 const memoryKey = (owner: string | null) => `at:mentor:v1:${owner ?? 'local'}:memory`;

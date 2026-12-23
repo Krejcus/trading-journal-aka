@@ -3,6 +3,7 @@ import {recordChange} from '../services/replayRecord';
 import { useReplayTheme } from './ReplayAppearance';
 import { useReplayGlassStatus } from './at-glass/glassMode';
 import { FoldAnchor, ReplayFold, ReplayFolds, useReplayFolds } from './ReplayFold';
+import { putRecord, type MentorRecord } from '../services/mentorTraining';
 import { ReplaySessionCard, ReplaySideDock, type ReplaySideTab } from './ReplaySideDock';
 import { useReplayFullLook, useReplayWideRow } from '../services/replayFullLook';
 import { ReplayMentor } from './ReplayMentor';
@@ -912,6 +913,14 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     updateRun(current => ({ ...current, runtimeState: removeBacktestNote(current.runtimeState, id), updatedAt: Date.now() }));
   }, [updateRun]);
 
+  const addMentorRecord = useCallback((record: MentorRecord) => {
+    updateRun(current => {
+      const runtime = current.runtimeState, cursor = runtime.replay.cursorTime ?? record.time;
+      const stamped = { ...record, replayed: (runtime.maxRevealedTime ?? cursor) > cursor };
+      return { ...current, runtimeState: { ...runtime, mentor: putRecord(runtime.mentor, stamped) }, updatedAt: Date.now() };
+    });
+  }, [updateRun]);
+
   const executeOrder = useCallback((input: {
     side: 'buy' | 'sell'; type: BacktestOrderType; quantity: number; price?: number; stopLoss?: number; takeProfit?: number; reduceOnly?: boolean;
   }, candle: MarketCandle | null, sourceDrawing?: PositionDrawing) => {
@@ -1361,7 +1370,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const newMentor = useNewMentor() && docked;
   newMentorRef.current = newMentor;
   const pauseReplay = useRef<(() => void) | null>(null);
-  const mentor = useMentor({ enabled: newMentor, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote });
+  const openMentorPrep = useCallback(() => showSide('astra'), [showSide]);
+  const mentor = useMentor({ enabled: newMentor, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: openMentorPrep });
   mentorStep.current = newMentor ? mentor.onStep : null;
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
   const astra = useReplayAstraDesk({run,bars:mentorBars,owner:getBacktestRunOwnerId(initialRun),study:baseStudy,enabled:!scratch && !newMentor,dark:isDark,chart:mentorChart,

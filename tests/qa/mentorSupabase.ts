@@ -5,6 +5,8 @@ import { supabase as base } from './supabase';
 const bars = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
 export const supabase = {
   ...base,
+  // Mentor čte přípravy z ostatních backtestů. Tady žádné nejsou.
+  from: () => ({ select: () => ({ eq: () => ({ neq: () => ({ not: async () => ({ data: [], error: null }) }) }) }) }),
   functions: {
     async invoke(name: string, options: { body: { schema: string; start: string; end: string } }) {
       if (name !== 'market-candles') throw new Error(`QA blocks remote function ${name}`);

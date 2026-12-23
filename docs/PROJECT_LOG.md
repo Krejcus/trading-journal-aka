@@ -82,6 +82,18 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: trénink mentora (příprava session, výsledky důvodů, tip mentora)
+
+- Filip chce mentora vytrénovat: na začátku session řekne, na co a proč kouká, časem má ukazovat a oponovat mentor.
+- `components/MentorPrep.tsx`: před otevřením okna mentor zastaví replay a zeptá se na směr, levely (známé i nakreslená
+  vodorovná čára) a důvod. Označené levely čte `readMentorFacts` jako ostatní; vlastní hladina platí až od svíčky po označení.
+- `services/mentorTraining.ts`: záznamy jsou v `runtimeState.mentor`, takže se ukládají do účtu s backtestem **bez migrace**.
+  Zkušenost z ostatních backtestů čte `services/mentorHistory.ts` (jen čtení). Návrat replaye maže rozhodnutí za cílem,
+  vysvětlení nechává. Znovu přehraný den a úprava přípravy po víc než 15 minutách trhu se do učení nepočítají.
+- Od 15 příprav stejného okna mentor tipuje levely. Tip vznikne při uložení a ukáže se až potom, aby Filipovu volbu
+  neovlivnil a shoda šla měřit. Je to četnost voleb, ne porozumění. U vstupu oponuje, když jde proti přípravě, nebo když
+  level po aspoň 10 obchodech prodělává. AI model zatím chybí.
+
 ### 2026-12-23 — Claude: mentor zná vstup limitem na hranu 1m FVG, scénář svíčkami nebo šipkou
 
 - Filip: mentor se ptal, proč nečeká na FVG, i když dával limit na hranu FVG, kterou právě tvořila svíčka. Mentor znal
