@@ -82,6 +82,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: mentor zná model po trendu a deviace VWAP
+
+- Podnět: první Filipova session. Mentor označil jeho platný long za obchod „proti deviaci Asie high“. „Deviace“ jsou pro
+  Filipa pásma VWAP (±1σ, ±2σ), ne vybrání levelu. V textech mentora se proto vybrání levelu jmenuje „sebrání“.
+- `mentorFacts`: `bands` (stejný výpočet jako čáry v grafu, od 18:00 NY, bez objemu nebo začátku dne prázdné), `trend`
+  (zlomy struktury stejným směrem za sebou, 1m FVG posledního zlomu, odraz od pásma) a `broken` u setupu.
+- Model po trendu: aspoň 2 zlomy (CHoCH se počítá jako první), limit v 1m FVG, SL za FVG, TP na deviaci. Odraz od pásma je
+  jen plus. Mentor ho sám nakreslí jednou za zlom, ale replay kvůli němu nezastaví.
+- Průraz: 10 uzavřených 1m svíček za levelem bez návratu. Práh je volba Claude, Filip ho nepotvrdil.
+- Den, ve kterém má Filip obchod v jiném backtestu, se bere jako známý: mentor to řekne a záznamy dostanou `replayed`.
+  Den jen prohlédnutý bez obchodu takhle poznat nejde.
+- Skutečné svíčky ani Filipovy obchody do testů nepatří, repozitář je veřejný. Testy mají vymyšlený den.
+
 ### 2026-12-23 — Claude: nový mentor jde zapnout i v novém vzhledu
 
 - Přepínač „Nový mentor“ byl jen v menu původní lišty, kterou nový vzhled v širokém okně nahrazuje, takže na live nešel

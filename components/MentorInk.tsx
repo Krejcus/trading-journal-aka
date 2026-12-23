@@ -384,6 +384,7 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
         <div className="note-body">
           <p>{note.lead}</p>
           {note.seen !== undefined && <p className="note-seen">Přetočil jsi. Tenhle úsek už znáš do {mentor.clock(note.seen)}, obchod do výsledků nepočítám.</p>}
+          {note.seen === undefined && note.played && <p className="note-seen">Tenhle den už znáš z „{note.played}“, obchod do výsledků nepočítám.</p>}
           {note.steps && (
             <ol onMouseLeave={() => mentor.setFocus(null)}>
               {note.steps.map(step => (

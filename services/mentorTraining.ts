@@ -1,4 +1,5 @@
 import type { BacktestClosedTrade } from './backtestTypes';
+import { newYorkSessionHour } from './sessionCalendar';
 import type { MentorContext, MentorSide, MentorWatch, MentorWindow } from './mentorFacts';
 import type { MentorAnswer, MentorTopic } from './mentorTalk';
 
@@ -22,13 +23,20 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'rewind'; from: number }
 );
 export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
-export interface MentorSource { id: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount'>[] }
+export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'>[] }
 
 export const MENTOR_TAGS = ['Likvidita', 'FVG z 15m', 'S trendem', 'Proti trendu', 'VWAP', 'Už tu reagovala'] as const;
 export const OWN_LEVEL = 'Vlastní hladina';
 /** Od kolika příprav smí mentor tipovat a od kolika obchodů smí oponovat výsledky. */
 export const GUESS_AFTER = 15;
 export const OPPOSE_AFTER = 10;
+
+/** Obchodní dny, které Filip už obchodoval v jiném backtestu: den → název backtestu. */
+export const playedDays = (others: readonly MentorSource[]): Map<string, string> => {
+  const days = new Map<string, string>();
+  for (const source of others) for (const trade of source.closedTrades ?? []) days.set(newYorkSessionHour(trade.entryTime).day, source.name || 'jiný backtest');
+  return days;
+};
 
 export const prepFor = (records: readonly MentorRecord[] | undefined, day: string, session: MentorWindow, cursor: number): MentorPrep | null => {
   let found: MentorPrep | null = null;

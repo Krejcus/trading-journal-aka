@@ -8,9 +8,10 @@ import {
   addSteps, changeMentorAnswers, drawingStep, loadMentorAnswers, loadMentorSteps, orderSteps, saveMentorSteps, visibleSteps, type MentorStep,
 } from '../services/mentorJournal';
 import {
-  OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, prepFor, watchGroup,
+  OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, playedDays, prepFor, watchGroup,
   type MentorBias, type MentorRecord, type MentorSource,
 } from '../services/mentorTraining';
+import { newYorkSessionHour } from '../services/sessionCalendar';
 import { loadMentorSources } from '../services/mentorHistory';
 import { useMentorPause } from '../services/mentorLook';
 import { createBacktestNoteId, type BacktestNote } from '../services/backtestSessionNotes';
@@ -28,13 +29,14 @@ export type MentorApi = ReturnType<typeof useMentor>;
 
 const signature = (facts: MentorFacts) => JSON.stringify([
   facts.window, facts.session?.start, facts.levels, facts.setups.map(s => [s.level.key, s.level.mine, s.sweep.time, s.attempt, mentorDone(s), s.gap?.closedAt]), facts.next?.level.key,
+  facts.trend && [facts.trend.side, facts.trend.breaks.length, facts.trend.gap?.closedAt, facts.trend.touch, facts.trend.bounce?.band], facts.bands.map(b => Math.round(b.price)),
 ]);
 
 /**
  * Mentor vedle grafu v replayi backtestu. Čte jen odkryté svíčky a stav session, do obchodů
  * nezasahuje: jediné, co smí, je zastavit přehrávání a připsat Filipovo „proč“ do deníku session.
  */
-export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, onNote, onRecord, onPrep }: {
+export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, onNote, onRecord: save, onPrep }: {
   enabled: boolean;
   run: BacktestRun;
   bars: readonly MentorBar[];
@@ -56,6 +58,10 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
   const [othersError, setOthersError] = useState(false);
   const records = runtime.mentor, closedTrades = runtime.closedTrades;
   const history = useMemo(() => mentorHistory([...others, { id: run.id, mentor: records, closedTrades }]), [closedTrades, others, records, run.id]);
+  const played = useMemo(() => playedDays(others), [others]);
+  const playedIn = cursor === null ? null : played.get(newYorkSessionHour(cursor).day) ?? null;
+  /** Den známý z jiného backtestu se do učení nepočítá, stejně jako přetočený úsek. */
+  const onRecord = useCallback((record: MentorRecord) => save(played.has(newYorkSessionHour(record.time).day) ? { ...record, replayed: true } : record), [played, save]);
   const answers = useMemo(() => mergeAnswers(local, history), [history, local]);
   const [facts, setFacts] = useState<MentorFacts | null>(null);
   const [ready, setReady] = useState(false);
@@ -66,8 +72,8 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
   const [why, setWhy] = useState<string | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
 
-  const live = useRef({ run, bars, answers, mayPause, clock, steps, history });
-  live.current = { run, bars, answers, mayPause, clock, steps, history };
+  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card });
+  live.current = { run, bars, answers, mayPause, clock, steps, history, card };
   const watched = useMemo(() => {
     const latest = new Map<string, MentorWatch[]>();
     for (const record of records ?? []) if (record.kind === 'prep') latest.set(`${record.day}:${record.session}`, record.watch);
@@ -182,6 +188,9 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
       pause(loud.pause!);
       return next;
     }
+    // Model po trendu jen nakreslí. Zastavovat kvůli každému zlomu by rušilo.
+    const trend = events.findLast(event => event.key.startsWith('trend:'));
+    if (trend?.story && !live.current.card) show(trend.story, next.time);
     if (next.next && next.next.distance <= next.pace * 3) {
       const scenario = scenarioNote(next, memory, head.current.cursor ?? next.time);
       if (scenario && !seen.has(`note:${scenario.id}`)) {
@@ -255,6 +264,7 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
         order: { id: order.id, side: order.side === 'buy' ? 'long' : 'short', entry, stop: order.stopLoss, target: order.takeProfit, limit: order.type === 'limit' && order.status !== 'filled' },
       });
       if (seenUntil !== null) note.seen = seenUntil;
+      if (playedIn) note.played = playedIn;
       add([{ id: `note:${note.id}`, kind: 'note', time: cursor, at: Date.now(), note }]);
       onRecord({
         id: `entry:${order.id}`, kind: 'entry', time: cursor, at: Date.now(), orderId: order.id, side: note.side, plan: !!note.plan,
@@ -279,11 +289,11 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
       const r = trade.risk > 0 ? trade.pnl / trade.risk : null;
       add([{ id: `review:${id}`, kind: 'review', time: trade.exit, at: Date.now(), r, ...reviewText(note, r) }]);
       const reply = note && live.current.steps.find(step => step.kind === 'reply' && step.note === note.id);
-      if (r === null || note?.seen !== undefined || reply?.kind !== 'reply') return;
+      if (r === null || note?.seen !== undefined || note?.played || reply?.kind !== 'reply') return;
       // Výsledek se připíše k důvodu, aby se dalo časem říct, jak s ním Filip dopadá.
       learn(list => list.map(a => (a.id === reply.answer ? { ...a, results: { ...a.results, [id]: r } } : a)));
     });
-  }, [add, clock, cursor, enabled, learn, onRecord, openNote, pause, playing, read, ready, runtime, seenUntil, watched]);
+  }, [add, clock, cursor, enabled, learn, onRecord, openNote, pause, playing, read, ready, runtime, seenUntil, playedIn, watched]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -350,11 +360,11 @@ export function useMentor({ enabled, run, bars, owner, pauseReplay, sketchSink, 
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   return useMemo(() => ({
-    seenUntil, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
+    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [seenUntil, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }

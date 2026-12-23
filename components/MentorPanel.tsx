@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, EyeOff, Trash2 } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
-import { mentorSteps } from '../services/mentorFacts';
-import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR } from '../services/mentorTalk';
+import { TREND_BREAKS, mentorSteps } from '../services/mentorFacts';
+import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR, nextBand } from '../services/mentorTalk';
 import type { MentorStep } from '../services/mentorJournal';
 import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentorPause } from '../services/mentorLook';
 import { GUESS_AFTER, OPPOSE_AFTER, type MentorResult } from '../services/mentorTraining';
 import { MentorMark } from './MentorInk';
 import { MentorPrep } from './MentorPrep';
 
-const STEPS = ['Deviace', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
+const STEPS = ['Sebrání', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
 
 /** Panel mentora: jak daleko je setup, co se v replayi stalo a co si mentor pamatuje. */
 export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean }) {
@@ -25,12 +25,14 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory]);
   const setup = facts?.focus, done = setup ? mentorSteps(setup) : [];
   const total = done.filter(Boolean).length;
+  const trend = facts?.trend && facts.trend.breaks.length >= TREND_BREAKS ? facts.trend : null;
+  const goal = trend && nextBand(facts!, trend.side, trend.gap ? trend.side === 'long' ? trend.gap.top : trend.gap.bottom : facts!.price);
   const send = () => { mentor.say(draft); setDraft(''); };
   return (
     <section className="mentor-ink mentor-panel" data-dark={dark || undefined} aria-label="Mentor" onKeyDown={event => event.stopPropagation()}>
       <header>
         <MentorMark size={32} />
-        <div><h3>Astra</h3><small>{mentor.seenUntil !== null ? `Přetočeno, do ${clock(mentor.seenUntil)} to už znáš` : facts ? facts.window === 'london' ? 'Londýn, okno je otevřené' : facts.window === 'ny' ? 'New York, okno je otevřené' : 'Mimo tvoje okna' : 'Čekám na svíčky'}</small></div>
+        <div><h3>Astra</h3><small>{mentor.seenUntil !== null ? `Přetočeno, do ${clock(mentor.seenUntil)} to už znáš` : mentor.playedIn ? `Den už znáš z „${mentor.playedIn}“, nepočítám ho` : facts ? facts.window === 'london' ? 'Londýn, okno je otevřené' : facts.window === 'ny' ? 'New York, okno je otevřené' : 'Mimo tvoje okna' : 'Čekám na svíčky'}</small></div>
         <button type="button" className="ink-chip" aria-pressed={memory} onClick={() => setMemory(!memory)}>Paměť</button>
       </header>
       {!preparing && <div className="setup-meter" role="img" aria-label={setup ? `Setup ${setup.side} ${setup.level.name}: ${total} z 5` : 'Setup zatím nezačal'}>
@@ -40,6 +42,8 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
         </div>
         <div className="setup-steps">{STEPS.map((label, index) => <div key={label} className={done[index] ? 'on' : ''}><i /><span>{label}</span></div>)}</div>
         {setup && <button type="button" className="ink-link" onClick={mentor.showSetup}>Ukázat setup v grafu</button>}
+        {trend && <div className="prep-now"><div className="mentor-row"><b>{trend.side === 'long' ? 'Long' : 'Short'} po trendu</b><span>{trend.breaks.length}× zlom</span></div>
+          <p className="mentor-dim">{[trend.gap ? `1m FVG ${mentorPrice(trend.gap.bottom)} až ${mentorPrice(trend.gap.top)}${trend.touch ? ', cena už v ní byla' : ''}` : 'čekám na 1m FVG', goal && `cíl ${goal.name} ${mentorPrice(goal.price)}`, trend.bounce && `odraz: ${trend.bounce.band}`].filter(Boolean).join(', ')}</p></div>}
         {session && prep && <div className="prep-now">
           <div className="mentor-row"><b>{prep.skipped ? 'Bez přípravy' : `Hlídám s tebou, čekáš ${prep.bias === 'neutral' ? 'obojí' : prep.bias}`}</b><button type="button" className="ink-link" onClick={() => setEditing(session.start)}>{prep.skipped ? 'Doplnit' : 'Upravit'}</button></div>
           {prep.watch.map(watch => <p key={watch.id}>{watch.name} {mentorPrice(watch.price)}<span className="mentor-dim"> {[...watch.tags, watch.why].filter(Boolean).join(', ')}</span></p>)}
@@ -102,7 +106,7 @@ function Step({ step, mentor, time }: { step: MentorStep; mentor: MentorApi; tim
   const row = (tag: string, body: React.ReactNode) => <div className="mentor-step"><div className="mentor-row"><span>{tag}</span><time>{time}</time></div>{body}</div>;
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
-    case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
+    case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}{step.note.seen === undefined && step.note.played && <p className="mentor-dim">Den už znáš z „{step.note.played}“, nepočítám ho.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
     case 'reply': case 'said': return <p className="ink-me">{step.text}</p>;
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row"><b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b><b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>

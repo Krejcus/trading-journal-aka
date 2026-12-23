@@ -3,7 +3,7 @@ import { mentorDone, readMentorContext, readMentorFacts, type MentorBar, type Me
 import { entryNote, mentorClock } from '../services/mentorTalk';
 import { drawingStep, drawnLevels } from '../services/mentorJournal';
 import { createBacktestRuntime } from '../services/backtestEngine';
-import {
+import { playedDays,
   GUESS_AFTER, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, prepFor, putRecord, trimMentorRecords,
   type MentorPrep, type MentorRecord,
 } from '../services/mentorTraining';
@@ -75,7 +75,7 @@ describe('příprava session', () => {
 
 describe('co se mentor naučil', () => {
   const entry = (id: string, part: object = {}): MentorRecord => ({ id: `entry:${id}`, kind: 'entry', time: 5, at: 5, orderId: id, side: 'long', level: 'Asie low', watch: 'w', tags: ['Likvidita'], plan: true, ...part });
-  const trade = (positionId: string, pnl: number, riskAmount = 100) => ({ positionId, pnl, riskAmount });
+  const trade = (positionId: string, pnl: number, riskAmount = 100) => ({ positionId, pnl, riskAmount, entryTime: 0 });
 
   it('výsledky sečte po obchodech, částečné výstupy dohromady', () => {
     const { levels, tags } = mentorHistory([{ id: 'r', mentor: [entry('1'), entry('2'), entry('3')], closedTrades: [trade('1', 150, 50), trade('1', 50, 50), trade('2', -100)] }]);
@@ -150,5 +150,12 @@ describe('mentor oponuje', () => {
     expect(ask({ record: () => ({ n: 11, wins: 3, r: -4 }) })).toMatchObject({ topic: 'record', question: expect.stringContaining('3 z 11') });
     expect(ask({ record: () => ({ n: 9, wins: 1, r: -4 }) }).topic).not.toBe('record');
     expect(ask({ record: () => ({ n: 11, wins: 6, r: 4 }) }).topic).not.toBe('record');
+  });
+});
+
+describe('den z jiného backtestu', () => {
+  it('pozná obchodní den podle obchodů, i večer po otevření v 18:00 NY', () => {
+    const days = playedDays([{ id: 'a', name: 'Starší', closedTrades: [{ positionId: 'p', pnl: 1, riskAmount: 1, entryTime: Date.UTC(2026, 0, 2, 8, 7) / 1000 }] }]);
+    expect([...days]).toEqual([['2026-01-02', 'Starší']]);
   });
 });

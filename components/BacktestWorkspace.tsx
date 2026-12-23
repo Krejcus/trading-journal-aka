@@ -917,7 +917,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const addMentorRecord = useCallback((record: MentorRecord) => {
     updateRun(current => {
       const runtime = current.runtimeState, cursor = runtime.replay.cursorTime ?? record.time;
-      const stamped = { ...record, replayed: (runtime.maxRevealedTime ?? cursor) > cursor };
+      const stamped = { ...record, replayed: !!record.replayed || (runtime.maxRevealedTime ?? cursor) > cursor };
       return { ...current, runtimeState: { ...runtime, mentor: putRecord(runtime.mentor, stamped) }, updatedAt: Date.now() };
     });
   }, [updateRun]);

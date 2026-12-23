@@ -1,21 +1,26 @@
 import { replayCandleCountAt } from './chartReplay';
 import { newYorkSessionHour } from './sessionCalendar';
 import { backtestNoteSessionAt } from './backtestSessionNotes';
+import { calculateSessionVwap } from './liquidityLevels';
 import { calculateMarketStructure, type MarketCandle, type MarketStructureEvent } from './marketDataCalculations';
 
 /**
  * Fakta trhu pro mentora v replayi: co se s Filipovým setupem stalo DO KURZORU.
  *
  * Setup (Filip 15. 12.): v okně Londýna nebo NY cena sebere extrém předchozí session
- * (deviace), closem se vrátí zpět, na 1m se změní struktura a cena se vrátí do FVG 5m/15m,
+ * (sebrání levelu), closem se vrátí zpět, na 1m se změní struktura a cena se vrátí do FVG 5m/15m,
  * nebo do 1m FVG z pohybu, který strukturu zlomil (tak Filip opravdu vstupuje: limit na bližší hraně).
+ *
+ * Druhý model (Filip 23. 12.): po trendu. Struktura se dvakrát po sobě zlomí stejným směrem, limit
+ * čeká na hraně 1m FVG a TP je na další deviaci. „Deviace“ jsou pro Filipa pásma VWAP (±1σ, ±2σ),
+ * vybrání levelu se proto v textech jmenuje sebrání.
  *
  * Čistý výpočet bez modelu a bez stavu. Nikdy nečte svíčku za `cut`, takže stejný kurzor
  * dává vždy stejnou odpověď a mentor nemůže znát budoucnost.
  */
 export type MentorSide = 'long' | 'short';
 export type MentorWindow = 'london' | 'ny';
-export type MentorBar = Pick<MarketCandle, 'time' | 'open' | 'high' | 'low' | 'close'>;
+export type MentorBar = Pick<MarketCandle, 'time' | 'open' | 'high' | 'low' | 'close'> & Partial<Pick<MarketCandle, 'volume'>>;
 
 export interface MentorLevel {
   key: 'asia-high' | 'asia-low' | 'london-high' | 'london-low' | 'pdh' | 'pdl' | 'day-high' | 'day-low' | `mine:${string}`;
@@ -64,6 +69,21 @@ export interface MentorSetup {
   shift?: { time: number; level: number; from: number; type: 'CHoCH' | 'BoS' };
   gap?: MentorGap;
   touch?: { time: number };
+  /** Cena se za levelem usadila: je to průraz, obrat už mentor nečeká. */
+  broken?: { time: number };
+}
+
+export interface MentorBand { name: string; price: number }
+export interface MentorBreak { time: number; level: number; from: number; type: 'CHoCH' | 'BoS' }
+/** Pohyb po trendu: zlomy struktury stejným směrem za sebou, naposledy v tomhle směru. */
+export interface MentorTrend {
+  side: MentorSide;
+  breaks: MentorBreak[];
+  /** Nejnovější 1m FVG z posledního zlomu. */
+  gap?: MentorGap;
+  touch?: { time: number };
+  /** Poslední odraz od VWAP nebo deviace. Není povinný, je to plus. */
+  bounce?: { band: string; time: number };
 }
 
 export interface MentorFacts {
@@ -77,6 +97,9 @@ export interface MentorFacts {
   /** Session, na kterou se teď dá připravit: od poslední svíčky před oknem do jeho konce. */
   session: { window: MentorWindow; day: string; start: number; end: number } | null;
   levels: MentorLevel[];
+  /** VWAP a jeho deviace. Prázdné, když datům chybí začátek dne nebo objem. */
+  bands: MentorBand[];
+  trend: MentorTrend | null;
   setups: MentorSetup[];
   /** Setup, o kterém má smysl teď mluvit. */
   focus: MentorSetup | null;
@@ -92,6 +115,10 @@ const MINUTE = 60;
 const LONDON = 'Europe/Prague';
 const NEW_YORK = 'America/New_York';
 const TICK = 0.25;
+/** Kolik 1m close za sebou za levelem znamená průraz. */
+const BROKEN_CLOSES = 10;
+/** Kolik zlomů stejným směrem dělá trend. */
+export const TREND_BREAKS = 2;
 /** Jak dlouho po konci okna se ještě sleduje rozjetý setup. */
 const AFTER_WINDOW = 60 * MINUTE;
 
@@ -223,15 +250,18 @@ const readSetup = (
   const long = side === 'long';
   const beyond = (i: number) => (long ? bars[i].low < level.price : bars[i].high > level.price);
   const depth = (i: number) => (long ? level.price - bars[i].low : bars[i].high - level.price);
-  let sweep = -1, extreme = -1, back = -1, attempt = 0;
+  const past = (i: number) => (long ? bars[i].close < level.price : bars[i].close > level.price);
+  let sweep = -1, extreme = -1, back = -1, attempt = 0, closes = 0, broken = -1;
   for (let i = start; i < count; i += 1) {
     const opened = bars[i].time < end;
     if (sweep < 0 ? opened && beyond(i) : back >= 0 && depth(i) > depth(extreme)) {
       // Nový extrém po návratu ruší předchozí pokus i jeho strukturu a FVG.
       if (!opened) return null;
-      sweep = i; extreme = i; back = -1; attempt += 1;
+      sweep = i; extreme = i; back = -1; attempt += 1; closes = 0;
     } else if (sweep >= 0 && depth(i) > depth(extreme)) extreme = i;
     if (sweep >= 0 && back < 0 && (long ? bars[i].close > level.price : bars[i].close < level.price)) back = i;
+    closes = sweep >= 0 && past(i) ? closes + 1 : 0;
+    if (back < 0 && closes >= BROKEN_CLOSES) { broken = i; break; }
   }
   if (sweep < 0) return null;
   const setup: MentorSetup = {
@@ -239,6 +269,7 @@ const readSetup = (
     sweep: { time: bars[sweep].time },
     extreme: { time: bars[extreme].time, price: long ? bars[extreme].low : bars[extreme].high, depth: depth(extreme) },
   };
+  if (broken >= 0) setup.broken = { time: bars[broken].time };
   if (back < 0) return setup;
   setup.back = { time: bars[back].time };
   // Stejná struktura, jakou kreslí graf (CHoCH/BoS na 1m): první zlom ve směru setupu po extrému.
@@ -254,6 +285,46 @@ const readSetup = (
 export const mentorSteps = (setup: MentorSetup): boolean[] => [true, !!setup.back, !!setup.shift, !!setup.gap, !!setup.touch];
 export const mentorDone = (setup: MentorSetup): number => mentorSteps(setup).filter(Boolean).length;
 export const mentorSetupKey = (setup: MentorSetup): string => `${setup.window}:${setup.level.key}:${setup.sweep.time}`;
+
+const BANDS = [['vwap', 'VWAP'], ['upper1', '+1. deviace'], ['lower1', '−1. deviace'], ['upper2', '+2. deviace'], ['lower2', '−2. deviace']] as const;
+
+/** VWAP od otevření obchodního dne (18:00 New York), stejný výpočet jako čáry v grafu. */
+const readBands = (bars: readonly MentorBar[], count: number) => {
+  const today = newYorkSessionHour(bars[count - 1].time).day;
+  let start = count;
+  while (start > 0 && newYorkSessionHour(bars[start - 1].time).day === today) start -= 1;
+  if (newYorkSessionHour(bars[start].time).hour !== 18) return null;
+  return { start, series: calculateSessionVwap(bars.slice(start, count) as MarketCandle[], { dev1Multiplier: 1, dev2Multiplier: 2 }) };
+};
+
+const readTrend = (
+  bars: readonly MentorBar[], count: number, structure: readonly MarketStructureEvent[], vwap: ReturnType<typeof readBands>, pace: number,
+): MentorTrend | null => {
+  const events = [...structure].sort((a, b) => a.breakTime - b.breakTime), direction = events.at(-1)?.direction;
+  if (!direction) return null;
+  const turn = events.findLastIndex(event => event.direction !== direction), long = direction === 'bullish';
+  // Jedna svíčka může prorazit dva swingy. Je to pořád jeden zlom.
+  const breaks = events.slice(turn + 1).filter((event, i, all) => event.breakTime !== all[i - 1]?.breakTime)
+    .map((event): MentorBreak => ({ time: event.breakTime, level: event.price, from: event.pivotTime, type: event.type === 'CHoCH' ? 'CHoCH' : 'BoS' }));
+  const trend: MentorTrend = { side: long ? 'long' : 'short', breaks }, last = breaks.at(-1)!;
+  const found = gapsSince(bars, last.from, count, long, [1]).filter(({ gap }) => !gap.forming && gap.middle <= last.time + MINUTE).at(-1);
+  if (found) { trend.gap = found.gap; if (found.touch) trend.touch = found.touch; }
+  if (vwap) {
+    const near = Math.max(4 * TICK, pace * 0.15), sign = long ? 1 : -1;
+    for (const [key, band] of BANDS) {
+      let touched = -1;
+      for (let i = Math.max(vwap.start, count - 30); i < count; i += 1) {
+        const line = vwap.series[key][i - vwap.start].value;
+        if (line === null) continue;
+        // Close za pásmem odraz ruší.
+        if ((bars[i].close - line) * sign < 0) touched = -1;
+        else if (((long ? bars[i].low : bars[i].high) - line) * sign <= near) touched = i;
+      }
+      if (touched >= 0 && (!trend.bounce || bars[touched].time > trend.bounce.time)) trend.bounce = { band, time: bars[touched].time };
+    }
+  }
+  return trend;
+};
 
 /** @param cut Čas poslední UZAVŘENÉ 1m svíčky, kterou smí mentor vidět. */
 export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: readonly MentorWatch[] = []): MentorFacts | null {
@@ -332,14 +403,17 @@ export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: 
     ...(current ? [level('day-high', 'dHigh', current.high), level('day-low', 'dLow', current.low)] : [])]) {
     if (!levels.some(known => Math.abs(known.price - l.price) < 1)) levels.push(l);
   }
-  const live = setups.filter(s => last.time < windows[s.window].end + AFTER_WINDOW && (!window || s.window === window));
+  const live = setups.filter(s => !s.broken && last.time < windows[s.window].end + AFTER_WINDOW && (!window || s.window === window));
   const focus = live.reduce<MentorSetup | null>((best, s) => (!best || s.sweep.time > best.sweep.time
     || (s.sweep.time === best.sweep.time && s.extreme.depth < best.extreme.depth) ? s : best), null);
   const recent = bars.slice(Math.max(0, count - 20), count);
   const near = (Object.keys(windows) as MentorWindow[]).find(key => last.time >= windows[key].start - MINUTE && last.time < windows[key].end);
+  const pace = recent.reduce((sum, bar) => sum + bar.high - bar.low, 0) / recent.length;
+  const vwap = readBands(bars, count);
   return {
-    time: last.time, price: last.close,
-    pace: recent.reduce((sum, bar) => sum + bar.high - bar.low, 0) / recent.length,
+    time: last.time, price: last.close, pace,
+    bands: vwap ? BANDS.flatMap(([key, name]) => { const price = vwap.series[key].at(-1)?.value; return price == null ? [] : [{ name, price }]; }) : [],
+    trend: readTrend(bars, count, structure, vwap, pace),
     window, windowStart: window && windows[window].start, windowEnd: window && windows[window].end,
     session: near ? { window: near, day: backtestNoteSessionAt(windows[near].start).day, start: windows[near].start, end: windows[near].end } : null,
     levels, setups, focus, next,
