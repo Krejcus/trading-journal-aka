@@ -1,0 +1,24 @@
+/* Obsah nabídek a oken horní lišty replaye. Kreslí se do <body>, proto mimo [data-replay-full]; třídy používá jen ReplayTopBar. */
+.rf-dialog button[data-glass-close], .rf-dialog [class*="bg-[#0088ff]"] { background: rgb(127 127 127 / 28%) !important; color: inherit; }
+.rf-field { height: 32px; padding: 0 12px; border-radius: 999px; background: rgb(127 127 127 / 17%); font-size: 13px; }
+.rf-field input::placeholder, input.rf-field::placeholder { color: currentColor; opacity: .5; }
+.rf-chip { height: 28px; padding: 0 12px; border-radius: 999px; background: rgb(127 127 127 / 20%); font-size: 12px; font-weight: 600; }
+.rf-chip:hover { background: rgb(127 127 127 / 34%); }
+.rf-ind-head { margin: 10px 4px 5px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; opacity: .6; }
+.rf-ind { display: flex; min-width: 0; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 14px; text-align: left; transition: background-color .15s; }
+.rf-ind:hover { background: rgb(127 127 127 / 14%); }
+.rf-ind[aria-checked=true] { background: rgb(139 92 246 / 18%); box-shadow: inset 0 0 0 1px rgb(139 92 246 / 42%); }
+.rf-ind > i { display: grid; width: 17px; height: 17px; flex-shrink: 0; place-items: center; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgb(127 127 127 / 70%); }
+.rf-ind[aria-checked=true] > i { background: #8b5cf6; box-shadow: none; }
+.rf-ind[aria-checked=true] > i::after { content: ''; width: 8px; height: 4px; margin-top: -2px; border: solid #fff; border-width: 0 0 2px 2px; rotate: -45deg; }
+.rf-ind > span { min-width: 0; }
+.rf-ind b { display: block; font-size: 12.5px; font-weight: 600; line-height: 1.25; }
+.rf-ind small { display: block; font-size: 11px; opacity: .6; }
+.rf-layout { border-radius: 9px; opacity: .6; }
+.rf-layout:is(:hover, [data-on]) { opacity: 1; }
+.rf-layout[data-on] { background: rgb(127 127 127 / 26%); }
+.rf-kbd { display: inline-block; padding: 1px 6px; border-radius: 6px; background: rgb(127 127 127 / 20%); font: 600 11px/1.5 'JetBrains Mono', ui-monospace, monospace; white-space: nowrap; }
+.rf-menu.replay-options [data-glass-list] { max-height: min(600px, calc(var(--available-height, 76dvh) - 16px)); }
+.rf-menu.replay-options [role^=menuitem] { height: 34px; padding-inline: 12px; font-size: 13px; }
+.rf-menu.replay-options [role^=menuitem][aria-checked=true] { color: inherit; background: rgb(127 127 127 / 18%); }
+.rf-menu.replay-options[data-glass-popup] { max-height: min(620px, var(--available-height, 78dvh)); }

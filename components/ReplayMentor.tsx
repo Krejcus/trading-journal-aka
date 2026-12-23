@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import {drawingCommand} from '../services/replayAstraInk';
 import { ReplayTradeChat } from './ReplayTradeChat';
 import { ReplayReflection } from './ReplayReflection';
@@ -96,6 +97,8 @@ type Props = {
   owner: string | null;
   bars: readonly MentorBar[];
   minuteSources?: MinuteSources;
+  /** Nový vzhled replaye: Astra se kreslí do pravého panelu, spouští ji horní lišta. */
+  dock?: HTMLElement | null;
   orderDockOpen?: boolean;
   dark: boolean;
   open: boolean;
@@ -350,6 +353,7 @@ export function ReplayMentor({
   bars,
   minuteSources,
   orderDockOpen,
+  dock,
   dark,
   open,
   toggle,
@@ -2560,7 +2564,9 @@ export function ReplayMentor({
             <button onClick={() => setHint(undefined)}>Teď ne</button>
           </div>
         )}
-      {glass ? (
+      {dock !== undefined ? (
+        open && dock && createPortal(<div className="rm-anchor rm-docked rm-glass">{panel}</div>, dock)
+      ) : glass ? (
         <MentorPopover
           drawings={study.draw}
           open={open}

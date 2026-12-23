@@ -82,6 +82,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: nový vzhled replaye srovnaný s náhledem (Filip: „hodně věcí je tam jiných“)
+
+- V širokém okně (≥ 1024 px) má replay vlastní horní lištu (`components/ReplayTopBar.tsx`) a pravý panel se záložkami
+  Astra / Obchod / Session / Obchody / Plán (`components/ReplaySideDock.tsx`). Užší okno nechává původní lištu a plovoucí panely.
+- Obsah panelu jsou **stejné komponenty jako dřív** přes portál (deník, plán, mentor, objednávka). Objednávka má původní pole,
+  navíc jen přepínač Long/Short a cíle 1R–3R. Cíle se počítají z `ticketMetrics().entry`, ne z `draft.price`: u Marketu tam
+  zůstává stará cena limitu.
+- Souhrn session počítá `services/replaySessionStats.ts` (částečné výstupy jedné pozice = jeden obchod).
+- Lupa kopíruje plátna grafu do 2D plátna; skleněná vrstva nad WebGL/2D plátny grafu ukazovala černo.
+- Denní stop, checklist a zkratky B/S z náhledu se nepřenesly, byly jen vymyšlené pro ukázku.
+- Produkční build bez GPU: 1 graf 60 posun / 57 přehrávání, 3 grafy 60 / 49 snímků/s. Hlavní balík beze změny (286,4 kB gzip).
+- Obchodní engine, kopírka a LIVE beze změny.
+
 ### 2026-12-23 — Claude: nový vzhled ve skutečném replayi (za přepínačem, výchozí vypnuto)
 
 - Vzhled z náhledu `mockups/replay-glass` je v replayi backtestu: **Workspace → Nový vzhled replaye**

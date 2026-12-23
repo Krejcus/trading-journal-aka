@@ -33,6 +33,8 @@ export let GlassDialogDescription: typeof Kit.GlassDialogDescription;
 export let GlassDialogFooter: typeof Kit.GlassDialogFooter;
 export let GlassDialogTitle: typeof Kit.GlassDialogTitle;
 export let GlassMenu: typeof Kit.GlassMenu;
+export let GlassMenuCheckboxItem: typeof Kit.GlassMenuCheckboxItem;
+export let GlassMenuShortcut: typeof Kit.GlassMenuShortcut;
 export let GlassMenuContent: typeof Kit.GlassMenuContent;
 export let GlassMenuGroup: typeof Kit.GlassMenuGroup;
 export let GlassMenuItem: typeof Kit.GlassMenuItem;
@@ -79,6 +81,8 @@ export function installKit(kit: typeof Kit) {
     GlassDialogFooter,
     GlassDialogTitle,
     GlassMenu,
+    GlassMenuCheckboxItem,
+    GlassMenuShortcut,
     GlassMenuContent,
     GlassMenuGroup,
     GlassMenuItem,

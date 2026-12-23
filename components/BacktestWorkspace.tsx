@@ -2,7 +2,9 @@ import {boxResult,boxText,type BoxResult} from '../services/replayBox';
 import {recordChange} from '../services/replayRecord';
 import { useReplayTheme } from './ReplayAppearance';
 import { useReplayGlassStatus } from './at-glass/glassMode';
-import { FoldAnchor, ReplayFold, ReplayFolds } from './ReplayFold';
+import { FoldAnchor, ReplayFold, ReplayFolds, useReplayFolds } from './ReplayFold';
+import { ReplaySessionCard, ReplaySideDock, type ReplaySideTab } from './ReplaySideDock';
+import { useReplayFullLook, useReplayWideRow } from '../services/replayFullLook';
 import { ReplayMentor } from './ReplayMentor';
 import { storeShot } from '../services/replayPersonal';
 import { useReplayAstraDesk } from '../hooks/useReplayAstraDesk';
@@ -19,6 +21,8 @@ import {
 } from './BacktestSessionNotes';
 import {
   addBacktestNote,
+  backtestNoteSessionAt,
+  backtestSessionPlan,
   backtestReachFromExcursion,
   backtestSkipAsClosedTrade,
   backtestSkipContextFromTrade,
@@ -1323,6 +1327,27 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const [point,setPoint]=useState<import('../services/replayMentor').Anchor>();
   const clearMentorPoint = useCallback(() => setPoint(undefined), []);
   const [mentorOpen, setMentorOpen] = useState(false);
+  // Nový vzhled replaye: Astra, objednávka, session, deník a plán sdílí jeden pravý panel se záložkami.
+  const glassReady = useReplayFolds(), fullLook = useReplayFullLook(), wideLook = useReplayWideRow();
+  const docked = glassReady && fullLook && wideLook && !scratch;
+  const [sideHost, setSideHost] = useState<HTMLDivElement | null>(null);
+  const sideOpen: Record<ReplaySideTab, boolean> = { astra: mentorOpen, trades: notesUi.journal, plan: notesUi.plan, session: sessionInfoOpen, trade: ticketOpen };
+  const sideTab = docked ? (Object.keys(sideOpen) as ReplaySideTab[]).find(tab => sideOpen[tab]) ?? null : null;
+  const showSide = useCallback((tab: ReplaySideTab | null) => {
+    setMentorOpen(tab === 'astra');
+    patchNotesUi({ journal: tab === 'trades', plan: tab === 'plan' });
+    setSessionInfoOpen(tab === 'session');
+    setTicketOpen(tab === 'trade');
+  }, [patchNotesUi, setTicketOpen]);
+  // Záložku otevře i tlačítko dole, zkratka nebo klik do grafu: ostatní se tím zavřou.
+  const sideBefore = useRef(sideOpen);
+  useLayoutEffect(() => {
+    const before = sideBefore.current;
+    sideBefore.current = sideOpen;
+    if (!docked) return;
+    const open = (Object.keys(sideOpen) as ReplaySideTab[]).filter(tab => sideOpen[tab]);
+    if (open.length > 1) showSide(open.find(tab => !before[tab]) ?? open[0]);
+  });
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
   const astra = useReplayAstraDesk({run,bars:mentorBars,owner:getBacktestRunOwnerId(initialRun),study:baseStudy,enabled:!scratch,dark:isDark,chart:mentorChart,
     pause:()=>updateRun(current=>({...current,runtimeState:{...current.runtimeState,replay:{...current.runtimeState.replay,playing:false}}})),
@@ -1337,6 +1362,46 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     return results;
   },[run.runtimeState.notes,run.runtimeState.replay.cursorTime,candlesByRoot,run.executionSymbol]);
   const lastBox=Object.values(boxResults).at(-1);
+  const sessionInfo = <>
+    <p>{saving ? 'Ukládám session…' : localSaveError ? 'Lokální uložení selhalo' : 'Průběžné ukládání do tohoto zařízení'}</p>
+    {personalCopy && <p>Kopie z Macu se ukládá jen do tohoto prohlížeče.</p>}
+    {shotError && <p role="alert" className="text-amber-500">Chybí místo pro snímek rozhodnutí. Zkontroluj úložiště prohlížeče.</p>}
+    {localSaveError && <p className="text-rose-400">{localSaveError}</p>}
+    {cloudSaveError && <p className="mt-1 text-amber-400">{cloudSaveError}</p>}
+    {journalQueueError && <p className="mt-1 text-rose-400">{journalQueueError}</p>}
+    <button className="pointer-events-auto mt-1 text-violet-400 underline" onClick={() => { updateRun(current => ({ ...current, runtimeState: { ...current.runtimeState, replay: { ...current.runtimeState.replay, playing: false } } })); setSessionInfoOpen(false); setEvidenceOpen(true); }}>Kvalita dat a exekuce</button>
+    {run.config.researchBinding && <details className="mt-2"><summary className="cursor-pointer text-violet-300">Pravidla session · {run.config.researchBinding.role === 'validation' ? 'plánované ověření' : 'vývoj'}</summary><p className="mt-1 whitespace-pre-wrap">{run.config.researchBinding.definition.rule}</p><p className="mt-1">Vyvrácení: {run.config.researchBinding.definition.falsification}</p><p className="mt-1 break-all text-slate-400">Verze {run.config.researchBinding.revisionId} · {run.config.researchBinding.revisionHash}</p><p className="mt-1 text-amber-400">{run.config.researchBinding.exposureAtBinding === 'already-observed' ? 'Toto období už bylo pozorované.' : 'Úplná nepozorovanost období není potvrzená.'}</p></details>}
+    {analyticsQueueError && <p className="mt-1 text-amber-400">{analyticsQueueError}</p>}
+    {analyticsSyncState?.pending ? <p className="mt-1 text-amber-400">Analýzy: {analyticsSyncState.pending} dopočtů čeká na cloud.</p> : null}
+    {analyticsSyncState?.error && <p className="mt-1 text-amber-400">{analyticsSyncState.error}</p>}
+    {journalSyncState?.pending ? <p className="mt-1 text-amber-400">Deník: {journalSyncState.pending} obchodů čeká na cloud.</p> : null}
+    {journalSyncState?.error && <p className="mt-1 text-amber-400">{journalSyncState.error}</p>}
+    {(localSaveError || (cloudSaveError && !cloudConflict)) && <button className="mt-1 font-bold text-blue-400" onClick={() => void flush({ cloud: true })}>Zkusit uložení znovu</button>}
+    {cloudConflict && <button disabled={restoring} className="mt-1 font-bold text-blue-400" onClick={() => void restoreCloud()}>{restoring ? 'Načítám…' : 'Uchovat lokální kopii a načíst cloud'}</button>}
+  </>;
+  const sessionScope = run.runtimeState.replay.cursorTime === null ? null : backtestNoteSessionAt(run.runtimeState.replay.cursorTime);
+  const sessionPlanned = Boolean(docked && sessionScope && backtestSessionPlan(run.runtimeState.notes, sessionScope.day, sessionScope.session, run.runtimeState.replay.cursorTime!));
+  const ticketPanel = (full: boolean) => (
+    <BacktestOrderTicket
+      replayLook={full}
+      isDark={isDark}
+      instrument={instrument}
+      quote={quote}
+      quoteTime={markCandle?.time ?? null}
+      timeZone={run.config.timezone || 'Europe/Prague'}
+      draft={draft}
+      onDraft={setDraft}
+      units={units}
+      onUnits={setUnits}
+      sessionName={run.name}
+      balance={run.runtimeState.balance}
+      equity={run.runtimeState.equity}
+      position={positionSummary}
+      onSubmit={submitTicket}
+      onNewDraft={side => startDraft(side, 'limit', quote ? (side === 'buy' ? quote.ask - 10 : quote.bid + 10) : undefined)}
+      onClose={() => setTicketOpen(false)}
+    />
+  );
   const bridge = useMemo<BacktestChartSessionBridge>(() => ({
     onSkipBox:scratch?undefined:box=>{
       if(runRef.current.runtimeState.notes?.some(n=>n.kind==='skip'&&n.boxId===box.boxId)){
@@ -1380,7 +1445,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     onWorkspaceChange: handleWorkspaceChange,
     registerWorkspaceCheckpoint,
     maxRevealedTime: run.runtimeState.maxRevealedTime,
-    pauseReplayForDialog: picking || mentorOpen || evidenceOpen || sessionInfoOpen || rewindRequest !== null
+    mentor: docked ? { open: mentorOpen, toggle: () => setMentorOpen(!mentorOpen) } : undefined,
+    pauseReplayForDialog: picking || mentorOpen || evidenceOpen || (sessionInfoOpen && !docked) || rewindRequest !== null
       || notesUi.plan || notesUi.skip || (notesUi.entry !== null && (notesUi.entry.late || notesPrefs.pauseOnEntry)),
     onSaveWorkspace: async () => ({ localSaved: await flush({ cloud: true }), cloudSaved: !personalCopy && !cloudDirtyRef.current && !conflictRef.current }),
     onQuickOrder: ({ drawing, candle, instrument }) => executeQuickOrder(drawing, candle, instrument),
@@ -1406,40 +1472,32 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         candle={candle}
         isDark={isDark}
         ticketOpen={ticketOpen}
+        docked={docked}
+        sessionInfoOpen={sessionInfoOpen}
         onToggleTicket={() => setTicketOpen(!ticketOpen)}
         position={positionSummary}
         onCancel={cancelOrder}
         onClosePosition={closePosition}
         notesControls={<BacktestNotesBarControls runtime={runRef.current.runtimeState} isDark={isDark} ui={notesUi} onUi={patchNotesUi} />}
         onOpenSessionInfo={() => {
+          if (docked) { setSessionInfoOpen(!sessionInfoOpen); return; }
           updateRun(current => ({ ...current, runtimeState: { ...current.runtimeState, replay: { ...current.runtimeState.replay, playing: false } } }));
           setSessionInfoOpen(true);
         }}
       />
     ),
     // Zavřený panel zůstává připojený (bez šířky, inert) kvůli plynulé animaci — jako LIVE.
-    renderTradingDock: () => (
+    renderTradingDock: () => docked ? (
+      <ReplaySideDock tab={sideTab} onTab={showSide} onClose={() => showSide(null)} host={setSideHost}
+        trades={run.runtimeState.closedTrades.length} planned={sessionPlanned}>
+        {sideTab === 'trade' && ticketPanel(true)}
+        {sideTab === 'session' && <ReplaySessionCard closed={run.runtimeState.closedTrades} balance={run.runtimeState.balance}>{sessionInfo}</ReplaySessionCard>}
+      </ReplaySideDock>
+    ) : (
       <div className={`live-chart-ticket-dock ${ticketOpen ? 'is-open' : ''}`} inert={!ticketOpen} aria-hidden={!ticketOpen || undefined}>
         <ReplayFold place="order" open={ticketOpen}>
         <aside data-bt-ticket="" className="live-chart-ticket h-full w-[304px]">
-          <BacktestOrderTicket
-            isDark={isDark}
-            instrument={instrument}
-            quote={quote}
-            quoteTime={markCandle?.time ?? null}
-            timeZone={run.config.timezone || 'Europe/Prague'}
-            draft={draft}
-            onDraft={setDraft}
-            units={units}
-            onUnits={setUnits}
-            sessionName={run.name}
-            balance={run.runtimeState.balance}
-            equity={run.runtimeState.equity}
-            position={positionSummary}
-            onSubmit={submitTicket}
-            onNewDraft={side => startDraft(side, 'limit', quote ? (side === 'buy' ? quote.ask - 10 : quote.bid + 10) : undefined)}
-            onClose={() => setTicketOpen(false)}
-          />
+          {ticketPanel(false)}
         </aside>
         </ReplayFold>
       </div>
@@ -1453,7 +1511,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         <LiveTradeToasts events={undefined} copierArmed={false} isDark={isDark} extra={toasts} placement={{ left: 68, bottom: 84 }} />
       </>
     ),
-  }), [chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
+  }), [docked, sideTab, showSide, sessionPlanned, saving, localSaveError, cloudSaveError, cloudConflict, restoring, journalQueueError, analyticsQueueError, analyticsSyncState, journalSyncState, shotError, chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
 
   const syntheticTrade = useMemo<Trade>(() => ({
     id: `backtest-${run.id}`,
@@ -1529,7 +1587,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   return (
     <>
       {restoring && <div className="fixed inset-0 z-[600] flex items-center justify-center bg-black/60 text-white" role="status">Uchovávám lokální kopii a načítám cloud…</div>}
-      {sessionInfoOpen && <div
+      {sessionInfoOpen && !docked && <div
         className="fixed inset-0 z-[550] flex items-center justify-center bg-black/60 p-4"
         onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') setSessionInfoOpen(false); }}
       >
@@ -1538,21 +1596,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
             <h2 className="text-base font-bold">Stav session</h2>
             <button autoFocus aria-label="Zavřít stav session" onClick={() => setSessionInfoOpen(false)}><X size={18} /></button>
           </header>
-          <p>{saving ? 'Ukládám session…' : localSaveError ? 'Lokální uložení selhalo' : 'Průběžné ukládání do tohoto zařízení'}</p>
-          {personalCopy && <p>Kopie z Macu se ukládá jen do tohoto prohlížeče.</p>}
-          {shotError && <p role="alert" className="text-amber-500">Chybí místo pro snímek rozhodnutí. Zkontroluj úložiště prohlížeče.</p>}
-          {localSaveError && <p className="text-rose-400">{localSaveError}</p>}
-          {cloudSaveError && <p className="mt-1 text-amber-400">{cloudSaveError}</p>}
-          {journalQueueError && <p className="mt-1 text-rose-400">{journalQueueError}</p>}
-          <button className="pointer-events-auto mt-1 text-violet-400 underline" onClick={() => { updateRun(current => ({ ...current, runtimeState: { ...current.runtimeState, replay: { ...current.runtimeState.replay, playing: false } } })); setSessionInfoOpen(false); setEvidenceOpen(true); }}>Kvalita dat a exekuce</button>
-          {run.config.researchBinding && <details className="mt-2"><summary className="cursor-pointer text-violet-300">Pravidla session · {run.config.researchBinding.role === 'validation' ? 'plánované ověření' : 'vývoj'}</summary><p className="mt-1 whitespace-pre-wrap">{run.config.researchBinding.definition.rule}</p><p className="mt-1">Vyvrácení: {run.config.researchBinding.definition.falsification}</p><p className="mt-1 break-all text-slate-400">Verze {run.config.researchBinding.revisionId} · {run.config.researchBinding.revisionHash}</p><p className="mt-1 text-amber-400">{run.config.researchBinding.exposureAtBinding === 'already-observed' ? 'Toto období už bylo pozorované.' : 'Úplná nepozorovanost období není potvrzená.'}</p></details>}
-          {analyticsQueueError && <p className="mt-1 text-amber-400">{analyticsQueueError}</p>}
-          {analyticsSyncState?.pending ? <p className="mt-1 text-amber-400">Analýzy: {analyticsSyncState.pending} dopočtů čeká na cloud.</p> : null}
-          {analyticsSyncState?.error && <p className="mt-1 text-amber-400">{analyticsSyncState.error}</p>}
-          {journalSyncState?.pending ? <p className="mt-1 text-amber-400">Deník: {journalSyncState.pending} obchodů čeká na cloud.</p> : null}
-          {journalSyncState?.error && <p className="mt-1 text-amber-400">{journalSyncState.error}</p>}
-          {(localSaveError || (cloudSaveError && !cloudConflict)) && <button className="mt-1 font-bold text-blue-400" onClick={() => void flush({ cloud: true })}>Zkusit uložení znovu</button>}
-          {cloudConflict && <button disabled={restoring} className="mt-1 font-bold text-blue-400" onClick={() => void restoreCloud()}>{restoring ? 'Načítám…' : 'Uchovat lokální kopii a načíst cloud'}</button>}
+          {sessionInfo}
         </section>
       </div>}
       <AlphaTradeChartWorkspace
@@ -1569,7 +1613,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         embedded={Boolean(scratch)}
       />
       {astra.surface}
-      {!scratch && <ReplayMentor orderDockOpen={ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
+      {!scratch && <ReplayMentor dock={docked ? sideHost : undefined} orderDockOpen={docked ? sideTab !== null : ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
         study={study}
         readCurrent={readMentorRun} interrupt={interruptMentor}
         mentorChart={mentorChart} sketchSink={sketchSink} point={point} clearPoint={clearMentorPoint} picking={picking}
@@ -1578,8 +1622,10 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         bars={mentorBars} minuteSources={candlesByRoot} open={mentorOpen} toggle={setMentorOpen}
         focus={(time, anchor) => decisionFocus.current?.(time, anchor)}
         skip={() => patchNotesUi({skip:true,plan:false,journal:false})} />}
-      {lastBox && !notesUi.journal && !notesUi.skip && !mentorOpen && <button data-replay-last-box="" data-order-docked={ticketOpen || undefined} title="Otevřít deník nevzatých obchodů" onClick={()=>patchNotesUi({journal:true})} className="fixed right-5 bottom-[150px] z-[120] rounded-xl border border-blue-400/30 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md" role="status">Nevzal · <span style={{color:lastBox.status==='tp'?'#65edc2':lastBox.status==='sl'?'#ff9b9b':'#bddcff'}}>{boxText(lastBox)}</span></button>}
+      {lastBox && !notesUi.journal && !notesUi.skip && !mentorOpen && <button data-replay-last-box="" data-order-docked={(docked ? sideTab !== null : ticketOpen) || undefined} title="Otevřít deník nevzatých obchodů" onClick={()=>patchNotesUi({journal:true})} className="fixed right-5 bottom-[150px] z-[120] rounded-xl border border-blue-400/30 bg-slate-950/85 px-3 py-2 text-xs font-semibold text-white shadow-lg backdrop-blur-md" role="status">Nevzal · <span style={{color:lastBox.status==='tp'?'#65edc2':lastBox.status==='sl'?'#ff9b9b':'#bddcff'}}>{boxText(lastBox)}</span></button>}
       <BacktestSessionNotesLayer
+        dock={docked ? sideHost : undefined}
+        sideOpen={sideTab !== null}
         boxBars={candlesByRoot[run.executionSymbol]}
         boxResults={boxResults}
         study={scratch ? undefined : study}
@@ -1682,6 +1728,9 @@ interface TradingPanelProps {
   isDark: boolean;
   ticketOpen: boolean;
   onToggleTicket: () => void;
+  /** Nový vzhled replaye: tlačítka přepínají záložky pravého panelu. */
+  docked: boolean;
+  sessionInfoOpen: boolean;
   position: BacktestPositionSummary | null;
   onCancel: (id: string, candle: MarketCandle | null) => void;
   onClosePosition: (quantity: number, candle: MarketCandle | null) => void;
@@ -1694,7 +1743,7 @@ interface TradingPanelProps {
  * Spodní lišta session: tlačítko panelu Objednávka (jako v hlavičce LIVE),
  * účet, pozice a čekající příkazy. Zadávání příkazů je v panelu.
  */
-const BacktestTradingPanel: React.FC<TradingPanelProps> = ({ run, candle, isDark, ticketOpen, onToggleTicket, position, onCancel, onClosePosition, onOpenSessionInfo, notesControls }) => {
+const BacktestTradingPanel: React.FC<TradingPanelProps> = ({ run, candle, isDark, ticketOpen, onToggleTicket, docked, sessionInfoOpen, position, onCancel, onClosePosition, onOpenSessionInfo, notesControls }) => {
   const runtime = run.runtimeState;
   const pending = runtime.orders.filter(order => order.status === 'pending');
   const field = `h-7 rounded-md border px-2 text-[11px] tabular-nums outline-none transition-colors focus:border-blue-500/70 ${isDark
@@ -1726,7 +1775,7 @@ const BacktestTradingPanel: React.FC<TradingPanelProps> = ({ run, candle, isDark
           : 'bg-gradient-to-b from-blue-500 to-blue-600 text-white shadow-[0_6px_16px_-8px_#2563eb]'}`}
       >
         <FoldAnchor place="order" />
-        {ticketOpen ? <><PanelRightClose size={13} /><span>Skrýt<span data-ticket-detail> objednávku</span></span></> : <><PanelRightOpen size={13} />Objednávka</>}
+        {ticketOpen && !docked ? <><PanelRightClose size={13} /><span>Skrýt<span data-ticket-detail> objednávku</span></span></> : <><PanelRightOpen size={13} />Objednávka</>}
         {/* Se zavřeným panelem ukazuje tlačítko běžící pozici (jako LIVE). */}
         {!ticketOpen && position && <span className="rounded-[5px] bg-white/[0.18] px-1.5 py-px font-mono text-[10px] font-extrabold">
           {position.side === 'long' ? 'LONG' : 'SHORT'} {position.quantity}{position.openPnl != null ? ` · ${formatUsd(position.openPnl)}` : ''}
@@ -1766,7 +1815,7 @@ const BacktestTradingPanel: React.FC<TradingPanelProps> = ({ run, candle, isDark
       <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
         {notesControls}
         <span className="font-mono text-[11px] tabular-nums text-slate-400">{candle ? <><span className="font-sans font-bold text-slate-500">{run.executionSymbol}</span> {priceText(candle.close)}</> : 'Bez ceny'}</span>
-        <button type="button" onClick={onOpenSessionInfo} aria-label="Stav session" title="Stav session" data-session-info="" className="h-7 rounded-md px-2 text-[10.5px] font-bold text-slate-500 transition-colors hover:bg-slate-500/10 hover:text-blue-500"><Info className="hidden" size={15} aria-hidden /><span>Stav session</span></button>
+        <button type="button" onClick={onOpenSessionInfo} aria-label="Stav session" title="Stav session" data-session-info="" aria-pressed={docked ? sessionInfoOpen : undefined} className="h-7 rounded-md px-2 text-[10.5px] font-bold text-slate-500 transition-colors hover:bg-slate-500/10 hover:text-blue-500"><Info className="hidden" size={15} aria-hidden /><span>Stav session</span></button>
       </div>
     </div>
   );

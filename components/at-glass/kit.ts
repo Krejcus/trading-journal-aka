@@ -8,7 +8,7 @@ export { default as DockSettings } from './DockSettings';
 export { GlassButton } from '../liquid-glass/glass-button';
 export { GlassTabs } from '../liquid-glass/glass-tabs';
 export { GlassDialog, GlassDialogClose, GlassDialogContent, GlassDialogDescription, GlassDialogFooter, GlassDialogTitle } from '../liquid-glass/glass-dialog';
-export { GlassMenu, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator, GlassMenuTrigger } from '../liquid-glass/glass-menu';
+export { GlassMenu, GlassMenuCheckboxItem, GlassMenuShortcut, GlassMenuContent, GlassMenuGroup, GlassMenuItem, GlassMenuLabel, GlassMenuRadioGroup, GlassMenuRadioItem, GlassMenuSeparator, GlassMenuTrigger } from '../liquid-glass/glass-menu';
 export { GlassToaster, toast } from '../liquid-glass/glass-toast';
 export { Checkbox } from '../liquid-glass/controls/Checkbox';
 export { RangeSlider } from '../liquid-glass/controls/RangeSlider';
