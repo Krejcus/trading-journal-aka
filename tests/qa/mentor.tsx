@@ -42,7 +42,7 @@ const makeRun = (): BacktestRun => ({
 function Harness() {
   const [run, setRun] = useState(makeRun);
   const [open, setOpen] = useState(true);
-  return open ? <BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={[]} onTradeClosed={async () => {}} />
+  return open ? <BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={[]} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} />
     : <button onClick={() => setOpen(true)}>Otevřít replay</button>;
 }
 createRoot(document.getElementById('root')!).render(<Harness />);

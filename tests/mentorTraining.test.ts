@@ -89,6 +89,16 @@ describe('co se mentor naučil', () => {
     expect(history.preps).toEqual([]);
   });
 
+  it('přetočení spočítá a obchod ze známého úseku vyřadí i u důvodu', () => {
+    const rewind: MentorRecord = { id: 'rw', kind: 'rewind', time: 5, at: 1, from: 50 };
+    const why = (id: string, replayed: boolean): MentorRecord => ({ id: `reply:${id}`, kind: 'answer', time: 5, at: 5, answer: 'a', topic: 'early', side: 'long', text: 'x', orderId: id, replayed });
+    const history = mentorHistory([{ id: 'r', mentor: [rewind, entry('1', { replayed: true }), why('1', true), entry('2'), why('2', false)], closedTrades: [trade('1', 300), trade('2', -100)] }]);
+    expect(history).toMatchObject({ rewinds: 1, seenTrades: 1 });
+    expect(history.levels.get('Asie low')).toEqual({ n: 1, wins: 0, r: -1 });
+    expect(history.answers[0].results).toEqual({ 2: -1 });
+    expect(trimMentorRecords([rewind], 1, new Set())).toHaveLength(1);
+  });
+
   it('pozdější doplnění přípravy se do učení nepočítá, oprava hned ano', () => {
     const base = prep(1, { id: 'a', time: 1000, at: 1 });
     const fixed = prep(1, { id: 'b', time: 1300, at: 2, watch: [watch({ name: 'PDL' })] });

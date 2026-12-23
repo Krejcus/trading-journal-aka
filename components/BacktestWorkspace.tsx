@@ -742,7 +742,6 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const handleReplayChange = useCallback((replay: ChartReplayState) => {
     if (restoringRef.current) return;
     scratchRef.current?.onReplay?.(replay);
-    mentorStep.current?.(replay.cursorTime, replay.playing);
     const currentRuntime = runRef.current.runtimeState;
     const hasExecution = currentRuntime.orders.length || currentRuntime.fills.length || currentRuntime.positions.length || currentRuntime.closedTrades.length;
     if (hasExecution && replay.cursorTime !== null && currentRuntime.replay.cursorTime !== null && replay.cursorTime < currentRuntime.replay.cursorTime) {
@@ -753,6 +752,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     const snapshot = candleStore.getSnapshot();
     const executionCandles = snapshot.candles[executionInstrument] ?? [];
     if (replay.cursorTime !== null && replay.cursorTime * 1000 >= snapshot.loadedUntilMs) return;
+    // Až po kontrole: odmítnutý návrat není přetočení.
+    mentorStep.current?.(replay.cursorTime, replay.playing);
     // Missing legacy history stays unknown; rewinding never erases prior exposure.
     const knownHorizon = currentRuntime.maxRevealedTime;
     let runtime: BacktestRuntimeState = { ...currentRuntime,

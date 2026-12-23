@@ -21,6 +21,8 @@ export type MentorStep = { id: string; time: number; at: number } & (
   | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }
   | { kind: 'rewind'; from: number }
+  /** `to` = kam replay skočil, `fresh` = konec známého úseku po přetočení. */
+  | { kind: 'jump'; to?: number }
   | { kind: 'review'; r: number | null; plan: boolean | null; next: string }
 );
 export interface MentorMemory { answers: MentorAnswer[] }
