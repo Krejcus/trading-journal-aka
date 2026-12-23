@@ -82,6 +82,26 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-23 — Claude: nový mentor ve skutečném replayi (za přepínačem, výchozí vypnuto)
+
+- **Workspace → Nový mentor** (`services/mentorLook.ts`), jen s novým vzhledem replaye a od 1024 px. Vypnutý nechává
+  původní Astru beze změny. Žádný model ani síť: všechno, co mentor říká, spočítá kód. Volné otázky proto zatím neumí,
+  poznámku jen zapíše.
+- `services/mentorFacts.ts` = fakta trhu do kurzoru: levely (Asie 1–9 Praha, Londýn 9:00 až otevření NY, PDH/PDL od 18:00 NY),
+  deviace, close zpět, změna struktury, FVG 5m/15m a návrat. Okno NY je v newyorském čase. **Struktura je tatáž
+  `calculateMarketStructure`, kterou kreslí graf**, vlastní pravidlo pro swing dávalo jiné zlomy než graf. Neúplná data
+  = level se neuvede. Test useká data v kurzoru a chce totožný výsledek (žádná budoucnost).
+- `services/mentorTalk.ts` skládá kartu u vstupu, scénář u levelu a hlášky. `services/mentorJournal.ts` je deník kroků
+  (IndexedDB, klíč uživatel + session, jen přidávání) a paměť odpovědí. Stejná otázka podruhé cituje minulou odpověď
+  a výsledky obchodů s tím důvodem. Kroky za kurzorem se po návratu replaye neukazují.
+- Při přehrávání mentor čte svíčky jen do `cursor - 60`, poslední se teprve kreslí. Krok bere z `handleReplayChange`,
+  protože `run` se za přehrávání překresluje jen dvakrát za sekundu.
+- Mentor nemění objednávky. Smí zastavit přehrávání (jde vypnout) a odpověď u vstupu uloží jako běžnou poznámku vstupu;
+  původní okno s dotazem na vstup je proto s ním vypnuté. LIVE ani kopírka beze změny, kreslení se stahuje až v replayi.
+- Zkouška bez účtu: `npx vite --config tests/qa/mentor.config.mjs` → `/tests/qa/mentor.html?at=8:55&theme=light`.
+  Produkční build bez GPU, přehrávání 5×: původní 54, nový 51 snímků/s. 3 selhání testů Rithmic v cloudu jsou stejná
+  jako na `main` (chybí zsh, root). Na Macu ani iPhonu nezkoušeno.
+
 ### 2026-12-23 — Claude: nový vzhled replaye srovnaný s náhledem (Filip: „hodně věcí je tam jiných“)
 
 - V širokém okně (≥ 1024 px) má replay vlastní horní lištu (`components/ReplayTopBar.tsx`) a pravý panel se záložkami
