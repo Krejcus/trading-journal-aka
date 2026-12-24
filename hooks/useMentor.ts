@@ -11,6 +11,7 @@ import {
   OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, playedDays, prepFor, watchGroup,
   type MentorBias, type MentorPrep, type MentorRecord, type MentorSource,
 } from '../services/mentorTraining';
+import { bandEvents, drawnPlans, planShape, type DrawnPlan, type PlanOffer } from '../services/mentorPlan';
 import { newYorkSessionHour } from '../services/sessionCalendar';
 import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, readChatReply, type ChatTrigger } from '../services/mentorChat';
 import { askChatGPT, cloudError, mentorStatus } from '../services/replayCloud';
@@ -30,6 +31,8 @@ const MARKS_SECONDS = 3 * 60;
 const SCENARIO_SECONDS = 12 * 60;
 /** Nejkratší rozestup dotazů, které mentor posílá sám, ať replay nevyčerpá limit předplatného. */
 const QUIET_MS = 20_000;
+/** Jak dlouho po poslední kresbě si mentor plán přečte. */
+const SKETCH_MS = 4_000;
 
 export interface MentorShown extends InkStory { key: string; time: number; note?: string }
 export type MentorApi = ReturnType<typeof useMentor>;
@@ -155,6 +158,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const call = useRef<{ stop: AbortController; trigger: ChatTrigger } | null>(null);
   const quiet = useRef(0);
   const prepNow = useRef<MentorPrep | null>(null);
+  /** Začátek okna, na které se teď připravujeme. Prázdné = příprava je hotová nebo okno neběží. */
+  const planning = useRef<number | null>(null);
   useEffect(() => {
     const check = () => setLinked(hasMac(owner));
     check();
@@ -174,12 +179,19 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     finally { setLinking(false); setLinkUrl(null); }
   }, [owner]);
 
+  /** Šipky, které vedou za poslední svíčku. Čtou se z grafu až ve chvíli dotazu. */
+  const readPlans = useCallback((at: number): DrawnPlan[] => {
+    const pane = chart.current?.(at), now = last.current;
+    return pane && now && pane.market === live.current.run.executionSymbol ? drawnPlans(pane.drawings, now, at, live.current.clock) : [];
+  }, [chart]);
+
   /** Zeptá se modelu. Filipova zpráva má přednost před dotazem, který mentor poslal sám. */
   const ask = useCallback(async (trigger: ChatTrigger, message: string, noteId?: string) => {
     const now = last.current, at = head.current.cursor;
     if (!hasMac(owner) || !now || at === null) return;
     if (call.current) {
-      if ((trigger === 'market' || call.current.trigger === 'message' || call.current.trigger === 'view') && trigger !== 'message') return;
+      const mine = trigger === 'message' || (trigger === 'plan' && !!message);
+      if (!mine && (trigger === 'market' || ['message', 'view', 'plan'].includes(call.current.trigger))) return;
       call.current.stop.abort();
     }
     if (trigger === 'market' && Date.now() - quiet.current < QUIET_MS) return;
@@ -192,7 +204,9 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const pane = chart.current?.(at);
       const matches = !!pane && !pane.animating && paneMatchesTape(pane, source as Parameters<typeof paneMatchesTape>[1], at, current.executionSymbol);
       const sideOf = (side: string): 'long' | 'short' => (side === 'buy' || side === 'long' ? 'long' : 'short');
+      const plans = readPlans(at), start = trigger === 'plan' ? planning.current ?? undefined : undefined;
       const input = {
+        trigger, plans, before: past.preps,
         symbol: current.executionSymbol, bars: source, facts: now, clock: time, rules: past.rules, steps: visibleSteps(saved, at),
         orders: [
           ...state.orders.filter(o => !o.reduceOnly && o.status === 'pending').map(o => ({ side: sideOf(o.side), entry: o.limitPrice ?? o.stopPrice ?? now.price, stop: o.stopLoss, target: o.takeProfit, state: `čeká ${o.type}` })),
@@ -206,7 +220,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const answer = readChatReply(raw, input);
       if (!answer.say) { if (trigger !== 'market') setChatError('Odpověď nešla přečíst. Zkus to napsat znovu.'); return; }
       const id = `astra:${Date.now()}`;
-      add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, note: noteId, ...(answer.rule ? { example: chatExample(input, input.drawings) } : {}), ...(trigger === 'view' ? { view: true } : {}) }]);
+      add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, note: noteId, ...(answer.rule ? { example: chatExample(input, input.drawings, plans) } : {}), ...(trigger === 'view' ? { view: true } : {}), ...(start !== undefined ? { start, plan: answer.plan } : {}) }]);
       // Kreslí se jen k chvíli, ve které replay pořád je.
       if (answer.story && head.current.cursor !== null && head.current.cursor >= at && head.current.cursor - at <= MARKS_SECONDS) show(answer.story, at, noteId);
     } catch (error) {
@@ -214,7 +228,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     } finally {
       if (call.current === mine) { call.current = null; setThinking(null); }
     }
-  }, [add, chart, owner, show]);
+  }, [add, chart, owner, readPlans, show]);
 
   /** Přečte trh k uzavřené minutě a ohlásí, co je nové. */
   const read = useCallback((cut: number) => {
@@ -238,8 +252,9 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     back.current = null;
     if (before && next.time - before.time > FRESH_SECONDS) add([{ id: `jump:${before.time}:${next.time}`, kind: 'jump', time: before.time, at: Date.now(), to: next.time }]);
     // Konec okna: co se u hlídaných levelů stalo. Počítá se ke konci okna, i když ho Filip přeskočil.
+    // Pásmo VWAP se hýbe a pět kroků setupu u něj nedává smysl.
     const over = before?.session && before.session.start !== next.session?.start ? before.session : null;
-    const mine = over ? watch.current.filter(w => w.window === over.window && w.since >= over.start - 60 && w.since < over.end) : [];
+    const mine = over ? watch.current.filter(w => !w.band && w.window === over.window && w.since >= over.start - 60 && w.since < over.end) : [];
     if (over && mine.length) {
       const final = readMentorFacts(source, over.end - 60, watch.current);
       for (const item of mine) {
@@ -254,12 +269,13 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       prompted.current.add(session.start);
       if (!prepFor(live.current.run.runtimeState.mentor, session.day, session.window, next.time)) {
         onPrep();
-        pause(`začíná ${session.window === 'london' ? 'Londýn' : 'New York'}, řekni mi vpravo, na co koukáš`);
+        pause(`začíná ${session.window === 'london' ? 'Londýn' : 'New York'}, ukaž mi šipkami nebo napiš, co čekáš`);
       }
     }
     if (!before || next.time - before.time > FRESH_SECONDS) return next;
     const seen = new Set(saved.map(step => step.id));
-    const events = marketEvents(before, next, source, time).filter(event => !seen.has(`market:${event.key}`));
+    const bar = source.findLast(row => row.time <= next.time)!;
+    const events = [...marketEvents(before, next, source, time), ...bandEvents(before, next, bar, watch.current, key => saved.find(step => step.id === `market:${key}` && step.time < next.time)?.time)].filter(event => !seen.has(`market:${event.key}`));
     add(events.map(event => ({ id: `market:${event.key}`, kind: 'market', time: event.time, at: Date.now(), tag: event.tag, text: event.text, story: event.story })));
     const loud = events.findLast(event => event.pause);
     const telling = loud ?? events.findLast(event => event.key.startsWith('trend:'));
@@ -384,6 +400,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const record: SketchSink = (time, changes) => {
       const at = Date.now();
       add(changes.filter(change => change.action === 'edit').map(change => drawingStep(time, change, at)));
+      setSketched(at);
     };
     sketchSink.current = record;
     return () => { if (sketchSink.current === record) sketchSink.current = null; };
@@ -415,8 +432,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     if (moving) pauseReplay.current?.();
     add([{ id: `said:${Date.now()}`, kind: 'said', time, at: Date.now(), text }]);
     // Po zastavení se poslední svíčka dokreslí. Teprve potom sedí snímek i čísla.
-    if (moving) setTimeout(() => void ask('message', text), 700);
-    else void ask('message', text);
+    if (moving) setTimeout(() => void ask(planning.current === null ? 'message' : 'plan', text), 700);
+    else void ask(planning.current === null ? 'message' : 'plan', text);
   }, [add, ask, owner, pauseReplay]);
   /** Potvrzené pravidlo platí hned a uloží se do účtu. */
   const learnRule = useCallback((step: string, rule: { text: string; replaces?: string }) => {
@@ -449,11 +466,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     onRecord({
       id: `prep:${now.session.start}:${at}`, kind: 'prep', time: now.time, at, day: now.session.day, session: now.session.window,
       // `facts` na obrazovce můžou být o pár minut starší. Nový level platí až od téhle svíčky, ne zpětně.
-      bias, watch: chosen.map(item => ({ ...item, since: old?.watch.find(known => known.id === item.id && known.price === item.price && known.side === item.side)?.since ?? now.time })), skipped, market: readMentorContext(source, now.time, now),
+      bias, plans: readPlans(head.current.cursor ?? now.time).map(planShape), watch: chosen.map(item => ({ ...item, since: old?.watch.find(known => known.id === item.id && known.price === item.price && known.side === item.side)?.since ?? now.time })), skipped, market: readMentorContext(source, now.time, now),
       guess: old && !old.skipped ? old.guess : skipped ? [] : guessWatch(past, now.session.window, names),
     });
     setWhy(null);
-  }, [onRecord]);
+  }, [onRecord, readPlans]);
 
   const visible = useMemo(() => (enabled && cursor !== null ? visibleSteps(steps, cursor) : []), [cursor, enabled, steps]);
   const open = visible.find(step => step.kind === 'note' && step.note.id === card);
@@ -466,15 +483,33 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const session = facts?.session ?? null;
   const prep = useMemo(() => (session && cursor !== null ? prepFor(records, session.day, session.window, cursor) : null), [cursor, records, session]);
   prepNow.current = prep;
+  const start = session && !prep ? session.start : null;
+  planning.current = start;
+  // Na začátku okna si mentor kresby přečte sám, po každé další kresbě znovu. Chvíli počká, než Filip dokreslí.
+  const [sketched, setSketched] = useState(0);
+  const readFor = useRef('');
+  const talked = start !== null && steps.some(step => step.kind === 'astra' && step.start === start);
+  useEffect(() => {
+    if (!enabled || !ready || !linked || playing || start === null || (talked && !sketched)) return;
+    const timer = setTimeout(() => {
+      const plans = head.current.cursor === null ? [] : readPlans(head.current.cursor), key = `${start}:${JSON.stringify(plans)}`;
+      if (!plans.length || readFor.current === key) return;
+      readFor.current = key;
+      void ask('plan', '');
+    }, sketched ? SKETCH_MS : 900);
+    return () => clearTimeout(timer);
+  }, [ask, enabled, linked, playing, readPlans, ready, sketched, start, talked]);
+  /** Přečte plán na požádání, i když v grafu žádná šipka není. */
+  const readPlan = useCallback(() => void ask('plan', ''), [ask]);
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   return useMemo(() => ({
-    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
+    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
     linked, linking, linkUrl, connect, thinking, chatError, learnRule, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [linked, linking, linkUrl, connect, thinking, chatError, learnRule, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [readPlan, linked, linking, linkUrl, connect, thinking, chatError, learnRule, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }

@@ -82,6 +82,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-24 — Claude · Začátek okna jako rozhovor nad šipkami
+
+- `visibleDrawings` ořezává body kreseb za kurzorem, takže mentor neviděl šipky do budoucna. `services/mentorPlan.ts` je čte zvlášť: jsou to Filipova očekávání, ne data trhu. Svíčky se dál řežou v `chatContext`.
+- S připojeným ChatGPT nahradil přípravný formulář rozhovor (`trigger: 'plan'`). Mentor si kresby přečte sám po 4 s klidu, popíše plán, zeptá se a navrhne, co hlídat. Platí až po „Ano, hlídej to“. Formulář zůstal pod „Vyplnit ručně“ a bez připojení.
+- Filipův model: dotyk pásma VWAP nestačí, vstup je až po změně struktury (krátká vodorovná čárka u šipky). Víc šipek jsou varianty podle toho, kam cena půjde dřív. Hlídané pásmo (`MentorWatch.band`) hlásí dotyk a potom zlom.
+- Tvar plánu bez cen se ukládá k přípravě (`plans`) a posílá se u dalších příprav. Bez migrace.
+
 ### 2026-12-24 — Claude · Připojení Astry i přes zablokované okno
 
 - Filipův prohlížeč `window.open` zablokoval i po povolení. `openMac` má volitelný `blocked(url)`: místo chyby panel ukáže odkaz `rel="opener"` a okno se ohlásí samo. Původ (4721), protokol i potvrzení v místním okně zůstávají stejné.

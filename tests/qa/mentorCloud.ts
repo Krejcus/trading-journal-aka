@@ -15,6 +15,11 @@ export async function askChatGPT(_owner: string | null, question: string, sight:
   const context = JSON.parse(sight.context), bar = context.m1.at(-8), last = context.m1.at(-1);
   (window as unknown as { sent: unknown[] }).sent = [...((window as unknown as { sent?: unknown[] }).sent ?? []), { question, size: sight.context.length, image: !!sight.image, context }];
   await new Promise(done => setTimeout(done, 1800));
+  if (question.includes('polem task')) {
+    const own = question.split('Moje zpráva: ')[1]?.trim(), seen = (context.plans ?? []).map((plan: { points: { price: number; near: string[]; turn?: string }[] }) => plan.points.map(p => `${p.price}${p.near.length ? ` (${p.near.join(', ')})` : ''}${p.turn ? ` ${p.turn}` : ''}`).join(' → ')).join(' | ');
+    return JSON.stringify({ say: own ? 'Rozumím, vstup až po zlomu struktury. Dotek pásma sám nestačí.' : `Čtu to takhle: ${seen || 'nic jsi nenakreslil'}. Čekáš na zlom struktury, nebo vstupuješ už na druhém high?`, draw: [], rule: own ? 'Na pásmu VWAP vstupuju až po změně struktury, ne na dotek.' : null,
+      plan: { bias: 'neutral', watch: [{ level: '+1. deviace', side: 'short', why: 'po zlomu struktury, cíl VWAP' }, { level: 'VWAP', side: 'long', why: 'po zlomu struktury, cíl +1. deviace' }] } });
+  }
   if (question.includes('Neptám se')) return JSON.stringify({ say: 'Tohle je přesně tvoje pravidlo: druhý zlom a čerstvá FVG.', draw: [], rule: null });
   if (question.includes('Právě jsem zadal vstup')) return JSON.stringify({ say: 'Vstup na hraně FVG sedí. Jen nevím, proč míříš TP právě sem. Je tam deviace, nebo level?', draw: [] });
   if (question.includes('Nakresli do draw')) return JSON.stringify({ say: 'Podle tvého pravidla bych čekala tady. Cena se vrací do FVG a struktura drží nahoru. Že dojde až na další deviaci, je můj odhad.', draw: [{ kind: 'zone', from: bar[0], to: last[0], top: bar[2], bottom: bar[3], label: 'FVG' }, { kind: 'break', from: context.m1.at(-20)[0], to: bar[0], top: context.m1.at(-20)[2], label: 'BoS' }] });

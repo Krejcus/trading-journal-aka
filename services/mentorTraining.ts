@@ -13,7 +13,7 @@ export type MentorBias = 'long' | 'short' | 'neutral';
 export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: number; /** Den už byl jednou odkrytý, do statistik nepatří. */ replayed?: boolean } & (
   | { kind: 'prep'; day: string; session: MentorWindow; bias: MentorBias; watch: MentorWatch[]; market: MentorContext | null;
       /** Mentorův tip zapsaný dřív, než viděl Filipovu volbu. Prázdný = ještě neměl z čeho tipovat. */
-      guess: string[]; skipped?: boolean }
+      guess: string[]; skipped?: boolean; /** Tvar nakresleného plánu bez cen. */ plans?: string[] }
   | { kind: 'entry'; orderId: string; side: MentorSide; level: string | null; watch: string | null; tags: string[]; plan: boolean }
   /** Čeho se cena u hlídaného levelu dočkala do konce okna (0–5 kroků setupu). */
   | { kind: 'level'; watch: string; level: string; side: MentorSide; tags: string[]; steps: number }
@@ -156,7 +156,7 @@ export function guessWatch(history: MentorHistory, session: MentorWindow, availa
 export function mentorAgreement(history: MentorHistory): { n: number; same: number } {
   const guessed = history.preps.filter(prep => prep.guess.length > 0);
   const same = guessed.filter(prep => {
-    const chosen = new Set(prep.watch.map(w => w.name));
+    const chosen = new Set(prep.watch.filter(w => !w.band).map(w => w.name));
     return chosen.size === prep.guess.length && prep.guess.every(name => chosen.has(name));
   });
   return { n: guessed.length, same: same.length };

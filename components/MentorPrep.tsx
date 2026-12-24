@@ -4,6 +4,7 @@ import type { MentorApi } from '../hooks/useMentor';
 import { levelSide, type MentorSide, type MentorWatch } from '../services/mentorFacts';
 import { drawnLevels } from '../services/mentorJournal';
 import { mentorPrice } from '../services/mentorTalk';
+import type { PlanOffer } from '../services/mentorPlan';
 import { MENTOR_TAGS, OWN_LEVEL, type MentorBias } from '../services/mentorTraining';
 
 type Option = { id: string; name: string; price: number; side: MentorSide; own?: boolean };
@@ -11,10 +12,10 @@ const BIAS: [MentorBias, string][] = [['long', 'Long'], ['short', 'Short'], ['ne
 const windowName = (window: 'london' | 'ny') => (window === 'london' ? 'Londýn' : 'New York');
 
 /** Příprava session: na co Filip kouká a proč. Mentor tyhle levely hlídá a učí se z nich. */
-export function MentorPrep({ mentor, onDone }: { mentor: MentorApi; onDone: () => void }) {
+export function MentorPrep({ mentor, draft, onDone }: { mentor: MentorApi; /** Co vyplynulo z rozhovoru, k úpravě. */ draft?: PlanOffer; onDone: () => void }) {
   const { facts, prep } = mentor, session = facts!.session!;
-  const [bias, setBias] = useState<MentorBias | null>(prep && !prep.skipped ? prep.bias : null);
-  const [chosen, setChosen] = useState<MentorWatch[]>(prep?.watch ?? []);
+  const [bias, setBias] = useState<MentorBias | null>(draft ? draft.bias : prep && !prep.skipped ? prep.bias : null);
+  const [chosen, setChosen] = useState<MentorWatch[]>(draft?.watch ?? prep?.watch ?? []);
   const named = facts!.levels.filter(level => !level.side && !level.key.startsWith('day'));
   const options: Option[] = named.map(level => ({ id: level.key, name: level.name, price: level.price, side: levelSide(level) }));
   for (const drawn of drawnLevels(mentor.steps, mentor.cursor ?? 0)) {
