@@ -95,8 +95,8 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             : <button type="button" onClick={() => setNewMentor(false)}>Původní Astra</button>}
         </div>
         {mentor.chatError && <p role="alert" className="mentor-alert">{mentor.chatError}</p>}
-        {!mentor.linked && canLink() && <div className="mentor-link"><p>Aby ti rozuměl a odpovídal, připoj ChatGPT přes svůj Mac.</p>
-          <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button></div>}
+        {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ChatGPT přes svůj Mac.'}</p>
+          {mentor.linkUrl ? <a className="ink-chip" href={mentor.linkUrl} target="_blank" rel="opener"><Laptop className="size-3.5" />Otevřít okno Astry</a> : <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button>}</div>}
         {mentor.linked && !preparing && !memory && <div className="note-quick mentor-look"><button type="button" disabled={!!mentor.thinking && mentor.thinking !== 'market'} onClick={mentor.look}>Co vidíš ty?</button></div>}
         <div className="note-input">
           <textarea data-say value={draft} onChange={event => setDraft(event.target.value)} rows={1} maxLength={MAX_MESSAGE} aria-label="Zpráva mentorovi" placeholder={mentor.linked ? 'Napiš mi, co vidíš a proč' : 'Co teď vidíš? Zapíšu to k téhle chvíli'}

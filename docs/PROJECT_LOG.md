@@ -82,6 +82,10 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-24 — Claude · Připojení Astry i přes zablokované okno
+
+- Filipův prohlížeč `window.open` zablokoval i po povolení. `openMac` má volitelný `blocked(url)`: místo chyby panel ukáže odkaz `rel="opener"` a okno se ohlásí samo. Původ (4721), protokol i potvrzení v místním okně zůstávají stejné.
+
 ### 2026-12-23 — Claude · Malá místní Astra bez soukromého archivu
 
 - Na Filipově Macu chybí `mentor-runtime-v28` i `mentor-lab-v27`, takže `Spustit-Replay-Mentora.command` nešel spustit. `bash replay28/spojka/build.sh` sestaví do `~/AlphaTrade-Astra` stejný místní server (port 4721) a malou stránku jen pro přihlášení k ChatGPT a povolení karty. Stačí Node 22.13+.
