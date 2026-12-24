@@ -8,11 +8,11 @@ import { calculateMarketStructure, type MarketCandle, type MarketStructureEvent 
  * Fakta trhu pro mentora v replayi: co se s Filipovým setupem stalo DO KURZORU.
  *
  * Setup (Filip 15. 12.): v okně Londýna nebo NY cena sebere extrém předchozí session
- * (sebrání levelu), closem se vrátí zpět, na 1m se změní struktura a cena se vrátí do FVG 5m/15m,
- * nebo do 1m FVG z pohybu, který strukturu zlomil (tak Filip opravdu vstupuje: limit na bližší hraně).
+ * (sebrání levelu), closem se vrátí zpět, na 1m se změní struktura a cena se vrátí do 1m FVG z pohybu,
+ * který strukturu zlomil (limit na bližší hraně). Vyšší rámce Filip 24. 12. vyřadil: všechno na 1m.
  *
- * Druhý model (Filip 23. 12.): po trendu. Struktura se dvakrát po sobě zlomí stejným směrem, limit
- * čeká na hraně 1m FVG a TP je na další deviaci. „Deviace“ jsou pro Filipa pásma VWAP (±1σ, ±2σ),
+ * Druhý model (Filip 23. a 24. 12.): odraz od deviace nebo levelu, zlom struktury na 1m a limit na hraně
+ * 1m FVG. Po odrazu stačí první zlom, bez odrazu dva stejným směrem. SL je za posledním swingem. „Deviace“ jsou pro Filipa pásma VWAP (±1σ, ±2σ),
  * vybrání levelu se proto v textech jmenuje sebrání.
  *
  * Čistý výpočet bez modelu a bez stavu. Nikdy nečte svíčku za `cut`, takže stejný kurzor
@@ -84,7 +84,7 @@ export interface MentorTrend {
   /** Nejnovější 1m FVG z posledního zlomu. */
   gap?: MentorGap;
   touch?: { time: number };
-  /** Poslední odraz od VWAP nebo deviace. Není povinný, je to plus. */
+  /** Poslední odraz od VWAP, deviace nebo levelu. Dělá validní už první zlom. */
   bounce?: { band: string; time: number };
 }
 
@@ -119,7 +119,7 @@ const NEW_YORK = 'America/New_York';
 const TICK = 0.25;
 /** Kolik 1m close za sebou za levelem znamená průraz. */
 const BROKEN_CLOSES = 10;
-/** Kolik zlomů stejným směrem dělá trend. */
+/** Kolik zlomů stejným směrem dělá trend i bez odrazu. */
 export const TREND_BREAKS = 2;
 /** Jak dlouho po konci okna se ještě sleduje rozjetý setup. */
 const AFTER_WINDOW = 60 * MINUTE;
@@ -221,9 +221,9 @@ const gapsSince = (bars: readonly MentorBar[], since: number, count: number, lon
 };
 
 /** 1m FVG platí jen z pohybu od extrému po zlom struktury, jinak by ji mentor viděl skoro pořád. */
-const findGap = (bars: readonly MentorBar[], sweep: number, extreme: number, count: number, long: boolean, shift?: number): FoundGap | null => {
+const findGap = (bars: readonly MentorBar[], extreme: number, count: number, long: boolean, shift?: number): FoundGap | null => {
   const minute = shift === undefined ? [] : gapsSince(bars, bars[extreme].time, count, long, [1]).filter(({ gap }) => gap.middle <= shift + MINUTE);
-  return [...gapsSince(bars, bars[sweep].time, count, long, [5, 15]), ...minute].filter(({ gap }) => !gap.forming)
+  return minute.filter(({ gap }) => !gap.forming)
     // Přednost má FVG, do které se cena už vrátila, jinak ta novější.
     .reduce<FoundGap | null>((best, next) => (!best || (!!next.touch && !best.touch)
       || (!!next.touch === !!best.touch && next.gap.closedAt > best.gap.closedAt) ? next : best), null);
@@ -241,9 +241,22 @@ export function entryGap(bars: readonly MentorBar[], cut: number, order: { side:
   // Limit tick pod trhem není čekání na hranu, ale skoro vstup za trh.
   const waits = !!order.limit && (bars[count - 1].close - order.entry) * (long ? 1 : -1) >= near;
   const edge = ({ gap }: FoundGap) => Math.abs(order.entry - (long ? gap.top : gap.bottom));
-  return gapsSince(bars, since, count, long, trend ? [1] : [15, 5, 1])
+  return gapsSince(bars, since, count, long, [1])
     .filter(({ gap }) => order.entry >= gap.bottom - near && order.entry <= gap.top + near && (!gap.forming || waits))
     .sort((a, b) => Number(!!a.gap.forming) - Number(!!b.gap.forming) || edge(a) - edge(b))[0] ?? null;
+}
+
+/** Nejbližší 1m swing za cenou vstupu (a za vzdálenější hranou FVG): za něj Filip dává SL. */
+export function swingBehind(bars: readonly MentorBar[], cut: number, side: MentorSide, from: number): { time: number; price: number } | null {
+  const count = replayCandleCountAt(bars as MarketCandle[], cut), sign = side === 'long' ? 1 : -1;
+  const edge = (i: number) => (side === 'long' ? bars[i].low : bars[i].high);
+  let best: { time: number; price: number } | null = null;
+  for (let i = Math.max(1, count - 90); i < count; i += 1) {
+    const price = edge(i);
+    if ((price - from) * sign > 0 || (price - edge(i - 1)) * sign > 0 || (i + 1 < count && (price - edge(i + 1)) * sign > 0)) continue;
+    if (!best || (price - best.price) * sign >= 0) best = { time: bars[i].time, price };
+  }
+  return best;
 }
 
 const readSetup = (
@@ -279,10 +292,13 @@ const readSetup = (
   const wanted = long ? 'bullish' : 'bearish', until = bars[count - 1].time;
   const shift = structure.find(event => event.direction === wanted && event.breakTime > bars[extreme].time && event.breakTime <= until);
   if (shift) setup.shift = { time: shift.breakTime, level: shift.price, from: shift.pivotTime, type: shift.type === 'CHoCH' ? 'CHoCH' : 'BoS' };
-  const found = findGap(bars, sweep, extreme, count, long, shift?.breakTime);
+  const found = findGap(bars, extreme, count, long, shift?.breakTime);
   if (found) { setup.gap = found.gap; setup.touch = found.touch; }
   return setup;
 };
+
+/** Je z pohybu Filipův vstup? Po odrazu stačí první zlom, jinak musí být dva. */
+export const trendReady = (trend: MentorTrend | null | undefined): trend is MentorTrend => !!trend && (trend.breaks.length >= TREND_BREAKS || !!trend.bounce);
 
 /** Splněné kroky v pořadí: deviace, návrat, struktura, FVG, návrat do FVG. */
 export const mentorSteps = (setup: MentorSetup): boolean[] => [true, !!setup.back, !!setup.shift, !!setup.gap, !!setup.touch];
@@ -301,7 +317,7 @@ const readBands = (bars: readonly MentorBar[], count: number) => {
 };
 
 const readTrend = (
-  bars: readonly MentorBar[], count: number, structure: readonly MarketStructureEvent[], vwap: ReturnType<typeof readBands>, pace: number,
+  bars: readonly MentorBar[], count: number, structure: readonly MarketStructureEvent[], vwap: ReturnType<typeof readBands>, pace: number, levels: readonly MentorLevel[],
 ): MentorTrend | null => {
   const events = [...structure].sort((a, b) => a.breakTime - b.breakTime), direction = events.at(-1)?.direction;
   if (!direction) return null;
@@ -312,18 +328,23 @@ const readTrend = (
   const trend: MentorTrend = { side: long ? 'long' : 'short', breaks }, last = breaks.at(-1)!;
   const found = gapsSince(bars, last.from, count, long, [1]).filter(({ gap }) => !gap.forming && gap.middle <= last.time + MINUTE).at(-1);
   if (found) { trend.gap = found.gap; if (found.touch) trend.touch = found.touch; }
-  if (vwap) {
+  {
     const near = Math.max(4 * TICK, pace * 0.15), sign = long ? 1 : -1;
-    for (const [key, band] of BANDS) {
+    const lines: { band: string; from: number; at: (i: number) => number | null }[] = [
+      ...levels.map(l => ({ band: l.name, from: 0, at: () => l.price })),
+      ...(vwap ? BANDS.map(([key, band]) => ({ band: band as string, from: vwap.start, at: (i: number) => vwap.series[key][i - vwap.start].value })) : []),
+    ];
+    for (const { band, from, at } of lines) {
       let touched = -1;
-      for (let i = Math.max(vwap.start, count - 30); i < count; i += 1) {
-        const line = vwap.series[key][i - vwap.start].value;
+      for (let i = Math.max(from, count - 30); i < count; i += 1) {
+        const line = at(i);
         if (line === null) continue;
         // Close za pásmem odraz ruší.
         if ((bars[i].close - line) * sign < 0) touched = -1;
         else if (((long ? bars[i].low : bars[i].high) - line) * sign <= near) touched = i;
       }
-      if (touched >= 0 && (!trend.bounce || bars[touched].time > trend.bounce.time)) trend.bounce = { band, time: bars[touched].time };
+      // Odraz musí přijít před zlomem, jinak s ním nesouvisí. Při shodě má přednost pásmo.
+      if (touched >= 0 && bars[touched].time <= last.time && (!trend.bounce || bars[touched].time >= trend.bounce.time)) trend.bounce = { band, time: bars[touched].time };
     }
   }
   return trend;
@@ -416,7 +437,7 @@ export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: 
   return {
     time: last.time, price: last.close, pace,
     bands: vwap ? BANDS.flatMap(([key, name]) => { const price = vwap.series[key].at(-1)?.value; return price == null ? [] : [{ name, price }]; }) : [],
-    trend: readTrend(bars, count, structure, vwap, pace),
+    trend: readTrend(bars, count, structure, vwap, pace, [...londonLevels, ...asiaLevels, ...dayLevels, ...own]),
     window, windowStart: window && windows[window].start, windowEnd: window && windows[window].end,
     session: near ? { window: near, day: backtestNoteSessionAt(windows[near].start).day, start: windows[near].start, end: windows[near].end } : null,
     levels, setups, focus, next,

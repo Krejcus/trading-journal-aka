@@ -15,6 +15,10 @@ export async function askChatGPT(_owner: string | null, question: string, sight:
   const context = JSON.parse(sight.context), bar = context.m1.at(-8), last = context.m1.at(-1);
   (window as unknown as { sent: unknown[] }).sent = [...((window as unknown as { sent?: unknown[] }).sent ?? []), { question, size: sight.context.length, image: !!sight.image, context }];
   await new Promise(done => setTimeout(done, 1800));
+  if (question.split('zpráva: ')[1]?.includes('ukaž')) {
+    const p = last[4], k = context.pace, row = (o: number, c: number, up: number, down: number, label: string | null = null) => [p + o * k, p + Math.max(o, c) * k + up * k, p + Math.min(o, c) * k - down * k, p + c * k, label];
+    return JSON.stringify({ say: 'Silné proražení vidím takhle: velké tělo zavře celé za levelem a další svíčka ho nevrátí. Sedí to?', draw: [], sim: { level: p + 1.6 * k, name: 'Asie high', bars: [row(0, 0.5, 0.2, 0.2), row(0.5, 0.9, 0.3, 0.2), row(0.9, 0.7, 0.4, 0.3), row(0.7, 3.4, 0.2, 0.1, 'silný průraz'), row(3.4, 3.1, 0.4, 0.4), row(3.1, 2.6, 0.2, 0.5, 'level drží'), row(2.6, 3.9, 0.3, 0.2), row(3.9, 4.5, 0.4, 0.2)] } });
+  }
   if (question.includes('polem task')) {
     const own = question.split('Moje zpráva: ')[1]?.trim(), seen = (context.plans ?? []).map((plan: { points: { price: number; near: string[]; turn?: string }[] }) => plan.points.map(p => `${p.price}${p.near.length ? ` (${p.near.join(', ')})` : ''}${p.turn ? ` ${p.turn}` : ''}`).join(' → ')).join(' | ');
     return JSON.stringify({ say: own ? 'Rozumím, vstup až po zlomu struktury. Dotek pásma sám nestačí.' : `Čtu to takhle: ${seen || 'nic jsi nenakreslil'}. Čekáš na zlom struktury, nebo vstupuješ už na druhém high?`, draw: [], rule: own ? 'Na pásmu VWAP vstupuju až po změně struktury, ne na dotek.' : null,

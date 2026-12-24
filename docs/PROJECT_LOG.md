@@ -82,6 +82,16 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-24 — Claude · Hlídač zná Filipův skutečný vstup, mentor kreslí modelové svíčky
+
+- Podklad: 125 Filipových limitů přehraných nad 1m svíčkami. U 64 byl při zadání jen jeden zlom struktury, 101 mělo SL do 1,5 bodu za 1m swingem, 106 mířilo na 1m FVG. Kód čekal dva zlomy a SL za celým extrémem, proto dobré vstupy hlásil jako „bez setupu“.
+- `mentorFacts`: po odrazu od pásma nebo levelu stačí první zlom (`trendReady`), bez odrazu dva. FVG a vstupy jen na 1m. SL se měří proti nejbližšímu swingu za vstupem a za FVG (`swingBehind`).
+- Kontrola na stejných 125 limitech: za Filipův vstup uzná 75 místo 28. Zbytek nejsou chyby samy o sobě, mentor se u nich ptá.
+- Otázka na pomstu po ztrátě se neklade, když vstup sedí na model. Vstup se spojí s hlídaným pásmem (`watch`, `level`).
+- Mentor umí ukázku vlastních svíček: odpověď `sim` → `InkMark` `sim`. Zadání je v podkladech (`simulace`), protože otázka má strop 3 000 znaků. Poslední ukázka jde zpět jako `lastSim` a uloží se k pravidlu.
+- Rozhovor je v účtu jako jeden záznam `chat` v `runtimeState.mentor` (posledních 200 zpráv). Starší se doplní při otevření v prohlížeči, kde vznikl. Bez migrace.
+- Falešné „Přetočil jsi zpět“ po zastavení: stav session byl ještě pozadu a hlásil přehrávání. Opraveno v `useMentor`. Jedna svíčka zpět se za přetočení nepočítá, víc kroků za sebou ano.
+
 ### 2026-12-24 — Claude · Začátek okna jako rozhovor nad šipkami
 
 - `visibleDrawings` ořezává body kreseb za kurzorem, takže mentor neviděl šipky do budoucna. `services/mentorPlan.ts` je čte zvlášť: jsou to Filipova očekávání, ne data trhu. Svíčky se dál řežou v `chatContext`.

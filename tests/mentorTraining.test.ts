@@ -4,7 +4,7 @@ import { entryNote, mentorClock } from '../services/mentorTalk';
 import { drawingStep, drawnLevels } from '../services/mentorJournal';
 import { createBacktestRuntime } from '../services/backtestEngine';
 import { playedDays,
-  GUESS_AFTER, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, prepFor, putRecord, trimMentorRecords,
+  GUESS_AFTER, guessWatch, mentorAgreement, MAX_TALK, mentorHistory, mergeTalk, mergeAnswers, prepFor, putRecord, trimMentorRecords,
   type MentorPrep, type MentorRecord,
 } from '../services/mentorTraining';
 import { generateDay } from '../mockups/replay-glass/data';
@@ -157,5 +157,22 @@ describe('den z jiného backtestu', () => {
   it('pozná obchodní den podle obchodů, i večer po otevření v 18:00 NY', () => {
     const days = playedDays([{ id: 'a', name: 'Starší', closedTrades: [{ positionId: 'p', pnl: 1, riskAmount: 1, entryTime: Date.UTC(2026, 0, 2, 8, 7) / 1000 }] }]);
     expect([...days]).toEqual([['2026-01-02', 'Starší']]);
+  });
+});
+
+describe('rozhovor v účtu', () => {
+  const line = (n: number, me = true) => ({ id: `m${n}`, time: n, at: n, me, text: String(n) });
+  it('přidá jen nové zprávy, beze změny neukládá a drží strop', () => {
+    expect(mergeTalk([line(1)], [line(1)])).toBeNull();
+    expect(mergeTalk([line(2)], [line(1), line(2)])!.map(l => l.id)).toEqual(['m1', 'm2']);
+    const full = mergeTalk([], Array.from({ length: MAX_TALK + 50 }, (_, i) => line(i + 1)))!;
+    expect(full).toHaveLength(MAX_TALK);
+    // Oříznuté staré zprávy se nesmí vracet dokola.
+    expect(mergeTalk(full, [line(1), line(2)])).toBeNull();
+  });
+  it('návrat replaye rozhovor nesmaže a do statistik nepatří', () => {
+    const chat = { id: 'chat', kind: 'chat' as const, time: 900, at: 1, talk: [line(900)] };
+    expect(trimMentorRecords([chat], 10, new Set())).toEqual([chat]);
+    expect(mentorHistory([{ id: 'r', mentor: [chat] }]).rules).toEqual([]);
   });
 });

@@ -319,8 +319,8 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
               const up = g.close >= g.open;
               return (
                 <motion.g key={i} initial={still ? false : { opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: 0.25 + i * 0.11, duration: 0.2 }}>
-                  <path d={`M${f(x)} ${f(hi)}V${f(top)}M${f(x)} ${f(bot)}V${f(lo)}`} stroke={up ? colors.upColor : colors.downColor} strokeWidth={1} opacity={0.8} />
-                  <rect x={x - cw / 2 + 0.5} y={top} width={Math.max(1, cw - 1)} height={Math.max(1, bot - top)} fill={up ? colors.upColor : colors.downColor} fillOpacity={0.32} stroke={up ? colors.upColor : colors.downColor} strokeWidth={1.2} />
+                  <path d={`M${f(x)} ${f(hi)}V${f(top)}M${f(x)} ${f(bot)}V${f(lo)}`} stroke={up ? colors.wickUpColor : colors.wickDownColor} strokeWidth={1} opacity={0.8} />
+                  <rect x={x - cw / 2 + 0.5} y={top} width={Math.max(1, cw - 1)} height={Math.max(1, bot - top)} fill={up ? colors.upColor : colors.downColor} fillOpacity={0.32} stroke={up ? colors.borderUpColor : colors.borderDownColor} strokeWidth={1.2} />
                 </motion.g>
               );
             })}

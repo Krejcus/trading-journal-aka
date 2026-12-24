@@ -24,9 +24,19 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'rule'; text: string; replaces?: string; example?: MentorExample }
   /** Filipův verdikt, jestli mentorův nakreslený pohled seděl. */
   | { kind: 'view'; ok: boolean }
+  /** Rozhovor s mentorem, aby přežil jiný prohlížeč. Jeden záznam, jen poslední zprávy. */
+  | { kind: 'chat'; talk: MentorLine[] }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
+export interface MentorLine { id: string; time: number; at: number; me: boolean; text: string }
+export const MAX_TALK = 200;
+/** Sloučí uložený rozhovor s novými zprávami. Beze změny vrací `null`, aby se zbytečně neukládalo. */
+export const mergeTalk = (saved: readonly MentorLine[], lines: readonly MentorLine[]): MentorLine[] | null => {
+  const known = new Set(saved.map(line => line.id)), oldest = saved.length >= MAX_TALK ? saved[0].at : 0;
+  const fresh = lines.filter(line => !known.has(line.id) && line.at >= oldest);
+  return fresh.length ? [...saved, ...fresh].sort((a, b) => a.at - b.at).slice(-MAX_TALK) : null;
+};
 /** Situace, na které Filip pravidlo vysvětlil: jeho kresby a co bylo na trhu. */
 export interface MentorExample { at: string; price: number; window: MentorWindow | null; drawings: string[]; market: string }
 export interface MentorRule { id: string; text: string; at: number; example?: MentorExample }
@@ -59,7 +69,7 @@ export const putRecord = (records: readonly MentorRecord[] | undefined, record: 
 
 /** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil a kolikrát přetočil, platí dál. */
 export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
-  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'view' || record.kind === 'rewind'
+  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'view' || record.kind === 'rewind' || record.kind === 'chat'
     || (record.time <= target && (record.kind !== 'entry' || keptOrderIds.has(record.orderId))));
 
 export interface MentorResult { n: number; wins: number; r: number }
@@ -96,6 +106,7 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && sum.risk > 0 ? sum.pnl / sum.risk : null; };
     const preps = new Map<string, MentorPrep>();
     for (const record of source.mentor ?? []) {
+      if (record.kind === 'chat') continue;
       if (record.kind === 'forget') history.forgotten.add(record.answer);
       else if (record.kind === 'rule') {
         history.rules.push({ id: record.id, text: record.text, at: record.at, ...(record.example ? { example: record.example } : {}) });

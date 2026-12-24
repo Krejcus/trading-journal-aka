@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, readChatReply } from '../services/mentorChat';
+import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, lastSim, readChatReply } from '../services/mentorChat';
 import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
 import { mentorClock } from '../services/mentorTalk';
 import { mentorHistory, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
@@ -65,5 +65,20 @@ describe('potvrzená pravidla', () => {
   });
   it('přetočení pravidlo nesmaže', () => {
     expect(trimMentorRecords([rule('r1', 1)], 10, new Set())).toHaveLength(1);
+  });
+  it('předvede vlastní svíčky za kurzorem a příště na ně naváže', () => {
+    const p = facts.price, bars = [[p, p + 3, p - 1, p + 2, null], [p + 2, p + 12, p + 1, p + 11, 'silný průraz'], [p + 11, p + 13, p + 9, p + 12, null]];
+    const story = readChatReply(JSON.stringify({ say: 'Takhle?', sim: { level: p + 5, name: 'Asie high', bars } }), input).story!;
+    const sim = story.marks.find(m => m.id === 'sim')!;
+    expect(sim).toMatchObject({ kind: 'ghost', from: facts.time, up: true });
+    expect(sim.ghosts![1]).toMatchObject({ slot: 2, close: p + 11, label: 'silný průraz' });
+    expect(story.marks.find(m => m.id === 'level')).toMatchObject({ top: p + 5, label: 'Asie high' });
+    const steps = [{ id: 'a', kind: 'astra' as const, time: facts.time, at: 1, text: 'Takhle?', story }];
+    expect(JSON.parse(chatContext({ ...input, steps })).lastSim[1]).toEqual([...bars[1]]);
+    expect(chatExample(input, [], [], lastSim(steps)).drawings[0]).toContain('silný průraz');
+  });
+  it('rozbitou ukázku zahodí celou', () => {
+    const p = facts.price, row = [p, p + 1, p - 1, p];
+    for (const bars of [[row, row], [row, row, [p, null, p, p]], [row, row, [p, p * 2, p, p]], 'svíčky']) expect(readChatReply(JSON.stringify({ say: 'a', sim: { bars } }), input).story).toBeUndefined();
   });
 });

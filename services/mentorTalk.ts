@@ -1,5 +1,5 @@
 import { OPPOSE_AFTER } from './mentorTraining';
-import { TREND_BREAKS, entryGap, mentorDone, mentorSetupKey, type MentorBar, type MentorFacts, type MentorGap, type MentorLevel, type MentorSetup, type MentorSide, type MentorTrend } from './mentorFacts';
+import { TREND_BREAKS, entryGap, swingBehind, trendReady, mentorDone, mentorSetupKey, type MentorBar, type MentorFacts, type MentorGap, type MentorLevel, type MentorSetup, type MentorSide, type MentorTrend, type MentorWatch } from './mentorFacts';
 
 /**
  * Co mentor říká a kreslí. Všechno je složené z `mentorFacts`, bez modelu: když tu něco není,
@@ -114,14 +114,15 @@ export const setupSteps = (setup: MentorSetup, clock: MentorClock): NonNullable<
 };
 
 const breakWord = (side: MentorSide) => (side === 'long' ? 'nahoru' : 'dolů');
+const breakCount = (trend: MentorTrend) => (trend.breaks.length === 1 ? 'Struktura se poprvé zlomila' : `Struktura se ${trend.breaks.length}× po sobě zlomila`);
 const breakList = (trend: MentorTrend, clock: MentorClock) => trend.breaks.slice(-TREND_BREAKS).map(b => `${b.type} ${clock(b.time)}`).join(', ');
 
 /** Model po trendu do grafu: dva poslední zlomy, FVG a cílová deviace. */
 export function trendStory(trend: MentorTrend, now: number, gap: MentorGap | undefined = trend.gap, target?: { name: string; price: number }): InkStory {
   const breaks = trend.breaks.slice(-TREND_BREAKS);
   const marks: InkMark[] = breaks.map((b, i) => ({ id: `b${i}`, kind: 'break', from: b.from, to: b.time, top: b.level, bottom: b.level, label: `${i + 1} ${b.type}`, step: i + 1 }));
-  if (gap) marks.push({ id: 'gap', kind: 'zone', from: gap.middle, to: Math.max(now, gap.closedAt) + 3 * 60, top: gap.top, bottom: gap.bottom, label: `3 ${gap.minutes}m FVG`, step: 3 });
-  if (target) marks.push({ id: 'target', kind: 'line', from: now - 12 * 60, to: now + 8 * 60, top: target.price, bottom: target.price, label: `4 ${target.name}`, step: 4 });
+  if (gap) marks.push({ id: 'gap', kind: 'zone', from: gap.middle, to: Math.max(now, gap.closedAt) + 3 * 60, top: gap.top, bottom: gap.bottom, label: `${breaks.length + 1} ${gap.minutes}m FVG`, step: breaks.length + 1 });
+  if (target) marks.push({ id: 'target', kind: 'line', from: now - 12 * 60, to: now + 8 * 60, top: target.price, bottom: target.price, label: `${breaks.length + 2} ${target.name}`, step: breaks.length + 2 });
   return { from: Math.min(now - 30 * 60, ...breaks.map(b => b.from - 5 * 60)), to: now + 8 * 60, marks };
 }
 
@@ -157,8 +158,10 @@ const withRecall = (note: MentorNote, answers: readonly MentorAnswer[]): MentorN
 };
 
 /** Karta u vstupu: co je splněné, co se mi nezdá a jedna otázka. */
-export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, record }: {
+export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, record, watch = [] }: {
   facts: MentorFacts; bars: readonly MentorBar[]; order: MentorOrder; clock: MentorClock; answers: readonly MentorAnswer[]; lossAt?: number;
+  /** Co se v tomhle okně hlídá, aby se vstup spojil se svým důvodem. */
+  watch?: readonly MentorWatch[];
   /** Směr z přípravy téhle session. */
   prep?: 'long' | 'short' | 'neutral';
   /** Dosavadní výsledky vstupů od stejného levelu. */
@@ -170,27 +173,30 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
   const best = mine.reduce<MentorSetup | undefined>((best, s) => (!best || mentorDone(s) > mentorDone(best)
     || (mentorDone(s) === mentorDone(best) && s.sweep.time > best.sweep.time) ? s : best), undefined);
   // Limit na hraně FVG už na návrat čeká, takže poslední krok plní sám vstup.
-  const move = facts.trend?.side === side && facts.trend.breaks.length >= TREND_BREAKS ? facts.trend : undefined;
+  const move = facts.trend?.side === side ? facts.trend : undefined;
   const free = move && entryGap(bars, facts.time, order, undefined, move), reversal = entryGap(bars, facts.time, order, best);
-  const complete = !!best && mentorDone(reversal ? { ...best, gap: reversal.gap, touch: reversal.touch ?? { time: facts.time } } : best) === 5;
+  // Míří-li vstup na FVG z nového pohybu, starší setup od levelu už s ním nesouvisí.
+  const complete = !!best && !!best.shift && (!trendReady(move) || !free || best.shift.time >= move.breaks[0].time) && mentorDone(reversal ? { ...best, gap: reversal.gap, touch: reversal.touch ?? { time: facts.time } } : best) === 5;
   const trend = move && !complete && (free || !best) ? move : undefined;
+  const ready = trendReady(trend);
   const aim = trend ? free ?? null : reversal;
   const setup = trend ? undefined : best && aim ? { ...best, gap: aim.gap, touch: aim.touch ?? { time: facts.time } } : best;
   const aimed = aim && `${order.limit ? 'Limit' : 'Vstup'} ${Math.abs(entry - (long ? aim.gap.top : aim.gap.bottom)) <= 1 ? 'na hraně' : 'v'} ${aim.gap.minutes}m FVG`;
   const opposite = setup || trend ? undefined : facts.focus && facts.focus.side !== side ? facts.focus : undefined;
   const done = setup ? mentorDone(setup) : 0;
-  // Po trendu musí SL ležet za FVG, u obratu za extrémem.
-  const stopShort = stop !== undefined && (setup ? (long ? stop >= setup.extreme.price : stop <= setup.extreme.price)
-    : !!trend && !!aim && (long ? stop >= aim.gap.bottom : stop <= aim.gap.top));
-  const plan = (setup ? done === 5 : !!trend && !!aim) && facts.window !== null && stop !== undefined && !stopShort;
+  // SL patří za nejbližší swing za vstupem a zároveň za FVG. Celý extrém pohybu Filip nechce.
+  const pivot = swingBehind(bars, facts.time, side, entry), edge = aim && (long ? aim.gap.bottom : aim.gap.top);
+  const swing = aim && (!pivot || (pivot.price - edge!) * dir > 0) ? { time: aim.gap.middle, price: edge! } : pivot;
+  const stopShort = stop !== undefined && !!(setup ? setup.back : trend && aim) && !!swing && (long ? stop > swing.price : stop < swing.price);
+  const plan = (setup ? done === 5 : ready && !!aim) && facts.window !== null && stop !== undefined && !stopShort;
 
-  const title = trend ? !facts.window ? `${upper(S)} mimo okno` : aim ? stopShort ? `${upper(S)} po trendu, SL je moc blízko` : `Validní ${S} po trendu` : `${upper(S)} po trendu, ale mimo FVG`
+  const title = trend ? !facts.window ? `${upper(S)} mimo okno` : aim ? stopShort ? `${upper(S)} sedí, SL je moc blízko` : !ready ? `${upper(S)} po prvním zlomu, bez odrazu` : trend.breaks.length < TREND_BREAKS ? `Validní ${S} po odrazu` : `Validní ${S} po trendu` : `${upper(S)} po zlomu, ale mimo FVG`
     : opposite ? `${upper(S)} proti sebranému levelu`
     : !setup ? `${upper(S)} bez setupu`
       : !facts.window ? `${upper(S)} mimo okno`
         : !setup.back || !setup.shift ? `Předčasný ${S}`
           : done < 5 ? `${upper(S)} dává smysl, ale je brzy` : stopShort ? `${upper(S)} sedí, SL je moc blízko` : `Validní ${S}`;
-  const lead = trend ? `Struktura se ${trend.breaks.length}× po sobě zlomila ${breakWord(side)}.${aimed ? ` ${aimed} sedí.` : ' Vstup ale není ve FVG.'}${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`
+  const lead = trend ? `${breakCount(trend)} ${breakWord(side)}.${aimed ? ` ${aimed} sedí.` : ' Vstup ale není ve FVG.'}${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`
     : opposite ? `Cena sebrala ${opposite.level.name} a vrátila se, to ukazuje na ${sideName(opposite.side)}. Tenhle vstup jde proti tomu.`
     : !setup ? facts.window ? `${aimed ? `${aimed} sedí, ale v` : 'V'} tomhle okně zatím nikdo nesebral level, od kterého by šel tvůj setup.` : 'Jsi mimo okno Londýna i New Yorku a žádný setup neběží.'
       : `${upper(setup.level.name)} sebrali o ${mentorPoints(setup.extreme.depth)}${!setup.back ? ', ale cena se closem ještě nevrátila zpět.'
@@ -206,7 +212,8 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
   const hit = target === undefined ? undefined : ahead.find(l => Math.abs(l.price - target) <= 3);
   const past = setup && record?.(setup.level);
   let topic: MentorTopic = 'valid', question = 'Vidíš na tom ještě něco, co já ne?', quick: string[] = [];
-  if (lossAt !== undefined && facts.time - lossAt <= REVENGE_SECONDS) {
+  // Hned po ztrátě se ptá jen na vstup, který na model nesedí. Platný setup opačným směrem není pomsta.
+  if (!plan && lossAt !== undefined && facts.time - lossAt <= REVENGE_SECONDS) {
     topic = 'revenge';
     question = `Poslední ztráta skončila v ${clock(lossAt)}. Je tohle nový setup, nebo si to chceš vzít zpátky?`;
     quick = ['Nový setup', 'Chci to vzít zpátky'];
@@ -217,6 +224,8 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
     topic = 'against'; question = `Cena sebrala ${opposite.level.name}. Proč jdeš proti tomu?`; quick = ['Čekám pokračování', 'Nevšiml jsem si jí'];
   } else if (trend && !aim) {
     topic = 'no-setup'; question = 'Struktura je s tebou, ale vstup není ve FVG. Co tě sem vedlo?'; quick = ['Odraz od VWAP nebo deviace', 'Bál jsem se, že mi uteče'];
+  } else if (trend && !ready) {
+    topic = 'no-setup'; question = 'Zlom i FVG vidím, ale nevidím, od čeho se cena odrazila. Co jsi tam viděl?'; quick = ['Odraz od levelu', 'Jen struktura a FVG'];
   } else if (!setup && !trend) {
     topic = 'no-setup'; question = 'Co tě do toho vstupu vedlo?'; quick = ['Reakce na VWAP', 'Pokračování trendu'];
   } else if (setup && (!setup.back || !setup.shift)) {
@@ -226,7 +235,7 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
   } else if (stop === undefined) {
     topic = 'sl-none'; question = 'Nemáš SL. Kde ti obchod přestane dávat smysl?';
   } else if (stopShort) {
-    topic = 'sl'; question = setup ? 'Proč SL není až za extrémem?' : 'Proč SL není až za FVG?'; quick = ['Chci menší riziko', 'Je za swingem na 1m'];
+    topic = 'sl'; question = `SL není za ${swing === pivot ? 'posledním swingem' : 'FVG, hrana je'} ${mentorPrice(swing!.price)}. Proč?`; quick = ['Chci menší riziko', 'Swing vidím jinde'];
   } else if (setup && past && past.n >= OPPOSE_AFTER && past.r < 0) {
     topic = 'record'; question = `Od ${setup.level.name} ti to zatím nevychází: ${past.wins} z ${past.n}, celkem ${mentorR(past.r)}. Proč to má být teď jiné?`;
     quick = ['Je to čistší než minule', 'Máš pravdu, vynechám to'];
@@ -258,23 +267,23 @@ export function entryNote({ facts, bars, order, clock, answers, lossAt, prep, re
     });
   }
   if (stopShort) {
-    const price = setup ? setup.extreme.price - dir : long ? aim!.gap.bottom - 1 : aim!.gap.top + 1;
-    story.marks.push({ id: 'stop', kind: 'line', from: (setup ? setup.extreme.time : aim!.gap.middle) + 3 * 60, to: facts.time, top: price, bottom: price, label: 'SL patří sem', step: last });
+    const price = swing!.price - dir;
+    story.marks.push({ id: 'stop', kind: 'line', from: swing!.time, to: Math.max(facts.time, swing!.time + 5 * 60), top: price, bottom: price, label: 'SL patří sem', step: last });
   }
-  if (aim && aimed) for (const mark of story.marks) if (mark.id === 'gap') mark.label = `${trend ? 3 : 4} ${order.limit ? 'limit' : 'vstup'} v ${aim.gap.minutes}m FVG`;
+  if (aim && aimed) for (const mark of story.marks) if (mark.id === 'gap') mark.label = `${mark.step} ${order.limit ? 'limit' : 'vstup'} v ${aim.gap.minutes}m FVG`;
   const steps: MentorNote['steps'] = trend ? [
-    { label: `${trend.breaks.length}× zlom struktury ${breakWord(side)}`, ok: true, at: breakList(trend, clock), step: 1 },
-    { label: aimed || 'Vstup ve FVG', ok: !!aim, at: aim ? aim.gap.forming ? 'vzniká' : aim.touch ? clock(aim.touch.time) : 'čeká' : undefined, step: aim ? 3 : undefined },
-    ...(trend.bounce ? [{ label: `Odraz: ${trend.bounce.band}`, ok: true, at: clock(trend.bounce.time) }] : []),
-    { label: band ? `TP na ${band.name}` : hit ? `TP na ${hit.name}` : 'TP na deviaci', ok: !!(band ?? hit), at: band || hit ? mentorPrice((band ?? hit)!.price) : undefined, step: goal ? 4 : undefined },
-    { label: 'SL za FVG', ok: !!aim && stop !== undefined && !stopShort, at: aim && stop !== undefined && !stopShort ? 'ano' : undefined, step: stopShort ? last : undefined },
+    { label: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom'} struktury ${breakWord(side)}`, ok: true, at: breakList(trend, clock), step: 1 },
+    { label: aimed || 'Vstup ve FVG', ok: !!aim, at: aim ? aim.gap.forming ? 'vzniká' : aim.touch ? clock(aim.touch.time) : 'čeká' : undefined, step: story.marks.find(m => m.id === 'gap')?.step },
+    ...(trend.bounce ? [{ label: `Odraz: ${trend.bounce.band}`, ok: true, at: clock(trend.bounce.time) }] : ready ? [] : [{ label: 'Odraz od deviace nebo levelu', ok: false }]),
+    { label: band ? `TP na ${band.name}` : hit ? `TP na ${hit.name}` : 'TP na deviaci', ok: !!(band ?? hit), at: band || hit ? mentorPrice((band ?? hit)!.price) : undefined, step: story.marks.find(m => m.id === 'target')?.step },
+    { label: 'SL za swingem', ok: !!aim && stop !== undefined && !stopShort, at: aim && stop !== undefined && !stopShort ? 'ano' : undefined, step: stopShort ? last : undefined },
   ] : setup ? setupSteps(setup, clock) : undefined;
   if (setup && steps && aim && aimed) steps[3] = { ...steps[3], label: aimed, at: aim.gap.forming ? 'vzniká' : aim.touch ? steps[3].at : 'čeká' };
-  if (setup && steps) steps.push({ label: 'SL za extrémem', ok: stop !== undefined && !stopShort, at: 'ano', step: stopShort ? last : undefined });
+  if (setup && steps) steps.push({ label: 'SL za swingem', ok: stop !== undefined && !stopShort, at: 'ano', step: stopShort ? last : undefined });
   return withRecall({
     ...story, id: `entry:${order.id}`, orderId: order.id, time: facts.time, price: entry, side, topic, title, lead, steps, question, quick, plan,
     ladder: { entry, stop, target, near: band ?? near }, asks: topic !== 'valid',
-    level: setup?.level.name, watch: setup?.level.mine?.id,
+    level: setup?.level.name ?? trend?.bounce?.band, watch: setup?.level.mine?.id ?? watch.find(w => w.side === side && w.window === facts.window && w.name === trend?.bounce?.band)?.id,
   }, answers);
 }
 
@@ -355,11 +364,11 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
     if (mentorDone(setup) === 5 && mentorDone(old) < 5) say('done', 'Setup je kompletní', `Všech pět kroků pro ${side} od ${setup.level.name} je splněných. Rozhodnutí je tvoje.`, 'setup je kompletní');
   }
   const { trend } = facts;
-  if (trend?.gap && !trend.touch && facts.window && trend.breaks.length >= TREND_BREAKS && (before?.trend?.breaks.at(-1)?.time !== trend.breaks.at(-1)!.time || !before.trend.gap)) {
+  if (trend?.gap && !trend.touch && facts.window && trendReady(trend) && (!trendReady(before?.trend) || before.trend.breaks.at(-1)!.time !== trend.breaks.at(-1)!.time || !before.trend.gap)) {
     const long = trend.side === 'long', edge = long ? trend.gap.top : trend.gap.bottom, target = nextBand(facts, trend.side, edge, Math.max(facts.pace, 2 * (trend.gap.top - trend.gap.bottom)));
     events.push({
-      key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po trendu`, time: facts.time, story: trendStory(trend, facts.time, trend.gap, target),
-      text: `${trend.breaks.length}× zlom ${breakWord(trend.side)} (${breakList(trend, clock)}) a čerstvá 1m FVG. Limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name} ${mentorPrice(target.price)}` : ''}.${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`,
+      key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po ${trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}`, time: facts.time, story: trendStory(trend, facts.time, trend.gap, target),
+      text: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom struktury'} ${breakWord(trend.side)} (${breakList(trend, clock)}) a čerstvá 1m FVG. Limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name} ${mentorPrice(target.price)}` : ''}.${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`,
     });
   }
   return events;

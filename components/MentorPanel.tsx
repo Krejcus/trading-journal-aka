@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowUp, EyeOff, Laptop, Trash2 } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
-import { TREND_BREAKS, mentorSteps } from '../services/mentorFacts';
+import { TREND_BREAKS, mentorSteps, trendReady } from '../services/mentorFacts';
 import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR, nextBand } from '../services/mentorTalk';
 import type { MentorStep } from '../services/mentorJournal';
 import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentorPause } from '../services/mentorLook';
@@ -35,7 +35,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   const offered = last?.kind === 'astra' && last.plan ? last : undefined;
   const setup = facts?.focus, done = setup ? mentorSteps(setup) : [];
   const total = done.filter(Boolean).length;
-  const trend = facts?.trend && facts.trend.breaks.length >= TREND_BREAKS ? facts.trend : null;
+  const trend = trendReady(facts?.trend) ? facts!.trend! : null;
   const goal = trend && nextBand(facts!, trend.side, trend.gap ? trend.side === 'long' ? trend.gap.top : trend.gap.bottom : facts!.price);
   const send = () => { mentor.say(draft); setDraft(''); };
   return (
@@ -52,7 +52,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
         </div>
         <div className="setup-steps">{STEPS.map((label, index) => <div key={label} className={done[index] ? 'on' : ''}><i /><span>{label}</span></div>)}</div>
         {setup && <button type="button" className="ink-link" onClick={mentor.showSetup}>Ukázat setup v grafu</button>}
-        {trend && <div className="prep-now"><div className="mentor-row"><b>{trend.side === 'long' ? 'Long' : 'Short'} po trendu</b><span>{trend.breaks.length}× zlom</span></div>
+        {trend && <div className="prep-now"><div className="mentor-row"><b>{trend.side === 'long' ? 'Long' : 'Short'} po {trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}</b><span>{trend.breaks.length}× zlom</span></div>
           <p className="mentor-dim">{[trend.gap ? `1m FVG ${mentorPrice(trend.gap.bottom)} až ${mentorPrice(trend.gap.top)}${trend.touch ? ', cena už v ní byla' : ''}` : 'čekám na 1m FVG', goal && `cíl ${goal.name} ${mentorPrice(goal.price)}`, trend.bounce && `odraz: ${trend.bounce.band}`].filter(Boolean).join(', ')}</p></div>}
         {session && prep && <div className="prep-now">
           <div className="mentor-row"><b>{prep.skipped ? 'Bez přípravy' : `Hlídám s tebou, čekáš ${prep.bias === 'neutral' ? 'obojí' : prep.bias}`}</b><button type="button" className="ink-link" onClick={() => setEditing(session.start)}>{prep.skipped ? 'Doplnit' : 'Upravit'}</button></div>
