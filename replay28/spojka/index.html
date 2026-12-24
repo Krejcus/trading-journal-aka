@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="cs">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Místní server pustí jen stránku s touto značkou, spouštěč podle názvu pozná běžící v28. -->
+    <meta name="replay-mentor-preview" content="spojka" />
+    <title>Replay Mentor v28 · Astra</title>
+    <link rel="stylesheet" href="/assets/spojka.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Astra na Macu</h1>
+      <p id="card" hidden></p>
+      <p id="status" role="status">Ověřuji připojení…</p>
+      <button id="login" hidden>Pokračovat s ChatGPT</button>
+      <button id="allow" hidden>Povolit pro tuto kartu</button>
+      <button id="leave" class="quiet" hidden>Odpojit ChatGPT</button>
+      <p id="hint"></p>
+      <p id="note" role="status"></p>
+    </main>
+    <script type="module" src="/assets/spojka.js"></script>
+  </body>
+</html>

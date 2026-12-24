@@ -12,7 +12,7 @@ export async function replayProfile() {
 }
 
 let release: (() => void) | undefined;
-export async function linkReplay(kind: LinkKind, signal: AbortSignal, owner?: string | null) {
+export async function linkReplay(kind: LinkKind, signal: AbortSignal, owner?: string | null, blocked?: (url: string) => void) {
   const result = await openMac(
     kind,
     async () => {
@@ -20,6 +20,7 @@ export async function linkReplay(kind: LinkKind, signal: AbortSignal, owner?: st
       return owner && current?.owner !== owner ? null : current;
     },
     signal,
+    blocked,
   );
   if (kind === 'mentor') {
     release?.();

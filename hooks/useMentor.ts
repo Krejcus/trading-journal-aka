@@ -150,6 +150,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [thinking, setThinking] = useState<ChatTrigger | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   const [linking, setLinking] = useState(false);
+  /** Adresa okna Astry, když ho prohlížeč nenechal otevřít sám. */
+  const [linkUrl, setLinkUrl] = useState<string | null>(null);
   const call = useRef<{ stop: AbortController; trigger: ChatTrigger } | null>(null);
   const quiet = useRef(0);
   const prepNow = useRef<MentorPrep | null>(null);
@@ -165,11 +167,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const stop = new AbortController();
     setLinking(true); setChatError(null);
     try {
-      await linkReplay('mentor', stop.signal, owner);
+      await linkReplay('mentor', stop.signal, owner, setLinkUrl);
       const status = await mentorStatus(owner, stop.signal);
       if (!status.configured) setChatError('Mac je připojený, ale chybí přihlášení k ChatGPT. Dokonči ho v okně Astry na Macu.');
     } catch (error) { setChatError(error instanceof Error ? error.message : cloudError(error)); }
-    finally { setLinking(false); }
+    finally { setLinking(false); setLinkUrl(null); }
   }, [owner]);
 
   /** Zeptá se modelu. Filipova zpráva má přednost před dotazem, který mentor poslal sám. */
@@ -468,11 +470,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
 
   return useMemo(() => ({
     seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
-    linked, linking, connect, thinking, chatError, learnRule, look, judge, verdict,
+    linked, linking, linkUrl, connect, thinking, chatError, learnRule, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [linked, linking, connect, thinking, chatError, learnRule, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [linked, linking, linkUrl, connect, thinking, chatError, learnRule, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }

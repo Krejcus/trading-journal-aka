@@ -57,16 +57,16 @@ export function openMac(
   kind: LinkKind,
   identity: () => Promise<WebIdentity | null>,
   signal: AbortSignal,
+  // Prohlížeč nebo rozšíření může window.open zablokovat i po kliknutí. Volající pak
+  // ukáže obyčejný odkaz (rel="opener") a okno se ohlásí samo.
+  blocked?: (url: string) => void,
 ): Promise<{ owner: string; archive?: unknown }> {
   if (!canLink())
     return Promise.reject(Error('Otevři Replay na hlavní webové adrese AlphaTrade na svém Macu.'));
   signal.throwIfAborted();
-  const peer = window.open(
-    personalOrigin + (kind === 'mentor' ? '/#pripojit' : '/#prenos'),
-    '_blank',
-    'popup,width=530,height=650',
-  );
-  if (!peer) return Promise.reject(Error('Povol otevření okna Astry a zkus to znovu.'));
+  const url = personalOrigin + (kind === 'mentor' ? '/#pripojit' : '/#prenos');
+  let peer = window.open(url, '_blank', 'popup,width=530,height=650');
+  if (!peer && !blocked) return Promise.reject(Error('Povol otevření okna Astry a zkus to znovu.'));
   const unavailable =
     'Na Macu spusť Spustit-Replay-Mentora.command pro v28 a zkus to znovu ve stejném prohlížeči.';
   return new Promise((resolve, reject) => {
@@ -96,15 +96,15 @@ export function openMac(
       if (!paired) reject(Error(reason));
     }
     const watch = setInterval(() => {
-      if (peer.closed) quit();
+      if (peer?.closed) quit();
     }, 1200);
-    const timeout = setTimeout(() => finish(unavailable), 12000);
+    const timeout = setTimeout(() => finish(unavailable), peer ? 12000 : 120000);
     window.addEventListener('pagehide', quit);
     signal.addEventListener('abort', quit, { once: true });
     function send(data: object, cancel: AbortSignal): Promise<Response> {
       cancel.throwIfAborted();
       return new Promise((ok, fail) => {
-        if (done || peer.closed || !paired || linked?.port !== port) return fail(Error('disconnected'));
+        if (done || !peer || peer.closed || !paired || linked?.port !== port) return fail(Error('disconnected'));
         const id = crypto.randomUUID();
         let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
         const timer = setTimeout(() => stop(), 100000);
@@ -157,11 +157,12 @@ export function openMac(
       if (
         offered ||
         done ||
-        event.source !== peer ||
+        (peer && event.source !== peer) ||
         event.origin !== personalOrigin ||
         !handshake(event.data, kind)
       )
         return;
+      const local = (peer ??= event.source as Window);
       offered = true;
       clearTimeout(timeout);
       window.removeEventListener('message', ready);
@@ -188,12 +189,12 @@ export function openMac(
             finish('');
           } else {
             linked?.close();
-            linked = { owner: profile.owner, peer, port, close: quit, send };
+            linked = { owner: profile.owner, peer: local, port, close: quit, send };
             changed();
             resolve({ owner: profile.owner });
           }
         };
-        peer.postMessage({ protocol, kind, state: 'offer', label: profile.label }, personalOrigin, [
+        local.postMessage({ protocol, kind, state: 'offer', label: profile.label }, personalOrigin, [
           channel.port2,
         ]);
       } catch {
@@ -201,6 +202,7 @@ export function openMac(
       }
     }
     window.addEventListener('message', ready);
+    if (!peer) blocked?.(url);
   });
 }
 
