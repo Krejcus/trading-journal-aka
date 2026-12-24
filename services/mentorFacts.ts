@@ -37,6 +37,8 @@ export interface MentorWatch {
   id: string; name: string; price: number; side: MentorSide; tags: string[]; why: string;
   /** Nakreslená hladina, ne pojmenovaný level. */
   own?: boolean;
+  /** Pásmo VWAP. Hýbe se, takže `price` je jen hodnota při přípravě. */
+  band?: boolean;
   /** Od kdy platí (čas přípravy). */
   since: number;
   window: MentorWindow;
@@ -364,7 +366,7 @@ export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: 
     const until = Math.min(count, indexFrom(bars, end + AFTER_WINDOW));
     const known = key === 'london' ? asia.end : windows.london.start;
     const used: MentorLevel[] = [];
-    const mine = watch.filter(w => w.window === key && w.since >= asia.start && w.since < end && w.since <= last.time);
+    const mine = watch.filter(w => !w.band && w.window === key && w.since >= asia.start && w.since < end && w.since <= last.time);
     const named = [...(key === 'ny' ? londonLevels : []), ...asiaLevels, ...dayLevels].map(l => {
       const own = mine.find(w => (w.side === 'long') === isLow(l) && Math.abs(w.price - l.price) < 1);
       return own ? { ...l, mine: { id: own.id, why: own.why } } : l;

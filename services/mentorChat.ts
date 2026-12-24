@@ -1,15 +1,16 @@
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
 import type { MentorStep } from './mentorJournal';
 import type { InkMark, InkStory, MentorClock } from './mentorTalk';
-import type { MentorExample, MentorRule } from './mentorTraining';
+import { readPlanOffer, type DrawnPlan, type PlanOffer } from './mentorPlan';
+import type { MentorExample, MentorPrep, MentorRule } from './mentorTraining';
 
 /**
  * Rozhovor s mentorem přes model z předplatného. Tady jen skládání podkladů a čtení odpovědi,
  * volání dělá `replayCloud`. Model dostane výhradně svíčky do `cut` a nic neovládá: smí mluvit,
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
-export type ChatTrigger = 'message' | 'entry' | 'market' | 'view';
-export interface ChatReply { say: string | null; story?: InkStory; rule?: { text: string; replaces?: string } }
+export type ChatTrigger = 'message' | 'entry' | 'market' | 'view' | 'plan';
+export interface ChatReply { say: string | null; story?: InkStory; rule?: { text: string; replaces?: string }; plan?: PlanOffer }
 
 /** Kolik textu se vejde do jedné zprávy: přenos dovolí 3 000 znaků i s pokyny. */
 export const MAX_MESSAGE = 1_200;
@@ -30,8 +31,16 @@ const TASK: Record<ChatTrigger, string> = {
   message: 'Moje zpráva: ',
   entry: 'Právě jsem zadal vstup, je v orders. Řekni, jestli sedí na moje pravidla a co na něm nesedí. Když mu nerozumíš, zeptej se. Událost: ',
   market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Událost: ',
+  plan: 'Řiď se polem task v datech. Moje zpráva: ',
   view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
 };
+/** Delší zadání jde v podkladech, v otázce by ubralo místo Filipově zprávě. */
+const PLAN_TASK = [
+  'Začíná moje okno a připravujeme se na něj spolu. plans jsou šipky, které jsem nakreslil do budoucna: jak čekám, že se cena pohne. Víc cest jsou většinou varianty podle toho, kam cena půjde dřív. structure u bodu je moje čárka: zlom tohohle swingu je změna struktury, na kterou čekám.',
+  'Popiš mi plán vlastními slovy krok za krokem: kam cena dojde, co tam je, co má potvrdit vstup a kde je cíl. Ať je vidět, že mi rozumíš. Pak řekni, s čím podle dat a rules nesouhlasíš, jestli s něčím. Nakonec polož jednu otázku na to, co je nejmíň jasné. Tady smíš až 7 vět.',
+  'Když jsme plán už probrali, neopakuj ho celý a reaguj jen na to nové. Když plans chybí a nic jsem nenapsal, řekni stručně svůj pohled a zeptej se na můj. before jsou moje dřívější plány, zmiň je, jen když pomůžou.',
+  'Do odpovědi přidej klíč plan: {"bias":"long|short|neutral","watch":[{"level":název z levels nebo bands, jinak null,"price":cena,"side":"long|short","why":"moje potvrzení a cíl do 120 znaků"}]}. Ber jen to, co jsem nakreslil nebo řekl. Dvě varianty jsou neutral a dvě položky. Pošli ho v každé odpovědi celý, jak platí teď. Dej null, jen když ještě není co hlídat nebo jsem plán odvolal.',
+].join(' ');
 export const chatQuestion = (trigger: ChatTrigger, text: string): string => `${GUIDE}\n\n${TASK[trigger]}${text.trim().slice(0, MAX_MESSAGE)}`;
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -60,6 +69,7 @@ export interface ChatInput {
   orders: readonly { side: MentorSide; entry: number; stop?: number; target?: number; state: string }[];
   prep?: { bias: string; watch: { name: string; price: number; why: string; tags: string[] }[] } | null;
   drawings?: readonly unknown[]; frame?: string;
+  plans?: readonly DrawnPlan[]; before?: readonly Pick<MentorPrep, 'day' | 'session' | 'bias' | 'watch' | 'plans'>[]; trigger?: ChatTrigger;
 }
 
 /** Podklady pro model. Nic po `facts.time`: svíčky se tu řežou znovu, i kdyby volající poslal víc. */
@@ -67,6 +77,7 @@ export function chatContext(input: ChatInput): string {
   const { facts, clock } = input;
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   const build = (minutes: number, rules: number) => JSON.stringify({
+    task: input.trigger === 'plan' ? PLAN_TASK : undefined,
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
     rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
     facts: {
@@ -78,6 +89,9 @@ export function chatContext(input: ChatInput): string {
       },
       sweeps: facts.setups.slice(-4).map(s => ({ level: s.level.name, at: clock(s.sweep.time), back: s.back && clock(s.back.time), breakout: !!s.broken })),
     },
+    plans: input.plans?.length ? input.plans : undefined,
+    // Bez cen: mohly by být ze dne, který je v replayi teprve před námi.
+    before: input.trigger === 'plan' || input.trigger === 'view' ? input.before?.slice(-8).map(p => ({ window: p.session, bias: p.bias, watch: p.watch.map(w => [w.name, w.side, w.why]), plans: p.plans })) : undefined,
     prep: input.prep ?? undefined, orders: input.orders, chart: { frame: input.frame, drawings: input.drawings },
     talk: talk(input.steps, clock),
     m1: frame(seen.slice(-minutes), 1, minutes, clock), m5: frame(seen.slice(-400), 5, 60, clock), m15: frame(seen.slice(-900), 15, 48, clock),
@@ -91,11 +105,11 @@ export function chatContext(input: ChatInput): string {
 }
 
 /** Kresby a trh ve chvíli vysvětlení, krátce a čitelně, aby šly uložit k pravidlu. */
-export function chatExample({ facts, clock }: Pick<ChatInput, 'facts' | 'clock'>, drawings: readonly { tool: string; points: readonly (readonly number[])[] }[] = []): MentorExample {
+export function chatExample({ facts, clock }: Pick<ChatInput, 'facts' | 'clock'>, drawings: readonly { tool: string; points: readonly (readonly number[])[] }[] = [], plans: readonly DrawnPlan[] = []): MentorExample {
   const { trend } = facts, day = new Date(facts.time * 1000).toISOString().slice(0, 10);
   return {
     at: `${day} ${clock(facts.time)}`, price: facts.price, window: facts.window,
-    drawings: drawings.slice(-6).map(d => `${d.tool} ${d.points.slice(0, 4).map(([time, price]) => `${clock(time)} ${round(price)}`).join(', ')}`),
+    drawings: [...plans.map(p => `Plán: ${p.points.map(x => `${x.at} ${x.price}${x.near.length ? ` ${x.near.join('+')}` : ''}${x.turn ? ` ${x.turn}` : ''}${x.structure ? ' zlom' : ''}`).join(', ')}`), ...drawings.slice(-6).map(d => `${d.tool} ${d.points.slice(0, 4).map(([time, price]) => `${clock(time)} ${round(price)}`).join(', ')}`)],
     market: [
       trend && `${trend.breaks.length}× zlom ${trend.side}`, trend?.gap && `1m FVG ${trend.gap.bottom} až ${trend.gap.top}`,
       trend?.bounce && `odraz ${trend.bounce.band}`, ...facts.bands.map(b => `${b.name} ${round(b.price)}`), ...facts.setups.slice(-2).map(s => `${s.broken ? 'průraz' : 'sebráno'} ${s.level.name}`),
@@ -126,9 +140,11 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
     if (!Number.isFinite(top) || !Number.isFinite(bottom) || top > high + room || bottom < low - room) continue;
     marks.push({ id: `ai${marks.length}`, kind, from: Math.min(start, end), to: bar ? start : Math.max(start, end), top, bottom, label: text(item.label, 24) ?? undefined, step: marks.length + 1 });
   }
+  const plan = readPlanOffer(data.plan, input.facts, { high: high + room, low: low - room });
   const rule = text(data.rule, MAX_RULE), replaces = input.rules.find(known => known.id === data.replaces)?.id;
   return {
     say: text(data.say, 1_500),
+    ...(plan ? { plan } : {}),
     ...(marks.length ? { story: { from: Math.min(...marks.map(m => m.from)) - 5 * 60, to: input.facts.time + 8 * 60, marks } } : {}),
     ...(rule ? { rule: { text: rule, ...(replaces ? { replaces } : {}) } } : {}),
   };
