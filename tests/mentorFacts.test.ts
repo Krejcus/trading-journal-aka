@@ -200,6 +200,24 @@ describe('model po trendu', () => {
     }
     expect(checked).toBeGreaterThan(0);
   });
+  it('návrat k pásmu po zlomu odraz nemaže, vlastní hladina ho zpětně nevyrobí', () => {
+    let kept = 0, own = 0;
+    for (let time = prague(9, 5); time <= tape.at(-1)!.time; time += 60) {
+      const now = readMentorFacts(tape, time)!, { trend } = now;
+      if (trend?.side !== 'long' || trend.breaks.at(-1)!.time !== time || !now.window) continue;
+      const seen = tape.filter(b => b.time <= time), band = now.bands.find(b => b.name === trend.bounce?.band);
+      if (band) {
+        const next = readMentorFacts([...seen, { time: time + 60, open: now.price, high: now.price + 0.5, low: band.price, close: now.price, volume: 100 }], time + 60)!;
+        if (next.trend?.breaks.at(-1)?.time === time) { expect(next.trend.bounce).toBeDefined(); kept += 1; }
+      }
+      const low = Math.min(...seen.slice(-6).map(b => b.low));
+      const mark = (since: number) => readMentorFacts(tape, time, [{ id: 'm', name: 'Moje', own: true, price: low, side: 'long', tags: [], why: '', since, window: now.window! }])!.trend?.bounce?.band;
+      expect(mark(time)).not.toBe('Moje');
+      if (mark(time - 30 * 60) === 'Moje') own += 1;
+    }
+    expect(kept).toBeGreaterThan(0);
+    expect(own).toBeGreaterThan(0);
+  });
   it('SL uvnitř FVG není podle plánu', () => {
     const now = armed();
     expect(enter(now, { stop: now.trend!.gap!.bottom + 0.25 })).toMatchObject({ topic: 'sl', plan: false });

@@ -317,7 +317,7 @@ const readBands = (bars: readonly MentorBar[], count: number) => {
 };
 
 const readTrend = (
-  bars: readonly MentorBar[], count: number, structure: readonly MarketStructureEvent[], vwap: ReturnType<typeof readBands>, pace: number, levels: readonly MentorLevel[],
+  bars: readonly MentorBar[], count: number, structure: readonly MarketStructureEvent[], vwap: ReturnType<typeof readBands>, pace: number, levels: readonly { name: string; price: number; from: number }[],
 ): MentorTrend | null => {
   const events = [...structure].sort((a, b) => a.breakTime - b.breakTime), direction = events.at(-1)?.direction;
   if (!direction) return null;
@@ -331,7 +331,7 @@ const readTrend = (
   {
     const near = Math.max(4 * TICK, pace * 0.15), sign = long ? 1 : -1;
     const lines: { band: string; from: number; at: (i: number) => number | null }[] = [
-      ...levels.map(l => ({ band: l.name, from: 0, at: () => l.price })),
+      ...levels.map(l => ({ band: l.name, from: l.from, at: () => l.price })),
       ...(vwap ? BANDS.map(([key, band]) => ({ band: band as string, from: vwap.start, at: (i: number) => vwap.series[key][i - vwap.start].value })) : []),
     ];
     for (const { band, from, at } of lines) {
@@ -341,10 +341,11 @@ const readTrend = (
         if (line === null) continue;
         // Close za pásmem odraz ruší.
         if ((bars[i].close - line) * sign < 0) touched = -1;
-        else if (((long ? bars[i].low : bars[i].high) - line) * sign <= near) touched = i;
+        // Odraz musí přijít před zlomem, jinak s ním nesouvisí. Pozdější návrat k levelu ho nemaže.
+        else if (bars[i].time <= last.time && ((long ? bars[i].low : bars[i].high) - line) * sign <= near) touched = i;
       }
-      // Odraz musí přijít před zlomem, jinak s ním nesouvisí. Při shodě má přednost pásmo.
-      if (touched >= 0 && bars[touched].time <= last.time && (!trend.bounce || bars[touched].time >= trend.bounce.time)) trend.bounce = { band, time: bars[touched].time };
+      // Při shodě má přednost pásmo.
+      if (touched >= 0 && (!trend.bounce || bars[touched].time >= trend.bounce.time)) trend.bounce = { band, time: bars[touched].time };
     }
   }
   return trend;
@@ -437,7 +438,11 @@ export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: 
   return {
     time: last.time, price: last.close, pace,
     bands: vwap ? BANDS.flatMap(([key, name]) => { const price = vwap.series[key].at(-1)?.value; return price == null ? [] : [{ name, price }]; }) : [],
-    trend: readTrend(bars, count, structure, vwap, pace, [...londonLevels, ...asiaLevels, ...dayLevels, ...own]),
+    trend: readTrend(bars, count, structure, vwap, pace, [
+      ...[...londonLevels, ...asiaLevels, ...dayLevels].map(l => ({ ...l, from: 0 })),
+      // Vlastní hladina platí až od chvíle, kdy ji Filip označil.
+      ...own.map(l => ({ ...l, from: indexFrom(bars, watch.find(w => w.id === l.mine?.id)!.since + MINUTE) })),
+    ]),
     window, windowStart: window && windows[window].start, windowEnd: window && windows[window].end,
     session: near ? { window: near, day: backtestNoteSessionAt(windows[near].start).day, start: windows[near].start, end: windows[near].end } : null,
     levels, setups, focus, next,
