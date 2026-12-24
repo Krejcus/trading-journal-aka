@@ -30,8 +30,9 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   const count = steps.length;
   useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking]);
   const spoken = talking && steps.some(step => step.kind === 'astra' && step.start === session!.start);
-  const last = talking ? steps.findLast(step => step.kind === 'astra' && step.start === session!.start && !!step.plan) : undefined;
-  const offered = last?.kind === 'astra' ? last : undefined;
+  const last = talking ? steps.findLast(step => step.kind === 'astra' && step.start === session!.start) : undefined;
+  // Platí jen poslední odpověď. Když v ní plán není, dřívější návrh je stažený.
+  const offered = last?.kind === 'astra' && last.plan ? last : undefined;
   const setup = facts?.focus, done = setup ? mentorSteps(setup) : [];
   const total = done.filter(Boolean).length;
   const trend = facts?.trend && facts.trend.breaks.length >= TREND_BREAKS ? facts.trend : null;
