@@ -28,7 +28,7 @@ const BEND_MS = 850, SWEEP_MS = 550, SHAPE_MS = BEND_MS + SWEEP_MS, GLINT_MS = 1
 /** Kolik tahů skládá oblý povrch linky. */
 const SHADES = 6;
 /** Kolik tahů skládá měkký stín. */
-const SHADOW = 10;
+const SHADOW = 10, SHADOW_SCALE = 0.4;
 
 const mix = (color: readonly number[], to: readonly number[], amount: number) => color.map((c, i) => Math.round(c + (to[i] - c) * amount));
 const rgba = (color: readonly number[], alpha = 1) => `rgba(${color[0]},${color[1]},${color[2]},${alpha})`;
@@ -58,6 +58,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     const host = hostRef.current!, canvas = canvasRef.current!, s = state.current;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
+    const soft = document.createElement('canvas'), softCtx = soft.getContext('2d');
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const draw = (now: number): boolean => {
@@ -116,14 +117,26 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       };
       // Měkký stín na kartě pod linkou. Skládá se z průhledných tahů: `filter: blur` Safari na plátně neumí.
       // Jeho barva se průměruje přes okolí, jinak by byl při stovkách obchodů pruhovaný.
+      // Kreslí se v menším rozlišení a zvětší: je měkký, takže to není vidět, a pohyb zůstane plynulý.
       const cast = ctx.createLinearGradient(left, 0, left + width, 0), spots = Math.ceil(width / 12), near = Math.max(1, Math.round(14 / step));
       for (let k = 0; k <= spots; k++) {
         const middle = Math.round((k / spots) * (n - 1) + 0.5), around = fall.slice(Math.max(1, middle - near + 1), middle + near), share = around.length ? around.reduce((sum, v) => sum + v, 0) / around.length : fall[n - 1];
-        const color = mix(C.up, C.down, share); cast.addColorStop(k / spots, dark ? rgba(mix(color, [0, 0, 0], 0.35), 0.036) : rgba(mix(color, [30, 41, 59], 0.6), 0.026));
+        const color = mix(C.up, C.down, share); cast.addColorStop(k / spots, dark ? rgba(mix(color, [0, 0, 0], 0.35), 0.09) : rgba(mix(color, [30, 41, 59], 0.6), 0.09));
       }
-      for (let k = 1; k <= SHADOW; k++) stroke(cast, line + k * 2.4, -(line + 8));
+      const sw = Math.ceil(w * SHADOW_SCALE), sh = Math.ceil(h * SHADOW_SCALE); if (soft.width !== sw || soft.height !== sh) { soft.width = sw; soft.height = sh; }
+      if (softCtx) {
+        // Hustou křivku stačí pro stín vzít po pár bodech, široké tahy přes stovky kolen jsou drahé.
+        let shape = path; const skip = Math.ceil(7 / step);
+        if (skip > 1) { shape = new Path2D(); for (let i = 0; i < n - 1; i += skip) shape.lineTo(xs[i], ys[i]); shape.lineTo(xs[n - 1], ys[n - 1]); }
+        softCtx.setTransform(SHADOW_SCALE, 0, 0, SHADOW_SCALE, 0, 0); softCtx.clearRect(0, 0, w + 2, h + 2); softCtx.translate(0, line + 8);
+        softCtx.lineJoin = 'round'; softCtx.lineCap = 'round'; softCtx.strokeStyle = cast;
+        for (let k = 1; k <= SHADOW; k++) { softCtx.lineWidth = line + k * 2.4; softCtx.stroke(shape); }
+        // Sytější tahy a slabší vložení: slabé tahy se zaokrouhlují a stín by byl zrnitý.
+        ctx.globalAlpha = dark ? 0.5 : 0.38; ctx.drawImage(soft, 0, 0, sw / SHADOW_SCALE, sh / SHADOW_SCALE); ctx.globalAlpha = 1;
+      }
       // Oblý povrch: tenčí a světlejší tahy posunuté ke světlu nahoře.
-      for (let k = 0; k <= SHADES; k++) { const t = k / SHADES; stroke(tint(color => lit(color, (dark ? -0.45 : -0.3) + 0.88 * Math.pow(t, 1.25))), line * (1 - 0.84 * t), line * 0.25 * t); }
+      const shades = full < 3.5 ? 3 : SHADES;
+      for (let k = 0; k <= shades; k++) { const t = k / shades; stroke(tint(color => lit(color, (dark ? -0.45 : -0.3) + 0.88 * Math.pow(t, 1.25))), line * (1 - 0.84 * t), line * 0.25 * t); }
       const shine = (x: number, reach: number, alpha: number) => {
         const g = ctx.createLinearGradient(x - reach, 0, x + reach, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, `rgba(255,255,255,${alpha})`); g.addColorStop(1, 'rgba(255,255,255,0)');
         stroke(g, line * 0.62, line * 0.1);
