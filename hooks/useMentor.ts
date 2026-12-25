@@ -75,8 +75,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [local, setLocal] = useState<MentorAnswer[]>([]);
   const [others, setOthers] = useState<MentorSource[]>([]);
   const [othersError, setOthersError] = useState(false);
-  const records = runtime.mentor, closedTrades = runtime.closedTrades;
-  const history = useMemo(() => mentorHistory([...others, { id: run.id, mentor: records, closedTrades }]), [closedTrades, others, records, run.id]);
+  const records = runtime.mentor, closedTrades = runtime.closedTrades, positions = runtime.positions;
+  const history = useMemo(() => mentorHistory([...others, { id: run.id, mentor: records, closedTrades, positions }]), [closedTrades, others, positions, records, run.id]);
   const played = useMemo(() => playedDays(others), [others]);
   const playedIn = cursor === null ? null : played.get(newYorkSessionHour(cursor).day) ?? null;
   /** Den známý z jiného backtestu se do učení nepočítá, stejně jako přetočený úsek. */
@@ -216,7 +216,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const risk = parts.reduce((sum, t) => sum + (t.riskAmount || NaN), 0), said = saved.findLast(step => step.kind === 'reply' && step.note === card?.id);
       return [{
         at: time(record.time), side: record.side, entry: parts[0]?.entryPrice ?? order?.limitPrice ?? order?.stopPrice ?? card?.price ?? 0, stop: parts[0]?.initialStopLoss ?? order?.stopLoss, target: parts[0]?.initialTakeProfit ?? order?.takeProfit,
-        r: parts.length && risk > 0 ? Math.round(parts.reduce((sum, t) => sum + t.pnl, 0) / risk * 100) / 100 : null, best: parts[0]?.mfeR, worst: parts[0]?.maeR,
+        r: parts.length && risk > 0 && !state.positions.some(p => p.positionId === record.orderId) ? Math.round(parts.reduce((sum, t) => sum + t.pnl, 0) / risk * 100) / 100 : null, best: parts[0]?.mfeR, worst: parts[0]?.maeR,
         said: said?.kind === 'reply' ? said.text.slice(0, 200) : undefined, watcher: card?.title, measure: record.measure,
       }];
     });
@@ -445,12 +445,14 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     // Ve známém úseku se nový záznam značí jako přetočený, a to by starý výsledek vyřadilo.
     if (!enabled || !ready || !facts || seenUntil !== null || measured.current === run.id) return;
     measured.current = run.id;
-    const { run: current, bars: source, clock: time } = live.current, state = current.runtimeState;
+    const { run: current, bars: source, clock: time, steps: saved } = live.current, state = current.runtimeState;
     for (const record of state.mentor ?? []) {
       if (record.kind !== 'entry' || record.measure) continue;
       const order = state.orders.find(o => o.id === record.orderId), trade = state.closedTrades.find(t => t.positionId === record.orderId);
-      const then = order && readMentorFacts(source, record.time, watch.current), entry = trade?.entryPrice ?? order?.limitPrice ?? order?.stopPrice;
-      if (!order || !then || then.time !== record.time || entry === undefined) continue;
+      // Za přehrávání se vstup posuzoval o svíčku dřív, než ukazoval kurzor. Přesnou chvíli zná jen karta vstupu.
+      const card = saved.find(step => step.id === `note:entry:${record.orderId}`), cut = card?.kind === 'note' ? card.note.time : undefined;
+      const then = order && cut !== undefined && readMentorFacts(source, cut, watch.current), entry = trade?.entryPrice ?? order?.limitPrice ?? order?.stopPrice;
+      if (!order || !then || then.time !== cut || entry === undefined) continue;
       const { measure } = entryNote({
         facts: then, bars: source, clock: time, answers: [], lossAt: state.closedTrades.findLast(t => t.pnl < 0 && t.exitTime <= record.time)?.exitTime,
         order: { id: order.id, side: record.side, entry, stop: trade?.initialStopLoss ?? order.stopLoss, target: trade?.initialTakeProfit ?? order.takeProfit, limit: order.type === 'limit' },

@@ -1,4 +1,4 @@
-import type { BacktestClosedTrade } from './backtestTypes';
+import type { BacktestClosedTrade, BacktestPosition } from './backtestTypes';
 import { newYorkSessionHour } from './sessionCalendar';
 import type { MentorContext, MentorSide, MentorWatch, MentorWindow } from './mentorFacts';
 import type { EntryMeasure, MeasuredEntry, RuleCheck } from './mentorLearning';
@@ -44,7 +44,7 @@ export const mergeTalk = (saved: readonly MentorLine[], lines: readonly MentorLi
 export interface MentorExample { at: string; price: number; window: MentorWindow | null; drawings: string[]; market: string }
 export interface MentorRule { id: string; text: string; at: number; example?: MentorExample; check?: RuleCheck }
 export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
-export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'>[] }
+export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'>[]; /** Otevřené pozice: částečné zavření ještě není výsledek. */ positions?: Pick<BacktestPosition, 'positionId'>[] | null }
 
 export const MENTOR_TAGS = ['Likvidita', 'FVG z 15m', 'S trendem', 'Proti trendu', 'VWAP', 'Už tu reagovala'] as const;
 export const OWN_LEVEL = 'Vlastní hladina';
@@ -102,14 +102,14 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
   };
   const answers = new Map<string, MentorAnswer>(), entries = new Map<string, MeasuredEntry>();
   for (const source of sources) {
-    const results = new Map<string, { pnl: number; risk: number }>();
+    const results = new Map<string, { pnl: number; risk: number }>(), running = new Set(source.positions?.map(position => position.positionId));
     for (const trade of source.closedTrades ?? []) {
       if (!trade.positionId) continue;
       const old = results.get(trade.positionId) ?? { pnl: 0, risk: 0 };
       results.set(trade.positionId, { pnl: old.pnl + trade.pnl, risk: old.risk + (trade.riskAmount || NaN) });
     }
     // Pozice nese id příkazu, který ji otevřel.
-    const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && sum.risk > 0 ? sum.pnl / sum.risk : null; };
+    const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && !running.has(orderId) && sum.risk > 0 ? sum.pnl / sum.risk : null; };
     const preps = new Map<string, MentorPrep>();
     for (const record of source.mentor ?? []) {
       if (record.kind === 'chat') continue;

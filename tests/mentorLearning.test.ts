@@ -49,6 +49,11 @@ describe('historie pro učení', () => {
     const history = mentorHistory([{ id: '1', mentor: [record('a')], closedTrades: [trade] }, { id: '2', mentor: [record('a'), record('b', { replayed: true })], closedTrades: [trade, { ...trade, positionId: 'b' }] }]);
     expect(history.entries.map(e => [e.id, e.r])).toEqual([['a', 2], ['b', null]]);
   });
+  it('částečně zavřený obchod ještě nemá výsledek', () => {
+    const source = { id: '1', mentor: [record('a')], closedTrades: [trade] };
+    expect(mentorHistory([{ ...source, positions: [{ positionId: 'a' }] }]).entries[0].r).toBeNull();
+    expect(mentorHistory([{ ...source, positions: [] }]).entries[0].r).toBe(2);
+  });
   it('pravidlo si nese měření a odmítnutý návrh přežije přetočení', () => {
     const list: MentorRecord[] = [{ id: 'r', kind: 'rule', time: 9, at: 1, text: 'SL těsně', check: tight }, { id: 'n', kind: 'refuse', time: 9, at: 1, text: 'Jen ráno' }];
     const history = mentorHistory([{ id: '1', mentor: trimMentorRecords(list, 0, new Set()) }]);
