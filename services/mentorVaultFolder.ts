@@ -46,4 +46,4 @@ export async function writeVault(folder: FileSystemDirectoryHandle, rows: readon
   }
   return written;
 }
-export const loadDiary = (owner: string, after: number) => loadArchive(owner, DIARY, after);
+export const loadDiary = (owner: string, have: readonly ArchivedRow[]) => loadArchive(owner, DIARY, have);

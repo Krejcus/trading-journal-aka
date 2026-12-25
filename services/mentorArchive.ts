@@ -113,12 +113,14 @@ export const loadArchivedKeys = async (owner: string, run: string): Promise<Set<
 const TALK = ['step:said', 'step:astra'];
 /** Kroky, které dávají smysl číst zpětně. Upozornění hlídače na trh jsou jen v archivu. */
 export const DIARY = [...TALK, 'step:note', 'step:order', 'step:drawing'];
-/** Všechno, z čeho se skládají vzpomínky, ze všech session. Kresby k odpovědím zůstávají v databázi. */
-export async function loadArchive(owner: string, kinds: readonly string[] = TALK, after = 0): Promise<ArchivedRow[]> {
+/** Všechno, z čeho se skládají vzpomínky, ze všech session. S `have` jen to, co přibylo. Kresby k odpovědím zůstávají v databázi. */
+export async function loadArchive(owner: string, kinds: readonly string[] = TALK, have: readonly ArchivedRow[] = []): Promise<ArchivedRow[]> {
+  // Dva dotazy nevidí stejný okamžik. Společná hranice by přeskočila krok uložený mezi nimi.
+  const after = (steps: boolean) => have.reduce((max, row) => (row.kind.startsWith('step:') === steps ? Math.max(max, row.seq) : max), 0);
   const columns = 'seq, run_id, run_name, id, kind, market_at, recorded_at, body';
   const [steps, rest] = await Promise.all([
-    pages<ArchivedRow>(from => supabase.from('mentor_archive').select(`${columns}, scene:data->scene`).eq('user_id', owner).in('kind', [...kinds]).gt('seq', from).order('seq').limit(PAGE), after),
-    pages<ArchivedRow>(from => supabase.from('mentor_archive').select(`${columns}, data`).eq('user_id', owner).not('kind', 'like', 'step:%').gt('seq', from).order('seq').limit(PAGE), after),
+    pages<ArchivedRow>(from => supabase.from('mentor_archive').select(`${columns}, scene:data->scene`).eq('user_id', owner).in('kind', [...kinds]).gt('seq', from).order('seq').limit(PAGE), after(true)),
+    pages<ArchivedRow>(from => supabase.from('mentor_archive').select(`${columns}, data`).eq('user_id', owner).not('kind', 'like', 'step:%').gt('seq', from).order('seq').limit(PAGE), after(false)),
   ]);
   return [...steps, ...rest];
 }

@@ -21,7 +21,7 @@ export function useMentorVault(enabled: boolean, owner: string | null, version: 
         setState('writing');
         if (cache.current.owner !== owner) cache.current = { owner, rows: [] };
         const mine = cache.current;
-        const added = await loadDiary(owner, mine.rows.reduce((max, row) => Math.max(max, row.seq), 0));
+        const added = await loadDiary(owner, mine.rows);
         mine.rows = [...mine.rows, ...added];
         await writeVault(target, mine.rows);
         setState('saved');

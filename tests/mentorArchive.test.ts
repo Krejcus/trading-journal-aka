@@ -2,11 +2,19 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { MentorStep } from '../services/mentorJournal';
 import type { MentorRecord } from '../services/mentorTraining';
 
-const db = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], options: null as unknown, fail: false }));
+const db = vi.hoisted(() => ({ rows: [] as Record<string, unknown>[], options: null as unknown, fail: false, asked: [] as { steps: boolean; after: number }[] }));
 vi.mock('../services/supabase', () => ({ supabase: { from: () => ({
+  select: () => {
+    const asked = { steps: true, after: 0 };
+    const query = {
+      eq: () => query, order: () => query, in: () => query, not: () => { asked.steps = false; return query; }, gt: (_: string, value: number) => { asked.after = value; return query; },
+      limit: async () => { db.asked.push({ ...asked }); return { data: [], error: null }; },
+    };
+    return query;
+  },
   upsert: async (batch: Record<string, unknown>[], options: unknown) => { if (db.fail) return { error: new Error('síť') }; db.options = options; db.rows.push(...batch); return { error: null }; },
 }) } }));
-const { archiveKey, archiveRows, archiveSources, lessonsOfDeleted, saveArchive } = await import('../services/mentorArchive');
+const { archiveKey, archiveRows, archiveSources, lessonsOfDeleted, loadArchive, saveArchive } = await import('../services/mentorArchive');
 const { readMemories } = await import('../services/mentorMemory');
 
 const T = 1_767_600_000, AT = 1_798_000_000_000;
@@ -59,5 +67,10 @@ describe('archiv mentora', () => {
     await saveArchive('u1', list, keys => done.push(...keys));
     expect(done).toEqual(list.map(archiveKey));
     expect(db.options).toEqual({ onConflict: 'user_id,run_id,id,rev', ignoreDuplicates: true });
+  });
+  it('nové řádky hledá od vlastní hranice, krok uložený mezi dvěma dotazy nepřeskočí', async () => {
+    const [step, , record] = stored(rows());
+    await loadArchive('u', undefined, [{ ...step, seq: 10 }, { ...record, seq: 13 }]);
+    expect(db.asked).toEqual([{ steps: true, after: 10 }, { steps: false, after: 13 }]);
   });
 });
