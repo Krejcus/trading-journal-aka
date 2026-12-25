@@ -6,7 +6,7 @@ import { GlassTabs } from '../../components/liquid-glass/glass-tabs';
 import { GlassButton } from '../../components/liquid-glass/glass-button';
 import { turnTheme, warmThemeTurn } from '../../components/at-glass/themeTurn';
 import { MONTHS, TRADES, clock, stats, type Trade } from '../dash-3d/data';
-import { EquityStage, START, usd, type EquityView } from './equity';
+import { EquityStage, START, equityWeeks, usd, type EquityView } from './equity';
 import { CalendarStage, monthWeeks, short, type CalendarView, type Day, type Week } from './calendar';
 import type { Stage } from './stage';
 import './widgets.css';
@@ -14,16 +14,14 @@ import './widgets.css';
 type E = 'today' | EquityView; type C = 'today' | CalendarView | 'float';
 const EQ: [E, string, string][] = [
   ['today', 'Dnes', 'Tak to máš v appce teď.'],
-  ['blocks', 'Reliéf', 'Každý obchod je dílek. Zelený křivku zvedne, červený ji srazí.'],
-  ['ribbon', 'Stuha', 'Nejblíž dnešku: stejná čára, jen má hloubku a hmotu.'],
-  ['paths', 'Dvě cesty', 'Vpředu skutečnost, vzadu účet jen podle plánu. Jantarová plocha je cena porušených pravidel.'],
-  ['holo', 'Hologram', 'Nejvíc futuristická. Každý obchod je světelný paprsek nad mřížkou.'],
+  ['blocks', 'Reliéf', 'Jeden dílek je jeden týden. Čím lepší nebo horší byl, tím víc vystupuje.'],
+  ['ribbon', 'Stuha', 'Hladká křivka bez zubů, má tloušťku a zaoblené hrany.'],
+  ['tube', 'Vznášení', 'Křivka se vznáší nad kartou a vrhá na ni stín. Kulička je konec měsíce.'],
+  ['hills', 'Hory a doly', 'Účet je hora. Každý propad od maxima je červený důl.'],
 ];
 const CAL: [C, string, string][] = [
   ['today', 'Dnes', 'Tak to máš v appce teď.'],
-  ['relief', 'Reliéf', 'Čím větší výsledek, tím vyšší den. Zisk zeleně, ztráta červeně.'],
   ['wells', 'Hory a doly', 'Zisk se zvedá nad mřížku, ztráta je propadlá pod ni.'],
-  ['cubes', 'Kostky', 'V každém dni leží jeho obchody na sobě, hned vidíš kolik jich bylo.'],
   ['float', 'Vznášení', 'Pohled zepředu jako dnes. Zisk vystupuje k tobě, ztráta ustupuje.'],
 ];
 const date = (t: Trade) => `${t.d}. ${t.m + 1}. ${clock(t.min)}`;
@@ -34,7 +32,7 @@ function useStage<T extends Stage>(make: (h: HTMLElement, c: HTMLCanvasElement, 
   useEffect(() => { if (!on) return; let s: T; try { s = make(host.current!, canvas.current!, labels.current!); } catch { setBroken(true); return; } setStage(s); return () => { s.dispose(); setStage(null); }; }, [on]); // eslint-disable-line react-hooks/exhaustive-deps
   return { stage, el: <><canvas ref={canvas} /><div ref={labels} className="labels" aria-hidden />{broken && <p className="broken">Tenhle prohlížeč neumí zobrazit 3D.</p>}</>, host };
 }
-const Tip = ({ t, x, y, w, eq }: { t: Trade; x: number; y: number; w: number; eq: number }) => <div className="tip" style={{ left: Math.min(Math.max(x, 86), w - 86), top: Math.max(y, 92) }}><small>{date(t)}</small><span>Zůstatek <b>{usd(eq, false)}</b></span><span>Obchod <b className={tone(t.usd)}>{usd(t.usd)}</b></span></div>;
+const Tip = ({ title, name, sum, x, y, w, eq }: { title: string; name: string; sum: number; x: number; y: number; w: number; eq: number }) => <div className="tip" style={{ left: Math.min(Math.max(x, 86), w - 86), top: Math.max(y, 92) }}><small>{title}</small><span>Zůstatek <b>{usd(eq, false)}</b></span><span>{name} <b className={tone(sum)}>{usd(sum)}</b></span></div>;
 
 function FlatEquity({ ts, eq, onTip, onPick }: { ts: Trade[]; eq: number[]; onTip: (i: number | null, x: number, y: number) => void; onPick: (i: number) => void }) {
   const ref = useRef<HTMLDivElement>(null), lo = Math.min(...eq) - 2000, hi = Math.max(...eq), X = (i: number) => (i / (eq.length - 1)) * 100, Y = (v: number) => ((hi - v) / (hi - lo)) * 100, zero = Y(START), d = eq.map((v, i) => `${X(i).toFixed(2)},${Y(v).toFixed(2)}`).join('L');
@@ -51,18 +49,19 @@ function FlatCalendar({ weeks, float, onPick }: { weeks: Week[]; float: boolean;
     <div className="space">{weeks.map((w, r) => <div className="wk" key={r}>{w.days.map((d, i) => d ? <button type="button" key={i} disabled={!d.ts.length} onClick={() => onPick(d)} className={`cell ${d.ts.length ? tone(d.sum) : ''}`} style={{ '--z': d.ts.length ? `${Math.sign(d.sum) * (6 + 16 * (Math.abs(d.sum) / max))}px` : '0px', '--i': i + r } as CSSProperties}><i>{d.d}</i>{d.ts.length > 0 && <b>{!d.sum ? '$0' : small ? short(d.sum) : usd(d.sum)}</b>}</button> : <span key={i} />)}<div className={`cell sum ${tone(w.sum)}`}><em>T{r + 1}</em><b>{w.n ? short(w.sum) : '$0'}</b></div></div>)}</div></div>;
 }
 
-function Detail({ title, ts, onClose }: { title: string; ts: Trade[]; onClose: () => void }) {
-  return <aside className="detail" aria-label={title}><header><h3>{title}</h3><b className={tone(ts.reduce((s, t) => s + t.usd, 0))}>{usd(ts.reduce((s, t) => s + t.usd, 0))}</b><button type="button" onClick={onClose} aria-label="Zavřít"><X /></button></header>{ts.map(t => <p key={t.id}><span>{clock(t.min)}</span><span>{t.side === 'long' ? 'Long' : 'Short'}, {t.setup}{t.off && <em>Mimo plán</em>}</span><b className={tone(t.usd)}>{usd(t.usd)}</b></p>)}</aside>;
+function Detail({ title, ts, dated, onClose }: { title: string; ts: Trade[]; dated?: boolean; onClose: () => void }) {
+  return <aside className="detail" aria-label={title}><header><h3>{title}</h3><b className={tone(ts.reduce((s, t) => s + t.usd, 0))}>{usd(ts.reduce((s, t) => s + t.usd, 0))}</b><button type="button" onClick={onClose} aria-label="Zavřít"><X /></button></header>{ts.map(t => <p key={t.id} className={dated ? 'dated' : ''}><span>{dated ? date(t) : clock(t.min)}</span><span>{t.side === 'long' ? 'Long' : 'Short'}, {t.setup}{t.off && <em>Mimo plán</em>}</span><b className={tone(t.usd)}>{usd(t.usd)}</b></p>)}</aside>;
 }
 const Gauge = ({ a }: { a: number }) => <svg viewBox="0 0 60 32" className="gauge" aria-hidden><path d="M6 30A24 24 0 0 1 54 30" className="g2" pathLength={100} /><path d="M6 30A24 24 0 0 1 54 30" className="g1" pathLength={100} strokeDasharray={`${a * 100} 100`} /></svg>;
 
 function App() {
-  const q = useMemo(() => new URLSearchParams(location.search), []), [ev, setEv] = useState<E>((q.get('e') as E) || 'ribbon'), [cv, setCv] = useState<C>((q.get('c') as C) || 'relief'), [month, setMonth] = useState(11);
-  const [theme, setTheme] = useState<'dark' | 'light'>(document.documentElement.classList.contains('light-theme') ? 'light' : 'dark'), light = theme === 'light', [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null), [trade, setTrade] = useState<Trade | null>(null), [day, setDay] = useState<Day | null>(null);
+  const q = useMemo(() => new URLSearchParams(location.search), []), [ev, setEv] = useState<E>((q.get('e') as E) || 'hills'), [cv, setCv] = useState<C>((q.get('c') as C) || 'wells'), [month, setMonth] = useState(11);
+  const [theme, setTheme] = useState<'dark' | 'light'>(document.documentElement.classList.contains('light-theme') ? 'light' : 'dark'), light = theme === 'light', [tip, setTip] = useState<{ i: number; x: number; y: number } | null>(null), [pick, setPick] = useState<{ title: string; ts: Trade[] } | null>(null), [day, setDay] = useState<Day | null>(null);
   const s = useMemo(() => stats(TRADES, 'usd'), []), eq = useMemo(() => { const e = [START]; for (const t of TRADES) e.push(e[e.length - 1] + t.usd); return e; }, []), weeks = useMemo(() => monthWeeks(TRADES, month), [month]), sum = weeks.reduce((a, w) => a + w.sum, 0), greens = useMemo(() => { const m = new Map<string, number>(); for (const t of TRADES) m.set(t.key, (m.get(t.key) ?? 0) + t.usd); const v = [...m.values()]; return [v.filter(x => x > 0).length, v.filter(x => x < 0).length]; }, []);
   const e3 = ev !== 'today', c3 = cv !== 'today' && cv !== 'float', es = useStage((h, c, l) => new EquityStage(h, c, l), e3), cs = useStage((h, c, l) => new CalendarStage(h, c, l), c3);
+  const ew = useMemo(() => equityWeeks(TRADES), []);
   const onTip = (i: number | null, x: number, y: number) => setTip(i === null ? null : { i, x, y });
-  useEffect(() => { if (!es.stage || !e3) return; es.stage.onHover = onTip; es.stage.onPick = i => { setTip(null); setTrade(TRADES[i]); }; es.stage.set(TRADES, ev as EquityView, light); }, [es.stage, ev, light, e3]);
+  useEffect(() => { if (!es.stage || !e3) return; es.stage.onHover = onTip; es.stage.onPick = i => { setTip(null); setPick({ title: `Týden ${ew[i].label}`, ts: ew[i].ts }); }; es.stage.set(ew, ev as EquityView, light); }, [es.stage, ev, light, e3]);
   useEffect(() => { if (!cs.stage || !c3) return; cs.stage.onPick = d => setDay(d); cs.stage.set(weeks, cv as CalendarView, light); }, [cs.stage, cv, weeks, light, c3]);
   (window as unknown as { st: unknown }).st = { e: es.stage, c: cs.stage };
   const apply = (t: string) => { document.documentElement.classList.toggle('light-theme', t === 'light'); setTheme(t === 'light' ? 'light' : 'dark'); }, lens = light ? 'hl-light' : 'hl-dark';
@@ -76,10 +75,10 @@ function App() {
       {kpi('Max Drawdown', usd(-s.dd))}{kpi('Avg win/loss', (s.avgW / -s.avgL).toFixed(2), <><span className="bar"><i style={{ flexGrow: s.avgW }} /><u style={{ flexGrow: -s.avgL }} /></span><small><b className="up">{usd(s.avgW)}</b> <b className="down">{usd(s.avgL)}</b></small></>)}
     </div>
     <main className="two">
-      <section>{tabs('Podoba equity křivky', EQ, ev, v => { setTip(null); setTrade(null); setEv(v); })}
+      <section>{tabs('Podoba equity křivky', EQ, ev, v => { setTip(null); setPick(null); setEv(v); })}
         <div className="card"><div className="ch"><h2><Activity />Equity křivka</h2></div>
-          <div className="body">{e3 ? <div className="view" ref={es.host} key="3d">{es.el}</div> : <FlatEquity ts={TRADES} eq={eq} onTip={onTip} onPick={i => { setTip(null); setTrade(TRADES[i]); }} />}{tip && <Tip t={TRADES[tip.i]} eq={eq[tip.i + 1]} x={tip.x} y={tip.y} w={es.host.current?.clientWidth || 340} />}</div>
-          {trade && <Detail title={`Obchod ${date(trade)}`} ts={[trade]} onClose={() => setTrade(null)} />}</div></section>
+          <div className="body">{e3 ? <div className="view" ref={es.host} key="3d">{es.el}</div> : <FlatEquity ts={TRADES} eq={eq} onTip={onTip} onPick={i => { setTip(null); setPick({ title: `Obchod ${date(TRADES[i])}`, ts: [TRADES[i]] }); }} />}{tip && <Tip {...(e3 ? { title: ew[tip.i].label, name: 'Týden', sum: ew[tip.i].sum, eq: ew[tip.i].end } : { title: date(TRADES[tip.i]), name: 'Obchod', sum: TRADES[tip.i].usd, eq: eq[tip.i + 1] })} x={tip.x} y={tip.y} w={es.host.current?.clientWidth || 340} />}</div>
+          {pick && <Detail title={pick.title} ts={pick.ts} dated onClose={() => setPick(null)} />}</div></section>
       <section>{tabs('Podoba kalendáře', CAL, cv, v => { setDay(null); setCv(v); })}
         <div className="card"><div className="ch cal-h"><div><h2><LayoutGrid />Obchodní kalendář</h2><div className="mon"><button type="button" aria-label="Předchozí měsíc" disabled={month === 0} onClick={() => { setDay(null); setMonth(m => m - 1); }}><ChevronLeft /></button><strong>{MONTHS[month]} 2026</strong><button type="button" aria-label="Další měsíc" disabled={month === 11} onClick={() => { setDay(null); setMonth(m => m + 1); }}><ChevronRight /></button></div></div><div className="mp"><span>Měsíční P&amp;L</span><b className={tone(sum)}>{usd(sum)}</b></div></div>
           <div className="body">{c3 ? <div className="view" ref={cs.host} key="3d">{cs.el}</div> : <FlatCalendar key={cv + month} weeks={weeks} float={cv === 'float'} onPick={setDay} />}</div>
