@@ -101,6 +101,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
         </div>
       )}
       <footer>
+        {mentor.archiveError && <p role="alert" className="mentor-alert">Paměť v účtu teď není dostupná. Rozhovor zůstává v prohlížeči a doplní se, až to půjde.</p>}
         {mentor.saveError && <p role="alert" className="mentor-alert">Deník kroků se nepodařilo uložit. Zkontroluj místo v prohlížeči.</p>}
         <div className="mentor-row">
           <label><input type="checkbox" checked={mayPause} onChange={event => setMentorPause(event.target.checked)} /> Smí zastavit replay</label>

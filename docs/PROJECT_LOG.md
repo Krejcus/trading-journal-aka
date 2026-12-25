@@ -82,6 +82,22 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Archiv mentora v účtu (`mentor_archive`)
+- Filip chce mít uložené všechno, co si s mentorem řekne, i s datem a místem v replayi. Tabulka je v ostré databázi (migrace `20261225184137`), appka smí jen číst a přidávat, ne měnit ani mazat. Schválně nemá vazbu na backtest, takže smazání backtestu přežije.
+- `services/mentorArchive.ts`: každý krok deníku, záznam session a výsledek pozice je řádek s `market_at` (čas v replayi) a `recorded_at` (skutečný čas). Zprávy nesou i `scene` (cena, levely, pásma). Změněný záznam je nový řádek s jiným `rev`, starý zůstává.
+- Nic se neposílá naslepo: při otevření se porovná s archivem a chybějící se doplní. Tak se převede i dosavadní rozhovor, až Filip backtest otevře. Výpadek hlásí panel a zkouší se znovu po minutě.
+- Pravidla a odpovědi ze smazaných backtestů platí dál (`lessonsOfDeleted`). Rozhovory z archivu má `useMentor` v `live.current.archive`, modelu je zatím nikdo neposílá.
+
+### 2026-12-25 — Claude · Rozhovor s mentorem se neořezává po 200 zprávách
+- Filip měl po třech obchodních dnech v účtu 193 z 200 zpráv, takže nejstarší
+  vysvětlení by z účtu začala mizet. Strop je 2 000. Je to jen rezerva: rozhovor,
+  pravidla i odpovědi dál leží v `runtimeState.mentor` jednoho backtestu a jeho
+  smazáním se ztratí. Vlastní uložení paměti a výběr vzpomínek pro model se navrhuje.
+- `services/mentorMemory.ts`: vzpomínky v jednom tvaru, hledání a výběr k situaci.
+  Čistý kód, appka ho zatím nevolá. `visibleMemories` je jediná brána: co vzniklo nad
+  dobou za kurzorem (i po přetočení), mentor nedostane, jinak by prozradil trh. Projdou
+  jen pravidla a Filipova vysvětlení z období víc než 30 dní po kurzoru, bez cen a data.
+
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
 - Pravidlo smí nést `check` (`services/mentorLearning.ts`): `when`, `must`, `quiet`. Model ho jen navrhne, shodu a výsledky počítá kód. Po potvrzení ho používá i `entryNote`: porušené pravidlo zruší „validní“, `quiet` vypne zbytečnou námitku. SL, vstup po ztrátě a plán session vypnout nejde.

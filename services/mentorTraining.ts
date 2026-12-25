@@ -27,13 +27,14 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'refuse'; text: string }
   /** Filipův verdikt, jestli mentorův nakreslený pohled seděl. */
   | { kind: 'view'; ok: boolean }
-  /** Rozhovor s mentorem, aby přežil jiný prohlížeč. Jeden záznam, jen poslední zprávy. */
+  /** Rozhovor s mentorem, aby přežil jiný prohlížeč. Jeden záznam, nejvýš `MAX_TALK` posledních zpráv. */
   | { kind: 'chat'; talk: MentorLine[] }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
 export interface MentorLine { id: string; time: number; at: number; me: boolean; text: string }
-export const MAX_TALK = 200;
+/** Rezerva, než paměť dostane vlastní tabulku: tři obchodní dny mají kolem 200 zpráv (asi 45 kB). */
+export const MAX_TALK = 2_000;
 /** Sloučí uložený rozhovor s novými zprávami. Beze změny vrací `null`, aby se zbytečně neukládalo. */
 export const mergeTalk = (saved: readonly MentorLine[], lines: readonly MentorLine[]): MentorLine[] | null => {
   const known = new Set(saved.map(line => line.id)), oldest = saved.length >= MAX_TALK ? saved[0].at : 0;
@@ -118,6 +119,8 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
       if (record.kind === 'refuse') history.refused.push(record.text);
       else if (record.kind === 'forget') history.forgotten.add(record.answer);
       else if (record.kind === 'rule') {
+        // Kopie backtestu i archiv nesou stejné pravidlo.
+        if (history.rules.some(rule => rule.id === record.id)) continue;
         history.rules.push({ id: record.id, text: record.text, at: record.at, ...(record.example ? { example: record.example } : {}), ...(record.check ? { check: record.check } : {}) });
         if (record.replaces) history.forgotten.add(record.replaces);
       }

@@ -3,10 +3,35 @@ import { generateDay } from '../../mockups/replay-glass/data';
 import { supabase as base } from './supabase';
 
 const bars = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
+/** Archiv mentora v paměti stránky (`window.archive`), se stejným klíčem jako v účtu. `window.archiveDown = true` = výpadek. */
+type Row = Record<string, unknown> & { seq: number; kind: string };
+const page = window as unknown as { archive: Row[]; archiveDown?: boolean };
+page.archive = [];
+const down = () => (page.archiveDown ? { message: 'QA: archiv je mimo provoz' } : null);
+const archiveTable = () => {
+  const tests: ((row: Row) => boolean)[] = [];
+  const query = {
+    eq: (key: string, value: unknown) => { tests.push(row => row[key] === value); return query; },
+    gt: (key: string, value: number) => { tests.push(row => Number(row[key]) > value); return query; },
+    in: (key: string, values: unknown[]) => { tests.push(row => values.includes(row[key])); return query; },
+    not: (key: string, _like: 'like', pattern: string) => { tests.push(row => !String(row[key]).startsWith(pattern.replace('%', ''))); return query; },
+    order: () => query,
+    limit: async (count: number) => ({ data: down() ? null : page.archive.filter(row => tests.every(test => test(row))).slice(0, count), error: down() }),
+  };
+  return {
+    select: () => query,
+    upsert: async (rows: Row[]) => {
+      if (down()) return { error: down() };
+      const key = (row: Row) => [row.user_id, row.run_id, row.id, row.rev].join('|'), known = new Set(page.archive.map(key));
+      for (const row of rows) if (!known.has(key(row))) { known.add(key(row)); page.archive.push({ ...structuredClone(row), seq: page.archive.length + 1 }); }
+      return { error: null };
+    },
+  };
+};
 export const supabase = {
   ...base,
   // Mentor čte přípravy z ostatních backtestů. Tady žádné nejsou.
-  from: () => ({ select: () => ({ eq: () => ({ neq: async () => ({ data: new URLSearchParams(location.search).has('played') ? [{ id: 'x', name: 'Starší test', closedTrades: [{ positionId: 'o', pnl: 1, riskAmount: 1, entryTime: Date.UTC(2025, 10, 12, 9) / 1000 }] }] : [], error: null }) }) }) }),
+  from: (table: string) => (table === 'mentor_archive' ? archiveTable() : { select: () => ({ eq: () => ({ neq: async () => ({ data: new URLSearchParams(location.search).has('played') ? [{ id: 'x', name: 'Starší test', closedTrades: [{ positionId: 'o', pnl: 1, riskAmount: 1, entryTime: Date.UTC(2025, 10, 12, 9) / 1000 }] }] : [], error: null }) }) }) }),
   functions: {
     async invoke(name: string, options: { body: { schema: string; start: string; end: string } }) {
       if (name !== 'market-candles') throw new Error(`QA blocks remote function ${name}`);
