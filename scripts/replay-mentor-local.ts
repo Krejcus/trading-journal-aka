@@ -11,6 +11,18 @@ import { createServer } from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { createMentorProvider, writeMentorResponse } from '../server/replayMentorProvider.js';
+import { createMentorAgent } from '../server/mentorAgent.js';
+import { serveTools, type AgentData } from '../server/mentorAgentTools.js';
+import { readParcel } from '../services/mentorAgentMemory.js';
+import { acceptsAgentRequest } from '../services/replayMac.js';
+import { homedir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+
+// Claude Code si tenhle soubor pustí podruhé jen jako své nástroje. Server se pak nespouští.
+if (process.argv[2] === '--mentor-tools') {
+  serveTools(process.argv[3]);
+  await new Promise(() => {});
+}
 
 const root = await realpath(process.argv[2] ?? 'dist');
 const port = Number(process.argv[3] ?? 4721);
@@ -25,6 +37,16 @@ async function previewIndex() {
 await previewIndex();
 // The macOS launcher passes a hidden prompt over stdin. Nothing persists in a file.
 const plan = process.argv.includes('--plan') ? createReplayPlan(origin) : undefined;
+const agentDir = join(homedir(), 'AlphaTrade-Astra', 'agent');
+const self = fileURLToPath(import.meta.url);
+const agent = process.argv.includes('--claude')
+  ? createMentorAgent({
+      dir: agentDir,
+      claude: process.env.MENTOR_CLAUDE ?? 'claude',
+      tools: { command: process.execPath, args: [...process.execArgv, self, '--mentor-tools'] },
+    })
+  : undefined;
+if (agent) for (const end of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(end, () => { agent.stop(); process.exit(0); });
 const providers = new WeakMap<object, ReturnType<typeof createMentorProvider>>();
 const apiKey = plan
   ? undefined
@@ -32,6 +54,18 @@ const apiKey = plan
     ? readFileSync(0, 'utf8').trim()
     : process.env.OPENAI_API_KEY?.trim();
 const provide = createMentorProvider({ fetch, key: () => apiKey, now: Date.now });
+/** Svíčky a vstupy z appky. Tvar se hlídá, protože nad ním pak počítá kód agenta. */
+function readData(text: string): AgentData | null {
+  try {
+    const data = JSON.parse(text) as AgentData;
+    new Intl.DateTimeFormat('cs', { timeZone: data.zone });
+    const ok = Number.isSafeInteger(data.cursor) && typeof data.symbol === 'string' && Array.isArray(data.entries) && Array.isArray(data.bars) &&
+      data.bars.every((bar) => Array.isArray(bar) && bar.length === 6 && bar.every(Number.isFinite));
+    return ok ? { cursor: data.cursor, symbol: data.symbol, zone: data.zone, bars: data.bars, entries: data.entries } : null;
+  } catch {
+    return null;
+  }
+}
 const types: Record<string, string> = {
   gz: 'application/gzip',
   js: 'text/javascript',
@@ -106,6 +140,15 @@ const server = createServer(async (req, res) => {
       } catch {
         return fail(400);
       }
+      if (agent && acceptsAgentRequest(body)) {
+        if (body.mode === 'agent') return await writeMentorResponse(res, agent.ask(body, controller.signal));
+        const data = body.mode === 'data' ? readData(body.data) : null, parcel = body.mode === 'memory' ? readParcel(body.data) : null;
+        if (!data && !parcel) return fail(400);
+        const held = data ? agent.keep(body.session, data) : agent.remember(body.session, parcel!);
+        return await writeMentorResponse(res, Response.json({ configured: true, held }));
+      }
+      const signedIn = agent && body?.mode === 'status' ? (await agent.status()).signedIn : false;
+      if (signedIn) return await writeMentorResponse(res, Response.json({ configured: true, plan: true, agent: true, model: 'Claude' }));
       if (plan) {
         const id = browser || randomBytes(32).toString('hex');
         if (!browser) res.setHeader('Set-Cookie', cookie + '=' + id + '; HttpOnly; SameSite=Lax; Path=/');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, lastSim, readChatReply } from '../services/mentorChat';
+import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, lastSim, partialSay, readChatReply } from '../services/mentorChat';
 import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
 import { mentorClock } from '../services/mentorTalk';
 import { mentorHistory, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
@@ -40,6 +40,26 @@ describe('rozhovor s mentorem', () => {
     expect(readChatReply('{"say":null}', input).say).toBeNull();
     expect(readChatReply('Prostě ahoj', input).say).toBe('Prostě ahoj');
     expect(readChatReply('{"say":"useknut', input).say).toBeNull();
+  });
+});
+
+describe('rychlost a vlastní čísla', () => {
+  it('z rozepsané odpovědi ukáže jen hotový text', () => {
+    const raw = JSON.stringify({ say: 'Nech ho, „spodní“ FVG\nje \\ riziko.', draw: [{ label: 'x' }] }), whole = JSON.parse(raw).say as string;
+    for (let i = 0; i <= raw.length; i += 1) expect(whole.startsWith(partialSay(raw.slice(0, i)))).toBe(true);
+    expect(partialSay(raw)).toBe(whole);
+    expect(partialSay('{"say": "půl \\u01')).toBe('půl ');
+    expect(partialSay('{"say":null}')).toBe('');
+    expect(partialSay('Prostě ahoj')).toBe('');
+  });
+  it('ke zprávě a vstupu přidá, jak Filipovi vycházely podobné vstupy, bez neuzavřených', () => {
+    const measure = { side: 'long', window: 'london', start: 1, minute: 5, breaks: 1, bounce: 'band', fvg: 'edge', stop: 1, risk: 10, rr: 3, target: 'band', loss: null, objection: null } as const;
+    const entries = [{ id: 'a', time: 1, measure, r: 3 }, { id: 'b', time: 2, measure: { ...measure, side: 'short' as const }, r: -1 }, { id: 'c', time: 3, measure, r: null }];
+    const { mine } = JSON.parse(chatContext({ ...input, trigger: 'message', entries }));
+    expect(mine.all).toEqual({ n: 2, won: 1, avgR: 1 });
+    expect(mine['side=long']).toEqual({ n: 1, won: 1, avgR: 3 });
+    expect(JSON.parse(chatContext({ ...input, trigger: 'market', entries })).mine).toBeUndefined();
+    expect(JSON.parse(chatContext({ ...input, trigger: 'message' })).mine).toBeUndefined();
   });
 });
 
