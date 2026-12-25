@@ -22,6 +22,8 @@ import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
 import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '../services/replaySight';
 import { loadMentorSources } from '../services/mentorHistory';
+import { archiveKey, archiveRows, archiveSources, lessonsOfDeleted, loadArchive, loadArchivedKeys, saveArchive, sceneOf } from '../services/mentorArchive';
+import type { MemorySource } from '../services/mentorMemory';
 import { useMentorPause } from '../services/mentorLook';
 import { createBacktestNoteId, type BacktestNote } from '../services/backtestSessionNotes';
 import type { BacktestRun } from '../services/backtestTypes';
@@ -38,6 +40,10 @@ const SCENARIO_SECONDS = 12 * 60;
 const QUIET_MS = 20_000;
 /** Jak dlouho po poslední kresbě si mentor plán přečte. */
 const SKETCH_MS = 4_000;
+/** Jak často se nové kroky posílají do archivu v účtu. */
+const ARCHIVE_MS = 2_000;
+/** Po neúspěchu se archiv zkouší znovu, i když Filip zrovna nic nedělá. */
+const ARCHIVE_RETRY_MS = 60_000;
 
 export interface MentorShown extends InkStory { key: string; time: number; note?: string }
 export type MentorApi = ReturnType<typeof useMentor>;
@@ -78,6 +84,9 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [local, setLocal] = useState<MentorAnswer[]>([]);
   const [others, setOthers] = useState<MentorSource[]>([]);
   const [othersError, setOthersError] = useState(false);
+  /** Všechny vzpomínky z účtu, i ze smazaných backtestů. */
+  const [archive, setArchive] = useState<MemorySource[]>([]);
+  const [archiveError, setArchiveError] = useState(false);
   const records = runtime.mentor, closedTrades = runtime.closedTrades, positions = runtime.positions;
   const history = useMemo(() => mentorHistory([...others, { id: run.id, mentor: records, closedTrades, positions }]), [closedTrades, others, positions, records, run.id]);
   const played = useMemo(() => playedDays(others), [others]);
@@ -94,8 +103,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [why, setWhy] = useState<string | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
 
-  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card, others });
-  live.current = { run, bars, answers, mayPause, clock, steps, history, card, others };
+  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card, others, archive });
+  live.current = { run, bars, answers, mayPause, clock, steps, history, card, others, archive };
   const watched = useMemo(() => {
     const latest = new Map<string, MentorWatch[]>();
     for (const record of records ?? []) if (record.kind === 'prep') latest.set(`${record.day}:${record.session}`, record.watch);
@@ -116,10 +125,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const failed = useCallback(() => setSaveError(true), []);
   const add = useCallback((added: MentorStep[]) => {
     if (!added.length) return;
+    const fresh = added.map(step => (step.kind === 'said' || step.kind === 'reply' || step.kind === 'astra' ? { ...step, scene: sceneOf(last.current, step.time) } : step));
     // Ref napřed: dvě události ve stejném tiku se nesmí přepsat.
-    live.current.steps = addSteps(live.current.steps, added);
+    live.current.steps = addSteps(live.current.steps, fresh);
     setSteps(live.current.steps);
-    void saveMentorSteps(owner, run.id, added).then(() => setSaveError(false), failed);
+    void saveMentorSteps(owner, run.id, fresh).then(() => setSaveError(false), failed);
   }, [failed, owner, run.id]);
 
   /** Napřed na obrazovku, potom do úložiště: i bez místa v prohlížeči mentor drží odpovědi do zavření. */
@@ -145,9 +155,45 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   useEffect(() => {
     if (!enabled) return;
     let gone = false;
-    void loadMentorSources(owner, run.id).then(list => { if (!gone) { setOthers(list); setOthersError(false); } }, () => { if (!gone) setOthersError(true); });
+    // Archiv drží i to, co vzniklo v backtestech, které už Filip smazal.
+    const archived = owner ? loadArchive(owner).then(archiveSources, () => { if (!gone) setArchiveError(true); return []; }) : Promise.resolve([]);
+    void Promise.all([loadMentorSources(owner, run.id), archived]).then(([list, stored]) => {
+      if (gone) return;
+      setOthers([...list, ...lessonsOfDeleted(stored, new Set([run.id, ...list.map(source => source.id)]))]); setOthersError(false);
+    }, () => { if (!gone) setOthersError(true); });
+    void archived.then(stored => { if (!gone) setArchive(stored); });
     return () => { gone = true; };
   }, [enabled, owner, run.id]);
+
+  // Archiv v účtu: každý krok, záznam a výsledek jednou. Porovnává se s tím, co už tam je, takže výpadek nic neztratí.
+  const archiving = useRef<{ keys: Set<string> | null; timer?: ReturnType<typeof setTimeout>; busy: boolean }>({ keys: null, busy: false });
+  useEffect(() => {
+    const mine = archiving.current = { keys: null as Set<string> | null, busy: false, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    return () => clearTimeout(mine.timer);
+  }, [enabled, owner, run.id]);
+  const archiveLater = useCallback((delay: number) => {
+    const mine = archiving.current;
+    if (!owner || mine.timer !== undefined || mine.busy) return;
+    mine.timer = setTimeout(() => {
+      mine.timer = undefined; mine.busy = true;
+      const id = run.id, state = live.current.run.runtimeState, sent = live.current.steps;
+      const rows = archiveRows({ id, name: live.current.run.name, steps: sent, records: state.mentor ?? [], trades: state.closedTrades, positions: state.positions });
+      void (async () => {
+        mine.keys ??= await loadArchivedKeys(owner, id);
+        const keys = mine.keys;
+        await saveArchive(owner, rows.filter(row => !keys.has(archiveKey(row))), added => added.forEach(key => keys.add(key)));
+      })().then(() => true, () => false).then(ok => {
+        mine.busy = false;
+        if (archiving.current !== mine) return;
+        setArchiveError(!ok);
+        // Co přibylo během ukládání, by jinak čekalo na další krok.
+        const now = live.current.run.runtimeState;
+        if (!ok) archiveLater(ARCHIVE_RETRY_MS);
+        else if (live.current.steps !== sent || now.mentor !== state.mentor || now.closedTrades !== state.closedTrades) archiveLater(ARCHIVE_MS);
+      });
+    }, delay);
+  }, [owner, run.id]);
+  useEffect(() => { if (enabled && ready) archiveLater(ARCHIVE_MS); }, [archiveLater, closedTrades, enabled, ready, records, steps]);
 
   // Rozhovor patří do účtu, ne jen do tohohle prohlížeče. Starší zprávy se doplní při prvním otevření.
   useEffect(() => {
@@ -276,8 +322,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         const next = agentMessage(input, trigger, message, memory.known);
         const session = `${current.id}:${memory.epoch}`, zone = current.config.timezone || 'Europe/Prague';
         const held = await sendAgentData(owner, session, agentData(current.executionSymbol, zone, now.time, source, past.entries), mine.stop.signal);
-        // Na Mac jdou jen vzpomínky, které v téhle chvíli replaye nic neprozradí. Když Astra běžela znovu, pošlou se celé.
-        const memories = readMemories([...live.current.others, { id: current.id, name: current.name, mentor: state.mentor, closedTrades: state.closedTrades, positions: state.positions }]);
+        // Aktuální backtest je první, u stejné vzpomínky platí jeho podoba. Na Mac jdou jen vzpomínky, které v téhle chvíli replaye nic neprozradí. Když Astra běžela znovu, pošlou se celé.
+        const memories = readMemories([{ id: current.id, name: current.name, mentor: state.mentor, closedTrades: state.closedTrades, positions: state.positions }, ...live.current.others, ...live.current.archive]);
         if (held !== memory.sent.size) memory.sent = new Map();
         const parcels = memoryParcels(memory.sent, visibleMemories(memories, now.time));
         try { for (const parcel of parcels) await sendAgentData(owner, session, parcel, mine.stop.signal, 'memory'); }
@@ -627,12 +673,12 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   return useMemo(() => ({
-    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
+    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, archiveError, cursor, steps: visible, answers, saveError, clock,
     linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }

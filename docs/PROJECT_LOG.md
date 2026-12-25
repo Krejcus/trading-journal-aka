@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Archiv mentora v účtu (`mentor_archive`)
+- Filip chce mít uložené všechno, co si s mentorem řekne, i s datem a místem v replayi. Tabulka je v ostré databázi (migrace `20261225184137`), appka smí jen číst a přidávat, ne měnit ani mazat. Schválně nemá vazbu na backtest, takže smazání backtestu přežije.
+- `services/mentorArchive.ts`: každý krok deníku, záznam session a výsledek pozice je řádek s `market_at` (čas v replayi) a `recorded_at` (skutečný čas). Zprávy nesou i `scene` (cena, levely, pásma). Změněný záznam je nový řádek s jiným `rev`, starý zůstává.
+- Nic se neposílá naslepo: při otevření se porovná s archivem a chybějící se doplní. Tak se převede i dosavadní rozhovor, až Filip backtest otevře. Výpadek hlásí panel a zkouší se znovu po minutě.
+- Pravidla a odpovědi ze smazaných backtestů platí dál (`lessonsOfDeleted`). Rozhovory z archivu má `useMentor` v `live.current.archive`, posílá je jen agent s Claudem (`ask`).
+
 ### 2026-12-25 — Claude · Mentor jako agent s Claudem
 
 - Filip zvolil „Agent s Claudem“: mentor má přemýšlet a umět si dodělat, co mu chybí. Na Macu běží nepozměněný Claude Code (`claude -p`, stream-json) přihlášený jeho předplatným. Klíče API se z prostředí mažou, takže se nic neúčtuje přes API. Bez přihlášeného Claudea jede dál původní cesta přes ChatGPT.
