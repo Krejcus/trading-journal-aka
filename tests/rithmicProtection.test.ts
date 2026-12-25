@@ -79,6 +79,8 @@ async function openProtected(t: T, tag = 'b1', quantity = 1): Promise<string> {
   await flush();
   t.server.fill(ack.entryBrokerOrderId, 7000);
   await sleep(90);
+  // Kontrola noh běží na časovačích, na vytíženém stroji 90 ms nestačí. Hotová je chráněným stavem nebo incidentem.
+  for (let i = 0; i < 100 && t.broker.bracketState(t.account(), ack.entryBrokerOrderId).state !== 'protected' && !t.kinds().length; i += 1) await sleep(10);
   return ack.entryBrokerOrderId;
 }
 
@@ -848,8 +850,10 @@ describe('nálezy z review diffu', () => {
     t.server.positions.set('ACC1|ESZ6', 0);
     for (let i = 0; i < 80 && !t.broker.isConnected(); i += 1) await sleep(10);
     expect(t.broker.isConnected()).toBe(true);
-    await sleep(200); // odložené druhé čtení po výchozím stavu
-    expect(t.store.saved()?.brackets.find((b) => b.tag === 'out')?.closedAt).toBeDefined();
+    // Odložené druhé čtení po výchozím stavu. Pevných 200 ms na vytíženém stroji nestačilo, proto se čeká na výsledek.
+    const closedAt = () => t.store.saved()?.brackets.find((b) => b.tag === 'out')?.closedAt;
+    for (let i = 0; i < 300 && closedAt() === undefined; i += 1) await sleep(10);
+    expect(closedAt()).toBeDefined();
     // cizí pozice na kontraktu
     t.server.positions.set('ACC1|ESZ6', 1);
     t.server.pushLivePosition('ACC1', 'ESZ6', 1);

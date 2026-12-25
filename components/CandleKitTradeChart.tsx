@@ -13,6 +13,7 @@ import { calculateHtfFairValueGaps, htfFairValueGapsWithFormingBars, htfFvgAppli
 import { createJournalArrowStacks, createJournalChartPrimitive, createReviewPoint, createReviewPriceFocus, journalTradePriceRange, type JournalChartPrimitive } from '../services/journalChartPrimitive';
 import { createJournalPositionPrimitive } from '../services/journalPositionDrawing';
 import { matchesReplayBar, replayAxisBuffer, type ReplayAxisBuffer, replayLegendLookup, retainEqualNumbers, uniqueStructureEvents } from '../services/chartReplayPaint';
+import { sharePaintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
 import { createPrimitiveUpdateBinding, sameRenderedFvgSnapshot, sameRenderedStructure } from '../services/chartIndicatorPaint';
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -5031,9 +5032,38 @@ const CandleKitTradeChart: React.FC<CandleKitTradeChartProps> = ({
           })) : [];
       };
       const levelUpdateBinding = createPrimitiveUpdateBinding(levelsPrimitiveRequestUpdateRef);
+      // Mentor rozsvěcí čáry, které tu už jsou. Čte se až ve chvíli, kdy je potřebuje.
+      const readPaintedShapes = (): PaintedShape[] => {
+        const settings = indicatorSettingsRef.current, style = settings.levels, result = liquidityLevelsRef.current;
+        const shapes: PaintedShape[] = [];
+        if (visibleLevelsRef.current) {
+          const labelled = style.showLabels;
+          result.levels.forEach(level => shapes.push({ kind: 'level', price: level.price, from: level.startTime, to: null, color: level.color, width: level.width, labelled }));
+          if (style.showVwap) {
+            shapes.push({ kind: 'curve', name: 'vwap', points: result.vwap, color: style.vwapColor, width: 2, labelled });
+            if (style.showDeviations) ([['+1', result.upper1], ['-1', result.lower1], ['+2', result.upper2], ['-2', result.lower2]] as const)
+              .forEach(([name, points]) => shapes.push({ kind: 'curve', name, points, color: style.bandsColor, width: 1, labelled }));
+          }
+        }
+        if (visibleFvgRef.current) [...renderedFvgsRef.current.regular, ...renderedFvgsRef.current.entry].forEach(({ gap, formingTime }) => shapes.push({
+          kind: 'zone', from: formingTime, to: gap.mitigated ? gap.endTime : null, top: gap.top, bottom: gap.bottom,
+          color: gap.direction === 'bullish' ? settings.fvg.bullColor : settings.fvg.bearColor, width: 1 }));
+        structureOverlayEventsRef.current.forEach(({ event }) => shapes.push({
+          kind: 'break', from: event.pivotTime, to: event.breakTime, price: event.price, width: settings.structure.lineWidth, labelled: settings.structure.textSize !== 'none',
+          color: event.direction === 'bullish' ? settings.structure.bullishColor : settings.structure.bearishColor }));
+        (api.drawing?.engine.getDrawings() ?? []).forEach(drawing => {
+          const [first, last] = drawing.points;
+          if (!first || drawing.id.startsWith('auto-') || (drawing.tool !== 'HorizontalLine' && drawing.tool !== 'HorizontalRay' && !(drawing.tool === 'TrendLine' && last && last.price === first.price))) return;
+          const times = drawing.points.map(point => Number(point.time));
+          shapes.push({ kind: 'level', price: first.price, from: drawing.tool === 'HorizontalLine' ? null : Math.min(...times), to: drawing.tool === 'TrendLine' ? Math.max(...times) : null,
+            color: drawing.style.color ?? style.vwapColor, width: drawing.style.width ?? 1, labelled: false });
+        });
+        return shapes;
+      };
+      let unshare = () => {};
       const levelPrimitive: ISeriesPrimitive<Time> = {
-        attached: ({ requestUpdate }) => levelUpdateBinding.attach(requestUpdate),
-        detached: levelUpdateBinding.detach,
+        attached: ({ requestUpdate }) => { unshare = sharePaintedShapes(chart, readPaintedShapes); levelUpdateBinding.attach(requestUpdate); },
+        detached: () => { unshare(); levelUpdateBinding.detach(); },
         paneViews: () => [{ zOrder: () => 'bottom', renderer: () => levelRenderer }],
         priceAxisViews,
       };

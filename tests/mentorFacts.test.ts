@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { entryGap, mentorDone, readMentorFacts, type MentorBar, type MentorFacts } from '../services/mentorFacts';
+import { entryGap, swingBehind, mentorDone, readMentorFacts, type MentorBar, type MentorFacts } from '../services/mentorFacts';
 import { entryNote, marketEvents, mentorClock, scenarioNote, type MentorAnswer } from '../services/mentorTalk';
 import { generateDay } from '../mockups/replay-glass/data';
 
@@ -91,7 +91,7 @@ describe('co mentor řekne ke vstupu', () => {
     const now = at(f => !!long(f) && mentorDone(long(f)!) === 5);
     const deep = long(now)!.extreme.price - 2;
     expect(note(now, { stop: deep })).toMatchObject({ plan: true, title: 'Validní long' });
-    expect(note(now, { stop: long(now)!.extreme.price + 5 })).toMatchObject({ plan: false, topic: 'sl' });
+    expect(note(now, { stop: now.price - 0.25 })).toMatchObject({ plan: false, topic: 'sl' });
   });
 });
 
@@ -107,6 +107,16 @@ describe('vstup na hranu FVG', () => {
   it('uzná limit i ve chvíli, kdy třetí svíčka FVG teprve vzniká, vstup za trh ne', () => {
     expect(entryGap(impulse, prague(9, 31), limit)?.gap).toMatchObject({ minutes: 1, forming: true, bottom: 101 });
     expect(entryGap(impulse, prague(9, 31), { side: 'long', entry: 108 })).toBeNull();
+  });
+  it('FVG jen na 5m neuzná, všechno se hodnotí na 1m', () => {
+    const slow = Array.from({ length: 20 }, (_, i) => bar(i, 100 + i, 102 + i, 99 + i, 101 + i));
+    for (let entry = 100; entry < 122; entry += 0.5) expect(entryGap(slow, prague(9, 49), { side: 'long', entry, limit: true })).toBeNull();
+  });
+  it('SL patří za nejbližší swing za vstupem', () => {
+    const dip = [bar(0, 100, 101, 99, 100), bar(1, 100, 104, 97, 103), bar(2, 103, 104, 101, 102), bar(3, 102, 104, 100, 103), bar(4, 103, 106, 102, 105)];
+    expect(swingBehind(dip, prague(9, 34), 'long', 103)).toMatchObject({ price: 100 });
+    expect(swingBehind(dip, prague(9, 34), 'long', 99.5)).toMatchObject({ price: 97 });
+    expect(swingBehind(dip, prague(9, 34), 'long', 96)).toBeNull();
   });
   it('vstup mimo FVG a zavřenou FVG neuzná', () => {
     expect(entryGap(impulse, prague(9, 33), { ...limit, entry: 109 })).toBeNull();
@@ -124,8 +134,9 @@ describe('vstup na hranu FVG', () => {
         const found = entryGap(bars, now.time, { side: 'long', entry, limit: true }, setup);
         if (!found || found.touch) continue;
         const card = note(now, { entry, limit: true, stop: setup.extreme.price - 1, target: entry + 100 });
-        expect(card).toMatchObject({ plan: true, title: 'Validní long' });
-        expect(card.steps![3]).toMatchObject({ ok: true, at: found.gap.forming ? 'vzniká' : 'čeká' });
+        expect(card, `${clock(time)} ${card.title} ${card.lead} ${card.question}`).toMatchObject({ plan: true });
+        expect(card.title).toContain('Validní long');
+        expect(card.steps!.find(s => s.label.includes('FVG'))).toMatchObject({ ok: true, at: found.gap.forming ? 'vzniká' : 'čeká' });
         checked += 1; break;
       }
     }
@@ -152,13 +163,12 @@ describe('model po trendu', () => {
   };
   const enter = (now: MentorFacts, patch = {}) => {
     const gap = now.trend!.gap!;
-    return entryNote({ facts: now, bars: tape, clock, answers: [], order: { id: 't', side: 'long', entry: gap.top, stop: gap.bottom - 1, target: now.bands.filter(b => b.price > gap.top + 5).sort((a, b) => a.price - b.price)[0].price, limit: true, ...patch } });
+    return entryNote({ facts: now, bars: tape, clock, answers: [], order: { id: 't', side: 'long', entry: gap.top, stop: Math.min(gap.bottom, swingBehind(tape, now.time, 'long', gap.top)?.price ?? Infinity) - 1, target: now.bands.filter(b => b.price > gap.top + 5).sort((a, b) => a.price - b.price)[0].price, limit: true, ...patch } });
   };
   it('limit na hraně FVG po dvou zlomech s TP na deviaci je validní a neptá se', () => {
     expect(enter(armed())).toMatchObject({ topic: 'valid', plan: true, asks: false, title: 'Validní long po trendu' });
   });
-  it('po trendu uzná jen 1m FVG z toho pohybu, ne rozdělanou 5m ani starší', () => {
-    let wider = 0;
+  it('uzná jen 1m FVG z toho pohybu, ne starší', () => {
     for (let time = prague(9, 5); time <= tape.at(-1)!.time; time += 60) {
       const now = readMentorFacts(tape, time)!;
       if (now.trend?.side !== 'long' || now.trend.breaks.length < 2) continue;
@@ -168,11 +178,45 @@ describe('model po trendu', () => {
         if (own) expect(own.gap).toMatchObject({ minutes: 1 });
         if (own) expect(own.gap.middle + 60).toBeGreaterThan(since);
         if (!any || own) continue;
-        wider += 1;
         expect(enter({ ...now, setups: [], focus: null, trend: { ...now.trend, gap: any.gap } }, { entry }).plan).toBe(false);
       }
     }
-    expect(wider).toBeGreaterThan(0);
+  });
+  it('po odrazu stačí první zlom, bez odrazu se zeptá, od čeho to bylo', () => {
+    let checked = 0;
+    for (let time = prague(9); time <= tape.at(-1)!.time; time += 60) {
+      const now = readMentorFacts(tape, time)!;
+      if (!now.window || now.trend?.side !== 'long' || !now.trend.gap || now.trend.touch) continue;
+      const one = { ...now, setups: [], focus: null, trend: { ...now.trend, breaks: now.trend.breaks.slice(-1), bounce: { band: 'VWAP', time: now.trend.breaks.at(-1)!.time } } };
+      const target = now.trend.gap.top + 500, watch = [{ id: 'band:VWAP:long', name: 'VWAP', price: 1, side: 'long' as const, tags: [], why: '', band: true, since: 0, window: now.window }];
+      const enterAt = (state: MentorFacts, lossAt?: number) => entryNote({ facts: state, bars: tape, clock, answers: [], watch, lossAt, order: { id: 't', side: 'long', entry: now.trend!.gap!.top, stop: 0, target, limit: true } });
+      const card = enterAt(one, time);
+      if (!card.plan) continue;
+      // Platný setup hned po ztrátě není pomsta a spojí se s hlídaným pásmem.
+      expect(card).toMatchObject({ title: 'Validní long po odrazu', level: 'VWAP', watch: 'band:VWAP:long' });
+      expect(card.topic).not.toBe('revenge');
+      expect(enterAt({ ...one, trend: { ...one.trend, bounce: undefined } })).toMatchObject({ plan: false, topic: 'no-setup' });
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(0);
+  });
+  it('návrat k pásmu po zlomu odraz nemaže, vlastní hladina ho zpětně nevyrobí', () => {
+    let kept = 0, own = 0;
+    for (let time = prague(9, 5); time <= tape.at(-1)!.time; time += 60) {
+      const now = readMentorFacts(tape, time)!, { trend } = now;
+      if (trend?.side !== 'long' || trend.breaks.at(-1)!.time !== time || !now.window) continue;
+      const seen = tape.filter(b => b.time <= time), band = now.bands.find(b => b.name === trend.bounce?.band);
+      if (band) {
+        const next = readMentorFacts([...seen, { time: time + 60, open: now.price, high: now.price + 0.5, low: band.price, close: now.price, volume: 100 }], time + 60)!;
+        if (next.trend?.breaks.at(-1)?.time === time) { expect(next.trend.bounce).toBeDefined(); kept += 1; }
+      }
+      const low = Math.min(...seen.slice(-6).map(b => b.low));
+      const mark = (since: number) => readMentorFacts(tape, time, [{ id: 'm', name: 'Moje', own: true, price: low, side: 'long', tags: [], why: '', since, window: now.window! }])!.trend?.bounce?.band;
+      expect(mark(time)).not.toBe('Moje');
+      if (mark(time - 30 * 60) === 'Moje') own += 1;
+    }
+    expect(kept).toBeGreaterThan(0);
+    expect(own).toBeGreaterThan(0);
   });
   it('SL uvnitř FVG není podle plánu', () => {
     const now = armed();

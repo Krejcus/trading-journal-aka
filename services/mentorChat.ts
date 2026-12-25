@@ -1,6 +1,6 @@
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
 import type { MentorStep } from './mentorJournal';
-import type { InkMark, InkStory, MentorClock } from './mentorTalk';
+import type { GhostBar, InkMark, InkStory, MentorClock } from './mentorTalk';
 import { readPlanOffer, type DrawnPlan, type PlanOffer } from './mentorPlan';
 import type { MentorExample, MentorPrep, MentorRule } from './mentorTraining';
 
@@ -24,7 +24,8 @@ const GUIDE = [
   'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
   '„Deviace“ jsou pásma VWAP v bands. Když mi nerozumíš nebo něco chybí, polož jednu konkrétní otázku a nehádej. Když se mnou nesouhlasíš, řekni proč, podle dat.',
   'Odpověz jen JSON: {"say": text, "draw": [], "rule": null, "replaces": null}.',
-  'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
+  'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. Když mluvíš o levelu nebo pásmu z facts, dej line na jeho cenu a do label přesně jeho jméno: appka rozsvítí čáru, která v grafu už je. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
+  'Když chceš něco předvést nebo tě o to žádám (ukaž, nasimuluj, jak by to vypadalo), nakresli vlastní svíčky do sim podle pole simulace.',
   `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces.`,
 ].join(' ');
 const TASK: Record<ChatTrigger, string> = {
@@ -41,6 +42,42 @@ const PLAN_TASK = [
   'Když jsme plán už probrali, neopakuj ho celý a reaguj jen na to nové. Když plans chybí a nic jsem nenapsal, řekni stručně svůj pohled a zeptej se na můj. before jsou moje dřívější plány, zmiň je, jen když pomůžou.',
   'Do odpovědi přidej klíč plan: {"bias":"long|short|neutral","watch":[{"level":název z levels nebo bands, jinak null,"price":cena,"side":"long|short","why":"moje potvrzení a cíl do 120 znaků"}]}. Ber jen to, co jsem nakreslil nebo řekl. Dvě varianty jsou neutral a dvě položky. Pošli ho v každé odpovědi celý, jak platí teď. Dej null, jen když ještě není co hlídat nebo jsem plán odvolal.',
 ].join(' ');
+/** Stojí v podkladech, protože otázka má pevný strop. */
+const SIM_TASK = 'Do odpovědi přidej klíč sim: {"level":cena nebo null,"name":název levelu,"bars":[[open,high,low,close,popisek nebo null]]}. Je to 5 až 20 vymyšlených 1m svíček, které se nakreslí za poslední svíčku jako ukázka, ne předpověď. První open navazuje na price, každý další na předchozí close. Velikosti drž podle pace (průměrný rozsah minuty) a skutečných svíček v m1, ať je poznat, co je velké tělo, dlouhý knot nebo slabý průraz. Popisky dej jen ke 2 až 4 důležitým svíčkám, do 24 znaků. V say řekni, na čem je to vidět, a zeptej se, jestli to sedí. Když ukazuješ vstup, přidej do sim i "trade":{"side":"long|short","entry":cena,"stop":cena,"target":cena,"swing":pořadí svíčky,"break":pořadí svíčky}, pořadí od 1. swing je svíčka, jejíž high (u shortu low) zlom prorazí, break je svíčka, která za ním zavře. Box, FVG i čáru zlomu z toho nakreslí appka. Když rules neříkají jinak, vstup po průrazu vypadá takhle: velké tělo zavře za levelem, návrat level udrží bez close zpět, zlom struktury, svíčka zlomu nechá 1m FVG, limit je na jeho bližší hraně a některá další svíčka ho vezme, stop těsně za swingem z návratu, target na dalším pásmu z bands. lastSim je tvoje minulá ukázka: když ji opravuji, změň ji podle mě a neopakuj stejnou.';
+const MAX_SIM = 24;
+type SimBar = [number, number, number, number, string | null];
+const simMark = (steps: readonly MentorStep[]): InkMark | undefined => {
+  const step = steps.findLast(s => s.kind === 'astra' && !!s.story?.marks.some(m => m.id === 'sim'));
+  return step?.kind === 'astra' ? step.story!.marks.find(m => m.id === 'sim') : undefined;
+};
+/**
+ * Obchod v ukázce. Zlom, FVG i svíčku, která limit vezme, ověří kód z nakreslených svíček:
+ * co v nich není, to se nenakreslí. Bez vzatého limitu není ani box.
+ */
+function simTrade(raw: unknown, ghosts: readonly GhostBar[], high: number, low: number): Pick<InkMark, 'ghostTrade' | 'ghostGap' | 'ghostBreak'> {
+  if (!raw || typeof raw !== 'object') return {};
+  const { side, entry, stop, target, swing, break: broke } = raw as Record<string, unknown>;
+  if ((side !== 'long' && side !== 'short') || ![entry, stop, target].every(v => typeof v === 'number' && v <= high && v >= low)) return {};
+  const dir = side === 'long' ? 1 : -1, e = entry as number, s = stop as number, t = target as number;
+  if ((e - s) * dir <= 0 || (t - e) * dir <= 0) return {};
+  const ahead = (g: GhostBar) => (dir > 0 ? g.high : g.low), behind = (g: GhostBar) => (dir > 0 ? g.low : g.high);
+  const a = ghosts[Number(swing) - 1], b = ghosts[Number(broke) - 1];
+  const valid = !!a && !!b && b.slot > a.slot && (b.close - ahead(a)) * dir > 0 && ghosts.slice(a.slot, b.slot - 1).every(g => (g.close - ahead(a)) * dir <= 0);
+  // FVG = mezera mezi první a třetí svíčkou, limit sedí na její bližší hraně.
+  const gaps = ghosts.slice(2).flatMap((third, i) => ((behind(third) - ahead(ghosts[i])) * dir > 0 ? [{ first: ghosts[i], third, off: Math.abs(behind(third) - e) }] : []));
+  const gap = gaps.filter(g => g.off <= Math.abs(e - s) * 0.25).sort((x, y) => x.off - y.off)[0];
+  const ready = Math.max(valid ? b.slot : 0, gap ? gap.third.slot : 0);
+  const fill = ghosts.find(g => g.slot > ready && (behind(g) - e) * dir <= 0);
+  return {
+    ...(valid ? { ghostBreak: { from: a.slot, to: b.slot, price: ahead(a), label: 'zlom' } } : {}),
+    ...(gap ? { ghostGap: { slot: gap.first.slot, top: Math.max(behind(gap.third), ahead(gap.first)), bottom: Math.min(behind(gap.third), ahead(gap.first)) } } : {}),
+    ...(ready && fill ? { ghostTrade: { from: fill.slot, to: Math.max(ghosts.length, fill.slot + 4), side, entry: e, stop: s, target: t } } : {}),
+  };
+}
+/** Poslední předvedené svíčky, aby na ně šlo navázat a aby se uložily k pravidlu, které z nich vzešlo. */
+export const lastSim = (steps: readonly MentorStep[]): SimBar[] | undefined => {
+  return simMark(steps)?.ghosts!.map((g): SimBar => [g.open, g.high, g.low, g.close, g.label ?? null]);
+};
 export const chatQuestion = (trigger: ChatTrigger, text: string): string => `${GUIDE}\n\n${TASK[trigger]}${text.trim().slice(0, MAX_MESSAGE)}`;
 
 const round = (value: number) => Math.round(value * 100) / 100;
@@ -78,6 +115,7 @@ export function chatContext(input: ChatInput): string {
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   const build = (minutes: number, rules: number) => JSON.stringify({
     task: input.trigger === 'plan' ? PLAN_TASK : undefined,
+    simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
     rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
     facts: {
@@ -105,11 +143,11 @@ export function chatContext(input: ChatInput): string {
 }
 
 /** Kresby a trh ve chvíli vysvětlení, krátce a čitelně, aby šly uložit k pravidlu. */
-export function chatExample({ facts, clock }: Pick<ChatInput, 'facts' | 'clock'>, drawings: readonly { tool: string; points: readonly (readonly number[])[] }[] = [], plans: readonly DrawnPlan[] = []): MentorExample {
+export function chatExample({ facts, clock }: Pick<ChatInput, 'facts' | 'clock'>, drawings: readonly { tool: string; points: readonly (readonly number[])[] }[] = [], plans: readonly DrawnPlan[] = [], sim?: readonly SimBar[]): MentorExample {
   const { trend } = facts, day = new Date(facts.time * 1000).toISOString().slice(0, 10);
   return {
     at: `${day} ${clock(facts.time)}`, price: facts.price, window: facts.window,
-    drawings: [...plans.map(p => `Plán: ${p.points.map(x => `${x.at} ${x.price}${x.near.length ? ` ${x.near.join('+')}` : ''}${x.turn ? ` ${x.turn}` : ''}${x.structure ? ' zlom' : ''}`).join(', ')}`), ...drawings.slice(-6).map(d => `${d.tool} ${d.points.slice(0, 4).map(([time, price]) => `${clock(time)} ${round(price)}`).join(', ')}`)],
+    drawings: [...(sim ? [`Tvoje ukázka (open, high, low, close): ${sim.map(([o, h, l, c, label]) => `${o} ${h} ${l} ${c}${label ? ` ${label}` : ''}`).join(', ')}`] : []), ...plans.map(p => `Plán: ${p.points.map(x => `${x.at} ${x.price}${x.near.length ? ` ${x.near.join('+')}` : ''}${x.turn ? ` ${x.turn}` : ''}${x.structure ? ' zlom' : ''}`).join(', ')}`), ...drawings.slice(-6).map(d => `${d.tool} ${d.points.slice(0, 4).map(([time, price]) => `${clock(time)} ${round(price)}`).join(', ')}`)],
     market: [
       trend && `${trend.breaks.length}× zlom ${trend.side}`, trend?.gap && `1m FVG ${trend.gap.bottom} až ${trend.gap.top}`,
       trend?.bounce && `odraz ${trend.bounce.band}`, ...facts.bands.map(b => `${b.name} ${round(b.price)}`), ...facts.setups.slice(-2).map(s => `${s.broken ? 'průraz' : 'sebráno'} ${s.level.name}`),
@@ -140,12 +178,28 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
     if (!Number.isFinite(top) || !Number.isFinite(bottom) || top > high + room || bottom < low - room) continue;
     marks.push({ id: `ai${marks.length}`, kind, from: Math.min(start, end), to: bar ? start : Math.max(start, end), top, bottom, label: text(item.label, 24) ?? undefined, step: marks.length + 1 });
   }
+  // Ukázka vlastních svíček. Rozbitá nebo daleko od trhu se zahodí celá, půlka tvaru by lhala.
+  const sim = data.sim as { level?: unknown; name?: unknown; bars?: unknown; trade?: unknown } | null | undefined;
+  const rows = Array.isArray(sim?.bars) ? (sim.bars as unknown[]).slice(0, MAX_SIM) : [];
+  const ghosts = rows.flatMap((row, i): GhostBar[] => {
+    if (!Array.isArray(row)) return [];
+    const [open, h, l, close] = row.slice(0, 4).map(value => (typeof value === 'number' ? value : NaN));
+    const top = Math.max(open, h, l, close), bottom = Math.min(open, h, l, close), label = text(row[4], 24) ?? undefined;
+    return Number.isFinite(top) && Number.isFinite(bottom) && top <= high + room && bottom >= low - room ? [{ slot: i + 1, open, close, high: top, low: bottom, label, below: label ? close < open : undefined }] : [];
+  });
+  const now = input.facts.time;
+  if (ghosts.length >= 3 && ghosts.length === rows.length) {
+    const shape = simTrade(sim!.trade, ghosts, high + room, low - room), box = shape.ghostTrade ? [shape.ghostTrade.stop, shape.ghostTrade.target] : [];
+    marks.push({ id: 'sim', kind: 'ghost', from: now, to: now + (ghosts.length + 2) * 60, top: Math.max(...ghosts.map(g => g.high), ...box), bottom: Math.min(...ghosts.map(g => g.low), ...box), ghosts, up: ghosts.at(-1)!.close >= ghosts[0].open, ...shape });
+    const level = typeof sim!.level === 'number' && sim!.level <= high + room && sim!.level >= low - room ? sim!.level : null;
+    if (level !== null) marks.push({ id: 'level', kind: 'line', from: now - 14 * 60, to: now + (ghosts.length + 2) * 60, top: level, bottom: level, label: text(sim!.name, 24) ?? undefined });
+  }
   const plan = readPlanOffer(data.plan, input.facts, { high: high + room, low: low - room });
   const rule = text(data.rule, MAX_RULE), replaces = input.rules.find(known => known.id === data.replaces)?.id;
   return {
     say: text(data.say, 1_500),
     ...(plan ? { plan } : {}),
-    ...(marks.length ? { story: { from: Math.min(...marks.map(m => m.from)) - 5 * 60, to: input.facts.time + 8 * 60, marks } } : {}),
+    ...(marks.length ? { story: { from: Math.min(...marks.map(m => m.from)) - 5 * 60, to: Math.max(now + 8 * 60, ...marks.map(m => m.to + 60)), marks } } : {}),
     ...(rule ? { rule: { text: rule, ...(replaces ? { replaces } : {}) } } : {}),
   };
 }

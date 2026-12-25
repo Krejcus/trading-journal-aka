@@ -19,7 +19,7 @@ const cursor = Date.UTC(2025, 10, 12, hour - 1, minute) / 1000, id = crypto.rand
 if (!query.has('old')) { setGlassMode(true); setReplayFullLook(true); setNewMentor(!query.has('off')); if (query.has('arrow')) setMentorArrow(query.get('arrow') === '1'); }
 
 const tree = buildChartWorkspaceLayout({ id: '1', component: 'alphatrade-chart', panelIdPrefix: 'alphatrade-chart-', panelTitle: n => `Graf ${n}`,
-  configs: [{ root: 'MNQ', timeframe: query.get('tf') ?? '1m', showFvg: false, showLevels: false, showStructure: false }],
+  configs: [{ root: 'MNQ', timeframe: query.get('tf') ?? '1m', showFvg: query.has('lines'), showLevels: query.has('lines'), showStructure: query.has('lines') }],
   global: { tabEnableClose: true, tabEnableRename: false, splitterSize: 2, tabSetMinWidth: 180, tabSetMinHeight: 140 } });
 /** `?trained=1`: vymyšlená historie, na které jde vyzkoušet tip, výsledky a oponování. */
 const past = Array.from({ length: query.has('trained') ? 16 : 0 }, (_, i) => {

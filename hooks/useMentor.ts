@@ -8,12 +8,12 @@ import {
   addSteps, changeMentorAnswers, drawingStep, loadMentorAnswers, loadMentorSteps, orderSteps, saveMentorSteps, visibleSteps, type MentorStep,
 } from '../services/mentorJournal';
 import {
-  OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, playedDays, prepFor, watchGroup,
-  type MentorBias, type MentorPrep, type MentorRecord, type MentorSource,
+  OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, mergeTalk, playedDays, prepFor, watchGroup,
+  type MentorBias, type MentorLine, type MentorPrep, type MentorRecord, type MentorSource,
 } from '../services/mentorTraining';
 import { bandEvents, drawnPlans, planShape, type DrawnPlan, type PlanOffer } from '../services/mentorPlan';
 import { newYorkSessionHour } from '../services/sessionCalendar';
-import { MAX_MESSAGE, chatContext, chatExample, chatQuestion, readChatReply, type ChatTrigger } from '../services/mentorChat';
+import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, readChatReply, type ChatTrigger } from '../services/mentorChat';
 import { askChatGPT, cloudError, mentorStatus } from '../services/replayCloud';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
@@ -41,6 +41,11 @@ const signature = (facts: MentorFacts) => JSON.stringify([
   facts.window, facts.session?.start, facts.levels, facts.setups.map(s => [s.level.key, s.level.mine, s.sweep.time, s.attempt, mentorDone(s), s.gap?.closedAt]), facts.next?.level.key,
   facts.trend && [facts.trend.side, facts.trend.breaks.length, facts.trend.gap?.closedAt, facts.trend.touch, facts.trend.bounce?.band], facts.bands.map(b => Math.round(b.price)),
 ]);
+
+const talkOf = (list: readonly MentorRecord[] | undefined): MentorLine[] => {
+  const found = list?.find(record => record.kind === 'chat');
+  return found?.kind === 'chat' ? found.talk : [];
+};
 
 /**
  * Mentor vedle grafu v replayi backtestu. Čte jen odkryté svíčky a stav session, do obchodů
@@ -121,7 +126,9 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     let gone = false;
     void Promise.all([loadMentorSteps(owner, run.id), loadMentorAnswers(owner)]).then(([saved, memory]) => {
       if (gone) return;
-      live.current.steps = addSteps(saved, live.current.steps);
+      // Zprávy z jiného prohlížeče leží v účtu.
+      const talk = talkOf(live.current.run.runtimeState.mentor).map((line): MentorStep => ({ id: line.id, time: line.time, at: line.at, kind: line.me ? 'said' : 'astra', text: line.text }));
+      live.current.steps = addSteps(addSteps(saved, talk), live.current.steps);
       setSteps(live.current.steps); setLocal(memory);
     }, () => { if (!gone) setSaveError(true); }).finally(() => { if (!gone) setReady(true); });
     return () => { gone = true; };
@@ -134,6 +141,14 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     void loadMentorSources(owner, run.id).then(list => { if (!gone) { setOthers(list); setOthersError(false); } }, () => { if (!gone) setOthersError(true); });
     return () => { gone = true; };
   }, [enabled, owner, run.id]);
+
+  // Rozhovor patří do účtu, ne jen do tohohle prohlížeče. Starší zprávy se doplní při prvním otevření.
+  useEffect(() => {
+    if (!enabled || !ready) return;
+    const lines = steps.flatMap((step): MentorLine[] => (step.kind === 'said' || step.kind === 'astra' ? [{ id: step.id, time: step.time, at: step.at, me: step.kind === 'said', text: step.text }] : []));
+    const talk = mergeTalk(talkOf(records), lines);
+    if (talk) onRecord({ id: 'chat', kind: 'chat', time: talk[0].time, at: Date.now(), talk });
+  }, [enabled, onRecord, ready, records, steps]);
 
   const show = useCallback((next: InkStory, time: number, note?: string) => {
     story.current += 1;
@@ -220,7 +235,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const answer = readChatReply(raw, input);
       if (!answer.say) { if (trigger !== 'market') setChatError('Odpověď nešla přečíst. Zkus to napsat znovu.'); return; }
       const id = `astra:${Date.now()}`;
-      add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, note: noteId, ...(answer.rule ? { example: chatExample(input, input.drawings, plans) } : {}), ...(trigger === 'view' ? { view: true } : {}), ...(start !== undefined ? { start, plan: answer.plan } : {}) }]);
+      add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, note: noteId, ...(answer.rule ? { example: chatExample(input, input.drawings, plans, lastSim(input.steps)) } : {}), ...(trigger === 'view' ? { view: true } : {}), ...(start !== undefined ? { start, plan: answer.plan } : {}) }]);
       // Kreslí se jen k chvíli, ve které replay pořád je.
       if (answer.story && head.current.cursor !== null && head.current.cursor >= at && head.current.cursor - at <= MARKS_SECONDS) show(answer.story, at, noteId);
     } catch (error) {
@@ -245,6 +260,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       // Víc kroků zpět za sebou je jedno přetočení.
       const at = Date.now(), from = back.current?.from ?? Math.max(before.time, live.current.run.runtimeState.maxRevealedTime ?? 0);
       back.current ??= { id: `rewind:${at}`, from };
+      // Jedna svíčka zpět je krok přehrávače, ne přetočení. Víc kroků za sebou se sečte.
+      if (from - next.time <= 60) return next;
       add([{ id: back.current.id, kind: 'rewind', time: next.time, at, from }]);
       onRecord({ id: back.current.id, kind: 'rewind', time: next.time, at, from });
       return next;
@@ -315,7 +332,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   }, [enabled, read, ready]);
   useEffect(() => {
     // Stav session je za přehrávání pozadu za krokem replaye. To není návrat.
-    if (playing && head.current.playing && cursor !== null && head.current.cursor !== null && cursor < head.current.cursor) return;
+    // Platí to i těsně po zastavení, kdy krok už stojí a stav ještě hlásí přehrávání. Skutečný návrat replay napřed zastaví.
+    if (playing && cursor !== null && head.current.cursor !== null && cursor < head.current.cursor) return;
     onStep(cursor, playing);
   }, [bars, cursor, onStep, playing]);
 
@@ -358,7 +376,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const day = now.session && prepFor(runtime.mentor, now.session.day, now.session.window, now.time);
       const group = (level: MentorLevel) => (level.side ? OWN_LEVEL : level.name);
       const note = entryNote({
-        prep: day && !day.skipped ? day.bias : undefined, record: level => live.current.history.levels.get(group(level)),
+        prep: day && !day.skipped ? day.bias : undefined, watch: day && !day.skipped ? day.watch : [], record: level => live.current.history.levels.get(group(level)),
         facts: now, bars: live.current.bars, clock, answers: live.current.answers, lossAt: loss?.exitTime,
         order: { id: order.id, side: order.side === 'buy' ? 'long' : 'short', entry, stop: order.stopLoss, target: order.takeProfit, limit: order.type === 'limit' && order.status !== 'filled' },
       });
