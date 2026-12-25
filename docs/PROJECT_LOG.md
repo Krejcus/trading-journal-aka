@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Rozhovor s mentorem se neořezává po 200 zprávách
+- Filip měl po třech obchodních dnech v účtu 193 z 200 zpráv, takže nejstarší
+  vysvětlení by z účtu začala mizet. Strop je 2 000. Je to jen rezerva: rozhovor,
+  pravidla i odpovědi dál leží v `runtimeState.mentor` jednoho backtestu a jeho
+  smazáním se ztratí. Vlastní uložení paměti a výběr vzpomínek pro model se navrhuje.
+
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
 - Pravidlo smí nést `check` (`services/mentorLearning.ts`): `when`, `must`, `quiet`. Model ho jen navrhne, shodu a výsledky počítá kód. Po potvrzení ho používá i `entryNote`: porušené pravidlo zruší „validní“, `quiet` vypne zbytečnou námitku. SL, vstup po ztrátě a plán session vypnout nejde.
