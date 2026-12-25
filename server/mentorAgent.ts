@@ -17,7 +17,8 @@ export interface AgentDeps {
   start?: (command: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }) => ChildProcess;
 }
 export const AGENT_MODELS = ['claude-haiku-5-5', 'claude-sonnet-5-6', 'claude-opus-5-6'] as const;
-const DEFAULT_MODEL = 'claude-sonnet-5-6';
+/** Změřeno na Filipově Macu 25. 12. 2026: v navazujících zprávách je Opus jen asi o vteřinu pomalejší než Sonnet. */
+const DEFAULT_MODEL = 'claude-opus-5-6';
 /** Po přerušení má agent chvíli na dokončení, pak se pustí nový. */
 const SETTLE_MS = 3_000;
 const TURN_MS = 90_000;

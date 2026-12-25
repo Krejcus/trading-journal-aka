@@ -1,0 +1,81 @@
+// Zkouška skutečného agenta mentora nad vymyšleným dnem, obchody a vzpomínkami. Do appky ani do účtu nesahá.
+// npx esbuild scripts/mentor-agent/trial.ts --bundle --platform=node --format=esm --outfile=trial.mjs, pak: node trial.mjs [model]
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { generateDay } from '../../mockups/replay-glass/data';
+import { createMentorAgent } from '../../server/mentorAgent';
+import { serveTools } from '../../server/mentorAgentTools';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, readAgentReply, type AgentTrigger } from '../../services/mentorAgentChat';
+import { localStamp } from '../../services/mentorAgentMemory';
+import type { ChatInput } from '../../services/mentorChat';
+import { readMentorFacts, type MentorBar } from '../../services/mentorFacts';
+import type { MeasuredEntry } from '../../services/mentorLearning';
+import { pickMemories, type MentorMemory } from '../../services/mentorMemory';
+import { mentorClock } from '../../services/mentorTalk';
+import type { AgentEvent } from '../../services/replayCloud';
+
+const self = fileURLToPath(import.meta.url);
+if (process.argv[2] === '--mentor-tools') { serveTools(process.argv[3]); await new Promise(() => {}); }
+const zone = 'Europe/Prague', clock = mentorClock(zone), cut = Date.UTC(2025, 10, 12, 8, 40) / 1000;
+const bars: MentorBar[] = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
+let seed = 7;
+const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+const entries: MeasuredEntry[] = Array.from({ length: 130 }, (_, i) => {
+  const fvg = rnd() < 0.7 ? 'edge' as const : 'inside' as const, won = rnd() < (fvg === 'edge' ? 0.45 : 0.25);
+  return { id: `e${i}`, time: cut - (131 - i) * 43_200, r: won ? Math.round((1.5 + rnd() * 2) * 100) / 100 : -1, measure: { side: rnd() < 0.5 ? 'long' : 'short', window: rnd() < 0.5 ? 'london' : 'ny', start: null, minute: Math.round(rnd() * 90), breaks: 1 + Math.round(rnd()), bounce: rnd() < 0.7 ? 'band' : 'none', fvg, stop: 1, risk: 10, rr: 2, target: 'band', loss: null, objection: null } };
+});
+const memory = (id: string, days: number, kind: MentorMemory['kind'], text: string): MentorMemory => ({ id, kind, time: cut - days * 86_400, at: (cut - days * 86_400) * 1000, known: cut - days * 86_400, run: 'Říjen', text });
+const memories = [
+  memory('1', 9, 'said', 'BE dávám až když cena vybere dHigh nebo když se vrátí do posledního protisměrného FVG, dřív ne'),
+  memory('2', 8, 'said', 'nehoním růst nad druhou deviací, počkám až se k ní vrátí'),
+  memory('3', 8, 'mentor', 'Dobře, nad druhou deviací čekáme na návrat.'),
+  ...Array.from({ length: 60 }, (_, i) => memory(`x${i}`, 7 - i / 12, i % 2 ? 'mentor' : 'said', `Poznámka ${i} k jinému obchodu, ten den se nic zvláštního nestalo a trh stál.`)),
+];
+const facts = readMentorFacts(bars, cut)!, price = facts.price;
+const base: ChatInput = { symbol: 'MNQ', bars, facts, clock, steps: [], entries, orders: [], frame: '1m', rules: [{ id: 'r1', text: 'Vstup je limit na bližší hraně 1m FVG, SL těsně za posledním swingem.', at: 1 }] };
+const order: ChatInput['orders'] = [{ side: 'short', entry: price + 6, stop: price + 14, target: price - 28, state: 'čeká limit' }];
+const turns: [AgentTrigger, string, ChatInput['orders']][] = [
+  ['warm', '', []],
+  ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
+  ['message', 'no jde o to abych pak nemissnul obchod', order],
+  ['message', 'a kdy vlastně dávám BE? pamatuješ si to?', order],
+  ['message', 'spočítej mi jestli mi vycházejí líp vstupy na hraně fvg nebo uvnitř', order],
+  ['message', 'nasimuluj mi svíčkama jak by podle tebe vypadal ideální vstup po proražení levelu', order],
+  ['message', 'pamatuj si že po druhé ztrátě v session končím', order],
+  ['market', 'Cena se dotkla −1. deviace.', order],
+];
+const dir = mkdtempSync(join(tmpdir(), 'mentor-trial-'));
+const agent = createMentorAgent({ dir, claude: process.env.MENTOR_CLAUDE ?? 'claude', tools: { command: process.execPath, args: [self, '--mentor-tools'] } });
+let known: string | null = null;
+try {
+  console.log('stav', JSON.stringify(await agent.status()));
+  agent.keep('trial', { ...agentData('MNQ', zone, cut, bars, entries) });
+  agent.remember('trial', { fresh: true, put: memories, gone: [] });
+  for (const [trigger, message, orders] of turns) {
+    const input = { ...base, orders }, next = agentMessage(input, trigger, message, known), start = Date.now();
+    const response = agent.ask({ session: 'trial', system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: next.text, model: process.argv[2] }, new AbortController().signal);
+    const reply: AgentEvent = { text: '', tools: [] }, used: string[] = [];
+    let first: number | null = null, error = '', buffer = '';
+    for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+      const lines = (buffer + chunk).split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        if (event.delta) { if (event.delta.trim()) first ??= Date.now() - start; reply.text += event.delta; }
+        if (event.working) used.push(event.working);
+        if (event.tool) { used.push(event.tool); reply.tools.push({ name: event.tool, input: event.input }); }
+        error = event.error ?? error;
+      }
+    }
+    known = next.known;
+    console.log(`\n== ${trigger}: ${message || '(podklady dopředu)'}\nprvní slovo ${first === null ? '-' : (first / 1000).toFixed(1)} s, celé ${((Date.now() - start) / 1000).toFixed(1)} s, nástroje: ${used.join(', ') || '-'}${error ? `, CHYBA ${error}` : ''}`);
+    const read = readAgentReply(reply, input);
+    console.log(reply.text.trim());
+    console.log('appka přečte:', JSON.stringify({ rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));
+    if (!read.story && reply.tools.some(tool => tool.name === 'nakresli')) console.log('NEPROŠLO:', JSON.stringify(reply.tools).slice(0, 1_500));
+    if (error) break;
+  }
+} finally { agent.stop(); rmSync(dir, { recursive: true, force: true }); }
+process.exit(0);

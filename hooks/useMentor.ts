@@ -17,7 +17,7 @@ import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, partialSa
 import { askAgent, askChatGPT, cloudError, mentorStatus, sendAgentData } from '../services/replayCloud';
 import { localStamp, memoryParcels } from '../services/mentorAgentMemory';
 import { pickMemories, readMemories, visibleMemories } from '../services/mentorMemory';
-import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply } from '../services/mentorAgentChat';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply, type AgentTrigger } from '../services/mentorAgentChat';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
 import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '../services/replaySight';
@@ -38,6 +38,8 @@ const WINDOW_SECONDS = 2 * 3600;
 const SCENARIO_SECONDS = 12 * 60;
 /** Nejkratší rozestup dotazů, které mentor posílá sám, ať replay nevyčerpá limit předplatného. */
 const QUIET_MS = 20_000;
+/** Graf se po otevření a přetočení chvíli rovná. */
+const WARM_MS = 1_500;
 /** Jak dlouho po poslední kresbě si mentor plán přečte. */
 const SKETCH_MS = 4_000;
 /** Jak často se nové kroky posílají do archivu v účtu. */
@@ -229,13 +231,17 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [linking, setLinking] = useState(false);
   /** Adresa okna Astry, když ho prohlížeč nenechal otevřít sám. */
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
-  const call = useRef<{ stop: AbortController; trigger: ChatTrigger } | null>(null);
+  const call = useRef<{ stop: AbortController; trigger: AgentTrigger } | null>(null);
   const quiet = useRef(0);
   const prepNow = useRef<MentorPrep | null>(null);
   /** Začátek okna, na které se teď připravujeme. Prázdné = příprava je hotová nebo okno neběží. */
   const planning = useRef<number | null>(null);
   useEffect(() => {
-    const check = () => { setLinked(hasMac(owner)); agent.current.on = null; };
+    const check = () => {
+      setLinked(hasMac(owner)); agent.current.on = null;
+      // Nové spojení může mít novou Astru, která rozhovor nezná.
+      if (!hasMac(owner)) agent.current.epoch = '';
+    };
     check();
     window.addEventListener(macEvent, check);
     return () => window.removeEventListener(macEvent, check);
@@ -282,19 +288,21 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   }, []);
 
   /** Zeptá se modelu. Filipova zpráva má přednost před dotazem, který mentor poslal sám. */
-  const ask = useCallback(async (trigger: ChatTrigger, message: string, noteId?: string, reviewed?: number) => {
+  const ask = useCallback(async (trigger: AgentTrigger, message: string, noteId?: string, reviewed?: number) => {
     const now = last.current, at = head.current.cursor;
     if (!hasMac(owner) || !now || at === null) return;
     if (call.current) {
+      if (trigger === 'warm') return;
       const mine = trigger === 'message' || (trigger === 'plan' && !!message);
       if (!mine && (trigger === 'market' || ['message', 'view', 'plan', 'review'].includes(call.current.trigger))) return;
       call.current.stop.abort();
     }
     if (trigger === 'market' && Date.now() - quiet.current < QUIET_MS) return;
-    quiet.current = Date.now();
+    if (trigger !== 'warm') quiet.current = Date.now();
     const mine = { stop: new AbortController(), trigger };
     call.current = mine;
-    setThinking(trigger); setChatError(null); setPartial('');
+    if (trigger !== 'warm') setThinking(trigger);
+    setChatError(null); setPartial('');
     try {
       const { bars: source, run: current, history: past, clock: time, steps: saved } = live.current, state = current.runtimeState;
       const pane = chart.current?.(at);
@@ -302,7 +310,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const sideOf = (side: string): 'long' | 'short' => (side === 'buy' || side === 'long' ? 'long' : 'short');
       const plans = readPlans(at), start = trigger === 'plan' ? planning.current ?? undefined : undefined;
       const input = {
-        trigger, plans, before: past.preps, entries: past.entries, refused: past.refused, review: reviewed === undefined ? undefined : windowReview(reviewed),
+        trigger: trigger === 'warm' ? 'message' as const : trigger, plans, before: past.preps, entries: past.entries, refused: past.refused, review: reviewed === undefined ? undefined : windowReview(reviewed),
         symbol: current.executionSymbol, bars: source, facts: now, clock: time, rules: past.rules, steps: visibleSteps(saved, at),
         orders: [
           ...state.orders.filter(o => !o.reduceOnly && o.status === 'pending').map(o => ({ side: sideOf(o.side), entry: o.limitPrice ?? o.stopPrice ?? now.price, stop: o.stopLoss, target: o.takeProfit, state: `čeká ${o.type}` })),
@@ -330,11 +338,13 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         catch (error) { memory.sent = new Map(); throw error; }
         const known = pickMemories(memories, { text: message, levels: input.prep?.watch.map(({ name }) => name) }, now.time, localStamp(zone));
         const reply = await askAgent(owner, { session, system: AGENT_SYSTEM, intro: agentIntro(input, known), message: next.text, image }, mine.stop.signal, event => {
-          if (call.current === mine) { setPartial(agentSay(event.text)); setCounting(event.working !== undefined); }
+          if (call.current === mine && trigger !== 'warm') { setPartial(agentSay(event.text)); setCounting(event.working !== undefined); }
         });
         memory.known = next.known;
+        if (trigger === 'warm') return;
         answer = readAgentReply(reply, input);
       } else {
+        if (trigger === 'warm') return;
         answer = readChatReply(await askChatGPT(owner, chatQuestion(trigger, message), { context: chatContext(input), image }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); }), input);
       }
       if (call.current !== mine) return;
@@ -349,6 +359,13 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       if (call.current === mine) { call.current = null; setThinking(null); setPartial(''); setCounting(false); }
     }
   }, [add, chart, owner, readPlans, show, windowReview]);
+  // První odpověď trvá nejdéle, protože agent teprve čte podklady. Dostane je hned po otevření a po přetočení zpět.
+  useEffect(() => {
+    if (!enabled || !ready || !linked || !facts || playing || cursor === null || agent.current.on === false) return;
+    if (agent.current.epoch && cursor >= agent.current.until) return;
+    const timer = setTimeout(() => void ask('warm', ''), WARM_MS);
+    return () => clearTimeout(timer);
+  }, [ask, cursor, enabled, facts, linked, playing, ready]);
 
   /** Přečte trh k uzavřené minutě a ohlásí, co je nové. */
   const read = useCallback((cut: number) => {

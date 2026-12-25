@@ -14,7 +14,7 @@ export async function askAgent(_owner: string | null, question: { message: strin
   (window as unknown as { asked: object[] }).asked = [...((window as unknown as { asked?: object[] }).asked ?? []), question];
   const state = JSON.parse(/^Stav: (.*)$/m.exec(question.message)![1]), last = state.m1.at(-1), start = state.m1.at(-12);
   const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
-  if (question.message.includes('Filip se neptá')) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
+  if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
   let text = '';
   const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
   await wait(900);

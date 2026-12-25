@@ -97,7 +97,7 @@ ne úkoly.
 - Paměť: na začátku rozhovoru výběr z `pickMemories`, zbytek najde nástroj `hledej_v_pameti`. Na Mac jdou vlastní zásilkou jen `visibleMemories`, poprvé celé a pak změny (`services/mentorAgentMemory.ts`). Data i vzpomínky patří ke kartě a zapíšou se, až na její dotaz přijde řada.
 - Kresby a návrhy procházejí stejnou kontrolou jako dřív (`readChatReply`), pravidlo platí až po Filipově klepnutí. Text se zobrazuje průběžně, názor má jít první.
 - Každý další uživatel by potřeboval vlastní Claude Code a vlastní přihlášení. Nabízet přihlášení claude.ai v appce podmínky nedovolují.
-- Výchozí model je Sonnet 5.6, jen prozatím: rychlost Opusu, Sonnetu a Haiku se má změřit na Filipově Macu (`scripts/mentor-agent/bench.mjs`). Se skutečným modelem nevyzkoušeno, jen se zástupným procesem a předepsanými odpověďmi.
+- Model je Opus 5.6 s nízkou námahou. Na Filipově Macu (`scripts/mentor-agent/bench.mjs`) má navazující odpověď celou asi za 3 s, Sonnet za 2–3 s, Haiku je na výpočtech nejpomalejší. První odpověď trvá 13–20 s, proto se podklady posílají hned po otevření replaye a po přetočení zpět (spoušť `warm`).
 
 ### 2026-12-25 — Claude · Rozhovor s mentorem se neořezává po 200 zprávách
 - Filip měl po třech obchodních dnech v účtu 193 z 200 zpráv, takže nejstarší

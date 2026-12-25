@@ -21,7 +21,10 @@ export const AGENT_SYSTEM = [
   'Na událost trhu, na kterou se Filip neptal, odpověz jen pomlčkou „-“, když podle rules nestojí za řeč.',
 ].join('\n');
 
-const TASK: Record<ChatTrigger, string> = {
+/** `warm` = podklady dopředu, ať na první Filipovu zprávu nečeká. Odpověď se zahodí. */
+export type AgentTrigger = ChatTrigger | 'warm';
+const TASK: Record<AgentTrigger, string> = {
+  warm: 'Filip si replay teprve otevřel a nic nenapsal. Projdi si podklady, ať můžeš hned odpovídat. Nic nepočítej, nekresli a odpověz jen pomlčkou „-“.',
   message: 'Filip píše: ',
   entry: 'Filip právě zadal vstup, je v orders. Řekni jednou větou, co si o něm myslíš, a přidej, co ho nejspíš zkazí. Událost: ',
   market: 'Filip se neptá, tohle zachytil hlídač. Událost: ',
@@ -51,8 +54,8 @@ export const agentIntro = (input: ChatInput, memories = ''): string => {
   return `Začátek: ${JSON.stringify({ rules, mine, vzpominky: memories || undefined, talk, m15 })}`;
 };
 /** Jedna zpráva pro agenta. `known` = pravidla, která už v tomhle rozhovoru dostal, `null` = dostane je v `agentIntro`. */
-export function agentMessage(input: ChatInput, trigger: ChatTrigger, message: string, known: string | null): { text: string; known: string } {
-  const { mereni: _check, simulace: _sim, task: _task, talk: _talk, m5: _m5, m15: _m15, mine: _mine, rules, cursor: _cursor, ...state } = chatData({ ...input, trigger }, RECENT, 80);
+export function agentMessage(input: ChatInput, trigger: AgentTrigger, message: string, known: string | null): { text: string; known: string } {
+  const { mereni: _check, simulace: _sim, task: _task, talk: _talk, m5: _m5, m15: _m15, mine: _mine, rules, cursor: _cursor, ...state } = chatData({ ...input, trigger: trigger === 'warm' ? 'message' : trigger }, RECENT, 80);
   const now = JSON.stringify(rules);
   return { text: `Stav: ${JSON.stringify({ ...state, rules: known === null || now === known ? undefined : rules })}\n\n${TASK[trigger]}${message.trim()}`, known: now };
 }
