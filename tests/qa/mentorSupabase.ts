@@ -16,7 +16,8 @@ const archiveTable = () => {
     in: (key: string, values: unknown[]) => { tests.push(row => values.includes(row[key])); return query; },
     not: (key: string, _like: 'like', pattern: string) => { tests.push(row => !String(row[key]).startsWith(pattern.replace('%', ''))); return query; },
     order: () => query,
-    limit: async (count: number) => ({ data: down() ? null : page.archive.filter(row => tests.every(test => test(row))).slice(0, count), error: down() }),
+    limit: async (count: number) => ({ data: down() ? null : page.archive.filter(row => tests.every(test => test(row)))
+      .slice(0, count).map(row => ({ ...row, scene: (row.data as { scene?: unknown })?.scene ?? null })), error: down() }),
   };
   return {
     select: () => query,

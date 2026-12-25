@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
+- V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.
+- `services/mentorVault.ts` skládá obsah, `mentorVaultFolder.ts` zapisuje jen změněné soubory a nic nemaže. Pod značkou `%% AlphaTrade … %%` jsou Filipovy vlastní poznámky, ty se nepřepisují. Zásah do horní části se přesune pod ni.
+- Ukazuje i dny za kurzorem, je to pohled pro Filipa. Do modelu se z těchto souborů nic nečte.
+- Archiv teď uloží i zprávy, které jsou jen ve stavu backtestu a v deníku prohlížeče chybí.
+
 ### 2026-12-25 — Claude · Archiv mentora v účtu (`mentor_archive`)
 - Filip chce mít uložené všechno, co si s mentorem řekne, i s datem a místem v replayi. Tabulka je v ostré databázi (migrace `20261225184137`), appka smí jen číst a přidávat, ne měnit ani mazat. Schválně nemá vazbu na backtest, takže smazání backtestu přežije.
 - `services/mentorArchive.ts`: každý krok deníku, záznam session a výsledek pozice je řádek s `market_at` (čas v replayi) a `recorded_at` (skutečný čas). Zprávy nesou i `scene` (cena, levely, pásma). Změněný záznam je nový řádek s jiným `rev`, starý zůstává.

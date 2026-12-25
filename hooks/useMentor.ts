@@ -24,6 +24,7 @@ import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '..
 import { loadMentorSources } from '../services/mentorHistory';
 import { archiveKey, archiveRows, archiveSources, lessonsOfDeleted, loadArchive, loadArchivedKeys, saveArchive, sceneOf } from '../services/mentorArchive';
 import type { MemorySource } from '../services/mentorMemory';
+import { useMentorVault } from './useMentorVault';
 import { useMentorPause } from '../services/mentorLook';
 import { createBacktestNoteId, type BacktestNote } from '../services/backtestSessionNotes';
 import type { BacktestRun } from '../services/backtestTypes';
@@ -89,6 +90,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   /** Všechny vzpomínky z účtu, i ze smazaných backtestů. */
   const [archive, setArchive] = useState<MemorySource[]>([]);
   const [archiveError, setArchiveError] = useState(false);
+  const [archived, setArchived] = useState(0);
+  const vault = useMentorVault(enabled, owner, archived);
   const records = runtime.mentor, closedTrades = runtime.closedTrades, positions = runtime.positions;
   const history = useMemo(() => mentorHistory([...others, { id: run.id, mentor: records, closedTrades, positions }]), [closedTrades, others, positions, records, run.id]);
   const played = useMemo(() => playedDays(others), [others]);
@@ -183,7 +186,9 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       void (async () => {
         mine.keys ??= await loadArchivedKeys(owner, id);
         const keys = mine.keys;
-        await saveArchive(owner, rows.filter(row => !keys.has(archiveKey(row))), added => added.forEach(key => keys.add(key)));
+        const fresh = rows.filter(row => !keys.has(archiveKey(row)));
+        await saveArchive(owner, fresh, added => added.forEach(key => keys.add(key)));
+        if (fresh.length) setArchived(value => value + 1);
       })().then(() => true, () => false).then(ok => {
         mine.busy = false;
         if (archiving.current !== mine) return;
@@ -690,12 +695,12 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   return useMemo(() => ({
-    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, archiveError, cursor, steps: visible, answers, saveError, clock,
+    seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, archiveError, vault, cursor, steps: visible, answers, saveError, clock,
     linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, vault, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }
