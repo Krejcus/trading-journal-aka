@@ -88,6 +88,7 @@ ne úkoly.
 - Po konci okna (a tlačítkem „Projdi moje obchody“) jde spoušť `review`. Vlastní návrh mentora projde jen od 5 vstupů, při shodě aspoň 60 % a když vstupy mimo něj nevycházejí líp. Odmítnutý návrh se pamatuje (`refuse`).
 - Známé dny ukazují zvyky, výsledek v R ale nemají. Upozornění na trh (`marketEvents`) se pravidly zatím neřídí, jen posouzení vstupu.
 - Se skutečným ChatGPT nevyzkoušeno, jen s předepsanými odpověďmi.
+- Oprava podle Filipova screenshotu: volba „Scénář šipkou“ měnila v šipku i modelové svíčky z rozhovoru (`sim`). Ty jsou teď vždy svíčkami, level v ukázce se nepopisuje dvakrát.
 
 ### 2026-12-25 — Claude · Mentor rozsvítí čáru, která v grafu už je
 
