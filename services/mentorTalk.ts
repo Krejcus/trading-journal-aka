@@ -16,6 +16,8 @@ export interface InkMark {
   ghostGap?: { slot: number; top: number; bottom: number };
   /** Zlom struktury ve scénáři: swing a svíčka, která ho prorazí. */
   ghostBreak?: { from: number; to: number; price: number; label: string };
+  /** Ukázkový obchod: od svíčky, která limit vezme, po konec ukázky. */
+  ghostTrade?: { from: number; to: number; side: MentorSide; entry: number; stop: number; target: number };
 }
 export interface InkStory { from: number; to: number; marks: InkMark[] }
 

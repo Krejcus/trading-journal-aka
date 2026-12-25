@@ -43,13 +43,40 @@ const PLAN_TASK = [
   'Do odpovědi přidej klíč plan: {"bias":"long|short|neutral","watch":[{"level":název z levels nebo bands, jinak null,"price":cena,"side":"long|short","why":"moje potvrzení a cíl do 120 znaků"}]}. Ber jen to, co jsem nakreslil nebo řekl. Dvě varianty jsou neutral a dvě položky. Pošli ho v každé odpovědi celý, jak platí teď. Dej null, jen když ještě není co hlídat nebo jsem plán odvolal.',
 ].join(' ');
 /** Stojí v podkladech, protože otázka má pevný strop. */
-const SIM_TASK = 'Do odpovědi přidej klíč sim: {"level":cena nebo null,"name":název levelu,"bars":[[open,high,low,close,popisek nebo null]]}. Je to 5 až 20 vymyšlených 1m svíček, které se nakreslí za poslední svíčku jako ukázka, ne předpověď. První open navazuje na price, každý další na předchozí close. Velikosti drž podle pace (průměrný rozsah minuty) a skutečných svíček v m1, ať je poznat, co je velké tělo, dlouhý knot nebo slabý průraz. Popisky dej jen ke 2 až 4 důležitým svíčkám, do 24 znaků. V say řekni, na čem je to vidět, a zeptej se, jestli to sedí. lastSim je tvoje minulá ukázka: když ji opravuji, změň ji podle mě a neopakuj stejnou.';
+const SIM_TASK = 'Do odpovědi přidej klíč sim: {"level":cena nebo null,"name":název levelu,"bars":[[open,high,low,close,popisek nebo null]]}. Je to 5 až 20 vymyšlených 1m svíček, které se nakreslí za poslední svíčku jako ukázka, ne předpověď. První open navazuje na price, každý další na předchozí close. Velikosti drž podle pace (průměrný rozsah minuty) a skutečných svíček v m1, ať je poznat, co je velké tělo, dlouhý knot nebo slabý průraz. Popisky dej jen ke 2 až 4 důležitým svíčkám, do 24 znaků. V say řekni, na čem je to vidět, a zeptej se, jestli to sedí. Když ukazuješ vstup, přidej do sim i "trade":{"side":"long|short","entry":cena,"stop":cena,"target":cena,"swing":pořadí svíčky,"break":pořadí svíčky}, pořadí od 1. swing je svíčka, jejíž high (u shortu low) zlom prorazí, break je svíčka, která za ním zavře. Box, FVG i čáru zlomu z toho nakreslí appka. Když rules neříkají jinak, vstup po průrazu vypadá takhle: velké tělo zavře za levelem, návrat level udrží bez close zpět, zlom struktury, svíčka zlomu nechá 1m FVG, limit je na jeho bližší hraně a některá další svíčka ho vezme, stop těsně za swingem z návratu, target na dalším pásmu z bands. lastSim je tvoje minulá ukázka: když ji opravuji, změň ji podle mě a neopakuj stejnou.';
 const MAX_SIM = 24;
 type SimBar = [number, number, number, number, string | null];
+const simMark = (steps: readonly MentorStep[]): InkMark | undefined => {
+  const step = steps.findLast(s => s.kind === 'astra' && !!s.story?.marks.some(m => m.id === 'sim'));
+  return step?.kind === 'astra' ? step.story!.marks.find(m => m.id === 'sim') : undefined;
+};
+/**
+ * Obchod v ukázce. Zlom, FVG i svíčku, která limit vezme, ověří kód z nakreslených svíček:
+ * co v nich není, to se nenakreslí. Bez vzatého limitu není ani box.
+ */
+function simTrade(raw: unknown, ghosts: readonly GhostBar[], high: number, low: number): Pick<InkMark, 'ghostTrade' | 'ghostGap' | 'ghostBreak'> {
+  if (!raw || typeof raw !== 'object') return {};
+  const { side, entry, stop, target, swing, break: broke } = raw as Record<string, unknown>;
+  if ((side !== 'long' && side !== 'short') || ![entry, stop, target].every(v => typeof v === 'number' && v <= high && v >= low)) return {};
+  const dir = side === 'long' ? 1 : -1, e = entry as number, s = stop as number, t = target as number;
+  if ((e - s) * dir <= 0 || (t - e) * dir <= 0) return {};
+  const ahead = (g: GhostBar) => (dir > 0 ? g.high : g.low), behind = (g: GhostBar) => (dir > 0 ? g.low : g.high);
+  const a = ghosts[Number(swing) - 1], b = ghosts[Number(broke) - 1];
+  const valid = !!a && !!b && b.slot > a.slot && (b.close - ahead(a)) * dir > 0 && ghosts.slice(a.slot, b.slot - 1).every(g => (g.close - ahead(a)) * dir <= 0);
+  // FVG = mezera mezi první a třetí svíčkou, limit sedí na její bližší hraně.
+  const gaps = ghosts.slice(2).flatMap((third, i) => ((behind(third) - ahead(ghosts[i])) * dir > 0 ? [{ first: ghosts[i], third, off: Math.abs(behind(third) - e) }] : []));
+  const gap = gaps.filter(g => g.off <= Math.abs(e - s) * 0.25).sort((x, y) => x.off - y.off)[0];
+  const ready = Math.max(valid ? b.slot : 0, gap ? gap.third.slot : 0);
+  const fill = ghosts.find(g => g.slot > ready && (behind(g) - e) * dir <= 0);
+  return {
+    ...(valid ? { ghostBreak: { from: a.slot, to: b.slot, price: ahead(a), label: 'zlom' } } : {}),
+    ...(gap ? { ghostGap: { slot: gap.first.slot, top: Math.max(behind(gap.third), ahead(gap.first)), bottom: Math.min(behind(gap.third), ahead(gap.first)) } } : {}),
+    ...(ready && fill ? { ghostTrade: { from: fill.slot, to: Math.max(ghosts.length, fill.slot + 4), side, entry: e, stop: s, target: t } } : {}),
+  };
+}
 /** Poslední předvedené svíčky, aby na ně šlo navázat a aby se uložily k pravidlu, které z nich vzešlo. */
 export const lastSim = (steps: readonly MentorStep[]): SimBar[] | undefined => {
-  const step = steps.findLast(s => s.kind === 'astra' && !!s.story?.marks.some(m => m.id === 'sim'));
-  return step?.kind === 'astra' ? step.story!.marks.find(m => m.id === 'sim')!.ghosts!.map((g): SimBar => [g.open, g.high, g.low, g.close, g.label ?? null]) : undefined;
+  return simMark(steps)?.ghosts!.map((g): SimBar => [g.open, g.high, g.low, g.close, g.label ?? null]);
 };
 export const chatQuestion = (trigger: ChatTrigger, text: string): string => `${GUIDE}\n\n${TASK[trigger]}${text.trim().slice(0, MAX_MESSAGE)}`;
 
@@ -88,7 +115,7 @@ export function chatContext(input: ChatInput): string {
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   const build = (minutes: number, rules: number) => JSON.stringify({
     task: input.trigger === 'plan' ? PLAN_TASK : undefined,
-    simulace: SIM_TASK, lastSim: lastSim(input.steps), pace: round(facts.pace),
+    simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
     rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
     facts: {
@@ -152,7 +179,7 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
     marks.push({ id: `ai${marks.length}`, kind, from: Math.min(start, end), to: bar ? start : Math.max(start, end), top, bottom, label: text(item.label, 24) ?? undefined, step: marks.length + 1 });
   }
   // Ukázka vlastních svíček. Rozbitá nebo daleko od trhu se zahodí celá, půlka tvaru by lhala.
-  const sim = data.sim as { level?: unknown; name?: unknown; bars?: unknown } | null | undefined;
+  const sim = data.sim as { level?: unknown; name?: unknown; bars?: unknown; trade?: unknown } | null | undefined;
   const rows = Array.isArray(sim?.bars) ? (sim.bars as unknown[]).slice(0, MAX_SIM) : [];
   const ghosts = rows.flatMap((row, i): GhostBar[] => {
     if (!Array.isArray(row)) return [];
@@ -162,7 +189,8 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
   });
   const now = input.facts.time;
   if (ghosts.length >= 3 && ghosts.length === rows.length) {
-    marks.push({ id: 'sim', kind: 'ghost', from: now, to: now + (ghosts.length + 2) * 60, top: Math.max(...ghosts.map(g => g.high)), bottom: Math.min(...ghosts.map(g => g.low)), ghosts, up: ghosts.at(-1)!.close >= ghosts[0].open });
+    const shape = simTrade(sim!.trade, ghosts, high + room, low - room), box = shape.ghostTrade ? [shape.ghostTrade.stop, shape.ghostTrade.target] : [];
+    marks.push({ id: 'sim', kind: 'ghost', from: now, to: now + (ghosts.length + 2) * 60, top: Math.max(...ghosts.map(g => g.high), ...box), bottom: Math.min(...ghosts.map(g => g.low), ...box), ghosts, up: ghosts.at(-1)!.close >= ghosts[0].open, ...shape });
     const level = typeof sim!.level === 'number' && sim!.level <= high + room && sim!.level >= low - room ? sim!.level : null;
     if (level !== null) marks.push({ id: 'level', kind: 'line', from: now - 14 * 60, to: now + (ghosts.length + 2) * 60, top: level, bottom: level, label: text(sim!.name, 24) ?? undefined });
   }

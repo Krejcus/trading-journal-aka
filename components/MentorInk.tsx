@@ -85,9 +85,9 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   const { shown, note } = mentor;
   const arrow = useMentorArrow();
   const marks = shown?.marks ?? NONE;
-  const latest = useRef({ marks, shown });
-  latest.current = { marks, shown };
-  const refresh = useRef<() => void>(() => {});
+  const latest = useRef({ marks, shown, top });
+  latest.current = { marks, shown, top };
+  const refresh = useRef<() => void>(() => {}), rescale = useRef<() => void>(() => {});
 
   useLayoutEffect(() => {
     const chart = api.controller.getChart(), series = api.controller.getSeries() as ISeriesApi<'Candlestick'>;
@@ -107,11 +107,12 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     };
     const schedule = () => { if (!gone && !task) task = window.requestAnimationFrame(measure); };
     const listener: ISeriesPrimitive<Time> = {
+      attached: ({ requestUpdate }) => { rescale.current = requestUpdate; },
       updateAllViews: schedule,
       // Scénář a vzdálený TP musí být v obraze. Platí jen při automatickém měřítku.
       autoscaleInfo: () => {
         const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap');
-        return wide.length ? { priceRange: { minValue: Math.min(...wide.map(m => m.bottom)), maxValue: Math.max(...wide.map(m => m.top)) } } : null;
+        return wide.length ? { priceRange: { minValue: Math.min(...wide.map(m => m.bottom)), maxValue: Math.max(...wide.map(m => m.top)) }, margins: { above: latest.current.top + 50, below: 30 } } : null;
       },
     };
     series.attachPrimitive(listener);
@@ -124,6 +125,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       resize.disconnect();
       window.cancelAnimationFrame(task);
       refresh.current = () => {};
+      rescale.current = () => {};
       try { series.detachPrimitive(listener); } catch { /* panel už neexistuje */ }
     };
   }, [api, frame]);
@@ -152,7 +154,8 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     scale.setVisibleLogicalRange({ from: from - ((to - from) * share) / (1 - share), to });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při novém příběhu, ne při každém pohybu grafu
   }, [api, frame, shown?.key, wide]);
-  useEffect(() => refresh.current(), [marks, note]);
+  // Měřítko cen se samo přepočítá jen při pohybu grafu, nová kresba o něj musí požádat.
+  useEffect(() => { rescale.current(); refresh.current(); }, [marks, note]);
 
   // Prohlídka: kroky přibývají jeden po druhém a tužka mentora jde s nimi.
   const count = Math.max(0, ...marks.map(m => m.step ?? 0));
@@ -297,13 +300,19 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         });
         if (!pts.length) continue;
         pts.forEach(q => taken.push({ x: q.x - cw / 2, y: q.hi, w: cw, h: q.lo - q.hi }));
+        const gt = m.ghostTrade, t0 = gt && start + gt.from * step > lastBar ? slot(gt.from, gt.entry) : null, t1 = gt && slot(gt.to, gt.stop), tp = gt && slot(gt.to, gt.target);
+        const box = gt && t0 && t1 && tp ? { x: t0.x - cw / 2, w: t1.x - t0.x + cw, entry: t0.y, stop: t1.y, target: tp.y } : null;
+        if (box) for (const l of shown) { const p = l.kind === 'line' ? project(l.from, l.top) : null; if (p) taken.push({ x: 0, y: p.y - 2, w: W, h: 4 }); }
+        const boxWords = box && gt ? [
+          { s: `TP ${mentorR(Math.abs(gt.target - gt.entry) / Math.abs(gt.entry - gt.stop))}`, y: box.target }, { s: 'vstup', y: box.entry }, { s: 'SL', y: box.stop },
+        ].map(({ s, y }) => ({ s, p: spot(s, [{ x: box.x + box.w + 8, y: y + 5, anchor: 'start' }, { x: box.x + box.w + 8, y: y + 22, anchor: 'start' }, { x: box.x + box.w + 8, y: y - 12, anchor: 'start' }, { x: box.x + box.w - 6, y: y + 19, anchor: 'end' }, { x: box.x + box.w - 6, y: y - 7, anchor: 'end' }]) })) : [];
         const gap = m.ghostGap, g0 = gap && start + gap.slot * step > lastBar ? slot(gap.slot, gap.top) : null, g1 = gap && slot(gap.slot + 5, gap.bottom);
         if (g0 && g1) taken.push({ x: g0.x, y: g0.y, w: g1.x - g0.x, h: g1.y - g0.y });
         const gb = m.ghostBreak, b0 = gb && start + gb.to * step > lastBar ? slot(gb.from, gb.price) : null, b1 = gb && slot(gb.to, gb.price);
         const bp = gb && b0 && b1 ? spot(gb.label, [{ x: (b0.x + b1.x) / 2, y: b0.y + (m.up ? -7 : 19), anchor: 'middle' }, { x: b0.x - 6, y: b0.y + 5, anchor: 'end' }]) : null;
         const a0 = slot(0, m.top), a1 = slot(1, m.top), now = a0 && a1 && start >= lastBar ? (a0.x + a1.x) / 2 : null;
         const e = pts[pts.length - 1], sg = m.up ? -1 : 1;
-        const y0 = e ? (m.up ? e.hi - 4 : e.lo + 4) : 0, end = e ? { x: e.x + 26, y: y0 + sg * 52 } : null;
+        const y0 = e ? (m.up ? e.hi - 4 : e.lo + 4) : 0, end = e && (arrow || !box) ? { x: e.x + 26, y: y0 + sg * 52 } : null;
         if (end) taken.push({ x: e.x, y: Math.min(y0, end.y), w: 30, h: 52 });
         const trail = end ? [...route(pts, !!m.up), end] : [], turn = trail[trail.length - 2];
         const words = pts.filter(q => q.g.label).map(q => ({ q, p: spot(q.g.label!, q === e && end
@@ -312,6 +321,11 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
           : [{ x: q.x - (q.i < 8 ? -6 : 8), y: q.hi - 10, anchor: q.i < 8 ? 'end' : 'start' }, { x: q.x + cw / 2 + 7, y: q.hi + 6, anchor: 'start' }, { x: q.x + cw * 1.5 + 14, y: q.hi + 6, anchor: 'start' }, { x: q.x + 2, y: q.hi - 32, anchor: 'middle' }, { x: q.x - 12, y: q.hi + 2, anchor: 'end' }]) }));
         drawn.push(
           <g key={key}>
+            {box && <motion.g initial={still ? false : { opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: still ? 0 : 1.6, duration: 0.3 }}>
+              <rect x={box.x} y={Math.min(box.entry, box.target)} width={box.w} height={Math.abs(box.target - box.entry)} fill="var(--good)" opacity={0.12} rx={3} />
+              <rect x={box.x} y={Math.min(box.entry, box.stop)} width={box.w} height={Math.abs(box.stop - box.entry)} fill="var(--bad)" opacity={0.12} rx={3} />
+              {([[box.target, 'var(--good)'], [box.entry, 'var(--ink)'], [box.stop, 'var(--bad)']] as const).map(([y, color]) => <path key={color} d={`M${f(box.x)} ${f(y)}H${f(box.x + box.w)}`} stroke={color} strokeWidth={1.4} strokeDasharray="5 4" />)}
+            </motion.g>}
             {g0 && g1 && <motion.rect x={g0.x} y={g0.y} width={Math.max(0, g1.x - g0.x)} height={Math.max(2, g1.y - g0.y)} fill="var(--ink-wash)" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: still ? 0 : 1.3, duration: 0.3 }} />}
             {now !== null && <path d={`M${f(now)} ${top + 40}V${H}`} stroke="var(--ink)" strokeWidth={1} strokeDasharray="2 5" opacity={0.45} />}
             {now !== null && <text x={now + 9} y={m.up ? top + 52 : H - 56} fontSize={12} fill="var(--ink)" opacity={0.75}>scénář, ne data</text>}
@@ -325,6 +339,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
               );
             })}
             {b0 && b1 && bp && <><Stroke d={line(b0, b1)} w={1.8} delay={1.2} /><Word {...bp} delay={1.4}>{gb!.label}</Word></>}
+            {boxWords.map(({ s, p }) => <Word key={s} {...p} delay={1.8}>{s}</Word>)}
             {words.map(({ q, p }) => <Word key={q.g.label} {...p} delay={0.35 + q.i * 0.13}>{q.g.label!}</Word>)}
             {end && (<>{!arrow && <Stroke d={`M${f(e.x + 4)} ${f(y0)}L${f(end.x)} ${f(end.y)}`} delay={0.35 + pts.length * 0.13} w={2.8} />}<Stroke d={head(end, arrow ? Math.atan2(end.y - turn.y, end.x - turn.x) : Math.atan2(sg * 52, 22), 12)} delay={0.75 + pts.length * 0.13} dur={0.2} w={2.8} /></>)}
           </g>);

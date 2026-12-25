@@ -82,6 +82,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Mentorova ukázka vstupu s boxem
+
+- `sim.trade` od modelu (strana, vstup, SL, TP, swing a svíčka zlomu). FVG, zlom a svíčku, která limit vezme, ověří `simTrade` z nakreslených svíček. Co v nich není, se nenakreslí, nevzatý limit nemá box.
+- Vstup po průrazu (velké tělo za level, návrat bez close zpět, zlom, limit na hraně 1m FVG, SL za swingem, TP další pásmo) Filip potvrdil, model ho má jako výchozí, potvrzená pravidla mají přednost.
+- Nová kresba si řekne o přepočet cenového měřítka, dřív mohla skončit mimo obraz.
+- Skutečný ChatGPT s `trade` nevyzkoušen, jen předepsané odpovědi. Hlídač (`mentorFacts`) se neměnil.
+
 ### 2026-12-24 — Claude · Hlídač zná Filipův skutečný vstup, mentor kreslí modelové svíčky
 
 - Podklad: 125 Filipových limitů přehraných nad 1m svíčkami. U 64 byl při zadání jen jeden zlom struktury, 101 mělo SL do 1,5 bodu za 1m swingem, 106 mířilo na 1m FVG. Kód čekal dva zlomy a SL za celým extrémem, proto dobré vstupy hlásil jako „bez setupu“.

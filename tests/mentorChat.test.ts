@@ -77,6 +77,26 @@ describe('potvrzená pravidla', () => {
     expect(JSON.parse(chatContext({ ...input, steps })).lastSim[1]).toEqual([...bars[1]]);
     expect(chatExample(input, [], [], lastSim(steps)).drawings[0]).toContain('silný průraz');
   });
+  it.each(['long', 'short'] as const)('ukázkový vstup (%s): box, FVG i zlom sedí na nakreslené svíčky', side => {
+    const p = facts.price, dir = side === 'long' ? 1 : -1;
+    const row = (o: number, ahead: number, against: number, c: number) => [p + dir * o, p + dir * (dir > 0 ? ahead : against), p + dir * (dir > 0 ? against : ahead), p + dir * c, null];
+    const bars = [row(0, 9, -0.5, 8), row(8, 8.5, 4, 5), row(5, 6, 3.5, 5.5), row(5.5, 5.8, 2, 3), row(3, 3.6, 2.4, 3.4), row(3.4, 9, 3.2, 8.5), row(8.5, 10, 6.5, 9), row(9, 9.2, 6.2, 7), row(7, 14, 6.8, 13.5)];
+    const trade = { side, entry: p + dir * 6.5, stop: p + dir * 1.8, target: p + dir * 13, swing: 3, break: 6 };
+    const read = (change = {}) => readChatReply(JSON.stringify({ say: 'a', sim: { bars, trade: { ...trade, ...change } } }), input).story!;
+    const sim = read().marks.find(m => m.id === 'sim')!;
+    expect(sim.ghostTrade).toMatchObject({ from: 8, to: 12, side, entry: trade.entry });
+    expect(sim.ghostBreak).toMatchObject({ from: 3, to: 6, price: p + dir * 6 });
+    expect(sim.ghostGap).toEqual({ slot: 5, top: p + dir * (dir > 0 ? 6.5 : 3.6), bottom: p + dir * (dir > 0 ? 3.6 : 6.5) });
+    const steps = [{ id: 'a', kind: 'astra' as const, time: facts.time, at: 1, text: 'a', story: read() }];
+    expect(JSON.parse(chatContext({ ...input, steps })).lastTrade).toMatchObject({ side, stop: trade.stop });
+    // Obrácený SL, chybějící cena a limit, který nikdo nevzal: svíčky zůstanou, box ne.
+    for (const bad of [{ stop: p + dir * 8 }, { target: null }, { entry: p + dir * 2.2 }]) {
+      const mark = read(bad).marks.find(m => m.id === 'sim')!;
+      expect(mark.ghosts).toHaveLength(9);
+      expect(mark.ghostTrade).toBeUndefined();
+    }
+    expect(read({ swing: 6, break: 3 }).marks.find(m => m.id === 'sim')!.ghostBreak).toBeUndefined();
+  });
   it('rozbitou ukázku zahodí celou', () => {
     const p = facts.price, row = [p, p + 1, p - 1, p];
     for (const bars of [[row, row], [row, row, [p, null, p, p]], [row, row, [p, p * 2, p, p]], 'svíčky']) expect(readChatReply(JSON.stringify({ say: 'a', sim: { bars } }), input).story).toBeUndefined();
