@@ -5,6 +5,7 @@ import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
+import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
 import { useMentorArrow } from '../services/mentorLook';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
 import './mentor.css';
@@ -45,6 +46,19 @@ const head = (at: P, angle: number, s = 10) =>
   [-0.5, 0.5].map(o => `M${f(at.x)} ${f(at.y)}L${f(at.x - Math.cos(angle + o) * s)} ${f(at.y - Math.sin(angle + o) * s)}`).join('');
 
 type Box = { x: number; y: number; w: number; h: number };
+/** Čára, která v grafu už je: rozsvítí se ve své barvě a přejede po ní světlo. */
+function Glow({ d, color, w, dim = false, box = false }: { d: string; color: string; w: number; dim?: boolean; box?: boolean }) {
+  const still = useReducedMotion();
+  const pulse = (peak: number, rest: number) => (still || dim ? { opacity: dim ? rest * 0.3 : rest } : { opacity: [0, peak, rest, peak, rest] });
+  return (
+    <g data-ink-glow="" fill="none" strokeLinejoin="round" strokeLinecap="round">
+      <motion.path d={d} stroke={color} strokeWidth={w + 13} initial={still ? false : { opacity: 0 }} animate={pulse(0.3, 0.13)} transition={{ duration: 1.8 }} />
+      <motion.path d={d} stroke={color} strokeWidth={w + 5} initial={still ? false : { opacity: 0 }} animate={pulse(0.5, 0.28)} transition={{ duration: 1.8 }} />
+      <motion.path d={d} stroke={color} strokeWidth={w + 0.8} fill={box ? color : 'none'} fillOpacity={0.12} initial={still ? false : { opacity: 0 }} animate={{ opacity: dim ? 0.3 : 1 }} transition={{ duration: 0.3 }} />
+      {!still && !dim && <motion.path d={d} stroke="var(--ink-shine)" strokeWidth={w + 1.6} initial={{ pathLength: 0.09, pathOffset: 0, opacity: 0 }} animate={{ pathOffset: 0.91, opacity: [0, 1, 1, 0] }} transition={{ duration: 1.3, delay: 0.15, ease: 'easeInOut' }} />}
+    </g>
+  );
+}
 const hits = (a: Box, b: Box) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 const textW = (s: string) => s.length * 7.7 + 6;
 
@@ -111,7 +125,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       updateAllViews: schedule,
       // Scénář a vzdálený TP musí být v obraze. Platí jen při automatickém měřítku.
       autoscaleInfo: () => {
-        const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap');
+        const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap' || (m.kind === 'line' && m.id.startsWith('ai')));
         return wide.length ? { priceRange: { minValue: Math.min(...wide.map(m => m.bottom)), maxValue: Math.max(...wide.map(m => m.top)) }, margins: { above: latest.current.top + 50, below: 30 } } : null;
       },
     };
@@ -245,6 +259,31 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
   // Málo místa: do grafu jen čísla kroků, slova jsou v kartě.
   const tight = compact || (!!note && W - left - CARD_W < 520);
   const shown = marks.filter(m => (m.step ?? 0) <= at).map(m => (tight && m.label && /^\d /.test(m.label) ? { ...m, label: m.label[0] } : tight && m.id === 'stop' ? { ...m, label: 'SL' } : tight && m.kind === 'gap' ? { ...m, label: undefined } : m));
+  const chart = api.controller.getChart(), painted = marks.some(m => m.kind === 'line' || m.kind === 'zone' || m.kind === 'break') ? paintedShapes(chart) : [];
+  const barStep = timeframeMinutes(frame) * 60;
+  /** Tvar čáry, která už v grafu je. Bez viditelné části null a mentor kreslí sám. */
+  const glowPath = (s: PaintedShape): string | null => {
+    const series = api.controller.getSeries() as ISeriesApi<'Candlestick'>, scale = chart.timeScale(), y = (price: number) => series.priceToCoordinate(price);
+    // Čas mimo načtené svíčky: vlevo od nich začátek panelu, vpravo jeho konec.
+    const first = (bars[0]?.ts ?? 0) / 1000, x = (time: number | null, edge: number) => (time === null ? edge : time < first ? 0 : scale.timeToCoordinate(timeframeBucketStart(time, frame) as Time) ?? edge);
+    if (s.kind === 'curve') {
+      const range = scale.getVisibleRange(), from = Number(range?.from ?? 0), to = Number(range?.to ?? Infinity);
+      const seen = s.points.filter(p => p.time >= from && p.time <= to), every = Math.max(1, Math.floor(seen.length / Math.max(1, W / 2)));
+      let d = '', open = false, count = 0;
+      seen.forEach((p, i) => {
+        if (i % every && i !== seen.length - 1) return;
+        const px = p.value === null ? null : scale.timeToCoordinate(p.time as Time), py = p.value === null ? null : y(p.value);
+        if (px === null || py === null) { open = false; return; }
+        d += `${open ? 'L' : 'M'}${f(px)} ${f(py)}`; open = true; count += 1;
+      });
+      return count > 1 ? d : null;
+    }
+    const a = Math.max(0, x(s.from, 0)), b = Math.min(W, x(s.to, W));
+    if (b - a < 4) return null;
+    if (s.kind === 'zone') { const t = y(s.top), u = y(s.bottom); return t === null || u === null ? null : `M${f(a)} ${f(t)}H${f(b)}V${f(u)}H${f(a)}Z`; }
+    const py = y(s.price);
+    return py === null ? null : `M${f(a)} ${f(py)}H${f(b)}`;
+  };
   let pen: P | null = null; // kde má mentor zrovna tužku
   const drawn: React.ReactNode[] = [];
   {
@@ -254,6 +293,17 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
       const a = project(m.from, m.top), b = project(m.to, m.bottom);
       if (!a || !b) continue;
       const dim = dimOf(m), key = `${story?.key}-${m.id}`;
+      const own = painted.length ? matchPainted(m, painted, barStep) : null, path = own && glowPath(own);
+      if (own && path) {
+        // Pořadí kroku a význam graf nepopisuje, samotné jméno čáry ano.
+        const labelled = 'labelled' in own && own.labelled, word = m.label && (!labelled || /^\d /.test(m.label)) ? (own.kind === 'break' && own.labelled && /^\d /.test(m.label) ? m.label[0] : m.label) : null;
+        const price = own.kind === 'curve' ? curveAt(own.points, m.to) ?? m.top : own.kind === 'zone' ? m.top : own.price;
+        const p0 = project(own.kind === 'break' ? (m.from + m.to) / 2 : m.to, price) ?? b, at0 = Math.min(W - 12, Math.max(note && !compact ? left + CARD_W + 40 : left + 60, p0.x));
+        const p = word ? spot(word, [...(own.kind === 'break' ? [{ x: p0.x, y: p0.y + 19, anchor: 'middle' as const }] : []), { x: at0, y: p0.y - 9, anchor: 'middle' }, { x: at0, y: p0.y + 21, anchor: 'middle' }, { x: at0 - 60, y: p0.y - 9, anchor: 'end' }, { x: at0 - 60, y: p0.y + 21, anchor: 'end' }, { x: at0, y: p0.y - 32, anchor: 'middle' }]) : null;
+        drawn.push(<g key={key}><Glow d={path} color={own.color} w={own.width} dim={dim} box={own.kind === 'zone'} />{word && p && <Word {...p} delay={0.35} dim={dim}>{word}</Word>}</g>);
+        if (m.step === Math.min(at, count) || !m.step) pen = { x: at0 + 4, y: p0.y + 5 };
+        continue;
+      }
       if (m.kind === 'candle') {
         const c = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, rx = Math.max(15, Math.abs(b.x - a.x) / 2 + 13), ry = Math.abs(b.y - a.y) / 2 + 13;
         const p = m.label ? spot(m.label, around(c, rx, ry)) : null;

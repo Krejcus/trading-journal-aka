@@ -24,7 +24,7 @@ const GUIDE = [
   'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
   '„Deviace“ jsou pásma VWAP v bands. Když mi nerozumíš nebo něco chybí, polož jednu konkrétní otázku a nehádej. Když se mnou nesouhlasíš, řekni proč, podle dat.',
   'Odpověz jen JSON: {"say": text, "draw": [], "rule": null, "replaces": null}.',
-  'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
+  'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. Když mluvíš o levelu nebo pásmu z facts, dej line na jeho cenu a do label přesně jeho jméno: appka rozsvítí čáru, která v grafu už je. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
   'Když chceš něco předvést nebo tě o to žádám (ukaž, nasimuluj, jak by to vypadalo), nakresli vlastní svíčky do sim podle pole simulace.',
   `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces.`,
 ].join(' ');

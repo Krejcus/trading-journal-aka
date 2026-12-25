@@ -82,6 +82,11 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Mentor rozsvítí čáru, která v grafu už je
+
+- Filip nechce druhou rovnou čáru přes deviaci. Graf nabízí nakreslené tvary (`services/chartPaintedShapes.ts`: levely, VWAP a pásma, FVG, zlomy, Filipovy vodorovné čáry), `MentorInk` značku spáruje (pásmo podle jména, ostatní podle ceny a času) a rozsvítí ji v její barvě.
+- Když taková čára v grafu není (vypnutý indikátor, vybraný level), kreslí mentor vlastní jako dřív. Jen zobrazení, z tvarů se nic nepočítá.
+
 ### 2026-12-25 — Claude · Mentorova ukázka vstupu s boxem
 
 - `sim.trade` od modelu (strana, vstup, SL, TP, swing a svíčka zlomu). FVG, zlom a svíčku, která limit vezme, ověří `simTrade` z nakreslených svíček. Co v nich není, se nenakreslí, nevzatý limit nemá box.

@@ -1,8 +1,8 @@
 /* Mentor v replayi (MentorInk.tsx, MentorPanel.tsx). */
 /* ── Astra (mentor): inkoust ─────────────────────────────────────────────
    Vše, co mentor kreslí nebo říká v grafu, má jednu barvu. Data, indikátory a tvoje kresby ji nepoužívají. */
-.mentor-ink { --ink: #2748b8; --ink-edge: #fff; --ink-on: #fff; --ink-wash: rgba(39,72,184,.12); --card: #fff; --card-ink: #131a2e; --card-dim: #55607a; --card-line: rgba(15,23,42,.12); --good: #047857; --bad: #be123c; }
-.mentor-ink[data-dark] { --ink: #ffe6bd; --ink-edge: #0a0f20; --ink-on: #241a08; --ink-wash: rgba(255,230,189,.16); --card: #151c31; --card-ink: #f4f1ea; --card-dim: #a9b1c6; --card-line: rgba(255,255,255,.1); --good: #3ddbb0; --bad: #ff7d92; }
+.mentor-ink { --ink: #2748b8; --ink-edge: #fff; --ink-on: #fff; --ink-wash: rgba(39,72,184,.12); --ink-shine: #1d2f7a; --card: #fff; --card-ink: #131a2e; --card-dim: #55607a; --card-line: rgba(15,23,42,.12); --good: #047857; --bad: #be123c; }
+.mentor-ink[data-dark] { --ink: #ffe6bd; --ink-edge: #0a0f20; --ink-on: #241a08; --ink-wash: rgba(255,230,189,.16); --ink-shine: #fff; --card: #151c31; --card-ink: #f4f1ea; --card-dim: #a9b1c6; --card-line: rgba(255,255,255,.1); --good: #3ddbb0; --bad: #ff7d92; }
 
 .ink-word { font: 600 14px/1 Inter, system-ui, sans-serif; fill: var(--ink); paint-order: stroke; stroke: var(--ink-edge); stroke-width: 5px; stroke-linejoin: round; }
 .ink-veil { position: absolute; inset: 0 auto 28px 0; background: linear-gradient(90deg, rgba(248,250,255,.78) calc(100% - 90px), transparent); }
