@@ -94,7 +94,7 @@ export abstract class Stage {
   }
   protected screen(x: number, y: number, z: number) { const v = new THREE.Vector3(x, y, z).project(this.cam); return { x: ((v.x + 1) / 2) * this.W, y: ((1 - v.y) / 2) * this.H }; }
   private ray(e: PointerEvent) { const b = this.host.getBoundingClientRect(), x = e.clientX - b.left, y = e.clientY - b.top, r = new THREE.Raycaster(); r.setFromCamera(new THREE.Vector2((x / b.width) * 2 - 1, 1 - (y / b.height) * 2), this.cam); return this.over(r, x, y); }
-  private move = (e: PointerEvent) => { const b = this.host.getBoundingClientRect(); if (!REDUCED) this.tiltTo = [-((e.clientX - b.left) / b.width - 0.5) * 0.22, ((e.clientY - b.top) / b.height - 0.5) * 0.1]; this.host.style.cursor = this.ray(e) ? 'pointer' : ''; this.wake(); };
+  private move = (e: PointerEvent) => { const b = this.host.getBoundingClientRect(); if (!REDUCED) this.tiltTo = [-((e.clientX - b.left) / b.width - 0.5) * 0.07, ((e.clientY - b.top) / b.height - 0.5) * 0.06]; this.host.style.cursor = this.ray(e) ? 'pointer' : ''; this.wake(); };
   private leave = () => { this.tiltTo = [0, 0]; this.down = null; this.out(); this.wake(); };
   private press = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY }; this.ray(e); this.wake(); };
   private release = (e: PointerEvent) => { const d = this.down; this.down = null; if (d && Math.hypot(e.clientX - d.x, e.clientY - d.y) < 9 && this.ray(e)) this.pick(); if (e.pointerType === 'touch') this.leave(); };

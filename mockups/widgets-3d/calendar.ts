@@ -21,12 +21,12 @@ export class CalendarStage extends Stage {
   private weeks: Week[] = []; private kind: CalendarView = 'relief'; private t0 = 0; private playing = false; private hover: number | null = null;
   private cells = new Boxes(CELLS, 0.07, 1, false, true); private ribs = new Boxes(ROWS + 1 + 7, 0.02, 1, false, true); private cubes = new Boxes(CUBES, 0.045, 0.36);
   private from = new Float32Array(CELLS * 2); private to = new Float32Array(CELLS * 2); private cur = new Float32Array(CELLS * 2); private ribY = [0, 0, 0]; private stack: { x: number; z: number; y: number; h: number; s: number; i: number }[] = []; private cw = 1.6; private ch = 1.2; private tone: string[] = [];
-  constructor(host: HTMLElement, canvas: HTMLCanvasElement, labels: HTMLElement) { super(host, canvas, labels); this.cam.fov = 10; this.scene.add(this.cells.mesh, this.ribs.mesh, this.cubes.mesh); }
+  constructor(host: HTMLElement, canvas: HTMLCanvasElement, labels: HTMLElement) { super(host, canvas, labels); this.cam.fov = 7; this.scene.add(this.cells.mesh, this.ribs.mesh, this.cubes.mesh); }
   set(weeks: Week[], kind: CalendarView, light: boolean) { const same = this.weeks === weeks && this.kind === kind; this.weeks = weeks; this.kind = kind; this.light = light; this.rebuild(same); }
   private xz(i: number) { const c = i % 6, r = Math.floor(i / 6); return { x: (c - 2.5) * this.cw, z: (r - (this.weeks.length - 1) / 2) * this.ch }; }
   protected rebuild(instant: boolean) {
     if (!this.weeks.length) return;
-    const P = PALETTE[this.light ? 'light' : 'dark'], rows = this.weeks.length, kind = this.kind, pitch = kind === 'cubes' ? 1.08 : kind === 'wells' ? 1.16 : 1.14, small = this.W < 480;
+    const P = PALETTE[this.light ? 'light' : 'dark'], rows = this.weeks.length, kind = this.kind, pitch = kind === 'cubes' ? 1.3 : 1.36, small = this.W < 480;
     // Výška řádku se dopočítá tak, aby mřížka vyplnila kartu i po naklopení.
     this.cw = 1.6; this.ch = Math.max(0.85, Math.min(3, ((6 * this.cw * (this.H - 52)) / (this.W - 16) / Math.sin(pitch) / rows) * 0.96));
     const days = this.weeks.flatMap(w => [...w.days, null]), max = Math.max(1, ...days.map(d => Math.abs(d?.sum ?? 0))), labels: Label[] = []; this.stack = []; this.tone = [];
@@ -38,7 +38,7 @@ export class CalendarStage extends Stage {
       const lz = z + this.ch / 2, cls = small ? 'tiny' : '';
       if (d) {
         const v = d.ts.length ? `<b class="${s > 0 ? 'gu' : s < 0 ? 'gd' : ''}">${!d.sum ? '$0' : small ? short(d.sum) : usd(d.sum)}</b>` : '';
-        labels.push({ at: [x + this.cw * 0.38, top, z - this.ch * 0.29], html: `${d.d}`, cls: `num ${cls} ${kind !== 'cubes' && s ? 'on' : ''}` }); if (v) labels.push({ at: [x, top, kind === 'cubes' ? lz - 0.24 : kind === 'wells' && s < 0 ? z - this.ch * 0.1 : z + this.ch * 0.1], html: v, cls: `pnl ${cls} ${kind !== 'cubes' ? 'on' : ''}` });
+        labels.push({ at: [x + this.cw * 0.38, top, z - this.ch * 0.29], html: `${d.d}`, cls: `num ${cls} ${kind !== 'cubes' && s ? 'on' : ''}` }); if (v) labels.push({ at: [x, top, kind === 'cubes' ? lz - 0.24 : kind === 'wells' && s < 0 ? z + this.ch * 0.06 : z + this.ch * 0.1], html: v, cls: `pnl ${cls} ${kind !== 'cubes' ? 'on' : ''}` });
         if (kind === 'cubes') { let y = 0.1; d.ts.forEach(t => { const h = Math.max(0.12, Math.abs(t.r)) * (0.85 / tall); if (this.stack.length < CUBES) this.stack.push({ x: x - 0.12, z: z - this.ch * 0.18, y: y + h / 2, h: h - 0.015, s: t.r > 0 ? 1 : t.r < 0 ? -1 : 0, i: this.stack.length }); y += h; }); }
       }
       if (wk) labels.push({ at: [x, top, z], html: `<em>T${Math.floor(i / 6) + 1}</em><b class="${wk.sum > 0 ? 'up' : wk.sum < 0 ? 'down' : ''}">${wk.n ? short(wk.sum) : '$0'}</b>`, cls: `week ${cls}` });

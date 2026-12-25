@@ -45,7 +45,7 @@ export class EquityStage extends Stage {
     this.free.forEach(f => f()); this.free = []; this.anim = []; this.g.clear(); this.boxes?.dispose(); this.pillars?.dispose(); this.boxes = this.pillars = null;
     const eq = [START], plan = [START]; for (const t of ts) { eq.push(eq[eq.length - 1] + t.usd); plan.push(plan[plan.length - 1] + (t.off ? 0 : t.usd)); }
     const all = kind === 'paths' ? [...eq, ...plan] : eq, span = Math.max(...all) - Math.min(...all), lo = Math.min(...all) - span * 0.07, hi = Math.max(...all), k = 8 / (hi - lo), y = (v: number) => (v - lo) * k;
-    this.X = eq.map((_, i) => -W / 2 + i * step); this.Y = eq.map(y); const D = this.D = kind === 'blocks' ? 1.3 : kind === 'ribbon' ? 1.7 : kind === 'paths' ? 0.9 : 2.6, back = kind === 'paths' ? -2.4 : -D / 2;
+    this.X = eq.map((_, i) => -W / 2 + i * step); this.Y = eq.map(y); const D = this.D = kind === 'blocks' ? 1.3 : kind === 'ribbon' ? 1.7 : kind === 'paths' ? 0.9 : 2.6, back = D / 2 - 0.02;
     const up = new THREE.Color(P.up), down = new THREE.Color(P.down), amber = new THREE.Color(P.amber), at = (i: number) => (eq[i] + eq[i + 1] < START * 2 ? down : up), labels: Label[] = [], X = W / 2, F = D / 2;
     // osa
     const raw = (hi - lo) / 4.5, p = Math.pow(10, Math.floor(Math.log10(raw))), nice = [1, 2, 2.5, 5, 10].map(q => q * p).find(q => q >= raw)!, grid: number[] = [];
@@ -63,11 +63,11 @@ export class EquityStage extends Stage {
     }
     if (kind === 'ribbon') this.ribbon(this.Y, 0, D, at, this.light ? 0.3 : 0.36);
     if (kind === 'paths') {
-      const py = plan.map(y); this.ribbon(py, -1.95, 0.5, () => amber, 0.05); this.ribbon(this.Y, 0, D, at, 0.3);
+      const py = plan.map(y); this.ribbon(py, -1.15, 0.6, () => amber, 0.05); this.ribbon(this.Y, 0, D, at, 0.3);
       // jantarová plocha mezi cestami: co stály obchody mimo plán
-      const gap: number[] = [], gc: number[] = []; for (let i = 0; i < n; i++) { const a = [this.X[i], this.Y[i], -0.45], b = [this.X[i + 1], this.Y[i + 1], -0.45], c = [this.X[i + 1], py[i + 1], -1.7], d = [this.X[i], py[i], -1.7]; gap.push(...a, ...b, ...c, ...a, ...c, ...d); for (const v of [0.04, 0.04, 0.42, 0.04, 0.42, 0.42]) gc.push(amber.r, amber.g, amber.b, v); }
+      const gap: number[] = [], gc: number[] = []; for (let i = 0; i < n; i++) { const a = [this.X[i], this.Y[i], -0.45], b = [this.X[i + 1], this.Y[i + 1], -0.45], c = [this.X[i + 1], py[i + 1], -0.85], d = [this.X[i], py[i], -0.85]; gap.push(...a, ...b, ...c, ...a, ...c, ...d); for (const v of [0.04, 0.04, 0.42, 0.04, 0.42, 0.42]) gc.push(amber.r, amber.g, amber.b, v); }
       this.mesh(gap, gc, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, side: THREE.DoubleSide, depthWrite: false }), n, 1);
-      labels.push({ at: [X, py[n], -1.95], html: `podle plánu <b class="amber">$${(plan[n] / 1000).toFixed(1)}k</b>`, cls: 'end high' }, { at: [X, this.Y[n], F], html: `skutečnost <b class="up">$${(eq[n] / 1000).toFixed(1)}k</b>`, cls: 'end low' });
+      labels.push({ at: [X, py[n], -1.15], html: `podle plánu <b class="amber">$${(plan[n] / 1000).toFixed(1)}k</b>`, cls: 'end high' }, { at: [X, this.Y[n], F], html: `skutečnost <b class="up">$${(eq[n] / 1000).toFixed(1)}k</b>`, cls: 'end low' });
     }
     if (kind === 'holo') {
       const add = this.light ? THREE.NormalBlending : THREE.AdditiveBlending, floor: number[] = []; for (let i = 0; i <= 24; i++) floor.push(-X + (W * i) / 24, 0, -F, -X + (W * i) / 24, 0, F); for (let i = 0; i <= 4; i++) floor.push(-X, 0, -F + (D * i) / 4, X, 0, -F + (D * i) / 4); this.lines(floor, this.light ? P.line : '#3b82f6', this.light ? 0.3 : 0.32);
@@ -77,7 +77,7 @@ export class EquityStage extends Stage {
       const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d')!, gr = x.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, '#fff'); gr.addColorStop(0.22, 'rgba(255,255,255,.95)'); gr.addColorStop(0.34, 'rgba(255,255,255,.28)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
       const g = new THREE.BufferGeometry(), tex = new THREE.CanvasTexture(c), pm = new THREE.PointsMaterial({ map: tex, size: Math.min(0.34, step * 4.5) / Math.tan((this.cam.fov * Math.PI) / 360), vertexColors: true, transparent: true, depthWrite: false, blending: add }); g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(pc, 3)); const o = new THREE.Points(g, pm); o.renderOrder = 5; this.g.add(o); this.anim.push(k => g.setDrawRange(0, Math.ceil(n * k))); this.free.push(() => { g.dispose(); pm.dispose(); tex.dispose(); });
     }
-    const min = new V3(-X, 0, kind === 'paths' ? -2.2 : -F), max = new V3(X, 8, F), v = { blocks: [-0.2, 0.22], ribbon: [-0.2, 0.2], paths: [-0.26, 0.24], holo: [-0.24, 0.17] }[kind];
+    const min = new V3(-X, 0, kind === 'paths' ? -1.45 : -F), max = new V3(X, 8, F), v = { blocks: [0, 0.2], ribbon: [0, 0.2], paths: [0, 0.14], holo: [0, 0.15] }[kind];
     this.lamp(min, max); this.aim(v[0], v[1], min, max, { l: 46, r: kind === 'paths' ? 26 : 14, t: kind === 'paths' ? 30 : 14, b: 32 }, instant); this.write(labels, !instant);
     (this.dot.material as THREE.MeshBasicMaterial).color.set(this.light ? '#0f172a' : '#ffffff'); (this.stem.material as THREE.MeshBasicMaterial).color.set(this.light ? '#0f172a' : '#ffffff'); this.out();
     this.t0 = instant || REDUCED ? -1e9 : performance.now(); this.playing = true; if (instant) this.draw(performance.now()); this.wake();
