@@ -85,20 +85,21 @@ ne úkoly.
 ### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
 
 - Filip vybral kalendář „Vznášení“. Křivky Reliéf, Stuha, Blok, Vrstvy i Trubka padly (stín vzadu, moc obyčejné);
-  teď vybírá z pěti návrhů vycházejících z Trubky: Tekuté sklo / Kov / Perly / Potrubí / Krystal (`EquityLook`).
-  Po výběru zbylé smazat. Tažením se na křivce otáčí jen světlo.
-  Úsek přes výchozí hodnotu se dělí přesně na ní (`lib/equityDepth.ts`).
+  z dalších pěti prošlo jen Potrubí. Zadání: jednoduché, prémiové, s pohybem, ve finále jen křivka. Teď je to jedna
+  oblá linka bez výplně pod ní; vytvaruje se z rovné čáry a při změně období se přelije z předchozího tvaru.
+  Zbývá volba tvaru Hladká / Potrubí (`EquityLook`), po výběru druhý smazat. Hladká prochází každým obchodem a
+  nepřestřelí ho (`slopes` v `lib/equityDepth.ts`). Natáčení křivky zrušeno, natáčí se jen kalendář.
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
   blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
 - Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se
   mezi oběma pohledy prolínají. První snímek plátna kopíruje i vzhled plochých dnů (rohy, barvy, stín, písmo;
   `lib/calendarSkin.ts`) a ten se do 3D promění, jinak přepnutí problikne.
-- Tažením myší se deska i křivka natočí a tak zůstanou, i po novém otevření (`readView`/`saveView`), kolečko
+- Tažením myší se deska natočí a tak zůstane, i po novém otevření (`readView`/`saveView`), kolečko
   desku přiblíží. Kolečko platí, jen když posun začal nad deskou, aby se na ní nezasekla stránka.
 - Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
   (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.
 - Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js: při pohledu
-  zepředu stačí posunout horní plochu, šetří to iPhone i velikost appky. V klidu se nekreslí.
+  zepředu to stačí, šetří to iPhone i velikost appky. V klidu se nekreslí.
 - Kalendář je jen CSS (`.cal-float` v `index.css`). Pozor: zapadlé dny leží za rovinou řádku,
   bez `pointer-events: none` na řádku na ně nešlo kliknout.
 - Filip nechce pohled z boku ani vyhlazenou křivku po týdnech; každý obchod má zůstat vidět.

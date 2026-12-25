@@ -43,8 +43,8 @@ export function saveView(name: string, view: Record<string, number>): void {
   try { window.localStorage.setItem(`${KEY}.${name}`, JSON.stringify(view)); } catch { /* jen do zavření stránky */ }
 }
 
-/** Návrhy podoby equity křivky. Po Filipově výběru zůstane jen jeden. */
-export type EquityLook = 'liquid' | 'chrome' | 'pearls' | 'pipes' | 'crystal';
-let equityLook: EquityLook = 'liquid';
+/** Tvar equity křivky: schody se zaoblenými koleny, nebo hladká linka. Po Filipově výběru zůstane jen jeden. */
+export type EquityLook = 'pipes' | 'smooth';
+let equityLook: EquityLook = 'smooth';
 export function setEquityLook(next: EquityLook): void { equityLook = next; listeners.forEach(listener => listener()); }
-export const useEquityLook = (): EquityLook => useSyncExternalStore(subscribe, () => equityLook, () => 'liquid');
+export const useEquityLook = (): EquityLook => useSyncExternalStore(subscribe, () => equityLook, () => 'smooth');

@@ -47,7 +47,7 @@ function App() {
   return <div className="min-h-dvh bg-[var(--bg-page)] text-[var(--text-primary)]">
     <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
       <Choice label="3D widgety" value={look ? 'on' : 'off'} options={[['off', 'Dnes'], ['on', '3D widgety']]} onChange={v => setWidgets3d(v === 'on')} />
-      <Choice<EquityLook> label="Equity křivka" value={equityLook} options={[['liquid', 'Tekuté sklo'], ['chrome', 'Kov'], ['pearls', 'Perly'], ['pipes', 'Potrubí'], ['crystal', 'Krystal']]} onChange={setEquityLook} />
+      <Choice<EquityLook> label="Equity křivka" value={equityLook} options={[['smooth', 'Hladká'], ['pipes', 'Potrubí']]} onChange={setEquityLook} />
       <Choice label="Období" value={period} options={PERIODS.map(([id, text]) => [id, text] as const)} onChange={setPeriod} />
       <Choice label="Jednotky" value={unit} options={[['usd', '$'], ['percent', '%'], ['rr', 'R']]} onChange={setUnit} />
       <Choice label="Vzhled" value={theme} options={[['dark', 'Tmavý'], ['light', 'Světlý']]} onChange={setTheme} />
