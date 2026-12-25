@@ -104,7 +104,12 @@ ne úkoly.
 - Náhled s vymyšlenými daty: `mockups/widgets-3d-app`. Plynulost na M2 a iPhonu zatím neměřena.
 - Večer: Filip chtěl náhled čtyř celoobrazovkových 3D světů z equity (Horská dráha, Závod
   s duchem, Město, Pohoří), které by se otevíraly tlačítkem 3D u normální křivky. Samostatná
-  ukázka mimo repo (složka projektu `mockups-3d/equity-3d`, potřebuje `three`), vymyšlené obchody. Čeká se na výběr.
+  ukázka mimo repo (složka projektu `mockups-3d/equity-3d`, potřebuje `three`), vymyšlené obchody. Filip žádný nechtěl,
+  další 3D equity jen podle předlohy, kterou sám pošle.
+- KPI karty mají se zapnutými 3D widgety vlastní prostorové grafy (`components/KpiArt.tsx`, data
+  `lib/kpiSeries.ts`): sloupce P&L po dnech/týdnech/měsících, oblouk Trade win a Execution, trámy
+  Profit Factor, kostky dnů, propad v čase a dva bloky průměrného zisku a ztráty. Velká čísla
+  počítá dál původní kód, najetí nebo klepnutí vysvětlí díl grafu v řádku pod ním.
 
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.

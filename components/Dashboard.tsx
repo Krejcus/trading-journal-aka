@@ -15,6 +15,9 @@ import { GlassButton } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import { simulateBacktestMonteCarlo } from '../services/backtestMonteCarlo';
 import DashboardCalendar from './DashboardCalendar';
+import KpiArt, { type KpiShape } from './KpiArt';
+import { dayTotals, dipsOf, drawdownDips, periodColumns, shortDate } from '../lib/kpiSeries';
+import { useWidgets3d } from '../services/widgets3dLook';
 import CountUpText, { MotionReadyContext } from './CountUpText';
 import { useTilt } from '../lib/useTilt';
 import DisciplineDashboard from './DisciplineDashboard';
@@ -321,6 +324,7 @@ const InfoIcon: React.FC<{ text: string; theme: 'dark' | 'light' | 'oled' }> = (
 
 // --- NEW WIDGET: AVG WIN/LOSS ---
 const AvgWinLossWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light' | 'oled', pnlDisplayMode: PnLDisplayMode, initialBalance: number, currency: any, rates: any }> = ({ stats, theme, pnlDisplayMode, initialBalance, currency, rates }) => {
+  const spatial = useWidgets3d();
   const riskStats = useMemo(() => calculateRStatistics(stats.trades), [stats.trades]);
   const formatVal = (val: number, mode: PnLDisplayMode = pnlDisplayMode, bal?: number, rr?: number | null, sign: boolean = true) => {
     return formatPnL(val, mode, bal, rr, sign, currency, rates);
@@ -338,7 +342,9 @@ const AvgWinLossWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light' | 
   const ratio = hasRiskComparison && (shownLoss ?? 0) > 0 ? (shownWin ?? 0) / (shownLoss as number) : null;
   return (
     <KpiShell label="Avg win/loss" info="Poměr průměrného zisku a ztráty. V režimu R se každý obchod přepočítá podle vlastního původního risku." theme={theme}>
-      <div className="w-full text-center">
+      {spatial && hasRiskComparison ? <KpiArt value={ratio == null ? '—' : ratio.toFixed(2)} format={String} summary="Průměrný zisk a průměrná ztráta ve stejném měřítku"
+        shape={{ kind: 'pillars', parts: [{ value: shownWin ?? 0, tone: 'win', hint: `průměrný zisk ${formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)}` }, { value: shownLoss ?? 0, tone: 'loss', hint: `průměrná ztráta ${formatVal(-avgLoss, pnlDisplayMode, initialBalance, riskStats.avgLoss)}` }] }}
+        foot={<span className="grid grid-cols-2"><span className={COLORS.textProfit}>{formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)}</span><span className={COLORS.textLoss}>{formatVal(-avgLoss, pnlDisplayMode, initialBalance, riskStats.avgLoss)}</span></span>} /> : <div className="w-full text-center">
         <p className={KPI_VALUE}>{ratio == null ? '—' : ratio.toFixed(2)}</p>
         <div className="mt-3 w-full h-1.5 rounded-full flex overflow-hidden bg-[var(--bg-page)]">
           <SmartTooltip text="Průměrný zisk" subtext={formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)} theme={theme} color={COLORS.profit} style={{ width: `${winPct}%` }} className="h-full">
@@ -352,7 +358,7 @@ const AvgWinLossWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light' | 
           <span className={shownWin === null ? 'text-[var(--text-muted)]' : COLORS.textProfit}>{formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)}</span>
           <span className={shownLoss === null ? 'text-[var(--text-muted)]' : COLORS.textLoss}>{formatVal(-avgLoss, pnlDisplayMode, initialBalance, riskStats.avgLoss)}</span>
         </div>
-      </div>
+      </div>}
     </KpiShell>
   );
 };
@@ -1038,7 +1044,9 @@ const ProKpiCard: React.FC<{
   type?: 'text' | 'gauge' | 'donut' | 'balance';
   data?: any;
   info?: string;
-}> = ({ label, value, subValue, theme, icon, sampleSize, type = 'text', data, info }) => {
+  /** Prostorový graf místo původního (Nastavení → Vzhled → 3D widgety). */
+  art?: { shape: KpiShape; foot: React.ReactNode; format: (value: number) => string; summary: string };
+}> = ({ label, value, subValue, theme, icon, sampleSize, type = 'text', data, info, art }) => {
   const isDark = theme !== 'light';
   const [activeIndex, setActiveIndex] = useState(-1);
   const onPieEnter = (_: any, index: number) => setActiveIndex(index);
@@ -1220,7 +1228,7 @@ const ProKpiCard: React.FC<{
           {info && <SmartTooltip text="Info" subtext={info} theme={theme}><div className="p-1 -m-1 cursor-help"><Info size={13} className="text-[var(--text-muted)] hover:text-[var(--text-secondary)] transition-colors" /></div></SmartTooltip>}
         </div>
       </div>
-      <div className="flex-1 flex flex-col items-center justify-center min-h-[60px]">
+      {art ? <KpiArt value={displayValue} {...art} /> : <div className="flex-1 flex flex-col items-center justify-center min-h-[60px]">
         {type === 'text' && (
           <div className="text-center">
             <p className="text-2xl lg:text-[28px] font-bold tracking-tight tabular-nums leading-none"><CountUpText text={displayValue} /></p>
@@ -1228,7 +1236,7 @@ const ProKpiCard: React.FC<{
           </div>
         )}
         {renderVisual()}
-      </div>
+      </div>}
     </div >
   );
 };
@@ -2183,6 +2191,21 @@ const Dashboard: React.FC<DashboardProps> = ({
     };
   }, [stats.trades]);
 
+  // Malé prostorové grafy v KPI kartách. Bez zapnutých 3D widgetů se nic nepočítá.
+  const spatialKpi = useWidgets3d();
+  const kpiArt = useMemo(() => {
+    if (!spatialKpi) return null;
+    const inR = pnlDisplayMode === 'rr', taken = (stats.trades || []).filter(tr => tr.executionStatus !== 'Missed');
+    const time = (tr: Trade) => tr.timestamp || new Date(tr.date).getTime();
+    const rows = [...taken].sort((a, b) => time(a) - time(b)).map(tr => ({ date: tr.date || '', value: inR ? tradeRMultiple(tr) ?? 0 : tr.pnl }));
+    return { ...periodColumns(rows), days: dayTotals(rows), dips: drawdownDips(inR ? dipsOf(rows) : stats.equityCurve.slice(1).map(point => ({ date: point.date, depth: -point.drawdown }))) };
+  }, [spatialKpi, pnlDisplayMode, stats.trades, stats.equityCurve]);
+  const kpiFormat = (value: number) => formatValue(value, pnlDisplayMode, stats.initialBalance, pnlDisplayMode === 'rr' ? value : undefined);
+  const archArt = (parts: { value: number; tone: 'win' | 'loss' | 'even' | 'muted'; hint: string; text: string }[]) => kpiArt ? {
+    shape: { kind: 'arch' as const, parts }, format: kpiFormat, summary: parts.map(part => part.hint).join(', '),
+    foot: <span className="inline-flex gap-3">{parts.filter(part => part.value > 0).map(part => <span key={part.tone} className={part.text}>{part.value}</span>)}</span>,
+  } : undefined;
+
   const renderWidget = (id: string, config?: DashboardWidgetConfig) => {
     // Pojistka: backtest-only widgety se nikdy nevykreslí mimo backtest svět
     // (Monte Carlo je povolené i v live, proto BACKTEST_ONLY_IDS, ne prefix bt_).
@@ -2208,6 +2231,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             label={pnlDisplayMode === 'rr' ? "Výsledek obchodů v R" : "Net P&L"}
             value={formatValue(stats.totalPnL, pnlDisplayMode, stats.initialBalance, totalRr)}
             subValue={pnlDisplayMode === 'rr' ? undefined : breakdown}
+            art={kpiArt?.columns.length ? { shape: { kind: 'columns', columns: kpiArt.columns }, format: kpiFormat, summary: `Výsledek obchodů ${kpiArt.unit}`, foot: (pnlDisplayMode === 'rr' ? undefined : breakdown) ?? kpiArt.unit } : undefined}
             sampleSize={stats.totalTrades}
             info={pnlDisplayMode === 'rr' ? "Součet výsledků jednotlivých obchodů dělených jejich původním riskem. Chybějící risk znamená neznámé R. Výplaty a incidenty nejsou obchody." : "Skutečný stav peněz: zisk z obchodů minus vyplacené peníze a incidenty mimo obchody."}
             icon={<div className="bg-purple-100 text-purple-600 p-1 rounded-lg dark:bg-purple-500/20"><BarChart3 size={14} /></div>}
@@ -2220,6 +2244,7 @@ const Dashboard: React.FC<DashboardProps> = ({
           <ProKpiCard
             theme={theme}
             label="Max Drawdown"
+            art={kpiArt?.dips.some(dip => dip.depth > 0) ? { shape: { kind: 'dips', dips: kpiArt.dips }, format: kpiFormat, summary: 'Propad pod dosavadním vrcholem v čase', foot: `nejhlubší ${shortDate(kpiArt.dips.reduce((deep, dip) => (dip.depth > deep.depth ? dip : deep)).date)}` } : undefined}
             value={formatValue(stats.maxDrawdown, pnlDisplayMode, stats.initialBalance, drawdownRr, false)}
             icon={<div className={`${COLORS.bgLoss} ${COLORS.textLoss} p-1 rounded-lg`}><AlertTriangle size={14} /></div>}
             info={pnlDisplayMode === 'rr' ? "Největší propad kumulovaných výsledků obchodů v R. Bez úplného původního risku a časů není známý. Nezahrnuje výplaty ani incidenty." : "Největší propad kapitálu z vrcholu (peak-to-trough). Důležité pro řízení rizika a psychiku."}
@@ -2239,6 +2264,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             type="gauge"
             sampleSize={totalCount}
             data={{ wins: winCount, be: beCount, losses: lossCount }}
+            art={totalCount > 0 ? archArt([{ value: winCount, tone: 'win', hint: `ziskové obchody: ${winCount}`, text: COLORS.textProfit }, { value: beCount, tone: 'even', hint: `na nule: ${beCount}`, text: 'text-blue-500' }, { value: lossCount, tone: 'loss', hint: `ztrátové obchody: ${lossCount}`, text: COLORS.textLoss }]) : undefined}
             icon={<div className="bg-blue-100 text-blue-600 p-1 rounded-lg dark:bg-blue-500/20"><Activity size={14} /></div>}
             info="Procento vítězných obchodů ze všech uzavřených obchodů."
           />
@@ -2254,6 +2280,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             value={profitFactor}
             type="donut"
             data={{ profit: grossProfit, loss: grossLoss }}
+            art={kpiArt && grossProfit + grossLoss > 0 ? { shape: { kind: 'beams', parts: [{ value: grossProfit, tone: 'win', hint: `hrubý zisk $${Math.round(grossProfit).toLocaleString()}` }, { value: grossLoss, tone: 'loss', hint: `hrubá ztráta $${Math.round(grossLoss).toLocaleString()}` }] }, format: kpiFormat, summary: 'Hrubý zisk a hrubá ztráta ve stejném měřítku', foot: pnlDisplayMode === 'rr' ? 'zisk proti ztrátě' : <span className="inline-flex gap-3"><span className={COLORS.textProfit}>{kpiFormat(grossProfit)}</span><span className={COLORS.textLoss}>{kpiFormat(-grossLoss)}</span></span> } : undefined}
             sampleSize={stats.totalTrades}
             icon={<div className={`${COLORS.bgProfit} ${COLORS.textProfit} p-1 rounded-lg`}><BarChart3 size={14} /></div>}
             info="Poměr hrubých zisků a ztrát. Hodnota > 1.5 je považována za dobrou."
@@ -2274,6 +2301,9 @@ const Dashboard: React.FC<DashboardProps> = ({
             type="gauge"
             sampleSize={tradingDays}
             data={{ wins: profitableDays, be: beDays, losses: lossDays }}
+            art={kpiArt && kpiArt.days.length > 0 && kpiArt.days.length <= 300
+              ? { shape: { kind: 'days', days: kpiArt.days }, format: kpiFormat, summary: `${profitableDays} ziskových dnů z ${tradingDays}`, foot: `${profitableDays} z ${tradingDays} dnů` }
+              : tradingDays > 0 ? archArt([{ value: profitableDays, tone: 'win', hint: `ziskové dny: ${profitableDays}`, text: COLORS.textProfit }, { value: beDays, tone: 'even', hint: `dny na nule: ${beDays}`, text: 'text-blue-500' }, { value: lossDays, tone: 'loss', hint: `ztrátové dny: ${lossDays}`, text: COLORS.textLoss }]) : undefined}
             subValue={`${profitableDays}/${tradingDays} dnů`}
             icon={<div className="bg-purple-100 text-purple-600 p-1 rounded-lg dark:bg-purple-500/20"><CalendarIcon size={14} /></div>}
             info="Procento ziskových obchodních dnů."
@@ -2294,6 +2324,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             type="gauge"
             sampleSize={allSignals}
             data={{ wins: executedSignals, missed: missedSignals }}
+            art={allSignals > 0 ? archArt([{ value: executedSignals, tone: 'win', hint: `vzaté obchody: ${executedSignals}`, text: COLORS.textProfit }, { value: missedSignals, tone: 'muted', hint: `nevzaté obchody: ${missedSignals}`, text: 'text-[var(--text-muted)]' }]) : undefined}
             subValue={`${executedSignals}/${allSignals} signálů`}
             icon={<div className="bg-orange-100 text-orange-600 p-1 rounded-lg dark:bg-orange-500/20"><Target size={14} /></div>}
             info="Procento signálů, které jsi skutečně zexekutoval. Nevzaté obchody snižují toto číslo."
