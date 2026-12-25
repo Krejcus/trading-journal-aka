@@ -23,7 +23,7 @@ export function acceptsAgentRequest(value: unknown) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const d = value as Record<string, unknown>;
   const only = (keys: string[]) => Object.keys(d).every((key) => keys.includes(key));
-  if (d.mode === 'data')
+  if (d.mode === 'data' || d.mode === 'memory')
     return (
       only(['mode', 'session', 'data']) &&
       isText(d.session, 200) &&

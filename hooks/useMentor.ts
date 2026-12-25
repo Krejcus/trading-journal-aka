@@ -15,6 +15,8 @@ import { bandEvents, drawnPlans, planShape, type DrawnPlan, type PlanOffer } fro
 import { newYorkSessionHour } from '../services/sessionCalendar';
 import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, partialSay, readChatReply, type ChatReply, type ChatTrigger, type RuleProposal, type WindowReview } from '../services/mentorChat';
 import { askAgent, askChatGPT, cloudError, mentorStatus, sendAgentData } from '../services/replayCloud';
+import { localStamp, memoryParcels } from '../services/mentorAgentMemory';
+import { pickMemories, readMemories, visibleMemories } from '../services/mentorMemory';
 import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply } from '../services/mentorAgentChat';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
@@ -92,8 +94,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [why, setWhy] = useState<string | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
 
-  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card });
-  live.current = { run, bars, answers, mayPause, clock, steps, history, card };
+  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card, others });
+  live.current = { run, bars, answers, mayPause, clock, steps, history, card, others };
   const watched = useMemo(() => {
     const latest = new Map<string, MentorWatch[]>();
     for (const record of records ?? []) if (record.kind === 'prep') latest.set(`${record.day}:${record.session}`, record.watch);
@@ -177,7 +179,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   /** Agent zrovna něco počítá nad daty. */
   const [counting, setCounting] = useState(false);
   /** `on` = na Macu běží agent s Claudem, `null` = ještě nevíme. `epoch` se změní po přetočení zpět i po novém otevření replaye. */
-  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null }>({ on: null, epoch: '', until: 0, known: null });
+  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null; sent: Map<string, string> }>({ on: null, epoch: '', until: 0, known: null, sent: new Map() });
   const [linking, setLinking] = useState(false);
   /** Adresa okna Astry, když ho prohlížeč nenechal otevřít sám. */
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -269,12 +271,19 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       let answer: ChatReply;
       if (memory.on) {
         // Agent si pamatuje, co viděl. Po přetočení zpět by znal budoucnost, proto začne nový.
-        if (!memory.epoch || at < memory.until) { memory.epoch = crypto.randomUUID(); memory.known = null; }
+        if (!memory.epoch || at < memory.until) { memory.epoch = crypto.randomUUID(); memory.known = null; memory.sent = new Map(); }
         memory.until = at;
         const next = agentMessage(input, trigger, message, memory.known);
-        const session = `${current.id}:${memory.epoch}`;
-        await sendAgentData(owner, session, agentData(current.executionSymbol, current.config.timezone || 'Europe/Prague', now.time, source, past.entries), mine.stop.signal);
-        const reply = await askAgent(owner, { session, system: AGENT_SYSTEM, intro: agentIntro(input), message: next.text, image }, mine.stop.signal, event => {
+        const session = `${current.id}:${memory.epoch}`, zone = current.config.timezone || 'Europe/Prague';
+        const held = await sendAgentData(owner, session, agentData(current.executionSymbol, zone, now.time, source, past.entries), mine.stop.signal);
+        // Na Mac jdou jen vzpomínky, které v téhle chvíli replaye nic neprozradí. Když Astra běžela znovu, pošlou se celé.
+        const memories = readMemories([...live.current.others, { id: current.id, name: current.name, mentor: state.mentor, closedTrades: state.closedTrades, positions: state.positions }]);
+        if (held !== memory.sent.size) memory.sent = new Map();
+        const parcels = memoryParcels(memory.sent, visibleMemories(memories, now.time));
+        try { for (const parcel of parcels) await sendAgentData(owner, session, parcel, mine.stop.signal, 'memory'); }
+        catch (error) { memory.sent = new Map(); throw error; }
+        const known = pickMemories(memories, { text: message, levels: input.prep?.watch.map(({ name }) => name) }, now.time, localStamp(zone));
+        const reply = await askAgent(owner, { session, system: AGENT_SYSTEM, intro: agentIntro(input, known), message: next.text, image }, mine.stop.signal, event => {
           if (call.current === mine) { setPartial(agentSay(event.text)); setCounting(event.working !== undefined); }
         });
         memory.known = next.known;

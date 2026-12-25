@@ -37,7 +37,7 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
     const { signal } = controller;
     const mode = msg.data.mode;
     // Stav a data odpovídají jedním JSONem, ostatní dotazy proudem.
-    const plain = mode === 'status' || mode === 'data';
+    const plain = mode === 'status' || mode === 'data' || mode === 'memory';
     let completed = false;
     try {
       if (!plain) {
@@ -67,6 +67,7 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
               plan: true,
               astra: !!d.astra,
               agent: !!d.agent,
+              held: Number.isSafeInteger(d.held) ? d.held : undefined,
               model: d.model,
               reason: d.reason,
               waiting: !!d.waiting,

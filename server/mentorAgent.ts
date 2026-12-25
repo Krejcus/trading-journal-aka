@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { saveAgentData, SHOW_TOOLS, type AgentData } from './mentorAgentTools.js';
+import type { MentorMemory } from '../services/mentorMemory.js';
+import { saveAgentData, saveMemories, SHOW_TOOLS, type AgentData } from './mentorAgentTools.js';
 
 /**
  * Stálý agent mentora: nepozměněný Claude Code s Filipovým vlastním přihlášením. Proces běží celou
@@ -33,17 +34,29 @@ const environment = () => {
 };
 const failure = (reason: string) => (/usage limit|session limit|rate limit|hit your/i.test(reason) ? 'claude_limit' : /authenticat|401|log ?in|OAuth/i.test(reason) ? 'claude_login' : 'claude_failed');
 
+interface Kept { data?: AgentData; memories: Map<string, MentorMemory> }
 interface Turn { push: (frame: object) => void; end: (error?: string) => void; wrote: boolean }
 interface Live { key: string; child: ChildProcess; turn: Turn | null; idle: Promise<void>; settle: () => void; request: number; turns: number }
 
 export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDeps) {
   let live: Live | null = null;
   let queue: Promise<unknown> = Promise.resolve();
-  const latest = new Map<string, AgentData>();
+  const latest = new Map<string, Kept>();
   /** Data čekají na dotaz své karty. Kdyby se zapsala hned, přepsala by je agentovi uprostřed výpočtu pro jinou kartu. */
-  const keep = (session: string, data: AgentData) => {
-    latest.delete(session); latest.set(session, data);
+  const own = (session: string) => {
+    const kept: Kept = latest.get(session) ?? { memories: new Map() };
+    latest.delete(session); latest.set(session, kept);
     while (latest.size > MAX_SESSIONS) latest.delete(latest.keys().next().value!);
+    return kept;
+  };
+  /** Vrací, kolik vzpomínek karta na Macu má. Když to appce nesedí (Astra běží znovu), pošle je celé. */
+  const keep = (session: string, data: AgentData) => { const kept = own(session); kept.data = data; return kept.memories.size; };
+  const remember = (session: string, { fresh, put, gone }: { fresh: boolean; put: readonly MentorMemory[]; gone: readonly string[] }) => {
+    const { memories } = own(session);
+    if (fresh) memories.clear();
+    gone.forEach(id => memories.delete(id));
+    put.forEach(memory => memories.set(memory.id, memory));
+    return memories.size;
   };
 
   const stop = (target: Live | null = live, reason = 'claude_failed') => {
@@ -55,7 +68,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
 
   function open(key: string, { system, model }: AgentAsk): Live {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    const names = ['spocitej', 'uloz_nastroj', ...SHOW_TOOLS].map(name => `mcp__mentor__${name}`);
+    const names = ['spocitej', 'uloz_nastroj', 'hledej_v_pameti', ...SHOW_TOOLS].map(name => `mcp__mentor__${name}`);
     const child = start(claude, [
       '-p', '--model', AGENT_MODELS.find(known => known === model) ?? DEFAULT_MODEL, '--effort', 'low',
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence',
@@ -103,7 +116,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
   function ask(question: AgentAsk, signal: AbortSignal): Response {
     const encoder = new TextEncoder();
     let mine: Turn | undefined;
-    const data = latest.get(question.session);
+    const kept = latest.get(question.session), data = kept?.data, memories = [...kept?.memories.values() ?? []];
     const interrupt = () => {
       const target = live;
       if (!target || !mine || target.turn !== mine) { mine?.end('claude_failed'); return; }
@@ -130,7 +143,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
         queue = queue.then(async () => {
           await live?.idle;
           if (ended) return;
-          saveAgentData(dir, data);
+          saveAgentData(dir, data); saveMemories(dir, memories);
           const key = `${question.session}\n${question.model ?? ''}\n${question.system}`;
           if (live?.key !== key || live.turns >= MAX_TURNS) { stop(); live = open(key, question); }
           const target = live, fresh = target.turns === 0;
@@ -155,6 +168,6 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
       catch { done({ installed: (error as NodeJS.ErrnoException | null)?.code !== 'ENOENT', signedIn: false }); }
     });
   });
-  return { ask, keep, status, stop: () => stop() };
+  return { ask, keep, remember, status, stop: () => stop() };
 }
 export type MentorAgent = ReturnType<typeof createMentorAgent>;

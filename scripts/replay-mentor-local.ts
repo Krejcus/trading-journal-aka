@@ -13,6 +13,7 @@ import { join, sep } from 'node:path';
 import { createMentorProvider, writeMentorResponse } from '../server/replayMentorProvider.js';
 import { createMentorAgent } from '../server/mentorAgent.js';
 import { serveTools, type AgentData } from '../server/mentorAgentTools.js';
+import { readParcel } from '../services/mentorAgentMemory.js';
 import { acceptsAgentRequest } from '../services/replayMac.js';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -141,10 +142,10 @@ const server = createServer(async (req, res) => {
       }
       if (agent && acceptsAgentRequest(body)) {
         if (body.mode === 'agent') return await writeMentorResponse(res, agent.ask(body, controller.signal));
-        const data = readData(body.data);
-        if (!data) return fail(400);
-        agent.keep(body.session, data);
-        return await writeMentorResponse(res, Response.json({ configured: true }));
+        const data = body.mode === 'data' ? readData(body.data) : null, parcel = body.mode === 'memory' ? readParcel(body.data) : null;
+        if (!data && !parcel) return fail(400);
+        const held = data ? agent.keep(body.session, data) : agent.remember(body.session, parcel!);
+        return await writeMentorResponse(res, Response.json({ configured: true, held }));
       }
       const signedIn = agent && body?.mode === 'status' ? (await agent.status()).signedIn : false;
       if (signedIn) return await writeMentorResponse(res, Response.json({ configured: true, plan: true, agent: true, model: 'Claude' }));

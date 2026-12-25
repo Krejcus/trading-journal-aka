@@ -2,6 +2,8 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import variant from '@jitl/quickjs-singlefile-mjs-release-sync';
+import { localDay, localStamp } from '../services/mentorAgentMemory.js';
+import { searchMemories, type MemoryKind, type MentorMemory } from '../services/mentorMemory.js';
 import { newQuickJSWASMModuleFromVariant, shouldInterruptAfterDeadline, type QuickJSWASMModule } from 'quickjs-emscripten-core';
 
 /**
@@ -18,7 +20,7 @@ export interface AgentData {
 }
 interface SavedTool { name: string; about: string; code: string }
 
-const DATA = 'data.json', TOOLS = 'nastroje.json';
+const DATA = 'data.json', MEMORIES = 'vzpominky.json', TOOLS = 'nastroje.json';
 const LIMIT = 8_000, SECONDS = 5, MEMORY = 128 * 1024 * 1024, MAX_TOOLS = 40, MAX_CODE = 6_000;
 const NAME = /^[a-z][a-zA-Z0-9_]{1,30}$/;
 
@@ -33,6 +35,8 @@ const load = <T>(dir: string, file: string, empty: T): T => {
 };
 /** Bez dat se soubor smaže, aby výpočet neběžel nad jiným replayem. */
 export const saveAgentData = (dir: string, data: AgentData | undefined) => (data ? save(dir, DATA, { ...data, bars: data.bars.filter(bar => bar[0] <= data.cursor) }) : rmSync(join(dir, DATA), { force: true }));
+/** Vzpomínky ke kurzoru jednoho replaye. Bez nich se nehledá v cizích. */
+export const saveMemories = (dir: string, memories: readonly MentorMemory[]) => save(dir, MEMORIES, memories);
 export const savedTools = (dir: string) => load<SavedTool[]>(dir, TOOLS, []);
 
 /** Co má kód k dispozici. Čas je text v místním pásmu, aby s ním model nemusel počítat. */
@@ -48,8 +52,7 @@ const prumer = xs => xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : nul
 let engine: Promise<QuickJSWASMModule> | undefined;
 export async function runCode(code: string, data: AgentData, tools: readonly SavedTool[] = []): Promise<{ ok: boolean; text: string }> {
   engine ??= newQuickJSWASMModuleFromVariant(variant);
-  const clock = new Intl.DateTimeFormat('sv-SE', { timeZone: data.zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
-  const stamp = (time: number) => clock.format(time * 1000);
+  const stamp = localStamp(data.zone);
   const runtime = (await engine).newRuntime({ memoryLimitBytes: MEMORY, interruptHandler: shouldInterruptAfterDeadline(Date.now() + SECONDS * 1000) });
   const context = runtime.newContext();
   try {
@@ -67,6 +70,9 @@ export async function runCode(code: string, data: AgentData, tools: readonly Sav
   } finally { context.dispose(); runtime.dispose(); }
 }
 
+/** Jak se druhy vzpomínek jmenují pro model. */
+const KINDS: Record<string, MemoryKind[]> = { rozhovor: ['said', 'mentor'], vysvetleni: ['said', 'answer'], obchod: ['entry', 'result', 'answer'], plan: ['prep', 'level'], pravidlo: ['rule', 'refused'] };
+
 const text = { type: 'string' }, number = { type: 'number' };
 const nullable = (type: object) => ({ anyOf: [type, { type: 'null' }] });
 const tool = (name: string, description: string, properties: Record<string, object>, required: string[]) => ({ name, description, inputSchema: { type: 'object', properties, required } });
@@ -75,6 +81,10 @@ export const SHOW_TOOLS = ['nakresli', 'navrhni_pravidlo', 'navrhni_plan'];
 export const agentTools = (dir: string) => [
   tool('spocitej', `Spustí JavaScript nad daty replaye a vrátí, co vrátí return. K dispozici: svicky (1m, pole {cas "RRRR-MM-DD HH:MM", den, hodina, t, o, h, l, c, v}), obchody (Filipovy dřívější vstupy {id, time, measure, r}), ted, tf(minuty), fvg(rada) → {smer, dole, nahore, cas, dotek}, prumer(pole).${savedTools(dir).length ? ` Tvoje uložené nástroje v objektu nastroje: ${savedTools(dir).map(t => `${t.name} (${t.about})`).join('; ')}.` : ''} Bez sítě a souborů, do ${SECONDS} s.`, { kod: text }, ['kod']),
   tool('uloz_nastroj', 'Uloží funkci, kterou budeš potřebovat i příště. Pak ji voláš ve spocitej jako nastroje.nazev(...). Stejný název starou verzi nahradí.', { nazev: text, popis: text, kod: { type: 'string', description: 'Výraz s funkcí, třeba (den) => ...' } }, ['nazev', 'popis', 'kod']),
+  tool('hledej_v_pameti', 'Hledá ve všem, co jste s Filipem dřív řešili: rozhovory doslova, jeho vysvětlení, plány, vstupy a výsledky. Bez slov vrátí nejnovější.', {
+    slova: text, druhy: { type: 'array', items: { enum: Object.keys(KINDS) } }, strana: { enum: ['long', 'short'] }, okno: { enum: ['london', 'ny'] },
+    od: { type: 'string', description: 'den replaye RRRR-MM-DD' }, do: { type: 'string', description: 'poslední den RRRR-MM-DD včetně' }, stranka: { type: 'integer', minimum: 1 },
+  }, []),
   tool('nakresli', 'Nakreslí do grafu značky nebo ukázku vlastních svíček.', {
     draw: { type: 'array', maxItems: 6, items: { type: 'object', properties: { kind: { enum: ['line', 'zone', 'candle', 'break'] }, from: text, to: text, top: number, bottom: number, label: text }, required: ['kind', 'from', 'to'] } },
     sim: { type: 'object', properties: { level: nullable(number), name: text, bars: { type: 'array', items: { type: 'array' } }, trade: { type: 'object' } }, required: ['bars'] },
@@ -86,7 +96,17 @@ export const agentTools = (dir: string) => [
 const NO_DATA: AgentData = { cursor: 0, symbol: '', zone: 'Europe/Prague', bars: [], entries: [] };
 export async function callTool(dir: string, name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
   if (SHOW_TOOLS.includes(name)) return { ok: true, text: 'Appka to dostala. Znovu to neposílej a dokonči odpověď.' };
-  const data = load(dir, DATA, NO_DATA), tools = savedTools(dir), code = String(args.kod ?? '');
+  const data = load(dir, DATA, NO_DATA);
+  if (name === 'hledej_v_pameti') {
+    const { slova, druhy, strana, okno, stranka } = args, last = localDay(args.do, data.zone);
+    const found = searchMemories(load<MentorMemory[]>(dir, MEMORIES, []), {
+      text: typeof slova === 'string' ? slova : undefined, kinds: Array.isArray(druhy) ? druhy.flatMap(kind => KINDS[String(kind)] ?? []) : undefined,
+      side: strana === 'long' || strana === 'short' ? strana : undefined, window: okno === 'london' || okno === 'ny' ? okno : undefined,
+      from: localDay(args.od, data.zone), to: last === undefined ? undefined : last + 86_399, page: Number(stranka) || 1,
+    }, data.cursor, localStamp(data.zone));
+    return { ok: true, text: found.total ? `Nalezeno ${found.total}, stránka ${found.page} z ${found.pages}.\n${found.text}` : 'Nic takového v paměti není.' };
+  }
+  const tools = savedTools(dir), code = String(args.kod ?? '');
   if (!code.trim() || code.length > MAX_CODE) return { ok: false, text: `Kód chybí nebo má přes ${MAX_CODE} znaků.` };
   if (name === 'spocitej') return runCode(code, data, tools);
   if (name !== 'uloz_nastroj') return { ok: false, text: 'Takový nástroj není.' };

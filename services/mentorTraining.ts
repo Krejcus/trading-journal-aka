@@ -45,7 +45,7 @@ export const mergeTalk = (saved: readonly MentorLine[], lines: readonly MentorLi
 export interface MentorExample { at: string; price: number; window: MentorWindow | null; drawings: string[]; market: string }
 export interface MentorRule { id: string; text: string; at: number; example?: MentorExample; check?: RuleCheck }
 export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
-export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'>[]; /** Otevřené pozice: částečné zavření ještě není výsledek. */ positions?: Pick<BacktestPosition, 'positionId'>[] | null }
+export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: (Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'> & { exitTime?: number })[]; /** Otevřené pozice: částečné zavření ještě není výsledek. */ positions?: Pick<BacktestPosition, 'positionId'>[] | null }
 
 export const MENTOR_TAGS = ['Likvidita', 'FVG z 15m', 'S trendem', 'Proti trendu', 'VWAP', 'Už tu reagovala'] as const;
 export const OWN_LEVEL = 'Vlastní hladina';

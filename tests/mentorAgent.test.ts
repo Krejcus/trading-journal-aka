@@ -6,7 +6,9 @@ import { PassThrough } from 'node:stream';
 import type { ChildProcess } from 'node:child_process';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMentorAgent, type AgentAsk } from '../server/mentorAgent';
-import { callTool, saveAgentData, savedTools, type AgentData } from '../server/mentorAgentTools';
+import { localDay, memoryParcels, readParcel } from '../services/mentorAgentMemory';
+import type { MentorMemory } from '../services/mentorMemory';
+import { callTool, saveAgentData, saveMemories, savedTools, type AgentData } from '../server/mentorAgentTools';
 import { acceptsAgentRequest, acceptsMacRequest } from '../services/replayMac';
 import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply } from '../services/mentorAgentChat';
 import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
@@ -134,6 +136,45 @@ describe('stálý proces', () => {
     await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
     children[0].emit('close', 1);
     expect(await frames(reply)).toEqual([{ error: 'claude_failed' }]);
+  });
+});
+
+describe('paměť', () => {
+  const memory = (id: string, time: number, text: string, over: Partial<MentorMemory> = {}): MentorMemory => ({ id, kind: 'said', time, at: time, known: time, run: 'Leden', text, ...over });
+  const old = memory('m1', data.cursor - 86_400, 'BE dávám až po vybrání dHigh'), rest = Array.from({ length: 30 }, (_, i) => memory(`x${i}`, data.cursor - 3_600, `zpráva číslo ${i} o něčem úplně jiném`, { run: `r${i}` }));
+  it('nástroj najde, co Filip řekl, a nic za kurzorem', async () => {
+    saveAgentData(dir, data);
+    saveMemories(dir, [old, ...rest, memory('m2', data.cursor + 60, 'BE by tady nevyšel')]);
+    const found = await callTool(dir, 'hledej_v_pameti', { slova: 'kdy dávám BE' });
+    expect(found.text).toContain('[2026-01-05 10:41] Filip: BE dávám až po vybrání dHigh');
+    expect(found.text).not.toContain('nevyšel');
+    expect((await callTool(dir, 'hledej_v_pameti', { od: '2026-01-05', do: '2026-01-05' })).text).toMatch(/^Nalezeno 1,/);
+    expect((await callTool(dir, 'hledej_v_pameti', { od: '2026-01-07' })).text).toBe('Nic takového v paměti není.');
+    expect((await callTool(dir, 'hledej_v_pameti', { druhy: ['plan'] })).text).toBe('Nic takového v paměti není.');
+  });
+  it('na Mac jde celá jen napoprvé, potom jen změny', () => {
+    const sent = new Map<string, string>(), first = memoryParcels(sent, [old, ...rest]);
+    expect(first).toHaveLength(1); expect(first[0]).toMatchObject({ fresh: true, gone: [] }); expect(first[0].put).toHaveLength(31);
+    expect(memoryParcels(sent, [old, ...rest])).toEqual([]);
+    expect(memoryParcels(sent, [{ ...old, text: 'jinak' }, ...rest.slice(1), memory('n', 1, 'nová')])).toEqual([{ put: [{ ...old, text: 'jinak' }, memory('n', 1, 'nová')], gone: ['x0'] }]);
+    const big = memoryParcels(new Map(), Array.from({ length: 200 }, (_, i) => memory(`b${i}`, 1, 'ř"'.repeat(2_000))));
+    expect(big.length).toBeGreaterThan(1); expect(big.filter(parcel => parcel.fresh)).toHaveLength(1);
+    for (const parcel of big) expect(Buffer.byteLength(JSON.stringify({ mode: 'memory', session: 'a', data: JSON.stringify(parcel) }))).toBeLessThan(750_000);
+  });
+  it('Mac hlásí, kolik jich drží, a cizí tvar odmítne', () => {
+    const { agent } = { agent: createMentorAgent({ dir, claude: 'claude', tools: { command: 'node', args: [] } }) };
+    expect(agent.keep('a', data)).toBe(0);
+    expect(agent.remember('a', { fresh: true, put: [old, ...rest], gone: [] })).toBe(31);
+    expect(agent.remember('a', { fresh: false, put: [], gone: ['x0'] })).toBe(30);
+    expect(agent.keep('a', data)).toBe(30); expect(agent.keep('b', data)).toBe(0);
+    expect(agent.remember('a', { fresh: true, put: [old], gone: [] })).toBe(1);
+    expect(readParcel(JSON.stringify({ put: [old], gone: [] }))).toEqual({ fresh: false, put: [old], gone: [] });
+    for (const bad of ['{', '{}', JSON.stringify({ put: [{ ...old, time: null }], gone: [] }), JSON.stringify({ put: [{ ...old, kind: 'cizí' }], gone: [] })]) expect(readParcel(bad)).toBeNull();
+  });
+  it('den začíná místní půlnocí', () => {
+    expect(localDay('2026-01-06', 'Europe/Prague')).toBe(Date.UTC(2026, 0, 5, 23) / 1000);
+    expect(localDay('2026-07-06', 'Europe/Prague')).toBe(Date.UTC(2026, 6, 5, 22) / 1000);
+    expect(localDay('včera', 'Europe/Prague')).toBeUndefined();
   });
 });
 
