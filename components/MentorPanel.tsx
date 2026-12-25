@@ -80,6 +80,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
               <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
           ))}
           <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
+          <Vault vault={mentor.vault} />
           {!answers.length && <p>Zatím nic. Odpověz mi na kartu u vstupu nebo u levelu.</p>}
           {[...answers].reverse().map(answer => (
             <div key={answer.id} className="mentor-memory">
@@ -121,6 +122,17 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
       </footer>
     </section>
   );
+}
+
+const VAULT_TEXT = { none: 'Zápis za chvíli začne.', ask: 'Prohlížeč chce zápis znovu povolit.', writing: 'Zapisuju…', saved: 'Poznámky jsou aktuální.', error: 'Zápis se nepovedl. V účtu je všechno uložené, zkusím to znovu po další zprávě.' };
+/** Poznámky do složky v počítači, kterou čte Obsidian. */
+function Vault({ vault }: { vault: MentorApi['vault'] }) {
+  return <div className="mentor-vault"><h4>Poznámky pro Obsidian</h4>
+    {!vault.supported ? <p className="mentor-dim">Zápis do složky jde jen v Chromu nebo Edgi na počítači.</p>
+      : !vault.name ? <p className="mentor-dim">Vyber složku a já do ní budu psát všechno, co spolu řešíme.</p>
+      : <p className={vault.state === 'error' ? 'mentor-alert' : 'mentor-dim'} role="status">Složka {vault.name}. {VAULT_TEXT[vault.state]}</p>}
+    {vault.supported && <div className="note-quick">{vault.name && vault.state === 'ask' && <button type="button" onClick={() => void vault.allow()}>Povolit zápis</button>}<button type="button" onClick={() => void vault.choose()}>{vault.name ? 'Změnit složku' : 'Vybrat složku'}</button></div>}
+  </div>;
 }
 
 /** Seděl mentorův pohled? Oprava jde rovnou do rozhovoru. */
