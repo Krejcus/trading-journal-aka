@@ -1,8 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { EquityPoint } from '../types';
-import { pointAt, slopes, swings, valueAt } from '../lib/equityDepth';
-import type { EquityLook } from '../services/widgets3dLook';
-import { LOOKS, MOTION_MS } from './equityLooks';
+import { pointAt, swings, valueAt } from '../lib/equityDepth';
+import { drawEquityLine, MOTION_MS } from './equityLine';
 
 export type EquityDepthPoint = Pick<EquityPoint, 'equity' | 'date'> & Partial<EquityPoint> & { name: string | number; initial: number };
 
@@ -12,7 +11,6 @@ interface EquityDepthChartProps {
   ticks: number[];
   formatTick: (value: number) => string;
   dark: boolean;
-  look: EquityLook;
   showDisciplined: boolean;
   showFloor: boolean;
   /** Nájezd začne, až je dashboard usazený. */
@@ -22,10 +20,10 @@ interface EquityDepthChartProps {
 }
 
 const COLORS = {
-  dark: { up: [16, 185, 129], down: [244, 63, 94], label: '#94a3b8', line: '148,163,184', ink: '#ffffff', card: [10, 15, 29] },
-  light: { up: [15, 166, 116], down: [232, 57, 90], label: '#64748b', line: '100,116,139', ink: '#0f172a', card: [255, 255, 255] },
+  dark: { up: [16, 185, 129], down: [244, 63, 94], label: '#94a3b8', line: '148,163,184', ink: '#ffffff' },
+  light: { up: [15, 166, 116], down: [232, 57, 90], label: '#64748b', line: '100,116,139', ink: '#0f172a' },
 } as const;
-const LEFT = 48, RIGHT = 16;
+const LEFT = 48, RIGHT = 16, BOTTOM = 44;
 /** Vytvarování: každé místo křivky dojede za BEND_MS, pravý konec začne o SWEEP_MS později. */
 const BEND_MS = 850, SWEEP_MS = 550, SHAPE_MS = BEND_MS + SWEEP_MS;
 /** Obrat menší než tenhle podíl rozsahu grafu barvu nemění, jinak by dlouhé období blikalo po obchodech. */
@@ -38,7 +36,7 @@ const settle = (t: number) => 1 + 1.7 * Math.pow(t - 1, 3) + 0.7 * Math.pow(t - 
 
 /**
  * Equity křivka, pohled zepředu; prochází každým obchodem, zelená, když roste, červená, když klesá.
- * Vytvaruje se z rovné čáry a při změně dat se přelije z předchozího tvaru. Podobu kreslí `equityLooks.ts`.
+ * Vytvaruje se z rovné čáry a při změně dat se přelije z předchozího tvaru. Linku kreslí `equityLine.ts`.
  * Obyčejné 2D plátno bez WebGL; kreslí se jen při pohybu, v klidu nic.
  */
 export default function EquityDepthChart(props: EquityDepthChartProps) {
@@ -47,7 +45,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
   const latest = useRef(props);
   latest.current = props;
   const state = useRef({ w: 0, h: 0, raf: 0, start: 0, hover: null as number | null, press: null as { x: number; y: number } | null, revealed: false, shown: null as Shape | null, from: null as Shape | null, mouse: { x: 0, y: 0 }, aim: { x: 0, y: 0 } });
-  const engine = useRef<{ wake: () => void; reveal: (fresh?: boolean) => void } | null>(null);
+  const engine = useRef<{ wake: () => void; reveal: () => void } | null>(null);
 
   useEffect(() => {
     const host = hostRef.current!, canvas = canvasRef.current!, s = state.current;
@@ -58,7 +56,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const draw = (now: number): boolean => {
-      const { data, baseline, ticks, formatTick, dark, look, showDisciplined, showFloor, ready } = latest.current;
+      const { data, baseline, ticks, formatTick, dark, showDisciplined, showFloor, ready } = latest.current;
       const { w, h } = s, C = dark ? COLORS.dark : COLORS.light, dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
@@ -68,7 +66,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       // Popisky osy nemusí obejmout celá data, křivka se ale nesmí uříznout.
       let lo = ticks[0], hi = ticks[ticks.length - 1];
       for (const point of data) for (const v of [point.equity, showDisciplined ? point.validEquity : undefined, showFloor ? point.propDrawdownFloor : undefined]) if (v !== undefined && Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      const BOTTOM = Math.min(LOOKS[look].bottom, h * 0.27), top = 24, left = LEFT, width = w - LEFT - RIGHT, height = h - top - BOTTOM, floor = h - BOTTOM, step = width / Math.max(1, n - 1);
+      const top = 24, left = LEFT, width = w - LEFT - RIGHT, height = h - top - BOTTOM, floor = h - BOTTOM, step = width / Math.max(1, n - 1);
       const X = (i: number) => left + i * step, Y = (v: number) => top + ((hi - v) / (hi - lo)) * height;
 
       // osa
@@ -96,13 +94,8 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       const fall = falls.map((to, i) => { if (!from || arrived[i] >= 1) return to; const was = valueAt(from.x, from.fall, xs[i]); return was + (to - was) * arrived[i]; });
       s.shown = { x: xs, y: ys, fall };
 
-      const slope = slopes(xs, ys), last = n - 1;
-      const yAt = (x: number) => {
-        const at = Math.max(0, Math.min(last, (x - left) / step)), i = Math.min(last - 1, Math.floor(at)), t = at - i, u = 1 - t;
-        return u * u * (1 + 2 * t) * ys[i] + t * t * (3 - 2 * t) * ys[i + 1] + t * u * step * (u * slope[i] - t * slope[i + 1]);
-      };
-      const fallAt = (x: number) => fall[Math.max(1, Math.min(last, Math.ceil((x - left) / step)))];
-      LOOKS[look].draw({ ctx, soft: softCtx, w, h, left, width, top, floor, zero, xs, ys, fall, dark, up: C.up, down: C.down, card: C.card, time, first: !from, mouse: s.mouse, yAt, fallAt });
+      const fallAt = (x: number) => fall[Math.max(1, Math.min(n - 1, Math.ceil((x - left) / step)))];
+      drawEquityLine({ ctx, soft: softCtx, w, h, left, width, xs, ys, fall, dark, up: C.up, down: C.down, time, first: !from, mouse: s.mouse, fallAt });
 
       // schodové čáry přes graf: disciplinovaná křivka a drawdown limit
       const stairs = (value: (point: EquityDepthPoint) => number | undefined, color: string, line: number, dash: number[]) => {
@@ -130,7 +123,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       if (draw(now) || busy) wake();
     };
     const wake = () => { if (!s.raf) s.raf = requestAnimationFrame(loop); };
-    engine.current = { wake, reveal: fresh => { if (fresh) s.revealed = false; if (latest.current.ready && s.start) s.from = s.revealed ? s.shown : null; s.revealed ||= latest.current.ready; s.start = performance.now(); wake(); } };
+    engine.current = { wake, reveal: () => { if (latest.current.ready && s.start) s.from = s.revealed ? s.shown : null; s.revealed ||= latest.current.ready; s.start = performance.now(); wake(); } };
 
     const resize = () => {
       s.w = host.clientWidth; s.h = host.clientHeight; const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -141,13 +134,10 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     return () => { cancelAnimationFrame(s.raf); s.raf = 0; observer.disconnect(); engine.current = null; };
   }, []);
 
-  const { data, dark, look, ready, baseline, ticks, showDisciplined, showFloor } = props;
+  const { data, dark, ready, baseline, ticks, showDisciplined, showFloor } = props;
   const signature = `${data.length}|${data[1]?.date ?? ''}|${data[data.length - 1]?.date ?? ''}|${baseline}`;
   useEffect(() => { state.current.hover = null; latest.current.onHover(null); engine.current?.reveal(); }, [signature, ready]);
   useEffect(() => { engine.current?.wake(); }, [data, dark, ticks, showDisciplined, showFloor]);
-
-  const shownLook = useRef(look);
-  useEffect(() => { if (shownLook.current !== look) { shownLook.current = look; engine.current?.reveal(true); } }, [look]);
 
   const locate = (event: React.PointerEvent) => {
     const box = hostRef.current!.getBoundingClientRect(), s = state.current, scale = box.width / (s.w || 1) || 1;
@@ -155,7 +145,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
   };
   const show = (next: number | null, event?: React.PointerEvent) => { state.current.hover = next; props.onHover(next === null ? null : data[next], event); engine.current?.wake(); };
   const follow = (event: React.PointerEvent) => {
-    if (event.pointerType !== 'mouse' || look !== 'float') return;
+    if (event.pointerType !== 'mouse') return;
     const box = hostRef.current!.getBoundingClientRect(); state.current.aim = { x: ((event.clientX - box.left) / box.width) * 2 - 1, y: ((event.clientY - box.top) / box.height) * 2 - 1 };
   };
   const leave = () => { state.current.press = null; state.current.aim = { x: 0, y: 0 }; show(null); };

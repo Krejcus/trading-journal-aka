@@ -42,9 +42,3 @@ export function readView<T extends Record<string, number>>(name: string, home: T
 export function saveView(name: string, view: Record<string, number>): void {
   try { window.localStorage.setItem(`${KEY}.${name}`, JSON.stringify(view)); } catch { /* jen do zavření stránky */ }
 }
-
-/** Návrhy podoby equity křivky (`components/equityLooks.ts`). Po Filipově výběru zůstane jen jeden. */
-export type EquityLook = 'filament' | 'mirror' | 'veil' | 'groove' | 'float' | 'dust';
-let equityLook: EquityLook = 'filament';
-export function setEquityLook(next: EquityLook): void { equityLook = next; listeners.forEach(listener => listener()); }
-export const useEquityLook = (): EquityLook => useSyncExternalStore(subscribe, () => equityLook, () => 'filament');

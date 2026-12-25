@@ -86,9 +86,10 @@ ne úkoly.
 
 - Filip vybral kalendář „Vznášení“. Křivky Reliéf, Stuha, Blok, Vrstvy i Trubka padly (stín vzadu, moc obyčejné);
   neprošly ani Tekuté sklo, Kov, Perly, Krystal, Potrubí a oblá linka se stínem. Přelévání mezi obdobími se mu líbí a
-  zůstává. Teď vybírá ze šesti podob kreslených od nuly (`components/equityLooks.ts`, `EquityLook`): Světlo, Odraz,
-  Závoj, Rytina, Hloubka, Prach; po výběru ostatní smazat. Zelená roste, červená klesá, obrat pod 4 % rozsahu
-  barvu nemění (`swings` v `lib/equityDepth.ts`), jinak je rok pruhovaný. Natáčí se jen kalendář.
+  zůstává. Ze šesti podob od nuly vybral Závoj bez svislých čar a s 3D efekty (`components/equityLine.ts`): ostrá tenká
+  linka, za ní nasvícený bok ubíhající do středu widgetu, měkký stín; myš naklání hloubku, stín i světlo a po odjetí
+  se vše vrátí. Zelená roste, červená klesá, obrat pod 4 % rozsahu barvu nemění (`swings` v `lib/equityDepth.ts`),
+  jinak je rok pruhovaný. Natáčení, které zůstává, má jen kalendář.
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
   blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
 - Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se

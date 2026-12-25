@@ -13,16 +13,6 @@ export const valueAt = (xs: number[], ys: number[], at: number): number => {
   return ys[lo] + ((at - xs[lo]) / (xs[hi] - xs[lo])) * (ys[hi] - ys[lo]);
 };
 
-/** Sklony hladké křivky, která projde každým bodem a nikde ho nepřestřelí: na vrcholu a dně je sklon nulový. */
-export const slopes = (xs: number[], ys: number[]): number[] => {
-  const rise = xs.slice(1).map((x, i) => (ys[i + 1] - ys[i]) / (x - xs[i]));
-  return xs.map((_, i) => {
-    const before = rise[i - 1], after = rise[i];
-    if (before === undefined || after === undefined) return before ?? after ?? 0;
-    return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
-  });
-};
-
 /** Směr úseků podle větších pohybů: 1 = klesá, 0 = roste. Obrat menší než `turn` směr nemění; index i patří úseku končícímu v bodě i. */
 export const swings = (values: number[], turn: number): number[] => {
   const falls = values.map(() => 0); let hi = 0, lo = 0, from = 0, falling: boolean | null = null;
