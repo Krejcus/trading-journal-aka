@@ -87,6 +87,10 @@ ne úkoly.
   vysvětlení by z účtu začala mizet. Strop je 2 000. Je to jen rezerva: rozhovor,
   pravidla i odpovědi dál leží v `runtimeState.mentor` jednoho backtestu a jeho
   smazáním se ztratí. Vlastní uložení paměti a výběr vzpomínek pro model se navrhuje.
+- `services/mentorMemory.ts`: vzpomínky v jednom tvaru, hledání a výběr k situaci.
+  Čistý kód, appka ho zatím nevolá. `visibleMemories` je jediná brána: co vzniklo nad
+  dobou za kurzorem (i po přetočení), mentor nedostane, jinak by prozradil trh. Projdou
+  jen pravidla a Filipova vysvětlení z období víc než 30 dní po kurzoru, bez cen a data.
 
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
