@@ -79,6 +79,8 @@ async function openProtected(t: T, tag = 'b1', quantity = 1): Promise<string> {
   await flush();
   t.server.fill(ack.entryBrokerOrderId, 7000);
   await sleep(90);
+  // Kontrola noh běží na časovačích, na vytíženém stroji 90 ms nestačí. Hotová je chráněným stavem nebo incidentem.
+  for (let i = 0; i < 100 && t.broker.bracketState(t.account(), ack.entryBrokerOrderId).state !== 'protected' && !t.kinds().length; i += 1) await sleep(10);
   return ack.entryBrokerOrderId;
 }
 
