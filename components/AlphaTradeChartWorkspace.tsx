@@ -9,6 +9,7 @@ import { ReplayPrism, ReplayStrip } from './ReplayGlassSurfaces';
 import type { ReadMentorChart } from '../services/replaySight';
 import { ReplayAstraOverlay } from './ReplayAstraOverlay';
 import { ReplayStudyInk } from './ReplayStudyInk';
+import { setNewMentor, useNewMentor } from '../services/mentorLook';
 import type { Anchor as ReplayAnchor } from '../services/replayMentor';
 import { flashReplayPoint } from '../services/replayPointer';
 import { timeframeBucketStart } from '../services/marketDataCalculations';
@@ -194,6 +195,8 @@ const REPLAY_TOOLBAR_POSITION_KEY = 'alphatrade.chart-replay-toolbar-position.v1
 /** Plovoucí lišta kreslení (8 px okraj + 44 px + 8 px) — panel přehrávání ji
  *  nemá zakrývat a legenda levého panelu začíná až za ní. */
 const REPLAY_TOOLBAR_MIN_LEFT = 60;
+/** Jen replay s novým mentorem; LIVE ani deník jeho kód nestahují. */
+const MentorInk = React.lazy(() => import('./MentorInk').then(module => ({ default: module.MentorInk })));
 /** Nový vzhled replaye: výška, kterou nad grafem zabírá plovoucí horní lišta. */
 const REPLAY_FULL_TOP = 50;
 const DRAWING_RAIL_COLLAPSED_KEY = 'alphatrade:chart-drawing-rail-collapsed';
@@ -243,6 +246,10 @@ export interface BacktestChartSessionBridge {
   astraInk?: {symbol:string; tools:import('./ReplayAstraChart').DrawingController};
   mentorInk?: import('../services/replayStudy').StudyInk;
   mentorMinuteClosed?: (time: number) => void;
+  /** Nový mentor: kresby a karta v aktivním panelu. */
+  guide?: import('../hooks/useMentor').MentorApi;
+  /** Sem workspace dá funkci, kterou smí mentor jednorázově zastavit přehrávání. */
+  pauseReplay?: React.MutableRefObject<(() => void) | null>;
   pickDecision?: (point:import('../services/replayMentor').Anchor) => void;
   decisionFocus?: React.MutableRefObject<((seconds: number, anchor?: ReplayAnchor) => void) | null>;
   id: string;
@@ -1287,6 +1294,8 @@ const AlphaTradeWorkspacePanel: React.FC<WorkspacePanelProps> = ({ instance, upd
           <ReplayAstraOverlay api={chartApi} frame={config.timeframe} tools={backtestSession.astraInk.tools} dark={context.isDark} />}
         {chartApi && backtestSession?.mentorInk && config.root === backtestSession.mentorInk.anchor.symbol &&
           <ReplayStudyInk api={chartApi} frame={config.timeframe} ink={backtestSession.mentorInk} dark={context.isDark} />}
+        {chartApi && backtestSession?.guide && isActive && config.root === backtestSession.executionInstrument &&
+          <React.Suspense fallback={null}><MentorInk api={chartApi} frame={config.timeframe} mentor={backtestSession.guide} dark={context.isDark} left={atLeftEdge ? REPLAY_TOOLBAR_MIN_LEFT : 0} top={atTopEdge ? REPLAY_FULL_TOP : 0} /></React.Suspense>}
         {backtestSession?.pickDecision && chartApi && (
           <div className="absolute inset-0 z-[730] cursor-crosshair touch-none bg-blue-500/[0.03]"
             data-snapshot-hide onPointerDown={event=>event.stopPropagation()}
@@ -1546,6 +1555,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
   const replayGlass = Boolean(glassActive && backtestSession && !embedded);
   // Nový vzhled replaye (přepínač v menu Workspace, výchozí vypnuto). Jen zobrazení.
   const fullLookWanted = useReplayFullLook();
+  const newMentorWanted = useNewMentor();
   const wideRow = useReplayWideRow();
   const replayFull = replayGlass && fullLookWanted;
   const oneRow = replayFull && wideRow;
@@ -2466,6 +2476,12 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
     if(anchor && area && control.chartApi) clearMentorMarker.current=flashReplayPoint(area,control.chartApi,bucket,anchor.price);
     setStatus(`Graf na ${goToTimeLabel(unixSeconds, chartTimeZone)}`);
   }, [activePanelId, chartTimeZone, isDark]);
+  const pauseReplay = backtestSession?.pauseReplay;
+  useLayoutEffect(() => {
+    if (!pauseReplay) return;
+    pauseReplay.current = () => setReplay(value => value.playing ? { ...value, playing: false } : value);
+    return () => { pauseReplay.current = null; };
+  }, [pauseReplay, setReplay]);
   const mentorChart = backtestSession?.mentorChart;
   useLayoutEffect(() => {
     if (!mentorChart) return;
@@ -3694,6 +3710,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           workspace={{
             onSave: saveWorkspace, onLoad: loadWorkspace, onReset: resetWorkspace, onExport: exportWorkspace, onImport: () => fileInputRef.current?.click(),
             onRecover: recoverWorkspace, onAdoptStyle: adoptJournalStyle, onOldLook: () => setReplayFullLook(false),
+            newMentor: backtestSession?.mentor ? { on: newMentorWanted, onChange: setNewMentor } : undefined,
           }}
           lens={lens}
           onLens={() => setLens(on => !on)}
@@ -3846,6 +3863,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           onRecover={recoverWorkspace}
           onAdoptJournalStyle={backtestSession ? adoptJournalStyle : undefined}
           fullLook={replayGlass ? fullLookWanted : undefined}
+          newMentor={replayFull && backtestSession?.mentor ? newMentorWanted : undefined}
+          onNewMentorChange={setNewMentor}
           onFullLookChange={setReplayFullLook}
         />
         <span className={topDivider} />

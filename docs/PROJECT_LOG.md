@@ -82,6 +82,131 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Mentor rozsvítí čáru, která v grafu už je
+
+- Filip nechce druhou rovnou čáru přes deviaci. Graf nabízí nakreslené tvary (`services/chartPaintedShapes.ts`: levely, VWAP a pásma, FVG, zlomy, Filipovy vodorovné čáry), `MentorInk` značku spáruje (pásmo podle jména, ostatní podle ceny a času) a rozsvítí ji v její barvě.
+- Když taková čára v grafu není (vypnutý indikátor, vybraný level), kreslí mentor vlastní jako dřív. Jen zobrazení, z tvarů se nic nepočítá.
+
+### 2026-12-25 — Claude · Mentorova ukázka vstupu s boxem
+
+- `sim.trade` od modelu (strana, vstup, SL, TP, swing a svíčka zlomu). FVG, zlom a svíčku, která limit vezme, ověří `simTrade` z nakreslených svíček. Co v nich není, se nenakreslí, nevzatý limit nemá box.
+- Vstup po průrazu (velké tělo za level, návrat bez close zpět, zlom, limit na hraně 1m FVG, SL za swingem, TP další pásmo) Filip potvrdil, model ho má jako výchozí, potvrzená pravidla mají přednost.
+- Nová kresba si řekne o přepočet cenového měřítka, dřív mohla skončit mimo obraz.
+- Skutečný ChatGPT s `trade` nevyzkoušen, jen předepsané odpovědi. Hlídač (`mentorFacts`) se neměnil.
+
+### 2026-12-24 — Claude · Hlídač zná Filipův skutečný vstup, mentor kreslí modelové svíčky
+
+- Podklad: 125 Filipových limitů přehraných nad 1m svíčkami. U 64 byl při zadání jen jeden zlom struktury, 101 mělo SL do 1,5 bodu za 1m swingem, 106 mířilo na 1m FVG. Kód čekal dva zlomy a SL za celým extrémem, proto dobré vstupy hlásil jako „bez setupu“.
+- `mentorFacts`: po odrazu od pásma nebo levelu stačí první zlom (`trendReady`), bez odrazu dva. FVG a vstupy jen na 1m. SL se měří proti nejbližšímu swingu za vstupem a za FVG (`swingBehind`).
+- Kontrola na stejných 125 limitech: za Filipův vstup uzná 75 místo 28. Zbytek nejsou chyby samy o sobě, mentor se u nich ptá.
+- Otázka na pomstu po ztrátě se neklade, když vstup sedí na model. Vstup se spojí s hlídaným pásmem (`watch`, `level`).
+- Mentor umí ukázku vlastních svíček: odpověď `sim` → `InkMark` `sim`. Zadání je v podkladech (`simulace`), protože otázka má strop 3 000 znaků. Poslední ukázka jde zpět jako `lastSim` a uloží se k pravidlu.
+- Rozhovor je v účtu jako jeden záznam `chat` v `runtimeState.mentor` (posledních 200 zpráv). Starší se doplní při otevření v prohlížeči, kde vznikl. Bez migrace.
+- Falešné „Přetočil jsi zpět“ po zastavení: stav session byl ještě pozadu a hlásil přehrávání. Opraveno v `useMentor`. Jedna svíčka zpět se za přetočení nepočítá, víc kroků za sebou ano.
+
+### 2026-12-24 — Claude · Začátek okna jako rozhovor nad šipkami
+
+- `visibleDrawings` ořezává body kreseb za kurzorem, takže mentor neviděl šipky do budoucna. `services/mentorPlan.ts` je čte zvlášť: jsou to Filipova očekávání, ne data trhu. Svíčky se dál řežou v `chatContext`.
+- S připojeným ChatGPT nahradil přípravný formulář rozhovor (`trigger: 'plan'`). Mentor si kresby přečte sám po 4 s klidu, popíše plán, zeptá se a navrhne, co hlídat. Platí až po „Ano, hlídej to“. Formulář zůstal pod „Vyplnit ručně“ a bez připojení.
+- Filipův model: dotyk pásma VWAP nestačí, vstup je až po změně struktury (krátká vodorovná čárka u šipky). Víc šipek jsou varianty podle toho, kam cena půjde dřív. Hlídané pásmo (`MentorWatch.band`) hlásí dotyk a potom zlom.
+- Tvar plánu bez cen se ukládá k přípravě (`plans`) a posílá se u dalších příprav. Bez migrace.
+
+### 2026-12-24 — Claude · Připojení Astry i přes zablokované okno
+
+- Filipův prohlížeč `window.open` zablokoval i po povolení. `openMac` má volitelný `blocked(url)`: místo chyby panel ukáže odkaz `rel="opener"` a okno se ohlásí samo. Původ (4721), protokol i potvrzení v místním okně zůstávají stejné.
+
+### 2026-12-23 — Claude · Malá místní Astra bez soukromého archivu
+
+- Na Filipově Macu chybí `mentor-runtime-v28` i `mentor-lab-v27`, takže `Spustit-Replay-Mentora.command` nešel spustit. `bash replay28/spojka/build.sh` sestaví do `~/AlphaTrade-Astra` stejný místní server (port 4721) a malou stránku jen pro přihlášení k ChatGPT a povolení karty. Stačí Node 22.13+.
+- Neumí přenos starých replayů ani zálohu (`--vault`). Data původní v27/v28 v prohlížeči na portu 4721 nechává být. Web se nemění.
+- Ověřeno v Chromiu se zástupnou webovou kartou a odpovědí. Skutečné přihlášení ke ChatGPT neověřeno.
+
+### 2026-12-23 — Claude: s novým mentorem jde mluvit přímo v replayi
+
+- Podnět: Filip nechce mentora učit přes vývojové vlákno, chce mu věci vysvětlovat rovnou v replayi.
+- Model jde přes stávající Astru na Macu (v28, port 4721, ChatGPT z předplatného) a `askChatGPT` v režimu `chat`. Na Macu se nic
+  neinstaluje. Bez připojení mentor funguje jako dřív a zprávy si jen zapíše. Claude zatím napojený není.
+- `services/mentorChat.ts`: podklady (svíčky 1m/5m/15m, fakta, pásma VWAP, příkazy, kresby, příprava, posledních 16 replik, pravidla),
+  vše znovu uříznuté na `facts.time`, a čtení odpovědi. Značka mimo odkryté svíčky se zahodí.
+- Pravidlo z rozhovoru je návrh. Platí až po potvrzení, záznam `rule` v `runtimeState.mentor` (účet, všechny backtesty).
+- K pravidlu se ukládá příklad (Filipovy kresby a trh ve chvíli vysvětlení) a u 12 nejnovějších jde i modelu. „Co vidíš ty?“ nechá
+  mentora nakreslit vlastní pohled, verdikt sedí/nesedí se počítá (záznam `view`). Samotný rozhovor je jen v prohlížeči.
+- Mentor se modelu ptá po zprávě, po odpovědi na kartu a u každého vstupu. U událostí trhu jen s aspoň jedním pravidlem
+  a nejvýš jednou za 20 s. Model nic neovládá, neumí zadat příkaz ani hýbat replayem.
+- QA: `/tests/qa/mentor.html?ai=1` má předepsané odpovědi. Se skutečným modelem to v cloudu vyzkoušet nešlo.
+
+### 2026-12-23 — Claude: mentor zná model po trendu a deviace VWAP
+
+- Podnět: první Filipova session. Mentor označil jeho platný long za obchod „proti deviaci Asie high“. „Deviace“ jsou pro
+  Filipa pásma VWAP (±1σ, ±2σ), ne vybrání levelu. V textech mentora se proto vybrání levelu jmenuje „sebrání“.
+- `mentorFacts`: `bands` (stejný výpočet jako čáry v grafu, od 18:00 NY, bez objemu nebo začátku dne prázdné), `trend`
+  (zlomy struktury stejným směrem za sebou, 1m FVG posledního zlomu, odraz od pásma) a `broken` u setupu.
+- Model po trendu: aspoň 2 zlomy (CHoCH se počítá jako první), limit v 1m FVG, SL za FVG, TP na deviaci. Odraz od pásma je
+  jen plus. Mentor ho sám nakreslí jednou za zlom, ale replay kvůli němu nezastaví.
+- Průraz: 10 uzavřených 1m svíček za levelem bez návratu. Práh je volba Claude, Filip ho nepotvrdil.
+- Den, ve kterém má Filip obchod v jiném backtestu, se bere jako známý: mentor to řekne a záznamy dostanou `replayed`.
+  Den jen prohlédnutý bez obchodu takhle poznat nejde.
+- Skutečné svíčky ani Filipovy obchody do testů nepatří, repozitář je veřejný. Testy mají vymyšlený den.
+
+### 2026-12-23 — Claude: nový mentor jde zapnout i v novém vzhledu
+
+- Přepínač „Nový mentor“ byl jen v menu původní lišty, kterou nový vzhled v širokém okně nahrazuje, takže na live nešel
+  zapnout. Teď je v menu Workspace nové lišty (`ReplayTopBar`) a jako tlačítko nad původní Astrou v pravém panelu.
+- QA stránka mentora otevře vypnutý stav přes `?off=1`; zapnutí vždy zkoušet odtud, ne s předem zapnutým mentorem.
+
+### 2026-12-23 — Claude: mentor pozná přetočení replaye
+
+- Filip si často neuvědomí, že graf přetočil zpět. Když je kurzor pod `maxRevealedTime`, graf i panel ukazují, do kdy
+  úsek zná, a karta vstupu říká, že se obchod nepočítá. Výsledky levelů, důvodů i odpovědí takový obchod vynechají.
+- Přetočení je záznam `rewind` v `runtimeState.mentor` (víc kroků zpět za sebou = jedno), Paměť ukazuje jejich počet
+  a počet vyřazených obchodů. Session bez `maxRevealedTime` se neoznačí, tam to nejde zjistit.
+- Mentor dostává krok replaye až po kontrole v `handleReplayChange`, odmítnutý návrat proto není přetočení.
+
+### 2026-12-23 — Claude: trénink mentora (příprava session, výsledky důvodů, tip mentora)
+
+- Filip chce mentora vytrénovat: na začátku session řekne, na co a proč kouká, časem má ukazovat a oponovat mentor.
+- `components/MentorPrep.tsx`: před otevřením okna mentor zastaví replay a zeptá se na směr, levely (známé i nakreslená
+  vodorovná čára) a důvod. Označené levely čte `readMentorFacts` jako ostatní; vlastní hladina platí až od svíčky po označení.
+- `services/mentorTraining.ts`: záznamy jsou v `runtimeState.mentor`, takže se ukládají do účtu s backtestem **bez migrace**.
+  Zkušenost z ostatních backtestů čte `services/mentorHistory.ts` (jen čtení). Návrat replaye maže rozhodnutí za cílem,
+  vysvětlení nechává. Znovu přehraný den a úprava přípravy po víc než 15 minutách trhu se do učení nepočítají.
+- Od 15 příprav stejného okna mentor tipuje levely. Tip vznikne při uložení a ukáže se až potom, aby Filipovu volbu
+  neovlivnil a shoda šla měřit. Je to četnost voleb, ne porozumění. U vstupu oponuje, když jde proti přípravě, nebo když
+  level po aspoň 10 obchodech prodělává. AI model zatím chybí.
+
+### 2026-12-23 — Claude: mentor zná vstup limitem na hranu 1m FVG, scénář svíčkami nebo šipkou
+
+- Filip: mentor se ptal, proč nečeká na FVG, i když dával limit na hranu FVG, kterou právě tvořila svíčka. Mentor znal
+  jen uzavřené 5m/15m FVG. Všech 154 jeho replay vstupů s rozpoznaným `fvg_edge` je přitom na bližší hraně **1m** FVG.
+- `entryGap` (`services/mentorFacts.ts`) páruje cenu vstupu s FVG 1m/5m/15m. Limit na hraně plní poslední krok setupu.
+  FVG, jejíž třetí svíčka ještě běží, uzná jen čekajícímu limitu aspoň 1 bod od trhu; vstup za trh je dál honění ceny.
+  Do faktů trhu se 1m FVG počítá jen z pohybu od extrému po zlom struktury.
+- Scénář u levelu kreslí svíčky v barvách grafu za tečkovanou čárou „scénář, ne data“, nebo jen šipku
+  (panel mentora → Scénář šipkou). Svíčky mají pořadí (`slot`) místo času, takže sedí i na 5m.
+- Filipova volba: písmo jako appka (Inter), rovné čáry a ostré šipky. Zlom struktury je čára od swingu ke svíčce, která
+  ho prorazila (CHoCH/BoS podle `calculateMarketStructure`), ve scénáři i u skutečného setupu. Svíčky scénáře mají
+  průsvitné tělo s plným obrysem, aby se nepletly s daty.
+
+### 2026-12-23 — Claude: nový mentor ve skutečném replayi (za přepínačem, výchozí vypnuto)
+
+- **Workspace → Nový mentor** (`services/mentorLook.ts`), jen s novým vzhledem replaye a od 1024 px. Vypnutý nechává
+  původní Astru beze změny. Žádný model ani síť: všechno, co mentor říká, spočítá kód. Volné otázky proto zatím neumí,
+  poznámku jen zapíše.
+- `services/mentorFacts.ts` = fakta trhu do kurzoru: levely (Asie 1–9 Praha, Londýn 9:00 až otevření NY, PDH/PDL od 18:00 NY),
+  deviace, close zpět, změna struktury, FVG 5m/15m a návrat. Okno NY je v newyorském čase. **Struktura je tatáž
+  `calculateMarketStructure`, kterou kreslí graf**, vlastní pravidlo pro swing dávalo jiné zlomy než graf. Neúplná data
+  = level se neuvede. Test useká data v kurzoru a chce totožný výsledek (žádná budoucnost).
+- `services/mentorTalk.ts` skládá kartu u vstupu, scénář u levelu a hlášky. `services/mentorJournal.ts` je deník kroků
+  (IndexedDB, klíč uživatel + session, jen přidávání) a paměť odpovědí. Stejná otázka podruhé cituje minulou odpověď
+  a výsledky obchodů s tím důvodem. Kroky za kurzorem se po návratu replaye neukazují.
+- Při přehrávání mentor čte svíčky jen do `cursor - 60`, poslední se teprve kreslí. Krok bere z `handleReplayChange`,
+  protože `run` se za přehrávání překresluje jen dvakrát za sekundu.
+- Mentor nemění objednávky. Smí zastavit přehrávání (jde vypnout) a odpověď u vstupu uloží jako běžnou poznámku vstupu;
+  původní okno s dotazem na vstup je proto s ním vypnuté. LIVE ani kopírka beze změny, kreslení se stahuje až v replayi.
+- Zkouška bez účtu: `npx vite --config tests/qa/mentor.config.mjs` → `/tests/qa/mentor.html?at=8:55&theme=light`.
+  Produkční build bez GPU, přehrávání 5×: původní 54, nový 51 snímků/s. 3 selhání testů Rithmic v cloudu jsou stejná
+  jako na `main` (chybí zsh, root). Na Macu ani iPhonu nezkoušeno.
+
 ### 2026-12-23 — Claude: replay po delším přehrávání zpomaloval (únik paměti), Ukončit ve světlém režimu
 
 - **Příčina:** `control.ready` v `AlphaTradeWorkspacePanel` vznikalo uvnitř komponenty, takže drželo celé její vykreslení.

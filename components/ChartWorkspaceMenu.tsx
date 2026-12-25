@@ -1,12 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Download, FolderOpen, History, Maximize2, Paintbrush, RotateCcw, Save, Upload } from 'lucide-react';
+import { ChevronDown, Download, FolderOpen, History, Maximize2, Paintbrush, RotateCcw, Save, Sparkles, Upload } from 'lucide-react';
 import { useKeepInViewport } from '../hooks/useKeepInViewport';
 
 /**
  * Menu „Workspace“ v horní liště fullscreen grafu — jako u TradingView je
  * správa rozložení v jednom menu místo šesti tlačítek, aby se lišta vešla.
  */
-export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, onLoad, onReset, onExport, onImport, onRecover, onAdoptJournalStyle, fullLook, onFullLookChange }: {
+export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, onLoad, onReset, onExport, onImport, onRecover, onAdoptJournalStyle, fullLook, onFullLookChange, newMentor, onNewMentorChange }: {
   isDark: boolean;
   buttonClassName: string;
   onSave: () => void;
@@ -20,6 +20,9 @@ export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, on
   /** Jen replay: přepínač nového vzhledu (undefined = nenabízet). */
   fullLook?: boolean;
   onFullLookChange?: (next: boolean) => void;
+  /** Jen replay v novém vzhledu: nový mentor místo původní Astry (undefined = nenabízet). */
+  newMentor?: boolean;
+  onNewMentorChange?: (next: boolean) => void;
 }) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -97,6 +100,11 @@ export default function ChartWorkspaceMenu({ isDark, buttonClassName, onSave, on
               <button type="button" role="menuitemcheckbox" aria-checked={fullLook} className={item} onClick={run(() => onFullLookChange(!fullLook))}>
                 <Maximize2 size={14} /> Nový vzhled replaye<span className={hint}>{fullLook ? 'Zapnuto' : 'Vypnuto'}</span>
               </button>
+              {newMentor !== undefined && onNewMentorChange && (
+                <button type="button" role="menuitemcheckbox" aria-checked={newMentor} className={item} onClick={run(() => onNewMentorChange(!newMentor))}>
+                  <Sparkles size={14} /> Nový mentor<span className={hint}>{newMentor ? 'Zapnuto' : 'Vypnuto'}</span>
+                </button>
+              )}
             </>
           )}
         </div>

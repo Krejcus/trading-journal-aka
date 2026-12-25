@@ -208,7 +208,7 @@ export interface ReplayTopBarProps {
   indicators: { controller: IndicatorController; count: number; custom: WorkspaceIndicatorControls; templates: WorkspaceIndicatorTemplateControls } | null;
   history: { undo: () => void; redo: () => void; canUndo: boolean; canRedo: boolean; undoLabel?: string | null; redoLabel?: string | null };
   layout: { id: ChartWorkspaceLayoutId; sync: ChartWorkspaceSyncSettings; maximized: boolean; onLayout: (id: ChartWorkspaceLayoutId) => void; onSync: (key: keyof ChartWorkspaceSyncSettings, on: boolean) => void; onMaximize: () => void };
-  workspace: { onSave: () => void; onLoad: () => void; onExport: () => void; onImport: () => void; onReset: () => void; onRecover: () => void; onAdoptStyle?: () => void; onOldLook: () => void };
+  workspace: { onSave: () => void; onLoad: () => void; onExport: () => void; onImport: () => void; onReset: () => void; onRecover: () => void; onAdoptStyle?: () => void; onOldLook: () => void; newMentor?: { on: boolean; onChange: (on: boolean) => void } };
   lens: boolean;
   onLens: () => void;
   onLatest: () => void;
@@ -349,6 +349,7 @@ export function ReplayTopBar(props: ReplayTopBarProps) {
             {workspace.onAdoptStyle && <GlassMenuItem onSelect={workspace.onAdoptStyle}><Paintbrush />Převzít styl z hlavní appky</GlassMenuItem>}
             <GlassMenuItem onSelect={workspace.onReset}><RotateCcw />Obnovit výchozí</GlassMenuItem>
             <GlassMenuSeparator />
+            {workspace.newMentor && <GlassMenuCheckboxItem value="new-mentor" checked={workspace.newMentor.on} onCheckedChange={on => workspace.newMentor!.onChange(!!on)}>Nový mentor</GlassMenuCheckboxItem>}
             <GlassMenuItem onSelect={workspace.onOldLook}><Minimize2 />Zpět na původní vzhled</GlassMenuItem>
           </GlassMenuContent>
         </GlassMenu>
