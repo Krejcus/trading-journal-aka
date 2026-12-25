@@ -44,3 +44,11 @@ export const zoomAt = (view: BoardZoom, factor: number, x: number, y: number, wi
   const limit = (value: number, size: number) => { const most = ((zoom - 1) * size) / 2; return Math.max(-most, Math.min(most, value)) || 0; };
   return { zoom, panX: limit(x - (x - view.panX) * k, width), panY: limit(y - (y - view.panY) * k, height) };
 };
+
+/** Lineární převod přes zlomové body `[svět, obrazovka]`; mimo ně pokračuje krajním úsekem. */
+export const alongStops = (stops: ScreenPoint[], value: number): number => {
+  let i = 1; while (i < stops.length - 1 && value > stops[i][0]) i++;
+  const [a0, b0] = stops[i - 1], [a1, b1] = stops[i];
+  return b0 + ((value - a0) / (a1 - a0 || 1)) * (b1 - b0);
+};
+export const smooth = (value: number, from = 0, to = 1): number => { const t = Math.max(0, Math.min(1, (value - from) / (to - from))); return t * t * (3 - 2 * t); };

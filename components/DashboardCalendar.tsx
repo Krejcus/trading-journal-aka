@@ -382,6 +382,10 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
 
    // „Krajina měsíce“: stejná čísla jako plochý kalendář, zisk jako blok a ztráta jako jáma. Se skrytými výsledky se nenabízí.
    const [landscape, setLandscape] = useState(false);
+   // Deska zůstane připojená, dokud se dny nevrátí do plochého kalendáře.
+   const [landscapeMounted, setLandscapeMounted] = useState(false);
+   if (landscape && !landscapeMounted) setLandscapeMounted(true);
+   const flatRef = useRef<HTMLDivElement>(null);
    const glassUi = useGlassActive();
    // Vznášející se dny (Nastavení → Vzhled → 3D widgety). Jen vzhled, data i kliknutí jsou stejné.
    const floating = useWidgets3d();
@@ -420,7 +424,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
          }),
       };
    }), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick, onWeekClick]);
-   const showLandscape = landscape && !resultsHidden;
+   const showLandscape = landscapeMounted && !resultsHidden;
 
    return (
       <div className="rounded-lg border overflow-visible transition-all flex flex-col h-full bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-[var(--shadow-card)]">
@@ -470,7 +474,8 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             </div>
          </div>
 
-         {showLandscape ? <CalendarLandscape key={monthKey} weeks={landscapeWeeks} light={theme === 'light'} /> : (<>
+         <div className="relative flex-1 min-h-0 flex flex-col">
+         <div ref={flatRef} className="flex-1 min-h-0 flex flex-col">
          <div className="grid grid-cols-6 gap-1.5 md:gap-2 px-3 md:px-4 pt-3 md:pt-4 pb-0">
             {DAY_LABELS.map((label, idx) => (
                <div key={label} className={`py-1 text-center text-[11px] md:text-xs font-semibold ${idx === 5 ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
@@ -488,7 +493,9 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                </div>
             ))}
          </div>
-         </>)}
+         </div>
+         {showLandscape && <CalendarLandscape weeks={landscapeWeeks} light={theme === 'light'} month={monthKey} open={landscape} flat={flatRef} onClosed={() => setLandscapeMounted(false)} />}
+         </div>
       </div>
    );
 };

@@ -4579,7 +4579,7 @@ html.aurora .theme-card {
   .cal-lift:hover { transform: translateY(-3px) scale(1.03); box-shadow: var(--shadow-card); z-index: 2; }
 }
 /* Kalendář ve 3D („krajina měsíce“): dny jako sloupce podle výsledku. */
-.cal-land { position: relative; flex: 1; min-height: 260px; touch-action: pan-y; cursor: grab; user-select: none; }
+.cal-land { position: absolute; inset: 0; touch-action: pan-y; cursor: grab; user-select: none; }
 @property --bar-h { syntax: '<length>'; inherits: true; initial-value: 0px; }
 @media (prefers-reduced-motion: reduce) {
   .dash-motion-ready .kpi-sweep, .dash-motion-ready .mc-reveal, .equity-reveal--on, .equity-end--on, .equity-end--on .equity-end__pulse, .cal-rows > div > * { animation: none; }

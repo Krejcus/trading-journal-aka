@@ -84,11 +84,14 @@ ne úkoly.
 
 ### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
 
-- Filip vybral kalendář „Vznášení“ a u křivky všude Stuhu, víc nakloněnou k sobě (Reliéf zrušen).
+- Filip vybral kalendář „Vznášení“. U křivky Reliéf i Stuha padly (u Stuhy vadil stín vzadu); teď vybírá ze tří
+  návrhů Blok / Trubka / Vrstvy (`EquityLook`, výchozí Blok). Po výběru zbylé smazat.
   Úsek přes výchozí hodnotu se dělí přesně na ní (`lib/equityDepth.ts`).
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
   blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
-- Tažením myší se deska i Stuha natočí a tak zůstanou, i po novém otevření (`readView`/`saveView`), kolečko
+- Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se
+  mezi oběma pohledy prolínají, takže přechod sedí při každé velikosti widgetu.
+- Tažením myší se deska i křivka natočí a tak zůstanou, i po novém otevření (`readView`/`saveView`), kolečko
   desku přiblíží. Kolečko platí, jen když posun začal nad deskou, aby se na ní nezasekla stránka.
 - Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
   (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.

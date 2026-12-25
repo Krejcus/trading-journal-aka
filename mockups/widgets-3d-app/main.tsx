@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import Dashboard from '../../components/Dashboard';
 import { calculateStats } from '../../services/analysis';
-import { setWidgets3d, useWidgets3d } from '../../services/widgets3dLook';
+import { setEquityLook, setWidgets3d, useEquityLook, useWidgets3d, type EquityLook } from '../../services/widgets3dLook';
 import type { Account, DashboardWidgetConfig, PnLDisplayMode, Trade } from '../../types';
 import { TRADES } from './data';
 import '../../index.css';
@@ -37,7 +37,7 @@ function Choice<T extends string>({ label, value, options, onChange }: { label: 
 }
 
 function App() {
-  const look = useWidgets3d();
+  const look = useWidgets3d(), equityLook = useEquityLook();
   const [theme, setTheme] = useState<'dark' | 'light'>(query.get('theme') === 'light' ? 'light' : 'dark');
   const [period, setPeriod] = useState<Period>((query.get('p') as Period) || 'year');
   const [unit, setUnit] = useState<PnLDisplayMode>((query.get('u') as PnLDisplayMode) || 'usd');
@@ -47,6 +47,7 @@ function App() {
   return <div className="min-h-dvh bg-[var(--bg-page)] text-[var(--text-primary)]">
     <div className="flex flex-wrap items-center gap-2 px-4 pt-4">
       <Choice label="3D widgety" value={look ? 'on' : 'off'} options={[['off', 'Dnes'], ['on', '3D widgety']]} onChange={v => setWidgets3d(v === 'on')} />
+      <Choice<EquityLook> label="Equity křivka" value={equityLook} options={[['block', 'Blok'], ['tube', 'Trubka'], ['layers', 'Vrstvy']]} onChange={setEquityLook} />
       <Choice label="Období" value={period} options={PERIODS.map(([id, text]) => [id, text] as const)} onChange={setPeriod} />
       <Choice label="Jednotky" value={unit} options={[['usd', '$'], ['percent', '%'], ['rr', 'R']]} onChange={setUnit} />
       <Choice label="Vzhled" value={theme} options={[['dark', 'Tmavý'], ['light', 'Světlý']]} onChange={setTheme} />
@@ -58,4 +59,5 @@ function App() {
   </div>;
 }
 setWidgets3d(query.get('look') !== 'off');
+if (query.has('e')) setEquityLook(query.get('e') as EquityLook);
 createRoot(document.getElementById('root')!).render(<App />);

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { EquityPoint } from '../types';
 import { pointAt, splitAtBaseline } from '../lib/equityDepth';
-import { readView, saveView } from '../services/widgets3dLook';
+import { readView, saveView, type EquityLook } from '../services/widgets3dLook';
 import ViewReset from './ViewReset';
 
 export type EquityDepthPoint = Pick<EquityPoint, 'equity' | 'date'> & Partial<EquityPoint> & { name: string | number; initial: number };
@@ -12,6 +12,7 @@ interface EquityDepthChartProps {
   ticks: number[];
   formatTick: (value: number) => string;
   dark: boolean;
+  look: EquityLook;
   showDisciplined: boolean;
   showFloor: boolean;
   /** Nájezd začne, až je dashboard usazený. */
@@ -27,6 +28,7 @@ const COLORS = {
 const LEFT = 48, RIGHT = 16, BOTTOM = 10, REVEAL_MS = 1100, SHRINK = 0.05;
 /** `side` = odkud se na stuhu díváš, `lean` = jak moc je nakloněná k tobě. */
 const HOME = { side: 0, lean: 1 };
+const DEPTH: Record<EquityLook, number> = { block: 0.05, tube: 0, layers: 0.15 };
 
 const mix = (color: readonly number[], to: readonly number[], amount: number) => color.map((c, i) => Math.round(c + (to[i] - c) * amount));
 const rgba = (color: readonly number[], alpha = 1) => `rgba(${color[0]},${color[1]},${color[2]},${alpha})`;
@@ -54,7 +56,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const draw = (now: number): boolean => {
-      const { data, baseline, ticks, formatTick, dark, showDisciplined, showFloor, ready } = latest.current;
+      const { data, baseline, ticks, formatTick, dark, look, showDisciplined, showFloor, ready } = latest.current;
       const { w, h } = s, C = dark ? COLORS.dark : COLORS.light, dpr = Math.min(window.devicePixelRatio || 1, 2);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
@@ -64,7 +66,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       // Popisky osy nemusí obejmout celá data, křivka se ale nesmí uříznout.
       let lo = ticks[0], hi = ticks[ticks.length - 1];
       for (const point of data) for (const v of [point.equity, showDisciplined ? point.validEquity : undefined, showFloor ? point.propDrawdownFloor : undefined]) if (v !== undefined && Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      const { side, lean } = s.view, depth = Math.min(h * 0.36, Math.max(20, Math.min(72, h * 0.15)) * lean), top = depth + 8, pull = SHRINK * lean;
+      const { side, lean } = look === 'tube' ? HOME : s.view, depth = Math.min(h * 0.36, Math.max(12, Math.min(72, h * DEPTH[look])) * lean), top = depth + 8, pull = SHRINK * lean;
       // Při pohledu ze strany stuha přečnívá, graf jí uvolní místo.
       const span = w - LEFT - RIGHT, overLeft = Math.max(0, -(0.5 + 0.4 * side) * span * pull), overRight = Math.max(0, (0.4 * side - 0.5) * span * pull - 8);
       const left = LEFT + overLeft, width = span - overLeft - overRight, height = h - top - BOTTOM, floor = h - BOTTOM, step = width / Math.max(1, n - 1);
@@ -92,32 +94,55 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       const eyeX = left + width * (0.5 + 0.4 * side), bx = px.map(x => x + (eyeX - x) * pull), by = py.map(y => y - depth);
       // Světlo podle okolního sklonu, aby se při stovkách obchodů nerozpadlo na proužky. Tvar zůstává po obchodech.
       const reach = Math.ceil(n / 45), light = (i: number) => { const a = Math.max(0, i - reach), b = Math.min(m - 1, i + 1 + reach); return Math.sin(Math.atan2(py[b] - py[a], px[b] - px[a])); };
-      const strip = (i: number) => {
-        const x0 = px[i], y0 = py[i], x1 = px[i + 1], y1 = py[i + 1], color = tone(i), shine = light(i) * 0.2, length = Math.hypot(x1 - x0, y1 - y0) || 1;
-        // Přechod kolmo na hranu: vpředu jasná, dozadu tmavne.
-        const nx = (y1 - y0) / length, ny = -(x1 - x0) / length, across = (bx[i] - x0) * nx + (by[i] - y0) * ny, fill = ctx.createLinearGradient(x0, y0, x0 + nx * across, y0 + ny * across);
-        fill.addColorStop(0, lit(color, (dark ? 0.2 : 0.16) + shine)); fill.addColorStop(0.45, lit(color, (dark ? -0.1 : 0.06) + shine)); fill.addColorStop(1, lit(color, (dark ? -0.52 : -0.2) + shine));
-        ctx.fillStyle = fill; ctx.strokeStyle = fill; ctx.lineWidth = 0.8;
-        ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(bx[i + 1], by[i + 1]); ctx.lineTo(bx[i], by[i]); ctx.closePath(); ctx.fill(); ctx.stroke();
+      const strip = (x0: number, y0: number, x1: number, y1: number, x2: number, y2: number, x3: number, y3: number, fill: string) => {
+        ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = fill; ctx.lineWidth = 0.7; ctx.stroke();
       };
-      // Od krajů k úběžníku: bližší část stuhy překrývá vzdálenější.
-      let from = 0, to = m - 2;
-      while (from <= to) { if (eyeX - px[from] > px[to + 1] - eyeX) strip(from++); else strip(to--); }
-      // čelní plocha pod křivkou, dolů se rozplývá
-      for (const color of [C.up, C.down]) {
-        ctx.save(); ctx.beginPath(); ctx.moveTo(px[0], floor); for (let i = 0; i < m; i++) ctx.lineTo(px[i], py[i]); ctx.lineTo(px[m - 1], floor); ctx.closePath(); ctx.clip();
-        const veil = ctx.createLinearGradient(0, color === C.up ? Math.min(...py) : zero, 0, floor);
-        veil.addColorStop(0, rgba(mix(C.card, color, dark ? 0.42 : 0.36))); veil.addColorStop(1, rgba(mix(C.card, color, 0.04), 0));
-        // Sloupce nad výchozí hodnotou mají zelené čelo až dolů, pod ní červené.
-        ctx.fillStyle = veil; ctx.beginPath();
-        for (let i = 0; i < m - 1; i++) if (tone(i) === color) ctx.rect(px[i], Math.min(py[i], py[i + 1]) - 1, px[i + 1] - px[i] + 0.4, floor);
-        ctx.fill(); ctx.restore();
-      }
-      ctx.lineWidth = 2.2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-      for (let i = 0; i < m - 1;) {
-        const color = tone(i); ctx.strokeStyle = lit(color, dark ? 0.42 : -0.12); ctx.beginPath(); ctx.moveTo(px[i], py[i]);
-        while (i < m - 1 && tone(i) === color) { i++; ctx.lineTo(px[i], py[i]); }
-        ctx.stroke();
+      /** Od krajů k úběžníku: bližší část překrývá vzdálenější. */
+      const eachStrip = (paint: (i: number) => void) => { let from = 0, to = m - 2; while (from <= to) { if (eyeX - px[from] > px[to + 1] - eyeX) paint(from++); else paint(to--); } };
+      /** Souvislé čáry jedné barvy; `dy` je posune nahoru. */
+      const trace = (color: (tone: readonly number[]) => string, line: number, dy = 0, xs = px, ys = py) => {
+        ctx.lineWidth = line; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+        for (let i = 0; i < m - 1;) {
+          const current = tone(i); ctx.strokeStyle = color(current); ctx.beginPath(); ctx.moveTo(xs[i], ys[i] - dy);
+          while (i < m - 1 && tone(i) === current) { i++; ctx.lineTo(xs[i], ys[i] - dy); }
+          ctx.stroke();
+        }
+      };
+      /** Plocha mezi křivkou a výchozí hodnotou: nad ní zelená, pod ní červená. */
+      const body = (edge: number, base: number) => {
+        const shape = new Path2D(); shape.moveTo(px[0], zero); for (let i = 0; i < m; i++) shape.lineTo(px[i], py[i]); shape.lineTo(px[m - 1], zero); shape.closePath();
+        for (const [color, from, y0, y1] of [[C.up, Math.min(...py), 0, zero], [C.down, Math.max(...py), zero, h]] as const) {
+          if (Math.abs(from - zero) < 0.5) continue;
+          const fill = ctx.createLinearGradient(0, from, 0, zero); fill.addColorStop(0, rgba(color, edge)); fill.addColorStop(1, rgba(color, base));
+          ctx.save(); ctx.clip(shape); ctx.fillStyle = fill; ctx.fillRect(px[0] - 1, y0, px[m - 1] - px[0] + 2, y1 - y0); ctx.restore();
+        }
+      };
+      const endX = px[m - 1], endY = py[m - 1], endTone = tone(m - 2);
+      const bead = (radius: number) => {
+        const ball = ctx.createRadialGradient(endX - radius * 0.35, endY - radius * 0.4, radius * 0.1, endX, endY, radius);
+        ball.addColorStop(0, lit(endTone, 0.75)); ball.addColorStop(0.5, lit(endTone, 0.1)); ball.addColorStop(1, lit(endTone, -0.3));
+        ctx.fillStyle = ball; ctx.beginPath(); ctx.arc(endX, endY, radius, 0, Math.PI * 2); ctx.fill();
+      };
+
+      if (look === 'block') {
+        // Plný blok jako dny v kalendáři: zisk stojí na výchozí hodnotě, ztráta pod ní visí.
+        const slope = (i: number) => (dark ? 0.42 : 0.3) + light(i) * 0.16;
+        eachStrip(i => { if (tone(i) === C.up) strip(px[i], py[i], px[i + 1], py[i + 1], bx[i + 1], by[i + 1], bx[i], by[i], lit(C.up, slope(i))); });
+        ctx.fillStyle = rgba(C.card, 1); ctx.beginPath(); ctx.moveTo(px[0], zero); for (let i = 0; i < m; i++) ctx.lineTo(px[i], py[i]); ctx.lineTo(endX, zero); ctx.closePath(); ctx.fill();
+        body(dark ? 0.92 : 0.9, dark ? 0.3 : 0.35);
+        trace(color => lit(color, dark ? 0.6 : 0.5), 1.2);
+      } else if (look === 'tube') {
+        // Leštěná trubka: vrstvené tahy od stínu po odlesk, žádná plocha za ní.
+        const line = Math.max(4.4, Math.min(10, step * 0.5 + 2.6));
+        body(dark ? 0.24 : 0.2, 0);
+        trace(color => lit(color, -0.45), line); trace(color => lit(color, -0.12), line * 0.8, line * 0.07); trace(color => lit(color, 0.22), line * 0.46, line * 0.16); trace(color => lit(color, 0.72), line * 0.16, line * 0.24);
+        bead(line * 0.95);
+      } else {
+        // Vrstvy: stejná křivka v několika linkách za sebou, čím dál tím slabší.
+        body(dark ? 0.16 : 0.14, 0);
+        for (let k = 7; k >= 1; k--) { const t = k / 7; trace(color => rgba(mix(color, C.card, t * 0.35), (1 - t * 0.86) * 0.75), 1.2, 0, px.map((x, i) => x + (bx[i] - x) * t), py.map(y => y - depth * t)); }
+        trace(color => lit(color, dark ? 0.35 : -0.05), 2.6); bead(5);
       }
       ctx.restore();
 
@@ -160,10 +185,10 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     return () => { cancelAnimationFrame(s.raf); s.raf = 0; observer.disconnect(); engine.current = null; };
   }, []);
 
-  const { data, dark, ready, baseline, ticks, showDisciplined, showFloor } = props;
+  const { data, dark, look, ready, baseline, ticks, showDisciplined, showFloor } = props;
   const signature = `${data.length}|${data[1]?.date ?? ''}|${data[data.length - 1]?.date ?? ''}|${baseline}`;
   useEffect(() => { state.current.hover = null; latest.current.onHover(null); engine.current?.reveal(); }, [signature, ready]);
-  useEffect(() => { engine.current?.wake(); }, [data, dark, ticks, showDisciplined, showFloor]);
+  useEffect(() => { engine.current?.wake(); }, [data, dark, look, ticks, showDisciplined, showFloor]);
 
   const locate = (event: React.PointerEvent) => {
     const box = hostRef.current!.getBoundingClientRect(), s = state.current, scale = box.width / (s.w || 1) || 1;
@@ -176,7 +201,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
   const move = (event: React.PointerEvent) => {
     const { press } = state.current;
     // Myší se stuha natáčí tažením, na dotyku tažení dál projíždí obchody.
-    if (press && event.pointerType === 'mouse') {
+    if (press && event.pointerType === 'mouse' && look !== 'tube') {
       const dx = event.clientX - press.x, dy = event.clientY - press.y;
       if (!press.moved && Math.hypot(dx, dy) < 6) return;
       if (!press.moved) { press.moved = true; event.currentTarget.setPointerCapture(event.pointerId); show(null); }
@@ -201,7 +226,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
         if (press && !press.moved && hover !== null && event.button === 0 && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 9) { const point = data[hover]; leave(); if (point) props.onSelect(point); }
       }}
     >
-      {turned && <ViewReset className="right-0 -top-10" onReset={() => aim(HOME)} />}
+      {turned && look !== 'tube' && <ViewReset className="right-0 -top-10" onReset={() => aim(HOME)} />}
       <canvas ref={canvasRef} role="img" aria-label={`Equity křivka, ${Math.max(0, data.length - 1)} bodů`} className="absolute inset-0 w-full h-full" />
     </div>
   );
