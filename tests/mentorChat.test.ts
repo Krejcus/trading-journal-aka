@@ -102,3 +102,12 @@ describe('potvrzená pravidla', () => {
     for (const bars of [[row, row], [row, row, [p, null, p, p]], [row, row, [p, p * 2, p, p]], 'svíčky']) expect(readChatReply(JSON.stringify({ say: 'a', sim: { bars } }), input).story).toBeUndefined();
   });
 });
+
+describe('ukázka svíčkami', () => {
+  it('level poslaný v draw i v sim se nakreslí jednou', () => {
+    const p = facts.price, bars = [[p, p + 2, p - 1, p + 1, null], [p + 1, p + 6, p, p + 5, 'průraz'], [p + 5, p + 7, p + 4, p + 6, null]];
+    const read = (draw: unknown[]) => readChatReply(JSON.stringify({ say: 'a', draw, sim: { level: p + 2, name: 'Asie high', bars } }), input).story!.marks.filter(m => m.kind === 'line');
+    expect(read([])).toHaveLength(1);
+    expect(read([{ kind: 'line', from: '09:35', to: '09:40', top: p + 2, label: 'Asie high' }])).toHaveLength(1);
+  });
+});

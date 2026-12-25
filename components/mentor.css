@@ -112,5 +112,8 @@
 .mentor-say { white-space: pre-wrap; }
 .mentor-link { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; font-size: 13px; }
 .mentor-link .ink-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; }
+.rule-fit { min-width: 0; overflow-wrap: anywhere; margin: 6px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--card-line); font-size: 12px; }
+.mentor-panel .rule-fit p { white-space: normal; }
+.rule-fit p + p { margin-top: 4px; }
 .rule-text { display: block; width: 100%; margin: 6px 0 8px; padding: 8px 10px; border-radius: 10px; background: var(--card-line); color: inherit; resize: vertical; }
 .mentor-panel .mentor-look { margin: 8px 0 0; padding: 0; }

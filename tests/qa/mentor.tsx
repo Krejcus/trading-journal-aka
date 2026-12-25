@@ -27,7 +27,7 @@ const past = Array.from({ length: query.has('trained') ? 16 : 0 }, (_, i) => {
   const watch = [{ id: 'asia-low', name: 'Asie low', price: 1, side: 'long' as const, tags, why: '', since: time, window: 'london' as const }];
   return { trade: { id: `t${i}`, positionId: `o${i}`, instrument: 'MNQ', side: 'long', quantity: 1, entryPrice: 25_000, exitPrice: 25_000, entryTime: time, exitTime: time + 600, commission: 0, pnl: i % 4 ? -100 : 180, riskAmount: 100 } as unknown as BacktestRun['runtimeState']['closedTrades'][number], records: [
     { id: `p${i}`, kind: 'prep', time, at: i + 1, day: `d${i}`, session: 'london', bias: 'long', watch, guess: [], market: { price: 1, pace: 1, levels, structure: { m1: null, m5: null, m15: null } } },
-    { id: `e${i}`, kind: 'entry', time, at: i + 1, orderId: `o${i}`, side: 'long', level: 'Asie low', watch: 'asia-low', tags, plan: true },
+    { id: `e${i}`, kind: 'entry', time, at: i + 1, orderId: `o${i}`, side: 'long', level: 'Asie low', watch: 'asia-low', tags, plan: true, measure: { side: 'long', window: 'london', start: time, minute: 20, breaks: 1 + i % 2, bounce: 'band', fvg: 'edge', stop: i % 5 ? 1 : 4, risk: 10, rr: 2, target: 'band', loss: null, objection: null } },
     { id: `l${i}`, kind: 'level', time, at: i + 1, watch: 'asia-low', level: 'Asie low', side: 'long', tags, steps: i % 3 ? 5 : 0 },
   ] as MentorRecord[] };
 });

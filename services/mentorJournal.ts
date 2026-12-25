@@ -4,6 +4,7 @@ import type { BacktestOrderEvent } from './backtestTypes';
 import type { Sketch } from './replaySketches';
 import type { PlanOffer } from './mentorPlan';
 import type { MentorExample } from './mentorTraining';
+import type { RuleProposal } from './mentorChat';
 import { sketchLabel } from './replaySketches';
 
 /**
@@ -20,7 +21,7 @@ export type MentorStep = { id: string; time: number; at: number } & (
   | { kind: 'reply'; note: string; text: string; answer: string }
   | { kind: 'said'; text: string }
   /** Odpověď modelu. `rule` je jen návrh, platí až po potvrzení. `note` = karta, ke které patří. */
-  | { kind: 'astra'; text: string; story?: MentorEvent['story']; rule?: { text: string; replaces?: string }; note?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
+  | { kind: 'astra'; text: string; story?: MentorEvent['story']; rule?: RuleProposal; note?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
   /** `level`: vodorovná hladina, kterou jde vybrat v přípravě. Bez ceny = smazaná. */
   | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }

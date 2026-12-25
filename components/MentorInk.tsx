@@ -218,7 +218,7 @@ interface Scene {
   project: Project; api: ChartViewApi; mentor: MentorApi; marks: InkMark[]; at: number; count: number;
   W: number; H: number; left: number; top: number; compact: boolean; frame: MarketTimeframe; still: boolean; arrow: boolean;
 }
-function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still, arrow }: Scene) {
+function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still, arrow: arrowOnly }: Scene) {
   const { note, shown: story, focus } = mentor;
   const dimOf = (m: InkMark) => focus !== null && m.step !== undefined && m.step !== focus;
   // Popisky hledají volné místo: skórují se překryvy se svíčkami, štítky příkazů, kartou i mezi sebou.
@@ -284,6 +284,12 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
     const py = y(s.price);
     return py === null ? null : `M${f(a)} ${f(py)}H${f(b)}`;
   };
+  /** Jména čar kreslí graf hned za poslední svíčkou, vlastní popisek se jim musí vyhnout. */
+  const freeY = (options: number[]) => {
+    const series = api.controller.getSeries() as ISeriesApi<'Candlestick'>;
+    const busy = paintedShapes(chart).flatMap(s => { const price = s.kind === 'curve' ? s.points.findLast(p => p.value !== null)?.value : s.kind === 'zone' ? undefined : s.price, y = price === undefined || price === null ? null : series.priceToCoordinate(price); return y === null ? [] : [y]; });
+    return options.find(y => busy.every(line => Math.abs(line - y + 4) > 16)) ?? options[0];
+  };
   let pen: P | null = null; // kde má mentor zrovna tužku
   const drawn: React.ReactNode[] = [];
   {
@@ -339,6 +345,8 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         pen = { x: up.x + 4, y: up.y + 6 };
       } else if (m.kind === 'ghost' && m.ghosts) {
         // Co mentor potřebuje vidět: svíčky v barvách grafu, nebo jen šipka. Za kurzorem, takže se s daty nepotkají.
+        // Volba šipky platí pro scénáře hlídače. O ukázku svíček si Filip řekl, ta musí být svíčkami.
+        const arrow = arrowOnly && m.id !== 'sim';
         const start = timeframeBucketStart(m.from, frame), step = timeframeMinutes(frame) * 60;
         const lastBar = (bars.at(-1)?.ts ?? 0) / 1000, slot = (n: number, price: number) => project(start + n * step, price);
         const cw = Math.max(3, Math.abs((slot(2, m.top)?.x ?? 0) - (slot(1, m.top)?.x ?? 0)) * 0.72);
@@ -378,7 +386,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
             </motion.g>}
             {g0 && g1 && <motion.rect x={g0.x} y={g0.y} width={Math.max(0, g1.x - g0.x)} height={Math.max(2, g1.y - g0.y)} fill="var(--ink-wash)" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: still ? 0 : 1.3, duration: 0.3 }} />}
             {now !== null && <path d={`M${f(now)} ${top + 40}V${H}`} stroke="var(--ink)" strokeWidth={1} strokeDasharray="2 5" opacity={0.45} />}
-            {now !== null && <text x={now + 9} y={m.up ? top + 52 : H - 56} fontSize={12} fill="var(--ink)" opacity={0.75}>scénář, ne data</text>}
+            {now !== null && <text x={now + 9} y={freeY(m.up ? [top + 52, top + 74, top + 96, top + 118] : [H - 56, H - 78, H - 100, H - 122])} fontSize={12} fill="var(--ink)" opacity={0.75}>scénář, ne data</text>}
             {arrow ? <Stroke d={zigzag(trail)} w={2.8} delay={0.2} dur={1.7} /> : pts.map(({ g, i, x, top, bot, hi, lo }) => {
               const up = g.close >= g.open;
               return (
@@ -457,7 +465,7 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
               {note.steps.map(step => (
                 <li key={step.label} className={step.ok ? 'ok' : 'miss'} onMouseEnter={() => mentor.setFocus(step.step ?? null)}>
                   <span className="tick">{step.ok && <svg viewBox="0 0 14 14"><path d="M2 7.500l3.3 3.500C6.7 7.3 8.8 4.5 12 2.5" /></svg>}</span>
-                  <span>{step.label}</span><time>{step.ok ? step.at : 'chybí'}</time>
+                  <span>{step.label}</span><time>{step.at ?? (step.ok ? '' : 'chybí')}</time>
                 </li>
               ))}
             </ol>
