@@ -30,7 +30,18 @@ const TASK: Record<ChatTrigger, string> = {
 };
 /** Poslední svíčky, na které se dá odpovědět hned. Zbytek si agent vezme nástrojem. */
 const RECENT = 45;
-const MAX_BARS = 12_000;
+/** Zásilka na Mac má strop 700 000 znaků. Obchody dostanou nejvýš tolik, svíčky zbytek. */
+const DATA_CHARS = 600_000, ENTRY_CHARS = 200_000;
+/** Nejnovější položky, které se vejdou. */
+function newest<T>(items: readonly T[], room: number): { kept: T[]; left: number } {
+  let from = items.length, left = room;
+  while (from > 0) {
+    const size = JSON.stringify(items[from - 1]).length + 1;
+    if (size > left) break;
+    left -= size; from -= 1;
+  }
+  return { kept: items.slice(from), left };
+}
 const LEAK_SECONDS = 2 * 86_400;
 
 /** Pravidla, výsledky a dosavadní rozhovor pro chvíli, kdy agent začíná od nuly. */
@@ -45,11 +56,11 @@ export function agentMessage(input: ChatInput, trigger: ChatTrigger, message: st
   return { text: `Stav: ${JSON.stringify({ ...state, rules: known === null || now === known ? undefined : rules })}\n\n${TASK[trigger]}${message.trim()}`, known: now };
 }
 /** Data pro výpočty. Vstupy z nejbližších dní po kurzoru by prozradily, co v replayi teprve přijde. */
-export const agentData = (symbol: string, zone: string, cursor: number, bars: readonly MentorBar[], entries: readonly MeasuredEntry[]) => ({
-  cursor, symbol, zone,
-  bars: bars.filter(b => b.time <= cursor).slice(-MAX_BARS).map(b => [b.time, b.open, b.high, b.low, b.close, b.volume ?? 0]),
-  entries: entries.filter(e => e.time <= cursor || e.time > cursor + LEAK_SECONDS),
-});
+export const agentData = (symbol: string, zone: string, cursor: number, bars: readonly MentorBar[], entries: readonly MeasuredEntry[]) => {
+  const trades = newest(entries.filter(e => e.time <= cursor || e.time > cursor + LEAK_SECONDS), ENTRY_CHARS);
+  const candles = newest(bars.filter(b => b.time <= cursor).map(b => [b.time, b.open, b.high, b.low, b.close, b.volume ?? 0]), DATA_CHARS - ENTRY_CHARS + trades.left);
+  return { cursor, symbol, zone, bars: candles.kept, entries: trades.kept };
+};
 
 const MUTE = /^[-–—\s.]*$/;
 /** Pomlčka znamená mlčení, takže se neukáže ani průběžně. */

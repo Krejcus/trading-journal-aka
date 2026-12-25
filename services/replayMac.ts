@@ -25,7 +25,8 @@ export function acceptsAgentRequest(value: unknown) {
   const only = (keys: string[]) => Object.keys(d).every((key) => keys.includes(key));
   if (d.mode === 'data')
     return (
-      only(['mode', 'data']) &&
+      only(['mode', 'session', 'data']) &&
+      isText(d.session, 200) &&
       isText(d.data, 700000)
     );
   return (

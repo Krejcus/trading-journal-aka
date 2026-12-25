@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import variant from '@jitl/quickjs-singlefile-mjs-release-sync';
@@ -31,7 +31,8 @@ const save = (dir: string, file: string, value: unknown) => {
 const load = <T>(dir: string, file: string, empty: T): T => {
   try { return JSON.parse(readFileSync(join(dir, file), 'utf8')) as T; } catch { return empty; }
 };
-export const saveAgentData = (dir: string, data: AgentData) => save(dir, DATA, { ...data, bars: data.bars.filter(bar => bar[0] <= data.cursor) });
+/** Bez dat se soubor smaže, aby výpočet neběžel nad jiným replayem. */
+export const saveAgentData = (dir: string, data: AgentData | undefined) => (data ? save(dir, DATA, { ...data, bars: data.bars.filter(bar => bar[0] <= data.cursor) }) : rmSync(join(dir, DATA), { force: true }));
 export const savedTools = (dir: string) => load<SavedTool[]>(dir, TOOLS, []);
 
 /** Co má kód k dispozici. Čas je text v místním pásmu, aby s ním model nemusel počítat. */

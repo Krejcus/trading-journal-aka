@@ -1,6 +1,6 @@
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { SHOW_TOOLS } from './mentorAgentTools.js';
+import { saveAgentData, SHOW_TOOLS, type AgentData } from './mentorAgentTools.js';
 
 /**
  * Stálý agent mentora: nepozměněný Claude Code s Filipovým vlastním přihlášením. Proces běží celou
@@ -22,6 +22,8 @@ const SETTLE_MS = 3_000;
 const TURN_MS = 90_000;
 /** Dlouhý rozhovor zpomaluje a ukrajuje z limitu. Po tolika dotazech začne nový proces s `intro`. */
 const MAX_TURNS = 40;
+/** Kolik otevřených karet s replayem si drží svá data. */
+const MAX_SESSIONS = 4;
 
 /** Proměnné s klíčem by účtovaly API místo předplatného. */
 const environment = () => {
@@ -37,6 +39,12 @@ interface Live { key: string; child: ChildProcess; turn: Turn | null; idle: Prom
 export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDeps) {
   let live: Live | null = null;
   let queue: Promise<unknown> = Promise.resolve();
+  const latest = new Map<string, AgentData>();
+  /** Data čekají na dotaz své karty. Kdyby se zapsala hned, přepsala by je agentovi uprostřed výpočtu pro jinou kartu. */
+  const keep = (session: string, data: AgentData) => {
+    latest.delete(session); latest.set(session, data);
+    while (latest.size > MAX_SESSIONS) latest.delete(latest.keys().next().value!);
+  };
 
   const stop = (target: Live | null = live, reason = 'claude_failed') => {
     if (!target) return;
@@ -95,6 +103,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
   function ask(question: AgentAsk, signal: AbortSignal): Response {
     const encoder = new TextEncoder();
     let mine: Turn | undefined;
+    const data = latest.get(question.session);
     const interrupt = () => {
       const target = live;
       if (!target || !mine || target.turn !== mine) { mine?.end('claude_failed'); return; }
@@ -121,6 +130,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
         queue = queue.then(async () => {
           await live?.idle;
           if (ended) return;
+          saveAgentData(dir, data);
           const key = `${question.session}\n${question.model ?? ''}\n${question.system}`;
           if (live?.key !== key || live.turns >= MAX_TURNS) { stop(); live = open(key, question); }
           const target = live, fresh = target.turns === 0;
@@ -145,6 +155,6 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
       catch { done({ installed: (error as NodeJS.ErrnoException | null)?.code !== 'ENOENT', signedIn: false }); }
     });
   });
-  return { ask, status, stop: () => stop() };
+  return { ask, keep, status, stop: () => stop() };
 }
 export type MentorAgent = ReturnType<typeof createMentorAgent>;

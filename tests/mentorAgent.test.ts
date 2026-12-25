@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -105,6 +105,24 @@ describe('stálý proces', () => {
     expect(await frames(second)).toEqual([{ delta: 'odpověď' }, { done: true }]);
     expect((await frames(first)).at(-1)).toEqual({ error: 'claude_failed' });
   });
+  it('data jiné karty nepřepíšou ta, nad kterými agent zrovna počítá', async () => {
+    const { agent, children } = open(), cursor = () => (existsSync(join(dir, 'data.json')) ? JSON.parse(readFileSync(join(dir, 'data.json'), 'utf8')).cursor : null);
+    agent.keep('a', data);
+    const first = agent.ask(ask(), signal());
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    agent.keep('b', { ...data, cursor: data.cursor + 60 });
+    const second = agent.ask(ask({ session: 'b' }), signal());
+    expect(cursor()).toBe(data.cursor);
+    children[0].say(done); await first.text();
+    await vi.waitFor(() => expect(children[1]?.got).toHaveLength(1));
+    expect(cursor()).toBe(data.cursor + 60);
+    children[1].say(done); await second.text();
+    // Bez dat se nepočítá nad cizími.
+    const third = agent.ask(ask({ session: 'c' }), signal());
+    await vi.waitFor(() => expect(children[2]?.got).toHaveLength(1));
+    expect(cursor()).toBeNull();
+    children[2].say(done); await third.text();
+  });
   it('vypršené přihlášení, limit a pád procesu řekne jako chybu', async () => {
     for (const [result, error] of [['Failed to authenticate. API Error: 401 OAuth access token has expired', 'claude_login'], ["You've hit your session limit", 'claude_limit'], ['?', 'claude_failed']]) {
       const { agent, children } = open(), reply = agent.ask(ask(), signal());
@@ -123,8 +141,8 @@ describe('spojení s Macem', () => {
   it('pustí jen dotaz a data v pevném tvaru', () => {
     const good = { mode: 'agent', session: 'a', system: 's', intro: 'i', message: 'm' };
     expect(acceptsMacRequest(good)).toBe(true);
-    expect(acceptsMacRequest({ mode: 'data', data: '{}' })).toBe(true);
-    for (const bad of [{ ...good, command: 'ls' }, { ...good, message: '' }, { ...good, image: 'data:text/html,x' }, { mode: 'data', data: '{}', file: '../x' }, { mode: 'data', data: {} }]) expect(acceptsAgentRequest(bad)).toBe(false);
+    expect(acceptsMacRequest({ mode: 'data', session: 'a', data: '{}' })).toBe(true);
+    for (const bad of [{ ...good, command: 'ls' }, { ...good, message: '' }, { ...good, image: 'data:text/html,x' }, { mode: 'data', session: 'a', data: '{}', file: '../x' }, { mode: 'data', session: 'a', data: {} }, { mode: 'data', data: '{}' }]) expect(acceptsAgentRequest(bad)).toBe(false);
   });
 });
 
@@ -149,6 +167,15 @@ describe('rozhovor s agentem', () => {
     const sent = agentData('MNQ', 'Europe/Prague', facts.time, bars, entries);
     expect(sent.bars.at(-1)![0]).toBe(facts.time);
     expect(sent.entries.map(e => e.id)).toEqual(['0', '2']);
+  });
+  it('data se vejdou do zásilky i s dlouhou historií, přednost má to nejnovější', () => {
+    const long = Array.from({ length: 20_000 }, (_, i) => ({ ...bars[0], time: cut - (19_999 - i) * 60, open: 24_971.25, high: 24_974.75, low: 24_970.25, close: 24_973.75, volume: 1_234 }));
+    const many = Array.from({ length: 2_000 }, (_, i) => ({ id: `${i}`, time: cut - (2_000 - i) * 600, r: 1, measure: { note: 'x'.repeat(400) } as never }));
+    const sent = agentData('MNQ', 'Europe/Prague', cut, long, many);
+    expect(acceptsAgentRequest({ mode: 'data', session: 'a', data: JSON.stringify(sent) })).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify({ mode: 'data', session: 'a', data: JSON.stringify(sent) }))).toBeLessThan(750_000);
+    expect(sent.bars.at(-1)![0]).toBe(cut); expect(sent.bars.length).toBeGreaterThan(7_000);
+    expect(sent.entries.at(-1)!.id).toBe('1999'); expect(sent.entries.length).toBeGreaterThan(300);
   });
   it('text a nástroje složí do odpovědi se stejnými kontrolami', () => {
     const tools = [{ name: 'nakresli', input: { draw: [{ kind: 'line', from: '09:35', to: '09:40', top: facts.price }, { kind: 'line', from: '09:35', to: '09:40', top: facts.price * 2 }] } }, { name: 'navrhni_pravidlo', input: { rule: 'Nové', replaces: 'cizí' } }];

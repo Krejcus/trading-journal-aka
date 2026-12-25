@@ -8,7 +8,7 @@ export const canLink = on;
 export class MentorFailure extends Error {}
 export const cloudError = (reason: unknown) => (reason instanceof Error ? reason.message : 'Spojení se přerušilo.');
 export const mentorStatus = async () => ({ configured: on(), plan: true, agent: new URLSearchParams(location.search).has('agent') });
-export const sendAgentData = async (_owner: string | null, data: object) => { (window as unknown as { data: object }).data = data; };
+export const sendAgentData = async (_owner: string | null, _session: string, data: object) => { (window as unknown as { data: object }).data = data; };
 /** `?ai=1&agent=1`: agent s Claudem. Napřed názor, potom výpočet a kresba. */
 export async function askAgent(_owner: string | null, question: { message: string }, _signal: AbortSignal, show: (now: { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string }) => void) {
   (window as unknown as { asked: object[] }).asked = [...((window as unknown as { asked?: object[] }).asked ?? []), question];

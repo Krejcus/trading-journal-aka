@@ -272,8 +272,9 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         if (!memory.epoch || at < memory.until) { memory.epoch = crypto.randomUUID(); memory.known = null; }
         memory.until = at;
         const next = agentMessage(input, trigger, message, memory.known);
-        await sendAgentData(owner, agentData(current.executionSymbol, current.config.timezone || 'Europe/Prague', now.time, source, past.entries), mine.stop.signal);
-        const reply = await askAgent(owner, { session: `${current.id}:${memory.epoch}`, system: AGENT_SYSTEM, intro: agentIntro(input), message: next.text, image }, mine.stop.signal, event => {
+        const session = `${current.id}:${memory.epoch}`;
+        await sendAgentData(owner, session, agentData(current.executionSymbol, current.config.timezone || 'Europe/Prague', now.time, source, past.entries), mine.stop.signal);
+        const reply = await askAgent(owner, { session, system: AGENT_SYSTEM, intro: agentIntro(input), message: next.text, image }, mine.stop.signal, event => {
           if (call.current === mine) { setPartial(agentSay(event.text)); setCounting(event.working !== undefined); }
         });
         memory.known = next.known;

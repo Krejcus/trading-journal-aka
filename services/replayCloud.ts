@@ -168,8 +168,8 @@ export async function askChatGPT(
 export interface AgentQuestion { session: string; system: string; intro: string; message: string; image?: string; model?: string }
 export type AgentEvent = { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string };
 /** Data, nad kterými agent počítá. Jdou jen na Filipův Mac. */
-export async function sendAgentData(owner: string | null, data: object, signal: AbortSignal) {
-  await post(owner, { mode: 'data', data: JSON.stringify(data) }, signal);
+export async function sendAgentData(owner: string | null, session: string, data: object, signal: AbortSignal) {
+  await post(owner, { mode: 'data', session, data: JSON.stringify(data) }, signal);
 }
 /** Text chodí průběžně, kresby a návrhy jako volání nástrojů. */
 export async function askAgent(owner: string | null, question: AgentQuestion, signal: AbortSignal, show: (now: AgentEvent) => void): Promise<AgentEvent> {

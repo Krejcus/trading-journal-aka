@@ -12,7 +12,7 @@ import { readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { createMentorProvider, writeMentorResponse } from '../server/replayMentorProvider.js';
 import { createMentorAgent } from '../server/mentorAgent.js';
-import { saveAgentData, serveTools, type AgentData } from '../server/mentorAgentTools.js';
+import { serveTools, type AgentData } from '../server/mentorAgentTools.js';
 import { acceptsAgentRequest } from '../services/replayMac.js';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -143,7 +143,7 @@ const server = createServer(async (req, res) => {
         if (body.mode === 'agent') return await writeMentorResponse(res, agent.ask(body, controller.signal));
         const data = readData(body.data);
         if (!data) return fail(400);
-        saveAgentData(agentDir, data);
+        agent.keep(body.session, data);
         return await writeMentorResponse(res, Response.json({ configured: true }));
       }
       const signedIn = agent && body?.mode === 'status' ? (await agent.status()).signedIn : false;
