@@ -15,6 +15,10 @@ export async function askChatGPT(_owner: string | null, question: string, sight:
   const context = JSON.parse(sight.context), bar = context.m1.at(-8), last = context.m1.at(-1);
   (window as unknown as { sent: unknown[] }).sent = [...((window as unknown as { sent?: unknown[] }).sent ?? []), { question, size: sight.context.length, image: !!sight.image, context }];
   await new Promise(done => setTimeout(done, 1800));
+  if (context.review) {
+    const n = context.review.entries.length;
+    return JSON.stringify({ say: `Prošla jsem tvoje vstupy v tomhle okně: ${n}. SL dáváš těsně za swing a držíš se ho. Jeden signál od hlídače jsi nechal být, ten bych brala.`, draw: [], rule: 'SL dávám nejvýš 2 body za poslední swing.', check: { when: [], must: [['stop', '>=', 0], ['stop', '<=', 2]] } });
+  }
   if (question.split('zpráva: ')[1]?.includes('deviac')) {
     const mark = ([name, price]: [string, number]) => ({ kind: 'line', from: bar[0], to: last[0], top: price, bottom: price, label: name });
     return JSON.stringify({ say: 'Koukám na +1. deviaci a na low Londýna. Mezi nimi čekám, kam cena půjde dřív.', draw: [...context.facts.bands.filter((b: [string, number]) => b[0].startsWith('+1')), ...context.facts.levels.filter((l: [string, number]) => /low londýna/i.test(l[0]))].map(mark) });

@@ -82,6 +82,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
+- Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
+- Pravidlo smí nést `check` (`services/mentorLearning.ts`): `when`, `must`, `quiet`. Model ho jen navrhne, shodu a výsledky počítá kód. Po potvrzení ho používá i `entryNote`: porušené pravidlo zruší „validní“, `quiet` vypne zbytečnou námitku. SL, vstup po ztrátě a plán session vypnout nejde.
+- Po konci okna (a tlačítkem „Projdi moje obchody“) jde spoušť `review`. Vlastní návrh mentora projde jen od 5 vstupů, při shodě aspoň 60 % a když vstupy mimo něj nevycházejí líp. Odmítnutý návrh se pamatuje (`refuse`).
+- Známé dny ukazují zvyky, výsledek v R ale nemají. Upozornění na trh (`marketEvents`) se pravidly zatím neřídí, jen posouzení vstupu.
+- Se skutečným ChatGPT nevyzkoušeno, jen s předepsanými odpověďmi.
+
 ### 2026-12-25 — Claude · Mentor rozsvítí čáru, která v grafu už je
 
 - Filip nechce druhou rovnou čáru přes deviaci. Graf nabízí nakreslené tvary (`services/chartPaintedShapes.ts`: levely, VWAP a pásma, FVG, zlomy, Filipovy vodorovné čáry), `MentorInk` značku spáruje (pásmo podle jména, ostatní podle ceny a času) a rozsvítí ji v její barvě.

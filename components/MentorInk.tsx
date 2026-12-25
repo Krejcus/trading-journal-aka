@@ -457,7 +457,7 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
               {note.steps.map(step => (
                 <li key={step.label} className={step.ok ? 'ok' : 'miss'} onMouseEnter={() => mentor.setFocus(step.step ?? null)}>
                   <span className="tick">{step.ok && <svg viewBox="0 0 14 14"><path d="M2 7.500l3.3 3.500C6.7 7.3 8.8 4.5 12 2.5" /></svg>}</span>
-                  <span>{step.label}</span><time>{step.ok ? step.at : 'chybí'}</time>
+                  <span>{step.label}</span><time>{step.at ?? (step.ok ? '' : 'chybí')}</time>
                 </li>
               ))}
             </ol>
