@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * 3D vzhled dashboardových widgetů: vznášející se kalendář a equity křivka s hloubkou.
+ * 3D vzhled dashboardových widgetů: vznášející se kalendář a čistší equity křivka s přeléváním.
  * Jen zobrazení, výchozí vypnuto, uloženo na zařízení. Čísla, filtry ani kliknutí se nemění.
  */
 const KEY = 'alphatrade.dashboard.widgets3d';

@@ -1,7 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { EquityPoint } from '../types';
-import { pointAt, swings, valueAt } from '../lib/equityDepth';
-import { drawEquityLine, MOTION_MS } from './equityLine';
+import { pointAt, slopes, valueAt } from '../lib/equityDepth';
 
 export type EquityDepthPoint = Pick<EquityPoint, 'equity' | 'date'> & Partial<EquityPoint> & { name: string | number; initial: number };
 
@@ -20,39 +19,37 @@ interface EquityDepthChartProps {
 }
 
 const COLORS = {
-  dark: { up: [16, 185, 129], down: [244, 63, 94], label: '#94a3b8', line: '148,163,184', ink: '#ffffff' },
-  light: { up: [15, 166, 116], down: [232, 57, 90], label: '#64748b', line: '100,116,139', ink: '#0f172a' },
+  dark: { up: [16, 185, 129], down: [244, 63, 94], label: '#94a3b8', line: '148,163,184', ink: '#ffffff', card: [10, 15, 29] },
+  light: { up: [15, 166, 116], down: [232, 57, 90], label: '#64748b', line: '100,116,139', ink: '#0f172a', card: [255, 255, 255] },
 } as const;
-const LEFT = 48, RIGHT = 16, BOTTOM = 44;
+const LEFT = 48, RIGHT = 16, BOTTOM = 18;
 /** Vytvarování: každé místo křivky dojede za BEND_MS, pravý konec začne o SWEEP_MS později. */
 const BEND_MS = 850, SWEEP_MS = 550, SHAPE_MS = BEND_MS + SWEEP_MS;
-/** Obrat menší než tenhle podíl rozsahu grafu barvu nemění, jinak by dlouhé období blikalo po obchodech. */
-const TURN = 0.04;
+const mix = (color: readonly number[], to: readonly number[], amount: number) => color.map((c, i) => Math.round(c + (to[i] - c) * amount));
+const rgba = (color: readonly number[], alpha = 1) => `rgba(${color[0]},${color[1]},${color[2]},${alpha})`;
 
-interface Shape { x: number[]; y: number[]; /** 0 = roste, 1 = klesá, vždy pro úsek končící v bodě */ fall: number[] }
+interface Shape { x: number[]; y: number[] }
 
 /** Dojezd s nepatrným překmitem. */
 const settle = (t: number) => 1 + 1.7 * Math.pow(t - 1, 3) + 0.7 * Math.pow(t - 1, 2);
 
 /**
- * Equity křivka, pohled zepředu; prochází každým obchodem, zelená, když roste, červená, když klesá.
- * Vytvaruje se z rovné čáry a při změně dat se přelije z předchozího tvaru. Linku kreslí `equityLine.ts`.
- * Obyčejné 2D plátno bez WebGL; kreslí se jen při pohybu, v klidu nic.
+ * Equity křivka: tenká čistá linka bez stínu a záře, zelená nad výchozí hodnotou, červená pod ní, prochází každým obchodem.
+ * Vytvaruje se z rovné čáry a při změně dat se přelije z předchozího tvaru.
+ * Obyčejné 2D plátno; kreslí se jen při pohybu, v klidu nic.
  */
 export default function EquityDepthChart(props: EquityDepthChartProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useRef(props);
   latest.current = props;
-  const state = useRef({ w: 0, h: 0, raf: 0, start: 0, hover: null as number | null, press: null as { x: number; y: number } | null, revealed: false, shown: null as Shape | null, from: null as Shape | null, mouse: { x: 0, y: 0 }, aim: { x: 0, y: 0 } });
+  const state = useRef({ w: 0, h: 0, raf: 0, start: 0, hover: null as number | null, press: null as { x: number; y: number } | null, revealed: false, shown: null as Shape | null, from: null as Shape | null });
   const engine = useRef<{ wake: () => void; reveal: () => void } | null>(null);
 
   useEffect(() => {
     const host = hostRef.current!, canvas = canvasRef.current!, s = state.current;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const soft = document.createElement('canvas'), softCtx = soft.getContext('2d');
-    if (!softCtx) return;
     const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     const draw = (now: number): boolean => {
@@ -84,18 +81,29 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       if (n < 2) return false;
 
       const zero = Y(baseline), xs = data.map((_, i) => X(i)), { from } = s;
-      const falls = swings(data.map(point => point.equity), (hi - lo) * TURN);
       const arrived = xs.map(x => Math.min(1, Math.max(0, (time - ((x - left) / width) * SWEEP_MS) / BEND_MS)));
       const ys = data.map((point, i) => {
         const to = Y(point.equity), t = arrived[i]; if (t >= 1) return to;
         const was = from ? valueAt(from.x, from.y, xs[i]) : zero;
         return was + (to - was) * settle(t);
       });
-      const fall = falls.map((to, i) => { if (!from || arrived[i] >= 1) return to; const was = valueAt(from.x, from.fall, xs[i]); return was + (to - was) * arrived[i]; });
-      s.shown = { x: xs, y: ys, fall };
+      s.shown = { x: xs, y: ys };
 
-      const fallAt = (x: number) => fall[Math.max(1, Math.min(n - 1, Math.ceil((x - left) / step)))];
-      drawEquityLine({ ctx, soft: softCtx, w, h, left, width, xs, ys, fall, dark, up: C.up, down: C.down, time, first: !from, mouse: s.mouse, fallAt });
+      const path = new Path2D(), slope = slopes(xs, ys); path.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < n; i++) { const third = (xs[i] - xs[i - 1]) / 3; path.bezierCurveTo(xs[i - 1] + third, ys[i - 1] + slope[i - 1] * third, xs[i] - third, ys[i] - slope[i] * third, xs[i], ys[i]); }
+      const area = new Path2D(path); area.lineTo(xs[n - 1], zero); area.lineTo(xs[0], zero); area.closePath();
+      // Zisková a ztrátová část zvlášť, dělí se přesně na výchozí hodnotě.
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+      for (const [color, y0, y1, far] of [[C.up, 0, zero + 1, Math.min(...ys)], [C.down, zero + 1, h, Math.max(...ys)]] as const) {
+        if (y1 <= y0) continue;
+        ctx.save(); ctx.beginPath(); ctx.rect(0, y0, w, y1 - y0); ctx.clip();
+        if (Math.abs(far - zero) > 1) { const fill = ctx.createLinearGradient(0, far, 0, zero); fill.addColorStop(0, rgba(color, dark ? 0.13 : 0.1)); fill.addColorStop(1, rgba(color, 0)); ctx.fillStyle = fill; ctx.fill(area); }
+        // Starší část je o něco tlumenější, oko dojde k dnešku.
+        const line = ctx.createLinearGradient(left, 0, left + width, 0); line.addColorStop(0, rgba(mix(color, C.card, 0.3))); line.addColorStop(0.6, rgba(color)); line.addColorStop(1, rgba(mix(color, [255, 255, 255], dark ? 0.22 : 0)));
+        ctx.strokeStyle = line; ctx.lineWidth = 2; ctx.stroke(path); ctx.restore();
+      }
+      const endY = ys[n - 1]; ctx.globalAlpha = progress; ctx.fillStyle = rgba(endY <= zero + 1 ? mix(C.up, [255, 255, 255], dark ? 0.22 : 0) : C.down);
+      ctx.beginPath(); ctx.arc(xs[n - 1], endY, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.globalAlpha = 1;
 
       // schodové čáry přes graf: disciplinovaná křivka a drawdown limit
       const stairs = (value: (point: EquityDepthPoint) => number | undefined, color: string, line: number, dash: number[]) => {
@@ -113,14 +121,12 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
         ctx.strokeStyle = C.ink; ctx.globalAlpha = 0.22; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x, floor); ctx.stroke();
         ctx.globalAlpha = 1; ctx.fillStyle = C.ink; ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
       }
-      return ready && time < MOTION_MS;
+      return ready && time < SHAPE_MS;
     };
 
     const loop = (now: number) => {
       s.raf = 0;
-      let busy = false;
-      for (const axis of ['x', 'y'] as const) { const gap = s.aim[axis] - s.mouse[axis]; if (Math.abs(gap) > 0.004) { s.mouse[axis] += gap * 0.14; busy = true; } else s.mouse[axis] = s.aim[axis]; }
-      if (draw(now) || busy) wake();
+      if (draw(now)) wake();
     };
     const wake = () => { if (!s.raf) s.raf = requestAnimationFrame(loop); };
     engine.current = { wake, reveal: () => { if (latest.current.ready && s.start) s.from = s.revealed ? s.shown : null; s.revealed ||= latest.current.ready; s.start = performance.now(); wake(); } };
@@ -144,18 +150,14 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     return pointAt((event.clientX - box.left) / scale, LEFT, s.w - LEFT - RIGHT, data.length);
   };
   const show = (next: number | null, event?: React.PointerEvent) => { state.current.hover = next; props.onHover(next === null ? null : data[next], event); engine.current?.wake(); };
-  const follow = (event: React.PointerEvent) => {
-    if (event.pointerType !== 'mouse') return;
-    const box = hostRef.current!.getBoundingClientRect(); state.current.aim = { x: ((event.clientX - box.left) / box.width) * 2 - 1, y: ((event.clientY - box.top) / box.height) * 2 - 1 };
-  };
-  const leave = () => { state.current.press = null; state.current.aim = { x: 0, y: 0 }; show(null); };
+  const leave = () => { state.current.press = null; show(null); };
 
   return (
     <div
       ref={hostRef}
       className="relative w-full h-full cursor-pointer select-none"
       style={{ touchAction: 'pan-y' }}
-      onPointerMove={event => { follow(event); show(locate(event), event); }}
+      onPointerMove={event => show(locate(event), event)}
       onPointerLeave={leave}
       onPointerCancel={leave}
       onPointerDown={event => { show(locate(event), event); state.current.press = { x: event.clientX, y: event.clientY }; }}

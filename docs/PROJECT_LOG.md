@@ -84,12 +84,10 @@ ne úkoly.
 
 ### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
 
-- Filip vybral kalendář „Vznášení“. Křivky Reliéf, Stuha, Blok, Vrstvy i Trubka padly (stín vzadu, moc obyčejné);
-  neprošly ani Tekuté sklo, Kov, Perly, Krystal, Potrubí a oblá linka se stínem. Přelévání mezi obdobími se mu líbí a
-  zůstává. Ze šesti podob od nuly vybral Závoj bez svislých čar a s 3D efekty (`components/equityLine.ts`): ostrá tenká
-  linka, za ní nasvícený bok ubíhající do středu widgetu, měkký stín; myš naklání hloubku, stín i světlo a po odjetí
-  se vše vrátí. Zelená roste, červená klesá, obrat pod 4 % rozsahu barvu nemění (`swings` v `lib/equityDepth.ts`),
-  jinak je rok pruhovaný. Natáčení, které zůstává, má jen kalendář.
+- Filip vybral kalendář „Vznášení“. U equity zkusil přes dvacet 3D a efektových podob a žádná neprošla; 25. 12.
+  rozhodl vrátit normální křivku, jen s prémiovější linkou. 3D křivku znovu nenavrhovat, stín ani záři kolem linky nechce.
+- Křivka teď: tenká hladká linka, zelená nad výchozí hodnotou, červená pod ní, jemná výplň jen mezi ní a výchozí
+  hodnotou. Při změně období se přelije z předchozího tvaru, to se mu líbí. Prochází každým obchodem (`slopes`).
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
   blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
 - Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se
@@ -99,8 +97,7 @@ ne úkoly.
   desku přiblíží. Kolečko platí, jen když posun začal nad deskou, aby se na ní nezasekla stránka.
 - Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
   (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.
-- Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js: při pohledu
-  zepředu to stačí, šetří to iPhone i velikost appky. V klidu se nekreslí.
+- Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js. V klidu se nekreslí.
 - Kalendář je jen CSS (`.cal-float` v `index.css`). Pozor: zapadlé dny leží za rovinou řádku,
   bez `pointer-events: none` na řádku na ně nešlo kliknout.
 - Filip nechce pohled z boku ani vyhlazenou křivku po týdnech; každý obchod má zůstat vidět.
