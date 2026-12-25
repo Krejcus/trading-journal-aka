@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 import type { EquityPoint } from '../types';
-import { equityDepthView, pointAt, stepTone } from '../lib/equityDepth';
+import { equityDepthView, pointAt, splitAtBaseline, stepTone } from '../lib/equityDepth';
 
 export type EquityDepthPoint = Pick<EquityPoint, 'equity' | 'date'> & Partial<EquityPoint> & { name: string | number; initial: number };
 
@@ -101,27 +101,27 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
         ctx.globalAlpha = 1;
       } else {
         ctx.save(); ctx.beginPath(); ctx.rect(0, 0, LEFT + width * eased + (eased === 1 ? 40 : 0), h); ctx.clip();
-        const zero = Y(baseline), px = data.map((_, i) => X(i)), py = data.map(point => Y(point.equity));
+        const zero = Y(baseline), { x: px, y: py } = splitAtBaseline(data.map((_, i) => X(i)), data.map(point => Y(point.equity)), zero), m = px.length;
         const tone = (i: number) => (py[i] + py[i + 1] > zero * 2 ? C.down : C.up);
-        for (let i = 0; i < n - 1; i++) {
+        for (let i = 0; i < m - 1; i++) {
           const slope = Math.atan2(py[i] - py[i + 1], px[i + 1] - px[i]);
           quad(px[i], py[i], px[i + 1], py[i + 1], lit(tone(i), 0.1 + 0.2 * Math.sin(-slope) + (dark ? 0.06 : 0)));
         }
         // čelní plocha pod křivkou, dolů se rozplývá
         for (const [color, y0, y1] of [[C.up, 0, zero], [C.down, zero, h]] as const) {
           if (y1 <= y0) continue;
-          ctx.save(); ctx.beginPath(); ctx.moveTo(px[0], floor); for (let i = 0; i < n; i++) ctx.lineTo(px[i], py[i]); ctx.lineTo(px[n - 1], floor); ctx.closePath(); ctx.clip();
+          ctx.save(); ctx.beginPath(); ctx.moveTo(px[0], floor); for (let i = 0; i < m; i++) ctx.lineTo(px[i], py[i]); ctx.lineTo(px[m - 1], floor); ctx.closePath(); ctx.clip();
           const above = color === C.up, highest = Math.min(...py), veil = ctx.createLinearGradient(0, above ? highest : zero, 0, floor);
           veil.addColorStop(0, rgba(mix(C.card, color, dark ? 0.42 : 0.36))); veil.addColorStop(1, rgba(mix(C.card, color, 0.04), 0));
           // Sloupce nad výchozí hodnotou mají zelené čelo až dolů, pod ní červené.
           ctx.fillStyle = veil; ctx.beginPath();
-          for (let i = 0; i < n - 1; i++) if (tone(i) === color) ctx.rect(px[i], Math.min(py[i], py[i + 1]) - 1, px[i + 1] - px[i] + 0.4, floor);
+          for (let i = 0; i < m - 1; i++) if (tone(i) === color) ctx.rect(px[i], Math.min(py[i], py[i + 1]) - 1, px[i + 1] - px[i] + 0.4, floor);
           ctx.fill(); ctx.restore();
         }
         ctx.lineWidth = 2.2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
-        for (let i = 0; i < n - 1;) {
+        for (let i = 0; i < m - 1;) {
           const color = tone(i); ctx.strokeStyle = lit(color, dark ? 0.12 : -0.08); ctx.beginPath(); ctx.moveTo(px[i], py[i]);
-          while (i < n - 1 && tone(i) === color) { i++; ctx.lineTo(px[i], py[i]); }
+          while (i < m - 1 && tone(i) === color) { i++; ctx.lineTo(px[i], py[i]); }
           ctx.stroke();
         }
         ctx.restore();
