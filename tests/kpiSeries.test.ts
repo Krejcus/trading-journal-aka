@@ -14,7 +14,10 @@ describe('data pro malé grafy v KPI', () => {
     }
     expect(periodColumns([]).columns).toEqual([]);
   });
-  it('týden začíná pondělím', () => { expect(periodColumns(rows('2026-12-01', 30, 1)).columns[0].label).toBe('týden od 30. 11.'); });
+  it('týden začíná pondělím', () => { expect(periodColumns(rows('2026-12-01', 30, 1)).columns[0].label).toBe('od 30. 11.'); });
+  it('rok u měsíce píše jen když období přechází přes Nový rok', () => {
+    expect(periodColumns(rows('2026-02-01', 100, 3)).columns[0].label).toBe('únor'); expect(periodColumns(rows('2025-10-01', 60, 3)).columns[0].label).toBe('10/2025');
+  });
   it('nejhlubší propad přežije zhuštění', () => {
     const dips = dipsOf(rows('2026-01-01', 500, 1).map((r, i) => ({ ...r, value: i === 333 ? -900 : r.value })));
     expect(drawdownDips(dips)).toHaveLength(56); expect(Math.max(...drawdownDips(dips).map(d => d.depth))).toBe(Math.max(...dips.map(d => d.depth)));

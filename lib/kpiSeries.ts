@@ -24,9 +24,9 @@ export const periodColumns = (rows: DatedValue[]): { unit: string; columns: Colu
   const monday = (time: number) => Math.floor((time / DAY + 3) / 7);
   if (days.length <= MAX_COLUMNS) return { unit: 'po dnech', columns: days.map(d => ({ label: shortDate(d.date), value: d.value })) };
   const pick = months(last) - months(first) < 3
-    ? { unit: 'po týdnech', key: monday, name: (k: number) => `týden od ${shortDate(new Date((k * 7 - 3) * DAY).toISOString())}` }
+    ? { unit: 'po týdnech', key: monday, name: (k: number) => `od ${shortDate(new Date((k * 7 - 3) * DAY).toISOString())}` }
     : months(last) - months(first) < MAX_COLUMNS
-      ? { unit: 'po měsících', key: months, name: (k: number) => `${MONTHS[k % 12]} ${Math.floor(k / 12)}` }
+      ? { unit: 'po měsících', key: months, name: (k: number) => (Math.floor(months(first) / 12) === Math.floor(months(last) / 12) ? MONTHS[k % 12] : `${(k % 12) + 1}/${Math.floor(k / 12)}`) }
       : { unit: 'po letech', key: (time: number) => new Date(time).getUTCFullYear(), name: (k: number) => String(k) };
   const from = pick.key(first), columns = Array.from({ length: pick.key(last) - from + 1 }, (_, i) => ({ label: pick.name(from + i), value: 0 }));
   for (const d of days) columns[pick.key(utc(d.date)) - from].value += d.value;

@@ -343,7 +343,7 @@ const AvgWinLossWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light' | 
   return (
     <KpiShell label="Avg win/loss" info="Poměr průměrného zisku a ztráty. V režimu R se každý obchod přepočítá podle vlastního původního risku." theme={theme}>
       {spatial && hasRiskComparison ? <KpiArt value={ratio == null ? '—' : ratio.toFixed(2)} format={String} summary="Průměrný zisk a průměrná ztráta ve stejném měřítku"
-        shape={{ kind: 'pillars', parts: [{ value: shownWin ?? 0, tone: 'win', hint: `průměrný zisk ${formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)}` }, { value: shownLoss ?? 0, tone: 'loss', hint: `průměrná ztráta ${formatVal(-avgLoss, pnlDisplayMode, initialBalance, riskStats.avgLoss)}` }] }}
+        shape={{ kind: 'pillars', parts: [{ value: shownWin ?? 0, tone: 'win', hint: `průměr ${formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)}` }, { value: shownLoss ?? 0, tone: 'loss', hint: `průměr ${formatVal(-avgLoss, pnlDisplayMode, initialBalance, riskStats.avgLoss)}` }] }}
         foot={<span className="grid grid-cols-2"><span className={COLORS.textProfit}>{formatVal(avgWin, pnlDisplayMode, initialBalance, riskStats.avgWin)}</span><span className={COLORS.textLoss}>{formatVal(-avgLoss, pnlDisplayMode, initialBalance, riskStats.avgLoss)}</span></span>} /> : <div className="w-full text-center">
         <p className={KPI_VALUE}>{ratio == null ? '—' : ratio.toFixed(2)}</p>
         <div className="mt-3 w-full h-1.5 rounded-full flex overflow-hidden bg-[var(--bg-page)]">
@@ -2125,8 +2125,10 @@ const Dashboard: React.FC<DashboardProps> = ({
     }), [visibleMaster, activeLayout]);
 
   // Telefon: vlastní pořadí a šířky (klíč `phone`), mřížku počítače nemění.
-  const phoneOrder = useMemo(() => phoneRows(layouts, canHalfOnPhone, halfOnPhoneByDefault)
-    .filter(row => visibleMaster.some(master => master.id === row.id)), [layouts, visibleMaster]);
+  // Avg win/loss je s prostorovým grafem úzký, proto stojí ve dvojici (vlastní volba v rozložení má přednost).
+  const spatialKpi = useWidgets3d();
+  const phoneOrder = useMemo(() => phoneRows(layouts, canHalfOnPhone, id => halfOnPhoneByDefault(id) || (spatialKpi && id === 'avg_win_loss'))
+    .filter(row => visibleMaster.some(master => master.id === row.id)), [layouts, visibleMaster, spatialKpi]);
   const savePhoneOrder = (rows: PhoneRow[]) => {
     const catalog = [...(layouts.lg || [])];
     for (const row of rows) if (!catalog.some(w => w.id === row.id)) { const config = newWidgetConfig(row.id, 'lg'); if (config) catalog.push(config); }
@@ -2192,7 +2194,6 @@ const Dashboard: React.FC<DashboardProps> = ({
   }, [stats.trades]);
 
   // Malé prostorové grafy v KPI kartách. Bez zapnutých 3D widgetů se nic nepočítá.
-  const spatialKpi = useWidgets3d();
   const kpiArt = useMemo(() => {
     if (!spatialKpi) return null;
     const inR = pnlDisplayMode === 'rr', taken = (stats.trades || []).filter(tr => tr.executionStatus !== 'Missed');
@@ -2201,6 +2202,7 @@ const Dashboard: React.FC<DashboardProps> = ({
     return { ...periodColumns(rows), days: dayTotals(rows), dips: drawdownDips(inR ? dipsOf(rows) : stats.equityCurve.slice(1).map(point => ({ date: point.date, depth: -point.drawdown }))) };
   }, [spatialKpi, pnlDisplayMode, stats.trades, stats.equityCurve]);
   const kpiFormat = (value: number) => formatValue(value, pnlDisplayMode, stats.initialBalance, pnlDisplayMode === 'rr' ? value : undefined);
+  const kpiShort = (value: number) => (pnlDisplayMode === 'usd' && targetCurrency === 'USD' ? compactMoney(value, kpiFormat) : kpiFormat(value));
   const archArt = (parts: { value: number; tone: 'win' | 'loss' | 'even' | 'muted'; hint: string; text: string }[]) => kpiArt ? {
     shape: { kind: 'arch' as const, parts }, format: kpiFormat, summary: parts.map(part => part.hint).join(', '),
     foot: <span className="inline-flex gap-3">{parts.filter(part => part.value > 0).map(part => <span key={part.tone} className={part.text}>{part.value}</span>)}</span>,
@@ -2264,7 +2266,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             type="gauge"
             sampleSize={totalCount}
             data={{ wins: winCount, be: beCount, losses: lossCount }}
-            art={totalCount > 0 ? archArt([{ value: winCount, tone: 'win', hint: `ziskové obchody: ${winCount}`, text: COLORS.textProfit }, { value: beCount, tone: 'even', hint: `na nule: ${beCount}`, text: 'text-blue-500' }, { value: lossCount, tone: 'loss', hint: `ztrátové obchody: ${lossCount}`, text: COLORS.textLoss }]) : undefined}
+            art={totalCount > 0 ? archArt([{ value: winCount, tone: 'win', hint: `ziskové: ${winCount}`, text: COLORS.textProfit }, { value: beCount, tone: 'even', hint: `na nule: ${beCount}`, text: 'text-blue-500' }, { value: lossCount, tone: 'loss', hint: `ztrátové: ${lossCount}`, text: COLORS.textLoss }]) : undefined}
             icon={<div className="bg-blue-100 text-blue-600 p-1 rounded-lg dark:bg-blue-500/20"><Activity size={14} /></div>}
             info="Procento vítězných obchodů ze všech uzavřených obchodů."
           />
@@ -2280,7 +2282,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             value={profitFactor}
             type="donut"
             data={{ profit: grossProfit, loss: grossLoss }}
-            art={kpiArt && grossProfit + grossLoss > 0 ? { shape: { kind: 'beams', parts: [{ value: grossProfit, tone: 'win', hint: `hrubý zisk $${Math.round(grossProfit).toLocaleString()}` }, { value: grossLoss, tone: 'loss', hint: `hrubá ztráta $${Math.round(grossLoss).toLocaleString()}` }] }, format: kpiFormat, summary: 'Hrubý zisk a hrubá ztráta ve stejném měřítku', foot: pnlDisplayMode === 'rr' ? 'zisk proti ztrátě' : <span className="inline-flex gap-3"><span className={COLORS.textProfit}>{kpiFormat(grossProfit)}</span><span className={COLORS.textLoss}>{kpiFormat(-grossLoss)}</span></span> } : undefined}
+            art={kpiArt && grossProfit + grossLoss > 0 ? { shape: { kind: 'beams', parts: [{ value: grossProfit, tone: 'win', hint: `zisk $${Math.round(grossProfit).toLocaleString()}` }, { value: grossLoss, tone: 'loss', hint: `ztráta $${Math.round(grossLoss).toLocaleString()}` }] }, format: kpiFormat, summary: 'Hrubý zisk a hrubá ztráta ve stejném měřítku', foot: pnlDisplayMode === 'rr' ? 'zisk proti ztrátě' : <span className="flex justify-between"><span className={COLORS.textProfit}>{kpiShort(grossProfit)}</span><span className={COLORS.textLoss}>{kpiShort(-grossLoss)}</span></span> } : undefined}
             sampleSize={stats.totalTrades}
             icon={<div className={`${COLORS.bgProfit} ${COLORS.textProfit} p-1 rounded-lg`}><BarChart3 size={14} /></div>}
             info="Poměr hrubých zisků a ztrát. Hodnota > 1.5 je považována za dobrou."
@@ -2303,7 +2305,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             data={{ wins: profitableDays, be: beDays, losses: lossDays }}
             art={kpiArt && kpiArt.days.length > 0 && kpiArt.days.length <= 300
               ? { shape: { kind: 'days', days: kpiArt.days }, format: kpiFormat, summary: `${profitableDays} ziskových dnů z ${tradingDays}`, foot: `${profitableDays} z ${tradingDays} dnů` }
-              : tradingDays > 0 ? archArt([{ value: profitableDays, tone: 'win', hint: `ziskové dny: ${profitableDays}`, text: COLORS.textProfit }, { value: beDays, tone: 'even', hint: `dny na nule: ${beDays}`, text: 'text-blue-500' }, { value: lossDays, tone: 'loss', hint: `ztrátové dny: ${lossDays}`, text: COLORS.textLoss }]) : undefined}
+              : tradingDays > 0 ? archArt([{ value: profitableDays, tone: 'win', hint: `ziskové: ${profitableDays}`, text: COLORS.textProfit }, { value: beDays, tone: 'even', hint: `na nule: ${beDays}`, text: 'text-blue-500' }, { value: lossDays, tone: 'loss', hint: `ztrátové: ${lossDays}`, text: COLORS.textLoss }]) : undefined}
             subValue={`${profitableDays}/${tradingDays} dnů`}
             icon={<div className="bg-purple-100 text-purple-600 p-1 rounded-lg dark:bg-purple-500/20"><CalendarIcon size={14} /></div>}
             info="Procento ziskových obchodních dnů."
@@ -2324,7 +2326,7 @@ const Dashboard: React.FC<DashboardProps> = ({
             type="gauge"
             sampleSize={allSignals}
             data={{ wins: executedSignals, missed: missedSignals }}
-            art={allSignals > 0 ? archArt([{ value: executedSignals, tone: 'win', hint: `vzaté obchody: ${executedSignals}`, text: COLORS.textProfit }, { value: missedSignals, tone: 'muted', hint: `nevzaté obchody: ${missedSignals}`, text: 'text-[var(--text-muted)]' }]) : undefined}
+            art={allSignals > 0 ? archArt([{ value: executedSignals, tone: 'win', hint: `vzaté: ${executedSignals}`, text: COLORS.textProfit }, { value: missedSignals, tone: 'muted', hint: `nevzaté: ${missedSignals}`, text: 'text-[var(--text-muted)]' }]) : undefined}
             subValue={`${executedSignals}/${allSignals} signálů`}
             icon={<div className="bg-orange-100 text-orange-600 p-1 rounded-lg dark:bg-orange-500/20"><Target size={14} /></div>}
             info="Procento signálů, které jsi skutečně zexekutoval. Nevzaté obchody snižují toto číslo."
@@ -2480,20 +2482,20 @@ const Dashboard: React.FC<DashboardProps> = ({
                 const second = items[pairInfo];
                 rows.push(
                   <div key={`kpi-pair-${item.widget.id}-${second.widget.id}`} className="grid grid-cols-2 gap-3">
-                    <motion.div style={{ minHeight: 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+                    <motion.div style={{ minHeight: spatialKpi ? 172 : 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
                       {item.content}
                     </motion.div>
-                    <motion.div style={{ minHeight: 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+                    <motion.div style={{ minHeight: spatialKpi ? 172 : 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
                       {second.content}
                     </motion.div>
                   </div>
                 );
               } else if (item.isKpi) {
                 // Unpaired KPI (lichý počet) — na mobilu poloviční šířka,
-                // ne natažený přes celé pole (vypadalo by to směšně velké)
+                // ne natažený přes celé pole (vypadalo by to směšně velké). Prostorový graf šířku využije.
                 rows.push(
-                  <div key={`kpi-solo-${item.widget.id}`} className="grid grid-cols-2 gap-3">
-                    <motion.div style={{ minHeight: 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
+                  <div key={`kpi-solo-${item.widget.id}`} className={spatialKpi ? 'grid' : 'grid grid-cols-2 gap-3'}>
+                    <motion.div style={{ minHeight: spatialKpi ? 172 : 160 }} animate={wiggleAnimate} transition={wiggleTransition} className={`dashboard-widget-shell ${editClass}`}>
                       {item.content}
                     </motion.div>
                   </div>
