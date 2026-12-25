@@ -84,8 +84,10 @@ ne úkoly.
 
 ### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
 
-- Filip vybral kalendář „Vznášení“; u křivky váhal mezi Reliéfem a Stuhou, proto obě:
-  do 60 bodů Reliéf (dílek na obchod), nad to Stuha (`lib/equityDepth.ts`). Hranice je odhad.
+- Filip vybral kalendář „Vznášení“ a u křivky všude Stuhu, víc nakloněnou k sobě (Reliéf zrušen).
+  Úsek přes výchozí hodnotu se dělí přesně na ní (`lib/equityDepth.ts`).
+- Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
+  blok, ztráta jáma, částky na ploše, týdenní součty. Tažením se nakloní a vrátí. Platí i bez vypínače.
 - Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
   (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.
 - Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js: při pohledu

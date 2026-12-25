@@ -8,7 +8,7 @@ import { formatPnL, formatTradePnL, calculateTotalRR, formatRMultiple } from '..
 import { tradeRMultiple } from '../utils/tradeRisk';
 import { ExchangeRates } from '../services/currencyService';
 import ImageZoomModal from './ImageZoomModal';
-import CalendarLandscape, { type LandscapeDay } from './CalendarLandscape';
+import CalendarLandscape, { type LandscapeWeek } from './CalendarLandscape';
 import CountUpText from './CountUpText';
 import { useWidgets3d } from '../services/widgets3dLook';
 import {
@@ -380,7 +380,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
    const [nav, setNav] = useState({ key: monthKey, dir: 0 });
    if (nav.key !== monthKey) setNav({ key: monthKey, dir: monthKey > nav.key ? 1 : -1 });
 
-   // „Krajina měsíce“: stejná čísla jako plochý kalendář, jen jako sloupce. Se skrytými výsledky se nenabízí.
+   // „Krajina měsíce“: stejná čísla jako plochý kalendář, zisk jako blok a ztráta jako jáma. Se skrytými výsledky se nenabízí.
    const [landscape, setLandscape] = useState(false);
    const glassUi = useGlassActive();
    // Vznášející se dny (Nastavení → Vzhled → 3D widgety). Jen vzhled, data i kliknutí jsou stejné.
@@ -394,20 +394,32 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
       el.style.setProperty('--cal-rx', `${(-((event.clientY - box.top) / box.height - 0.5) * 6).toFixed(2)}deg`);
    };
    const settleCalendar = () => { floatRef.current?.style.removeProperty('--cal-ry'); floatRef.current?.style.removeProperty('--cal-rx'); };
-   const landscapeWeeks = useMemo<Array<Array<LandscapeDay | null>>>(() => gridRows.map(row => row.filter(cell => cell.type !== 'summary').map(cell => {
-      if (cell.type === 'empty' || !cell.data) return null;
-      const day = cell.data;
-      const ghost = cell.type === 'ghost';
-      const metric = pnlFormat === 'rr' ? calculateTotalRR(day.trades.filter(t => t.executionStatus !== 'Missed')) : day.pnl;
-      const drawable = !ghost && day.hasTrades && metric !== null && Number.isFinite(metric) && Number.isFinite(day.pnl);
+   const landscapeWeeks = useMemo<LandscapeWeek[]>(() => gridRows.map(row => {
+      const summary = row.find(cell => cell.type === 'summary')!.summaryData!;
+      const weekTrades = summary.days.flatMap(day => day.trades.filter(t => t.executionStatus !== 'Missed'));
       return {
-         key: `${ghost ? 'g' : 'd'}-${day.dateObj.getTime()}`,
-         dayNum: day.dayNum,
-         dim: ghost,
-         bar: drawable ? { positive: (metric as number) >= 0, size: Math.max(0.15, Math.min(1, Math.abs(day.pnl) / maxDayPnL)), title: `${day.dateObj.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long' })}: ${formatPnLCompact(day.pnl, pnlFormat as PnLDisplayMode, day.trades, initialBalance)}` } : null,
-         onOpen: () => onDayClick(day),
+         label: `T${summary.weekIndex}`,
+         amount: formatPnLCompact(summary.pnl, pnlFormat as PnLDisplayMode, weekTrades, initialBalance),
+         tone: Math.sign((pnlFormat === 'rr' ? calculateTotalRR(weekTrades) : summary.pnl) || 0),
+         onOpen: () => onWeekClick(summary),
+         days: row.filter(cell => cell.type !== 'summary').map(cell => {
+            if (cell.type === 'empty' || !cell.data) return null;
+            const day = cell.data;
+            const dim = cell.type === 'ghost';
+            const realTrades = day.trades.filter(t => t.executionStatus !== 'Missed');
+            const metric = pnlFormat === 'rr' ? calculateTotalRR(realTrades) : day.pnl;
+            const drawable = !dim && day.hasTrades && metric !== null && Number.isFinite(metric) && Number.isFinite(day.pnl);
+            return {
+               key: `${dim ? 'g' : 'd'}-${day.dateObj.getTime()}`,
+               dayNum: day.dayNum,
+               dim,
+               amount: !dim && day.hasTrades ? formatPnLCompact(day.pnl, pnlFormat as PnLDisplayMode, realTrades, initialBalance) : null,
+               level: drawable ? Math.sign(metric as number) * Math.max(0.08, Math.min(1, Math.abs(day.pnl) / maxDayPnL)) : 0,
+               onOpen: () => onDayClick(day),
+            };
+         }),
       };
-   })), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick]);
+   }), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick, onWeekClick]);
    const showLandscape = landscape && !resultsHidden;
 
    return (
@@ -445,8 +457,8 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                      <Switch size="sm" theme={theme !== 'light' ? 'dark' : 'light'} label="3D" checked={landscape} onChange={setLandscape} />
                   )}
                   {!resultsHidden && !glassUi && (
-                     <button type="button" onClick={() => setLandscape(value => !value)} aria-pressed={landscape} title="Krajina měsíce: dny jako sloupce podle výsledku, tažením se otáčí"
-                        className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${landscape ? 'bg-blue-500 border-blue-500 text-white' : 'bg-[var(--bg-page)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>3D</button>
+                     <button type="button" onClick={() => setLandscape(value => !value)} aria-pressed={landscape} title="Měsíc ve 3D: zisk vystupuje, ztráta je zapuštěná, tažením se nakloní"
+                        className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${landscape ? 'bg-[var(--bg-card)] border-[var(--text-secondary)] text-[var(--text-primary)]' : 'bg-[var(--bg-page)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>3D</button>
                   )}
                </div>
             </div>
@@ -458,7 +470,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             </div>
          </div>
 
-         {showLandscape ? <CalendarLandscape key={monthKey} weeks={landscapeWeeks} /> : (<>
+         {showLandscape ? <CalendarLandscape key={monthKey} weeks={landscapeWeeks} light={theme === 'light'} /> : (<>
          <div className="grid grid-cols-6 gap-1.5 md:gap-2 px-3 md:px-4 pt-3 md:pt-4 pb-0">
             {DAY_LABELS.map((label, idx) => (
                <div key={label} className={`py-1 text-center text-[11px] md:text-xs font-semibold ${idx === 5 ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>

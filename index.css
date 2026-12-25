@@ -4579,23 +4579,10 @@ html.aurora .theme-card {
   .cal-lift:hover { transform: translateY(-3px) scale(1.03); box-shadow: var(--shadow-card); z-index: 2; }
 }
 /* Kalendář ve 3D („krajina měsíce“): dny jako sloupce podle výsledku. */
-.cal-land { position: relative; flex: 1; min-height: 0; perspective: 1300px; perspective-origin: 50% 30%; padding: 34px 10px 56px; touch-action: none; cursor: grab; user-select: none; }
-.cal-land:active { cursor: grabbing; }
-.cal-land__plane { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; height: 100%; transform-style: preserve-3d; animation: cal-land-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
-@keyframes cal-land-in { from { transform: rotateX(0deg) rotateZ(0deg) scale(1); } }
-.cal-land__cell { position: relative; border-radius: 6px; border: 1px solid var(--border-subtle); background: var(--bg-page); transform-style: preserve-3d; }
-.cal-land__bar { position: absolute; inset: 4px; transform-style: preserve-3d; cursor: pointer; }
-.cal-land__bar i { position: absolute; background: var(--bar-color); font-style: normal; }
-@keyframes cal-bar-grow { from { --bar-h: 0px; } }
+.cal-land { position: relative; flex: 1; min-height: 260px; touch-action: pan-y; cursor: grab; user-select: none; }
 @property --bar-h { syntax: '<length>'; inherits: true; initial-value: 0px; }
-.cal-land__bar { animation: cal-bar-grow 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) backwards; animation-delay: calc(0.25s + var(--bar-i, 0) * 18ms); }
-.cal-land__top { inset: 0; transform: translateZ(var(--bar-h)); filter: brightness(1.12); border-radius: 3px; display: grid; place-items: center; font: 700 10px/1 ui-monospace, monospace; color: rgba(255, 255, 255, 0.9); }
-.cal-land__s { left: 0; right: 0; bottom: 0; height: var(--bar-h); transform-origin: bottom; transform: rotateX(-90deg); filter: brightness(0.8); }
-.cal-land__n { left: 0; right: 0; top: 0; height: var(--bar-h); transform-origin: top; transform: rotateX(90deg); filter: brightness(0.6); }
-.cal-land__e { top: 0; bottom: 0; right: 0; width: var(--bar-h); transform-origin: right; transform: rotateY(90deg); filter: brightness(0.68); }
-.cal-land__w { top: 0; bottom: 0; left: 0; width: var(--bar-h); transform-origin: left; transform: rotateY(-90deg); filter: brightness(0.9); }
 @media (prefers-reduced-motion: reduce) {
-  .dash-motion-ready .kpi-sweep, .dash-motion-ready .mc-reveal, .equity-reveal--on, .equity-end--on, .equity-end--on .equity-end__pulse, .cal-rows > div > *, .cal-land__plane, .cal-land__bar { animation: none; }
+  .dash-motion-ready .kpi-sweep, .dash-motion-ready .mc-reveal, .equity-reveal--on, .equity-end--on, .equity-end--on .equity-end__pulse, .cal-rows > div > * { animation: none; }
   .tilt-card, .cal-lift { transition: none; }
 }
 
