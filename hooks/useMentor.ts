@@ -13,8 +13,9 @@ import {
 } from '../services/mentorTraining';
 import { bandEvents, drawnPlans, planShape, type DrawnPlan, type PlanOffer } from '../services/mentorPlan';
 import { newYorkSessionHour } from '../services/sessionCalendar';
-import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, partialSay, readChatReply, type ChatTrigger, type RuleProposal, type WindowReview } from '../services/mentorChat';
-import { askChatGPT, cloudError, mentorStatus } from '../services/replayCloud';
+import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, partialSay, readChatReply, type ChatReply, type ChatTrigger, type RuleProposal, type WindowReview } from '../services/mentorChat';
+import { askAgent, askChatGPT, cloudError, mentorStatus, sendAgentData } from '../services/replayCloud';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply } from '../services/mentorAgentChat';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
 import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '../services/replaySight';
@@ -173,6 +174,10 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [chatError, setChatError] = useState<string | null>(null);
   /** Odpověď, která se právě píše. Do deníku jde až celá. */
   const [partial, setPartial] = useState('');
+  /** Agent zrovna něco počítá nad daty. */
+  const [counting, setCounting] = useState(false);
+  /** `on` = na Macu běží agent s Claudem, `null` = ještě nevíme. `epoch` se změní po přetočení zpět i po novém otevření replaye. */
+  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null }>({ on: null, epoch: '', until: 0, known: null });
   const [linking, setLinking] = useState(false);
   /** Adresa okna Astry, když ho prohlížeč nenechal otevřít sám. */
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -182,7 +187,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   /** Začátek okna, na které se teď připravujeme. Prázdné = příprava je hotová nebo okno neběží. */
   const planning = useRef<number | null>(null);
   useEffect(() => {
-    const check = () => setLinked(hasMac(owner));
+    const check = () => { setLinked(hasMac(owner)); agent.current.on = null; };
     check();
     window.addEventListener(macEvent, check);
     return () => window.removeEventListener(macEvent, check);
@@ -195,7 +200,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     try {
       await linkReplay('mentor', stop.signal, owner, setLinkUrl);
       const status = await mentorStatus(owner, stop.signal);
-      if (!status.configured) setChatError('Mac je připojený, ale chybí přihlášení k ChatGPT. Dokonči ho v okně Astry na Macu.');
+      agent.current.on = !!status.agent;
+      if (!status.configured) setChatError('Mac je připojený, ale model není přihlášený. Dokonči to v okně Astry na Macu.');
     } catch (error) { setChatError(error instanceof Error ? error.message : cloudError(error)); }
     finally { setLinking(false); setLinkUrl(null); }
   }, [owner]);
@@ -257,9 +263,25 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         prep: prepNow.current && !prepNow.current.skipped ? { bias: prepNow.current.bias, watch: prepNow.current.watch.map(({ name, price, why, tags }) => ({ name, price, why, tags })) } : null,
         drawings: pane && pane.market === current.executionSymbol ? visibleDrawings(pane, at) : undefined, frame: pane?.frame,
       };
-      const raw = await askChatGPT(owner, chatQuestion(trigger, message), { context: chatContext(input), image: matches ? jpeg(pane.screenshot(), 500_000) : undefined }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); });
+      const image = matches ? jpeg(pane.screenshot(), 500_000) : undefined;
+      const memory = agent.current;
+      memory.on ??= !!(await mentorStatus(owner, mine.stop.signal)).agent;
+      let answer: ChatReply;
+      if (memory.on) {
+        // Agent si pamatuje, co viděl. Po přetočení zpět by znal budoucnost, proto začne nový.
+        if (!memory.epoch || at < memory.until) { memory.epoch = crypto.randomUUID(); memory.known = null; }
+        memory.until = at;
+        const next = agentMessage(input, trigger, message, memory.known);
+        await sendAgentData(owner, agentData(current.executionSymbol, current.config.timezone || 'Europe/Prague', now.time, source, past.entries), mine.stop.signal);
+        const reply = await askAgent(owner, { session: `${current.id}:${memory.epoch}`, system: AGENT_SYSTEM, intro: agentIntro(input), message: next.text, image }, mine.stop.signal, event => {
+          if (call.current === mine) { setPartial(agentSay(event.text)); setCounting(event.working !== undefined); }
+        });
+        memory.known = next.known;
+        answer = readAgentReply(reply, input);
+      } else {
+        answer = readChatReply(await askChatGPT(owner, chatQuestion(trigger, message), { context: chatContext(input), image }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); }), input);
+      }
       if (call.current !== mine) return;
-      const answer = readChatReply(raw, input);
       if (!answer.say) { if (trigger !== 'market') setChatError('Odpověď nešla přečíst. Zkus to napsat znovu.'); return; }
       const id = `astra:${Date.now()}`;
       add([{ id, kind: 'astra', time: at, at: Date.now(), text: answer.say, story: answer.story, rule: answer.rule, held: answer.held, review: reviewed, note: noteId, ...(answer.rule ? { example: chatExample(input, input.drawings, plans, lastSim(input.steps)) } : {}), ...(trigger === 'view' ? { view: true } : {}), ...(start !== undefined ? { start, plan: answer.plan } : {}) }]);
@@ -268,7 +290,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     } catch (error) {
       if (call.current === mine && !mine.stop.signal.aborted) setChatError(error instanceof Error && error.name === 'Error' ? error.message : cloudError(error));
     } finally {
-      if (call.current === mine) { call.current = null; setThinking(null); setPartial(''); }
+      if (call.current === mine) { call.current = null; setThinking(null); setPartial(''); setCounting(false); }
     }
   }, [add, chart, owner, readPlans, show, windowReview]);
 
@@ -596,11 +618,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
 
   return useMemo(() => ({
     seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, cursor, steps: visible, answers, saveError, clock,
-    linked, linking, linkUrl, connect, thinking, partial, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
+    linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     showNote: (value: MentorNote) => openNote(value, cursor ?? value.time),
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [readPlan, linked, linking, linkUrl, connect, thinking, partial, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
+  }), [readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, say, forget, hide, openNote, show]);
 }

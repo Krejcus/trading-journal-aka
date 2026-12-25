@@ -1,0 +1,162 @@
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PassThrough } from 'node:stream';
+import type { ChildProcess } from 'node:child_process';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createMentorAgent, type AgentAsk } from '../server/mentorAgent';
+import { callTool, saveAgentData, savedTools, type AgentData } from '../server/mentorAgentTools';
+import { acceptsAgentRequest, acceptsMacRequest } from '../services/replayMac';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply } from '../services/mentorAgentChat';
+import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
+import { mentorClock } from '../services/mentorTalk';
+import { generateDay } from '../mockups/replay-glass/data';
+
+let dir = '';
+beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'mentor-')); });
+afterEach(() => rmSync(dir, { recursive: true, force: true }));
+const data: AgentData = { cursor: 1_767_692_460, symbol: 'MNQ', zone: 'Europe/Prague', entries: [{ r: 2 }], bars: [0, 1, 2, 3].map(i => [1_767_692_400 + i * 60, 10, 12 + i, 9, 11, 5]) };
+
+describe('nástroje agenta', () => {
+  it('počítají jen nad svíčkami do kurzoru a bez přístupu k počítači', async () => {
+    saveAgentData(dir, data);
+    expect(readFileSync(join(dir, 'data.json'), 'utf8')).not.toContain(String(data.bars[2][0]));
+    expect(await callTool(dir, 'spocitej', { kod: 'return svicky.map(s => s.cas)' })).toEqual({ ok: true, text: '["2026-01-06 10:40","2026-01-06 10:41"]' });
+    const reach = 'return [typeof fetch, typeof process, typeof require, typeof XMLHttpRequest, typeof __json, typeof setTimeout]';
+    expect((await callTool(dir, 'spocitej', { kod: reach })).text).toBe(JSON.stringify(Array(6).fill('undefined')));
+    expect((await callTool(dir, 'spocitej', { kod: 'return import("fs")' })).text).not.toContain('readFile');
+  });
+  it('chyba v kódu je odpověď, ne pád', async () => {
+    saveAgentData(dir, data);
+    expect(await callTool(dir, 'spocitej', { kod: 'return nic.neni' })).toMatchObject({ ok: false, text: expect.stringContaining('ReferenceError') });
+    expect(await callTool(dir, 'spocitej', { kod: 'return "x".repeat(20000)' })).toMatchObject({ ok: true, text: expect.stringContaining('zkráceno') });
+  });
+  it('uložený nástroj jde příště zavolat a rozbitý se neuloží', async () => {
+    saveAgentData(dir, data);
+    expect((await callTool(dir, 'uloz_nastroj', { nazev: 'rozsah', popis: 'high minus low', kod: 's => s.h - s.l' })).ok).toBe(true);
+    expect((await callTool(dir, 'spocitej', { kod: 'return svicky.map(nastroje.rozsah)' })).text).toBe('[3,4]');
+    expect((await callTool(dir, 'uloz_nastroj', { nazev: 'zly', popis: '', kod: '(((' })).ok).toBe(false);
+    expect((await callTool(dir, 'uloz_nastroj', { nazev: '../x', popis: '', kod: '() => 1' })).ok).toBe(false);
+    expect(savedTools(dir).map(t => t.name)).toEqual(['rozsah']);
+  });
+});
+
+/** Zástupný Claude Code: zapisuje, co dostal, a odpovídá podle testu. */
+function fake() {
+  const children: (EventEmitter & { stdin: PassThrough; stdout: PassThrough; stderr: PassThrough; kill: () => void; got: string[]; args: string[]; env: NodeJS.ProcessEnv; say: (event: object) => void })[] = [];
+  const start = (_command: string, args: string[], { env }: { env: NodeJS.ProcessEnv }) => {
+    const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), stderr: new PassThrough(), kill: vi.fn(), got: [] as string[], args, env, say: (event: object) => { child.stdout.write(`${JSON.stringify(event)}\n`); } });
+    child.stdin.setEncoding('utf8').on('data', (line: string) => child.got.push(...line.trim().split('\n')));
+    children.push(child);
+    return child as unknown as ChildProcess;
+  };
+  return { children, start };
+}
+const ask = (over: Partial<AgentAsk> = {}): AgentAsk => ({ session: 'a', system: 's', intro: 'ÚVOD', message: 'ahoj', ...over });
+const text = (value: string) => ({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: value } } });
+const done = { type: 'result', is_error: false, result: '' };
+const frames = async (response: Response) => (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+const sent = (line: string) => JSON.parse(line).message.content.at(-1).text as string;
+
+describe('stálý proces', () => {
+  const open = (f = fake()) => ({ ...f, agent: createMentorAgent({ dir, claude: 'claude', tools: { command: 'node', args: ['x'] }, start: f.start }) });
+  const signal = () => new AbortController().signal;
+  it('drží rozhovor v jednom procesu a úvod pošle jen napoprvé', async () => {
+    const { agent, children } = open();
+    const first = agent.ask(ask(), signal());
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    children[0].say(text('Nech ho.')); children[0].say({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'mcp__mentor__nakresli', input: { draw: [] } }] } }); children[0].say(done);
+    expect(await frames(first)).toEqual([{ delta: 'Nech ho.' }, { tool: 'nakresli', input: { draw: [] } }, { done: true }]);
+    const second = agent.ask(ask({ message: 'dál' }), signal());
+    await vi.waitFor(() => expect(children[0].got).toHaveLength(2));
+    children[0].say(done); await second.text();
+    expect(children[0].got.map(sent)).toEqual(['ÚVOD\n\nahoj', 'dál']);
+    // Přetočení zpět dá novou session: starý proces by znal budoucnost.
+    const third = agent.ask(ask({ session: 'b' }), signal());
+    await vi.waitFor(() => expect(children[1]?.got).toHaveLength(1));
+    expect(children[0].kill).toHaveBeenCalled();
+    children[1].say(done); await third.text();
+  });
+  it('nemá příkazy ani soubory a neúčtuje API', async () => {
+    vi.stubEnv('ANTHROPIC_API_KEY', 'x');
+    const { agent, children } = open();
+    const reply = agent.ask(ask({ model: '--dangerously-skip-permissions' }), signal());
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    const { args, env } = children[0];
+    expect(args[args.indexOf('--tools') + 1]).toBe('');
+    expect(args[args.indexOf('--permission-mode') + 1]).toBe('dontAsk');
+    expect(args[args.indexOf('--allowedTools') + 1].split(',').every(name => name.startsWith('mcp__mentor__'))).toBe(true);
+    expect(args).not.toContain('--dangerously-skip-permissions');
+    expect(env.ANTHROPIC_API_KEY).toBeUndefined();
+    children[0].say(done); await reply.text(); vi.unstubAllEnvs();
+  });
+  it('nová zpráva starou přeruší a počká, až agent zmlkne', async () => {
+    const { agent, children } = open(), stop = new AbortController();
+    const first = agent.ask(ask(), stop.signal);
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    stop.abort();
+    const second = agent.ask(ask({ message: 'nová' }), signal());
+    await vi.waitFor(() => expect(children[0].got).toHaveLength(2));
+    expect(JSON.parse(children[0].got[1]).request.subtype).toBe('interrupt');
+    children[0].say(text('zbytek staré')); children[0].say(done);
+    await vi.waitFor(() => expect(children[0].got).toHaveLength(3));
+    children[0].say(text('odpověď')); children[0].say(done);
+    expect(await frames(second)).toEqual([{ delta: 'odpověď' }, { done: true }]);
+    expect((await frames(first)).at(-1)).toEqual({ error: 'claude_failed' });
+  });
+  it('vypršené přihlášení, limit a pád procesu řekne jako chybu', async () => {
+    for (const [result, error] of [['Failed to authenticate. API Error: 401 OAuth access token has expired', 'claude_login'], ["You've hit your session limit", 'claude_limit'], ['?', 'claude_failed']]) {
+      const { agent, children } = open(), reply = agent.ask(ask(), signal());
+      await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+      children[0].say({ type: 'result', is_error: true, result });
+      expect(await frames(reply)).toEqual([{ error }]);
+    }
+    const { agent, children } = open(), reply = agent.ask(ask(), signal());
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    children[0].emit('close', 1);
+    expect(await frames(reply)).toEqual([{ error: 'claude_failed' }]);
+  });
+});
+
+describe('spojení s Macem', () => {
+  it('pustí jen dotaz a data v pevném tvaru', () => {
+    const good = { mode: 'agent', session: 'a', system: 's', intro: 'i', message: 'm' };
+    expect(acceptsMacRequest(good)).toBe(true);
+    expect(acceptsMacRequest({ mode: 'data', data: '{}' })).toBe(true);
+    for (const bad of [{ ...good, command: 'ls' }, { ...good, message: '' }, { ...good, image: 'data:text/html,x' }, { mode: 'data', data: '{}', file: '../x' }, { mode: 'data', data: {} }]) expect(acceptsAgentRequest(bad)).toBe(false);
+  });
+});
+
+describe('rozhovor s agentem', () => {
+  const bars: MentorBar[] = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
+  const cut = Date.UTC(2025, 10, 12, 8, 40) / 1000, clock = mentorClock('Europe/Prague'), facts = readMentorFacts(bars, cut)!;
+  const input = { symbol: 'MNQ', bars, facts, clock, steps: [], rules: [{ id: 'r1', text: 'Jen v okně.', at: 1 }], orders: [] };
+  const state = (message: string) => JSON.parse(/^Stav: (.*)$/m.exec(message)![1]);
+  it('se zprávou jde jen nový stav, pravidla znovu jen po změně', () => {
+    const first = agentMessage(input, 'message', 'co ty na to', null), again = agentMessage(input, 'message', 'a teď', first.known);
+    expect(state(first.text).rules).toBeUndefined();
+    expect(JSON.parse(agentIntro(input).slice('Začátek: '.length)).rules[0].text).toBe('Jen v okně.');
+    expect(state(again.text).rules).toBeUndefined();
+    expect(state(agentMessage({ ...input, rules: [] }, 'message', 'x', first.known).text).rules).toEqual([]);
+    expect(state(first.text).m1.at(-1)[0]).toBe('09:40');
+    expect(first.text.length).toBeLessThan(8_000);
+    expect(AGENT_SYSTEM.length).toBeLessThan(24_000);
+    expect(AGENT_SYSTEM).not.toContain('Do odpovědi přidej klíč');
+  });
+  it('data končí na kurzoru a neprozradí nejbližší dny', () => {
+    const measure = {} as never, entries = [cut - 60, cut + 3_600, cut + 5 * 86_400].map((time, i) => ({ id: `${i}`, time, measure, r: 1 }));
+    const sent = agentData('MNQ', 'Europe/Prague', facts.time, bars, entries);
+    expect(sent.bars.at(-1)![0]).toBe(facts.time);
+    expect(sent.entries.map(e => e.id)).toEqual(['0', '2']);
+  });
+  it('text a nástroje složí do odpovědi se stejnými kontrolami', () => {
+    const tools = [{ name: 'nakresli', input: { draw: [{ kind: 'line', from: '09:35', to: '09:40', top: facts.price }, { kind: 'line', from: '09:35', to: '09:40', top: facts.price * 2 }] } }, { name: 'navrhni_pravidlo', input: { rule: 'Nové', replaces: 'cizí' } }];
+    const reply = readAgentReply({ text: 'Nech ho.\n\nVychází to.', tools }, input);
+    expect(reply.say).toBe('Nech ho.\nVychází to.');
+    expect(reply.story!.marks).toHaveLength(1);
+    expect(reply.rule).toEqual({ text: 'Nové' });
+    expect(readAgentReply({ text: '-', tools: [] }, input).say).toBeNull();
+    expect(agentSay('–')).toBe('');
+  });
+});

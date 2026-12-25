@@ -18,6 +18,10 @@ const unavailable = 'Server Mentora není dostupný. Zkontroluj jeho spuštění
 const incomplete = 'Odpověď nedorazila celá. Zkus zprávu odeslat znovu.';
 const configuration = 'Na serveru chybí klíč OpenAI. Místní režim můžeš používat dál.';
 function checkPlanIssue(code: unknown) {
+  if (code === 'claude_limit') throw new MentorFailure('Limit předplatného Claude je vyčerpaný. Zkus to po jeho obnovení.', 429);
+  if (code === 'claude_login') throw new MentorFailure('Claude na Macu není přihlášený. Spusť v Terminálu claude auth login.', 401);
+  if (code === 'claude_missing') throw new MentorFailure('Na Macu chybí Claude Code.', 503);
+  if (code === 'claude_failed') throw new MentorFailure('Claude odpověď nedokončil. Zkus to znovu.', 502);
   if (code === 'plan_renewal')
     throw new MentorFailure(
       'Připojení k ChatGPT teď nejde obnovit. Dotaz se neodeslal. Zkus to za chvíli.',
@@ -110,6 +114,8 @@ export async function mentorStatus(owner: string | null, signal: AbortSignal) {
     renewable?: boolean;
     plan?: boolean;
     astra?: boolean;
+    /** Na Macu běží agent s Claudem. */
+    agent?: boolean;
     model?: string;
     reason?: string;
     waiting?: boolean;
@@ -153,6 +159,43 @@ export async function askChatGPT(
         text += event.delta;
       }
       show(text);
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+export interface AgentQuestion { session: string; system: string; intro: string; message: string; image?: string; model?: string }
+export type AgentEvent = { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string };
+/** Data, nad kterými agent počítá. Jdou jen na Filipův Mac. */
+export async function sendAgentData(owner: string | null, data: object, signal: AbortSignal) {
+  await post(owner, { mode: 'data', data: JSON.stringify(data) }, signal);
+}
+/** Text chodí průběžně, kresby a návrhy jako volání nástrojů. */
+export async function askAgent(owner: string | null, question: AgentQuestion, signal: AbortSignal, show: (now: AgentEvent) => void): Promise<AgentEvent> {
+  const res = await post(owner, { mode: 'agent', ...question }, signal);
+  if (!res.body || !res.headers.get('content-type')?.includes('application/x-ndjson')) throw new MentorFailure(unavailable);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  const now: AgentEvent = { text: '', tools: [] };
+  let buffer = '';
+  try {
+    while (true) {
+      const part = await reader.read();
+      signal.throwIfAborted();
+      if (part.done) throw new MentorFailure(incomplete);
+      const lines = (buffer + part.value).split('\n');
+      buffer = lines.pop()!;
+      for (const line of lines) {
+        const event = JSON.parse(line);
+        checkPlanIssue(event.error);
+        if (event.done) return { ...now, text: now.text.trim(), working: undefined };
+        if (typeof event.delta === 'string') { now.text += event.delta; now.working = undefined; }
+        else if (typeof event.working === 'string') now.working = event.working;
+        else if (typeof event.tool === 'string' && event.input && typeof event.input === 'object') now.tools.push({ name: event.tool, input: event.input });
+        else throw new MentorFailure(incomplete);
+        if (now.text.length > 24000) throw new MentorFailure(incomplete);
+      }
+      show({ ...now });
     }
   } finally {
     await reader.cancel().catch(() => {});

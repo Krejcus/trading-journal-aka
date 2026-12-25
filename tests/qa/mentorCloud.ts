@@ -7,7 +7,23 @@ export const hasMac = on;
 export const canLink = on;
 export class MentorFailure extends Error {}
 export const cloudError = (reason: unknown) => (reason instanceof Error ? reason.message : 'Spojení se přerušilo.');
-export const mentorStatus = async () => ({ configured: on(), plan: true });
+export const mentorStatus = async () => ({ configured: on(), plan: true, agent: new URLSearchParams(location.search).has('agent') });
+export const sendAgentData = async (_owner: string | null, data: object) => { (window as unknown as { data: object }).data = data; };
+/** `?ai=1&agent=1`: agent s Claudem. Napřed názor, potom výpočet a kresba. */
+export async function askAgent(_owner: string | null, question: { message: string }, _signal: AbortSignal, show: (now: { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string }) => void) {
+  (window as unknown as { asked: object[] }).asked = [...((window as unknown as { asked?: object[] }).asked ?? []), question];
+  const state = JSON.parse(/^Stav: (.*)$/m.exec(question.message)![1]), last = state.m1.at(-1), start = state.m1.at(-12);
+  const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+  if (question.message.includes('Filip se neptá')) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
+  let text = '';
+  const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
+  await wait(900);
+  await type('Nech vstup nahoře, čekáním na spodní FVG bys přišel o půlku výher.');
+  show({ text, tools: [], working: 'spocitej' }); await wait(2500);
+  text += '\n';
+  await type('Z 25 podobných obchodů, které došly na TP, se jich 14 na spodní FVG nevrátilo.');
+  return { text: text.trim(), tools: [{ name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'spodní FVG' }] } }] };
+}
 export const planAction = async () => undefined;
 export const checkChartImage = async () => '';
 export const exchangeOffer = async () => '';

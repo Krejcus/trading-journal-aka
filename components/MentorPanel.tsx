@@ -76,7 +76,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
           {history.views.n > 0 && <div className="mentor-results"><b>Můj pohled na graf</b><p className="mentor-row"><span>Viděla jsem to jako ty</span><span>{history.views.ok} z {history.views.n}</span></p></div>}
           <div><h4>Tvoje pravidla</h4><p className="mentor-dim">{history.rules.length ? 'Podle nich čtu trh a kontroluju tvoje vstupy, ve všech backtestech.' : 'Zatím žádná. Vysvětli mi něco v rozhovoru a já navrhnu pravidlo, které potvrdíš.'}</p></div>
           {[...history.rules].reverse().map(rule => (
-            <div key={rule.id} className="mentor-memory"><div><p>{rule.text}</p>{rule.check ? <RuleFitLine check={rule.check} entries={history.entries} /> : <small>Hlídá ho jen ChatGPT, v číslech ho nemám.</small>}{rule.example && <small>Příklad: {rule.example.at}{rule.example.drawings.length > 0 && `, tvoje kresby: ${rule.example.drawings.length}`}</small>}</div>
+            <div key={rule.id} className="mentor-memory"><div><p>{rule.text}</p>{rule.check ? <RuleFitLine check={rule.check} entries={history.entries} /> : <small>Hlídá ho jen model, v číslech ho nemám.</small>}{rule.example && <small>Příklad: {rule.example.at}{rule.example.drawings.length > 0 && `, tvoje kresby: ${rule.example.drawings.length}`}</small>}</div>
               <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
           ))}
           <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
@@ -97,8 +97,8 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             {!spoken && <><b>Začíná {session!.window === 'london' ? 'Londýn' : 'New York'}. Co čekáš?</b><p>Nakresli mi to šipkami do grafu, nebo mi to napiš. Přečtu si to, řeknu ti, jak tomu rozumím, a zeptám se.</p></>}
             <div className="note-quick">{!mentor.thinking && <button type="button" onClick={mentor.readPlan}>{spoken ? 'Přečíst kresby znovu' : 'Přečti moje kresby'}</button>}<button type="button" onClick={() => setEditing(session!.start)}>Vyplnit ručně</button><button type="button" onClick={() => mentor.prepare('neutral', [], true)}>Dnes přeskočit</button></div>
           </div>}
-          {mentor.partial ? <div className="mentor-step"><p>{mentor.partial}</p></div>
-            : mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">Koukám na graf…</p>}
+          {mentor.partial ? <div className="mentor-step"><p>{mentor.partial}</p>{mentor.counting && <p className="mentor-dim" role="status">Počítám to na datech…</p>}</div>
+            : mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">{mentor.counting ? 'Počítám to na datech…' : 'Koukám na graf…'}</p>}
         </div>
       )}
       <footer>
@@ -110,7 +110,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             : <button type="button" onClick={() => setNewMentor(false)}>Původní Astra</button>}
         </div>
         {mentor.chatError && <p role="alert" className="mentor-alert">{mentor.chatError}</p>}
-        {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ChatGPT přes svůj Mac.'}</p>
+        {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ho přes svůj Mac.'}</p>
           {mentor.linkUrl ? <a className="ink-chip" href={mentor.linkUrl} target="_blank" rel="opener"><Laptop className="size-3.5" />Otevřít okno Astry</a> : <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button>}</div>}
         {mentor.linked && (!preparing || talking) && !memory && <div className="note-quick mentor-look"><button type="button" disabled={!!mentor.thinking && mentor.thinking !== 'market'} onClick={mentor.look}>Co vidíš ty?</button>{mentor.canReview && <button type="button" disabled={!!mentor.thinking && mentor.thinking !== 'market'} onClick={mentor.reviewWindow}>Projdi moje obchody</button>}</div>}
         <div className="note-input">

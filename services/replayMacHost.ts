@@ -36,9 +36,11 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
     requests.set(id, controller);
     const { signal } = controller;
     const mode = msg.data.mode;
+    // Stav a data odpovídají jedním JSONem, ostatní dotazy proudem.
+    const plain = mode === 'status' || mode === 'data';
     let completed = false;
     try {
-      if (mode !== 'status') {
+      if (!plain) {
         working.add(id);
         onActivity('Zpracovávám dotaz z Replaye…');
       }
@@ -53,10 +55,10 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
       const format = response.headers.get('content-type') ?? '';
       const stream = format.startsWith('application/x-ndjson');
       // Never forward headers, cookies, redirect pages or login/logout responses.
-      if (response.ok && (mode === 'status' ? !format.startsWith('application/json') : !stream))
+      if (response.ok && (plain ? !format.startsWith('application/json') : !stream))
         throw Error('format');
       port.postMessage({ type: 'head', id, status: response.status, stream });
-      if (mode === 'status' || !response.ok) {
+      if (plain || !response.ok) {
         const d = await response.json().catch(() => ({}));
         const safe = !response.ok
           ? { error: d.error }
@@ -64,6 +66,7 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
               configured: !!d.configured,
               plan: true,
               astra: !!d.astra,
+              agent: !!d.agent,
               model: d.model,
               reason: d.reason,
               waiting: !!d.waiting,

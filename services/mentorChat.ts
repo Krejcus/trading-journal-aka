@@ -39,14 +39,14 @@ const TASK: Record<ChatTrigger, string> = {
   view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
 };
 /** Delší zadání jde v podkladech, v otázce by ubralo místo Filipově zprávě. */
-const PLAN_TASK = [
+export const PLAN_TASK = [
   'Začíná moje okno a připravujeme se na něj spolu. plans jsou šipky, které jsem nakreslil do budoucna: jak čekám, že se cena pohne. Víc cest jsou většinou varianty podle toho, kam cena půjde dřív. structure u bodu je moje čárka: zlom tohohle swingu je změna struktury, na kterou čekám.',
   'Popiš mi plán vlastními slovy krok za krokem: kam cena dojde, co tam je, co má potvrdit vstup a kde je cíl. Ať je vidět, že mi rozumíš. Pak řekni, s čím podle dat a rules nesouhlasíš, jestli s něčím. Nakonec polož jednu otázku na to, co je nejmíň jasné. Tady smíš až 7 vět.',
   'Když jsme plán už probrali, neopakuj ho celý a reaguj jen na to nové. Když plans chybí a nic jsem nenapsal, řekni stručně svůj pohled a zeptej se na můj. before jsou moje dřívější plány, zmiň je, jen když pomůžou.',
   'Do odpovědi přidej klíč plan: {"bias":"long|short|neutral","watch":[{"level":název z levels nebo bands, jinak null,"price":cena,"side":"long|short","why":"moje potvrzení a cíl do 120 znaků"}]}. Ber jen to, co jsem nakreslil nebo řekl. Dvě varianty jsou neutral a dvě položky. Pošli ho v každé odpovědi celý, jak platí teď. Dej null, jen když ještě není co hlídat nebo jsem plán odvolal.',
 ].join(' ');
 /** Stojí v podkladech, protože otázka má pevný strop. */
-const SIM_TASK = 'Do odpovědi přidej klíč sim: {"level":cena nebo null,"name":název levelu,"bars":[[open,high,low,close,popisek nebo null]]}. Je to 5 až 20 vymyšlených 1m svíček, které se nakreslí za poslední svíčku jako ukázka, ne předpověď. První open navazuje na price, každý další na předchozí close. Velikosti drž podle pace (průměrný rozsah minuty) a skutečných svíček v m1, ať je poznat, co je velké tělo, dlouhý knot nebo slabý průraz. Popisky dej jen ke 2 až 4 důležitým svíčkám, do 24 znaků. V say řekni, na čem je to vidět, a zeptej se, jestli to sedí. Když ukazuješ vstup, přidej do sim i "trade":{"side":"long|short","entry":cena,"stop":cena,"target":cena,"swing":pořadí svíčky,"break":pořadí svíčky}, pořadí od 1. swing je svíčka, jejíž high (u shortu low) zlom prorazí, break je svíčka, která za ním zavře. Box, FVG i čáru zlomu z toho nakreslí appka. Když rules neříkají jinak, vstup po průrazu vypadá takhle: velké tělo zavře za levelem, návrat level udrží bez close zpět, zlom struktury, svíčka zlomu nechá 1m FVG, limit je na jeho bližší hraně a některá další svíčka ho vezme, stop těsně za swingem z návratu, target na dalším pásmu z bands. lastSim je tvoje minulá ukázka: když ji opravuji, změň ji podle mě a neopakuj stejnou.';
+export const SIM_TASK = 'Do odpovědi přidej klíč sim: {"level":cena nebo null,"name":název levelu,"bars":[[open,high,low,close,popisek nebo null]]}. Je to 5 až 20 vymyšlených 1m svíček, které se nakreslí za poslední svíčku jako ukázka, ne předpověď. První open navazuje na price, každý další na předchozí close. Velikosti drž podle pace (průměrný rozsah minuty) a skutečných svíček v m1, ať je poznat, co je velké tělo, dlouhý knot nebo slabý průraz. Popisky dej jen ke 2 až 4 důležitým svíčkám, do 24 znaků. V say řekni, na čem je to vidět, a zeptej se, jestli to sedí. Když ukazuješ vstup, přidej do sim i "trade":{"side":"long|short","entry":cena,"stop":cena,"target":cena,"swing":pořadí svíčky,"break":pořadí svíčky}, pořadí od 1. swing je svíčka, jejíž high (u shortu low) zlom prorazí, break je svíčka, která za ním zavře. Box, FVG i čáru zlomu z toho nakreslí appka. Když rules neříkají jinak, vstup po průrazu vypadá takhle: velké tělo zavře za levelem, návrat level udrží bez close zpět, zlom struktury, svíčka zlomu nechá 1m FVG, limit je na jeho bližší hraně a některá další svíčka ho vezme, stop těsně za swingem z návratu, target na dalším pásmu z bands. lastSim je tvoje minulá ukázka: když ji opravuji, změň ji podle mě a neopakuj stejnou.';
 const MAX_SIM = 24;
 type SimBar = [number, number, number, number, string | null];
 const simMark = (steps: readonly MentorStep[]): InkMark | undefined => {
@@ -138,11 +138,11 @@ function mineOf(entries: readonly MeasuredEntry[] = []) {
   return { all: row(done.map(entry => entry.r!)), ...Object.fromEntries([...groups].map(([key, list]) => [key, row(list)])) };
 }
 
-/** Podklady pro model. Nic po `facts.time`: svíčky se tu řežou znovu, i kdyby volající poslal víc. */
-export function chatContext(input: ChatInput): string {
+/** Co model o chvíli ví. Nic po `facts.time`: svíčky se tu řežou znovu, i kdyby volající poslal víc. */
+export function chatData(input: ChatInput, minutes: number, rules: number) {
   const { facts, clock } = input;
   const seen = input.bars.filter(bar => bar.time <= facts.time);
-  const build = (minutes: number, rules: number) => JSON.stringify({
+  return {
     task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : undefined,
     mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
@@ -165,10 +165,14 @@ export function chatContext(input: ChatInput): string {
     prep: input.prep ?? undefined, orders: input.orders, chart: { frame: input.frame, drawings: input.drawings },
     talk: talk(input.steps, clock),
     m1: frame(seen.slice(-minutes), 1, minutes, clock), m5: frame(seen.slice(-400), 5, 60, clock), m15: frame(seen.slice(-900), 15, 48, clock),
-  });
+  };
+}
+
+/** Podklady jako jeden balík pro model bez nástrojů. */
+export function chatContext(input: ChatInput): string {
   // Přenos má pevný strop. Napřed se zkrátí minutové svíčky, pravidla až nakonec.
   for (const [minutes, rules] of [[150, 80], [90, 80], [60, 50], [45, 25]]) {
-    const text = build(minutes, rules);
+    const text = JSON.stringify(chatData(input, minutes, rules));
     if (text.length <= MAX_CONTEXT) return text;
   }
   throw new Error('Podklady jsou moc velké. Smaž pár kreseb a zkus to znovu.');
