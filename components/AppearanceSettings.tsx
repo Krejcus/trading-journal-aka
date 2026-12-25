@@ -1,5 +1,6 @@
 import { setGlassMode, useGlassActive, useGlassWanted } from './at-glass/glassMode';
 import { Switch, DockSettings } from './at-glass/glassUi';
+import { setWidgets3d, useWidgets3d } from '../services/widgets3dLook';
 import { isNativeShell } from '../utils/nativeShell';
 import { useEffect, useState } from 'react';
 import {
@@ -74,6 +75,7 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
   const ends = 'text-[11px] font-semibold text-[var(--text-secondary)] whitespace-nowrap';
   const glassOn = useGlassWanted();
   const glassActive = useGlassActive();
+  const widgets3d = useWidgets3d();
 
   return (
     <div className="w-full">
@@ -96,6 +98,19 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
           <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
             {([[false, 'Vypnuto'], [true, 'Zapnuto']] as const).map(([value, text]) => (
               <button key={text} type="button" onClick={() => setGlassMode(value)} className={segBtn(glassOn === value)} aria-pressed={glassOn === value}>{text}</button>
+            ))}
+          </div>
+          )}
+        </div>
+
+        <div className={row}>
+          <span className={label}>3D widgety<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">Equity a kalendář · jen toto zařízení</small></span>
+          {glassActive ? (
+            <span className="ml-auto"><Switch label={widgets3d ? 'Zapnuto' : 'Vypnuto'} labelSide="left" theme={dark ? 'dark' : 'light'} checked={widgets3d} onChange={setWidgets3d} /></span>
+          ) : (
+          <div className="ml-auto inline-flex gap-0.5 p-0.5 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-page)]">
+            {([[false, 'Vypnuto'], [true, 'Zapnuto']] as const).map(([value, text]) => (
+              <button key={text} type="button" onClick={() => setWidgets3d(value)} className={segBtn(widgets3d === value)} aria-pressed={widgets3d === value}>{text}</button>
             ))}
           </div>
           )}

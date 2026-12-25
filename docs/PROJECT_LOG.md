@@ -82,6 +82,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
+
+- Filip vybral kalendář „Vznášení“; u křivky váhal mezi Reliéfem a Stuhou, proto obě:
+  do 60 bodů Reliéf (dílek na obchod), nad to Stuha (`lib/equityDepth.ts`). Hranice je odhad.
+- Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
+  (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.
+- Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js: při pohledu
+  zepředu stačí posunout horní plochu, šetří to iPhone i velikost appky. V klidu se nekreslí.
+- Kalendář je jen CSS (`.cal-float` v `index.css`). Pozor: zapadlé dny leží za rovinou řádku,
+  bez `pointer-events: none` na řádku na ně nešlo kliknout.
+- Filip nechce pohled z boku ani vyhlazenou křivku po týdnech; každý obchod má zůstat vidět.
+- Náhled s vymyšlenými daty: `mockups/widgets-3d-app`. Plynulost na M2 a iPhonu zatím neměřena.
+
 ### 2026-12-25 — Claude · Mentor rozsvítí čáru, která v grafu už je
 
 - Filip nechce druhou rovnou čáru přes deviaci. Graf nabízí nakreslené tvary (`services/chartPaintedShapes.ts`: levely, VWAP a pásma, FVG, zlomy, Filipovy vodorovné čáry), `MentorInk` značku spáruje (pásmo podle jména, ostatní podle ceny a času) a rozsvítí ji v její barvě.

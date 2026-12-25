@@ -12,6 +12,8 @@ import { Switch } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import { thumbSmall } from '../services/imageUrlService';
 import { downsampleEquityPoints } from '../lib/equityDownsample';
+import { useWidgets3d } from '../services/widgets3dLook';
+import EquityDepthChart, { type EquityDepthPoint } from './EquityDepthChart';
 
 // Module-level mouse tracker shared with Dashboard — position at render time, no re-renders
 let _mx = 0, _my = 0;
@@ -287,6 +289,9 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
   const glassUi = useGlassActive();
   // Dojezd křivky začne, až je dashboard usazený (mimo dashboard hned).
   const motionReady = useContext(MotionReadyContext);
+  // 3D vzhled (Nastavení → Vzhled): stejná data, tooltip i kliknutí, jen jiné vykreslení.
+  const depthLook = useWidgets3d();
+  const [depthPoint, setDepthPoint] = useState<EquityDepthPoint | null>(null);
   const axisColor = theme !== 'light' ? '#64748b' : '#94a3b8';
   const gridColor = theme !== 'light' ? '#334155' : '#e2e8f0';
 
@@ -397,6 +402,20 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
 
   const off = getGradientOffset();
 
+  const formatAxisTick = (val: number) => {
+    if (isRRMode) {
+      return `${val >= 0 ? '+' : ''}${val.toFixed(val % 1 === 0 ? 0 : 1)}R`;
+    }
+    const absVal = Math.abs(val);
+    if (absVal >= 1000) {
+      const kVal = val / 1000;
+      const hasDecimals = val % 1000 !== 0;
+      return `${val < 0 ? '-' : ''}$${Math.abs(kVal).toFixed(hasDecimals ? 1 : 0)}k`;
+    }
+    return `${val < 0 ? '-' : ''}$${absVal}`;
+  };
+  const hasFloor = !isRRMode && equityData.some(point => Number.isFinite(point.propDrawdownFloor));
+
   return (
     <div className="space-y-8 h-full">
 
@@ -431,6 +450,28 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
           </div>
 
           <div className="flex-1 min-h-0 w-full min-w-[1px]" style={{ outline: 'none' }}>
+            {depthLook ? (<>
+              <EquityDepthChart
+                data={chartData}
+                baseline={baseline}
+                ticks={yAxisTicks}
+                formatTick={formatAxisTick}
+                dark={theme !== 'light'}
+                showDisciplined={!!showDisciplinedCurve}
+                showFloor={hasFloor}
+                ready={motionReady}
+                onHover={(point, event) => {
+                  if (event) { _mx = event.clientX; _my = event.clientY; }
+                  setDepthPoint(point);
+                }}
+                onSelect={point => {
+                  if (point.trade && onTradeClick) { _suppressTooltipUntil = Date.now() + 2000; onTradeClick(point.trade.id); }
+                  else if (point.event && onEventClick) { _suppressTooltipUntil = Date.now() + 2000; onEventClick(point as EquityPoint); }
+                }}
+              />
+              {depthPoint && <CustomEquityTooltip active isRR={isRRMode} theme={theme} label={depthPoint.name}
+                payload={[{ payload: depthPoint, value: depthPoint.equity, dataKey: 'equity' }, ...(showDisciplinedCurve && depthPoint.validEquity != null ? [{ payload: depthPoint, value: depthPoint.validEquity, dataKey: 'validEquity' }] : [])]} />}
+            </>) : (
             <ResponsiveContainer width="100%" height="100%" minWidth={1} minHeight={1}>
               <AreaChart
                 className={`equity-reveal ${motionReady ? 'equity-reveal--on' : ''}`}
@@ -477,18 +518,7 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
                 <YAxis
                   stroke={axisColor}
                   axisLine={false} tickLine={false}
-                  tickFormatter={(val) => {
-                    if (isRRMode) {
-                      return `${val >= 0 ? '+' : ''}${val.toFixed(val % 1 === 0 ? 0 : 1)}R`;
-                    }
-                    const absVal = Math.abs(val);
-                    if (absVal >= 1000) {
-                      const kVal = val / 1000;
-                      const hasDecimals = val % 1000 !== 0;
-                      return `${val < 0 ? '-' : ''}$${Math.abs(kVal).toFixed(hasDecimals ? 1 : 0)}k`;
-                    }
-                    return `${val < 0 ? '-' : ''}$${absVal}`;
-                  }}
+                  tickFormatter={formatAxisTick}
                   width={45}
                   ticks={yAxisTicks}
                   domain={[yAxisTicks[0], yAxisTicks[yAxisTicks.length - 1]]}
@@ -542,7 +572,7 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
                     )} />
                   );
                 })()}
-                {!isRRMode && equityData.some(point => Number.isFinite(point.propDrawdownFloor)) && (
+                {hasFloor && (
                   <Line
                     type="stepAfter"
                     dataKey="propDrawdownFloor"
@@ -558,6 +588,7 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
                 )}
               </AreaChart>
             </ResponsiveContainer>
+            )}
           </div>
 
           {showDisciplinedCurve && (

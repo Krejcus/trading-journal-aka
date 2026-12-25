@@ -10,6 +10,7 @@ import { ExchangeRates } from '../services/currencyService';
 import ImageZoomModal from './ImageZoomModal';
 import CalendarLandscape, { type LandscapeDay } from './CalendarLandscape';
 import CountUpText from './CountUpText';
+import { useWidgets3d } from '../services/widgets3dLook';
 import {
    ChevronLeft,
    ChevronRight,
@@ -382,6 +383,17 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
    // „Krajina měsíce“: stejná čísla jako plochý kalendář, jen jako sloupce. Se skrytými výsledky se nenabízí.
    const [landscape, setLandscape] = useState(false);
    const glassUi = useGlassActive();
+   // Vznášející se dny (Nastavení → Vzhled → 3D widgety). Jen vzhled, data i kliknutí jsou stejné.
+   const floating = useWidgets3d();
+   const floatRef = useRef<HTMLDivElement>(null);
+   const tiltCalendar = (event: React.PointerEvent) => {
+      const el = floatRef.current;
+      if (!el || event.pointerType !== 'mouse') return;
+      const box = el.parentElement!.getBoundingClientRect();
+      el.style.setProperty('--cal-ry', `${(((event.clientX - box.left) / box.width - 0.5) * 5).toFixed(2)}deg`);
+      el.style.setProperty('--cal-rx', `${(-((event.clientY - box.top) / box.height - 0.5) * 6).toFixed(2)}deg`);
+   };
+   const settleCalendar = () => { floatRef.current?.style.removeProperty('--cal-ry'); floatRef.current?.style.removeProperty('--cal-rx'); };
    const landscapeWeeks = useMemo<Array<Array<LandscapeDay | null>>>(() => gridRows.map(row => row.filter(cell => cell.type !== 'summary').map(cell => {
       if (cell.type === 'empty' || !cell.data) return null;
       const day = cell.data;
@@ -455,11 +467,11 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             ))}
          </div>
 
-         <div key={monthKey} className={`cal-rows ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`}>
+         <div key={monthKey} ref={floatRef} onPointerMove={floating ? tiltCalendar : undefined} onPointerLeave={floating ? settleCalendar : undefined} className={`cal-rows ${floating ? `cal-float ${theme === 'light' ? 'cal-float--light' : ''}` : ''} ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`}>
             {gridRows.map((row, rIdx) => (
                <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
                   {row.map((cell, cIdx) => (
-                     <CalendarCell key={cIdx} cell={cell} theme={theme} maxPnL={maxDayPnL} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
+                     <CalendarCell key={cIdx} floating={floating} cell={cell} theme={theme} maxPnL={maxDayPnL} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
                   ))}
                </div>
             ))}
@@ -489,7 +501,7 @@ const formatPnLCompact = (val: number, mode: PnLDisplayMode, trades?: Trade[], i
    return `${sign}$${abs.toFixed(0)}`;
 };
 
-const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
+const CalendarCell: React.FC<{ floating?: boolean; cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ floating = false, cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
    const formatVal = (val: number, mode: PnLDisplayMode = pnlFormat, bal?: number, rr?: number | null, sign: boolean = true) => {
       return formatPnL(val, mode, bal, rr, sign, currency, rates);
    };
@@ -550,17 +562,23 @@ const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled';
    const intensity = day.hasTrades && dayColorMetric !== null && Number.isFinite(dayColorMetric) && Number.isFinite(day.pnl) ? Math.max(0.15, Math.min(1, Math.abs(day.pnl) / maxPnL)) : 0;
    let bgStyle = {};
    let borderClass = 'border-[var(--border-subtle)]';
+   let floatClass = '';
    if (day.hasTrades && dayColorMetric !== null && Number.isFinite(dayColorMetric) && Number.isFinite(day.pnl)) {
       const color = dayIsPositive ? '16, 185, 129' : '244, 63, 94';
       // Tón roste s velikostí výsledku, ale nikdy není plný — buňka zůstává sklem
       // a číslo se čte v barvě výsledku (P&L vždy zelená/červená).
       bgStyle = { backgroundColor: `rgba(${color}, ${(0.08 + 0.32 * intensity).toFixed(3)})` };
       borderClass = dayIsPositive ? 'border-emerald-500/30' : 'border-rose-500/30';
+      if (floating && dayColorMetric !== 0) {
+         // Zisk vystupuje, ztráta ustupuje; výška podle velikosti výsledku. Barvy drží CSS.
+         floatClass = dayIsPositive ? 'cal-up' : 'cal-down';
+         bgStyle = { ['--cal-z' as string]: `${((dayIsPositive ? 1 : -1) * (6 + 16 * intensity)).toFixed(1)}px` };
+      }
    }
    const pnlCompact = day.hasTrades ? formatPnLCompact(day.pnl, pnlFormat, day.trades, initialBalance) : null;
    const textColor = dayColorMetric === null || !Number.isFinite(dayColorMetric) ? 'text-slate-400' : dayIsPositive ? (theme === 'light' ? 'text-emerald-700' : 'text-emerald-300') : (theme === 'light' ? 'text-rose-700' : 'text-rose-300');
    return (
-      <div onClick={() => onDayClick(day)} className={`cal-cell cal-lift rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border relative overflow-hidden transition-all active:scale-95 md:hover:ring-2 md:hover:ring-slate-500/20 ${borderClass} bg-[var(--bg-page)]`} style={bgStyle}>
+      <div onClick={() => onDayClick(day)} className={`cal-cell cal-lift ${floatClass} rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border relative overflow-hidden transition-all active:scale-95 md:hover:ring-2 md:hover:ring-slate-500/20 ${borderClass} bg-[var(--bg-page)]`} style={bgStyle}>
          {/* Day number */}
          <div className="flex justify-end">
             <span className={`font-mono text-[9px] md:text-xs font-semibold leading-none ${!day.hasTrades ? (theme !== 'light' ? 'text-slate-600' : 'text-slate-400') : 'text-[var(--text-secondary)]'}`}>{day.dayNum}</span>
