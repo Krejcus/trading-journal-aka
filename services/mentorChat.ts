@@ -22,17 +22,17 @@ const MAX_CONTEXT = 46_000;
 const EXAMPLES = 12;
 
 const GUIDE = [
-  'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, nejvýš 4 krátké věty, bez Markdownu.',
+  'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, nejvýš 4 krátké věty, bez Markdownu. První věta je tvůj názor nebo odpověď. Neopakuj, co jsem řekl nebo co na grafu vidím, a neodškrtávej podmínky, které sedí. Řekni to jedno, co rozhoduje. Když to jde doložit z mine, dej číslo i počet vstupů a malý vzorek přiznej.',
   'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
-  '„Deviace“ jsou pásma VWAP v bands. Když mi nerozumíš nebo něco chybí, polož jednu konkrétní otázku a nehádej. Když se mnou nesouhlasíš, řekni proč, podle dat.',
-  'Odpověz jen JSON: {"say": text, "draw": [], "rule": null, "replaces": null}.',
+  '„Deviace“ jsou pásma VWAP v bands. Zeptej se, jen když bez odpovědi nejde dál, většina zpráv otázkou nekončí. Když se mnou nesouhlasíš, řekni proč, podle dat.',
+  'Odpověz jen JSON a say piš jako první: {"say": text, "draw": [], "rule": null, "replaces": null}.',
   'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. Když mluvíš o levelu nebo pásmu z facts, dej line na jeho cenu a do label přesně jeho jméno: appka rozsvítí čáru, která v grafu už je. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
   'Když chceš něco předvést nebo tě o to žádám (ukaž, nasimuluj, jak by to vypadalo), nakresli vlastní svíčky do sim podle pole simulace.',
   `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces. Když řeknu, ať si něco pamatuješ, rule vyplň vždy.`,
 ].join(' ');
 const TASK: Record<ChatTrigger, string> = {
   message: 'Moje zpráva: ',
-  entry: 'Právě jsem zadal vstup, je v orders. Řekni, jestli sedí na moje pravidla a co na něm nesedí. Když mu nerozumíš, zeptej se. Událost: ',
+  entry: 'Právě jsem zadal vstup, je v orders. Když sedí na moje pravidla, řekni to jednou větou a přidej, co ho nejspíš zkazí. Událost: ',
   market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Událost: ',
   plan: 'Řiď se polem task v datech. Moje zpráva: ',
   review: 'Řiď se polem task v datech.',
@@ -123,6 +123,21 @@ export interface WindowReview {
 }
 const compact = ({ measure: { start: _start, ...measure }, r }: MeasuredEntry) => ({ ...measure, r: r === null ? undefined : round(r) });
 
+/** Jak Filipovi vycházely vstupy podle toho, co na nich bylo. Počítá kód, model by se v součtech pletl. */
+function mineOf(entries: readonly MeasuredEntry[] = []) {
+  const done = entries.filter(entry => entry.r !== null);
+  if (!done.length) return undefined;
+  const groups = new Map<string, number[]>();
+  for (const { measure, r } of done) {
+    for (const f of ['side', 'window', 'bounce', 'fvg', 'target'] as const) {
+      const key = `${f}=${measure[f] ?? 'mimo okno'}`;
+      groups.set(key, [...(groups.get(key) ?? []), r!]);
+    }
+  }
+  const row = (list: readonly number[]) => ({ n: list.length, won: list.filter(r => r > 0).length, avgR: round(list.reduce((sum, r) => sum + r, 0) / list.length) });
+  return { all: row(done.map(entry => entry.r!)), ...Object.fromEntries([...groups].map(([key, list]) => [key, row(list)])) };
+}
+
 /** Podklady pro model. Nic po `facts.time`: svíčky se tu řežou znovu, i kdyby volající poslal víc. */
 export function chatContext(input: ChatInput): string {
   const { facts, clock } = input;
@@ -131,6 +146,7 @@ export function chatContext(input: ChatInput): string {
     task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : undefined,
     mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
+    mine: input.trigger === 'message' || input.trigger === 'entry' ? mineOf(input.entries) : undefined,
     simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
     rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, check: rule.check, fit: rule.check && input.entries ? fitOf(rule.check, input.entries) : undefined, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
@@ -172,6 +188,14 @@ export function chatExample({ facts, clock }: Pick<ChatInput, 'facts' | 'clock'>
 }
 
 const text = (value: unknown, limit: number) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, limit) : null);
+
+/** Text odpovědi, který už dorazil. JSON ještě není celý, proto se `say` čte znak po znaku. */
+export function partialSay(raw: string): string {
+  const start = /^[^{]*\{\s*"say"\s*:\s*"/.exec(raw);
+  if (!start) return '';
+  const body = /^(?:[^"\\]|\\(?:u[\da-fA-F]{4}|["\\/bfnrt]))*/.exec(raw.slice(start[0].length))![0];
+  try { return (JSON.parse(`"${body.replace(/[\u0000-\u001f]/g, ' ')}"`) as string).slice(0, 1_500); } catch { return ''; }
+}
 
 /**
  * Přečte odpověď modelu. Značka se vezme, jen když její čas je mezi odkrytými svíčkami a cena

@@ -29,7 +29,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   const talking = preparing && mentor.linked && editing !== session!.start;
   const [draftPlan, setDraftPlan] = useState<PlanOffer | undefined>();
   const count = steps.length;
-  useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking]);
+  useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking, mentor.partial]);
   const spoken = talking && steps.some(step => step.kind === 'astra' && step.start === session!.start);
   const last = talking ? steps.findLast(step => step.kind === 'astra' && step.start === session!.start) : undefined;
   // Platí jen poslední odpověď. Když v ní plán není, dřívější návrh je stažený.
@@ -97,7 +97,8 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             {!spoken && <><b>Začíná {session!.window === 'london' ? 'Londýn' : 'New York'}. Co čekáš?</b><p>Nakresli mi to šipkami do grafu, nebo mi to napiš. Přečtu si to, řeknu ti, jak tomu rozumím, a zeptám se.</p></>}
             <div className="note-quick">{!mentor.thinking && <button type="button" onClick={mentor.readPlan}>{spoken ? 'Přečíst kresby znovu' : 'Přečti moje kresby'}</button>}<button type="button" onClick={() => setEditing(session!.start)}>Vyplnit ručně</button><button type="button" onClick={() => mentor.prepare('neutral', [], true)}>Dnes přeskočit</button></div>
           </div>}
-          {mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">Koukám na graf…</p>}
+          {mentor.partial ? <div className="mentor-step"><p>{mentor.partial}</p></div>
+            : mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">Koukám na graf…</p>}
         </div>
       )}
       <footer>

@@ -11,7 +11,13 @@ export const mentorStatus = async () => ({ configured: on(), plan: true });
 export const planAction = async () => undefined;
 export const checkChartImage = async () => '';
 export const exchangeOffer = async () => '';
-export async function askChatGPT(_owner: string | null, question: string, sight: { context: string; image?: string }) {
+/** Odpověď chodí po kouscích, stejně jako ze skutečného modelu. */
+export async function askChatGPT(owner: string | null, question: string, sight: { context: string; image?: string }, _signal: AbortSignal, show: (text: string) => void) {
+  const text = await answer(owner, question, sight);
+  for (let end = 24; end < text.length; end += 24) { show(text.slice(0, end)); await new Promise(done => setTimeout(done, 60)); }
+  return text;
+}
+async function answer(_owner: string | null, question: string, sight: { context: string; image?: string }) {
   const context = JSON.parse(sight.context), bar = context.m1.at(-8), last = context.m1.at(-1);
   (window as unknown as { sent: unknown[] }).sent = [...((window as unknown as { sent?: unknown[] }).sent ?? []), { question, size: sight.context.length, image: !!sight.image, context }];
   await new Promise(done => setTimeout(done, 1800));
