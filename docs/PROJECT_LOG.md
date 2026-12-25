@@ -86,9 +86,9 @@ ne úkoly.
 
 - Filip vybral kalendář „Vznášení“. Křivky Reliéf, Stuha, Blok, Vrstvy i Trubka padly (stín vzadu, moc obyčejné);
   z dalších pěti prošlo jen Potrubí. Zadání: jednoduché, prémiové, s pohybem, ve finále jen křivka. Teď je to jedna
-  oblá linka bez výplně pod ní; vytvaruje se z rovné čáry a při změně období se přelije z předchozího tvaru.
-  Zbývá volba tvaru Hladká / Potrubí (`EquityLook`), po výběru druhý smazat. Hladká prochází každým obchodem a
-  nepřestřelí ho (`slopes` v `lib/equityDepth.ts`). Natáčení křivky zrušeno, natáčí se jen kalendář.
+  tenká oblá linka, zelená když roste, červená když klesá, pod ní měkký stín (Filip ho chtěl; dřív mu vadil jen
+  tmavý pás za Stuhou). Vytvaruje se z rovné čáry a při změně období se přelije z předchozího tvaru. Prochází
+  každým obchodem a nepřestřelí ho (`slopes` v `lib/equityDepth.ts`). Potrubí zrušeno, natáčí se jen kalendář.
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
   blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
 - Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se
