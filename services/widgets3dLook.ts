@@ -44,7 +44,7 @@ export function saveView(name: string, view: Record<string, number>): void {
 }
 
 /** Návrhy podoby equity křivky. Po Filipově výběru zůstane jen jeden. */
-export type EquityLook = 'block' | 'tube' | 'layers';
-let equityLook: EquityLook = 'block';
+export type EquityLook = 'liquid' | 'chrome' | 'pearls' | 'pipes' | 'crystal';
+let equityLook: EquityLook = 'liquid';
 export function setEquityLook(next: EquityLook): void { equityLook = next; listeners.forEach(listener => listener()); }
-export const useEquityLook = (): EquityLook => useSyncExternalStore(subscribe, () => equityLook, () => 'block');
+export const useEquityLook = (): EquityLook => useSyncExternalStore(subscribe, () => equityLook, () => 'liquid');
