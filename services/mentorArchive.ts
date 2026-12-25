@@ -12,7 +12,7 @@ import type { MentorLine, MentorRecord, MentorSource } from './mentorTraining';
  * nic se neztratí: při dalším otevření se porovná s archivem a chybějící se doplní.
  */
 export interface ArchiveRow { run_id: string; run_name: string; id: string; rev: string; kind: string; market_at: string; recorded_at: string; body: string; data: unknown }
-export type ArchivedRow = Pick<ArchiveRow, 'run_id' | 'run_name' | 'id' | 'kind' | 'market_at' | 'recorded_at' | 'body'> & { seq: number; data?: unknown };
+export type ArchivedRow = Pick<ArchiveRow, 'run_id' | 'run_name' | 'id' | 'kind' | 'market_at' | 'recorded_at' | 'body'> & { seq: number; data?: unknown; scene?: MentorScene | null };
 type Trade = NonNullable<MentorSource['closedTrades']>[number] & { exitTime?: number };
 export interface ArchiveInput { id: string; name?: string; steps: readonly MentorStep[]; records: readonly MentorRecord[]; trades: readonly Trade[]; positions: readonly { positionId?: string }[] }
 /** Výsledek celé pozice. Po přetočení může tatáž pozice skončit jinak, proto se nesčítá po obchodech. */
@@ -51,7 +51,11 @@ export function archiveRows({ id: run, name, steps, records, trades, positions }
       riskAmount: trade.riskAmount && (!old || old.riskAmount) ? (old?.riskAmount ?? 0) + trade.riskAmount : undefined,
     });
   }
+  // Prohlížeč bez deníku (jiný počítač, vymazaná data) zná rozhovor jen ze stavu session.
+  const known = new Set(steps.map(step => step.id));
+  const lines = records.flatMap(record => (record.kind === 'chat' ? record.talk : [])).filter(line => !known.has(line.id));
   return [
+    ...lines.map(line => row(`step:${line.id}`, line.me ? 'step:said' : 'step:astra', line.time, line.at, line)),
     ...steps.map(step => row(`step:${step.id}`, `step:${step.kind}`, step.time, step.at, step)),
     ...records.filter(record => record.kind !== 'chat').map(record => row(`record:${record.id}`, `record:${record.kind}`, record.time, record.at, record)),
     ...[...closed.values()].map(result => row(`result:${result.positionId}`, 'result', result.exitTime, result.exitTime * 1000, result)),
@@ -93,10 +97,10 @@ export const sceneOf = (facts: MentorFacts | null, time: number): MentorScene | 
 } : undefined);
 
 const PAGE = 1_000, BATCH = 200;
-async function pages<T extends { seq: number }>(load: (after: number) => PromiseLike<{ data: unknown; error: unknown }>): Promise<T[]> {
+async function pages<T extends { seq: number }>(load: (after: number) => PromiseLike<{ data: unknown; error: unknown }>, start = 0): Promise<T[]> {
   const all: T[] = [];
   for (;;) {
-    const { data, error } = await load(all.at(-1)?.seq ?? 0);
+    const { data, error } = await load(all.at(-1)?.seq ?? start);
     if (error) throw error;
     const page = (data ?? []) as T[];
     all.push(...page);
@@ -106,14 +110,19 @@ async function pages<T extends { seq: number }>(load: (after: number) => Promise
 /** Co už archiv z téhle session má. */
 export const loadArchivedKeys = async (owner: string, run: string): Promise<Set<string>> => new Set((await pages<ArchivedRow & { rev: string }>(after => supabase.from('mentor_archive')
   .select('seq, id, rev').eq('user_id', owner).eq('run_id', run).gt('seq', after).order('seq').limit(PAGE))).map(archiveKey));
-/** Všechno, z čeho se skládají vzpomínky, ze všech session. Kresby k odpovědím zůstávají v databázi. */
-export async function loadArchive(owner: string): Promise<ArchivedRow[]> {
+const TALK = ['step:said', 'step:astra'];
+/** Kroky, které dávají smysl číst zpětně. Upozornění hlídače na trh jsou jen v archivu. */
+export const DIARY = [...TALK, 'step:note', 'step:order', 'step:drawing'];
+/** Všechno, z čeho se skládají vzpomínky, ze všech session. S `have` jen to, co přibylo. Kresby k odpovědím zůstávají v databázi. */
+export async function loadArchive(owner: string, kinds: readonly string[] = TALK, have: readonly ArchivedRow[] = []): Promise<ArchivedRow[]> {
+  // Dva dotazy nevidí stejný okamžik. Společná hranice by přeskočila krok uložený mezi nimi.
+  const after = (steps: boolean) => have.reduce((max, row) => (row.kind.startsWith('step:') === steps ? Math.max(max, row.seq) : max), 0);
   const columns = 'seq, run_id, run_name, id, kind, market_at, recorded_at, body';
-  const [talk, rest] = await Promise.all([
-    pages<ArchivedRow>(after => supabase.from('mentor_archive').select(columns).eq('user_id', owner).in('kind', ['step:said', 'step:astra']).gt('seq', after).order('seq').limit(PAGE)),
-    pages<ArchivedRow>(after => supabase.from('mentor_archive').select(`${columns}, data`).eq('user_id', owner).not('kind', 'like', 'step:%').gt('seq', after).order('seq').limit(PAGE)),
+  const [steps, rest] = await Promise.all([
+    pages<ArchivedRow>(from => supabase.from('mentor_archive').select(`${columns}, scene:data->scene`).eq('user_id', owner).in('kind', [...kinds]).gt('seq', from).order('seq').limit(PAGE), after(true)),
+    pages<ArchivedRow>(from => supabase.from('mentor_archive').select(`${columns}, data`).eq('user_id', owner).not('kind', 'like', 'step:%').gt('seq', from).order('seq').limit(PAGE), after(false)),
   ]);
-  return [...talk, ...rest];
+  return [...steps, ...rest];
 }
 /** Přidá řádky. Už uložené přeskočí, nikdy nic nepřepíše. */
 export async function saveArchive(owner: string, rows: readonly ArchiveRow[], saved: (keys: string[]) => void): Promise<void> {
