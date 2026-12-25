@@ -92,6 +92,16 @@ ne úkoly.
 - Každý další uživatel by potřeboval vlastní Claude Code a vlastní přihlášení. Nabízet přihlášení claude.ai v appce podmínky nedovolují.
 - Výchozí model je Sonnet 5.6, jen prozatím: rychlost Opusu, Sonnetu a Haiku se má změřit na Filipově Macu (`scripts/mentor-agent/bench.mjs`). Se skutečným modelem nevyzkoušeno, jen se zástupným procesem a předepsanými odpověďmi.
 
+### 2026-12-25 — Claude · Rozhovor s mentorem se neořezává po 200 zprávách
+- Filip měl po třech obchodních dnech v účtu 193 z 200 zpráv, takže nejstarší
+  vysvětlení by z účtu začala mizet. Strop je 2 000. Je to jen rezerva: rozhovor,
+  pravidla i odpovědi dál leží v `runtimeState.mentor` jednoho backtestu a jeho
+  smazáním se ztratí. Vlastní uložení paměti a výběr vzpomínek pro model se navrhuje.
+- `services/mentorMemory.ts`: vzpomínky v jednom tvaru, hledání a výběr k situaci.
+  Čistý kód, appka ho zatím nevolá. `visibleMemories` je jediná brána: co vzniklo nad
+  dobou za kurzorem (i po přetočení), mentor nedostane, jinak by prozradil trh. Projdou
+  jen pravidla a Filipova vysvětlení z období víc než 30 dní po kurzoru, bez cen a data.
+
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
 - Pravidlo smí nést `check` (`services/mentorLearning.ts`): `when`, `must`, `quiet`. Model ho jen navrhne, shodu a výsledky počítá kód. Po potvrzení ho používá i `entryNote`: porušené pravidlo zruší „validní“, `quiet` vypne zbytečnou námitku. SL, vstup po ztrátě a plán session vypnout nejde.
