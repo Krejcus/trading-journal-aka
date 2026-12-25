@@ -5,6 +5,7 @@ import type { Sketch } from './replaySketches';
 import type { PlanOffer } from './mentorPlan';
 import type { MentorExample } from './mentorTraining';
 import type { RuleProposal } from './mentorChat';
+import type { MentorScene } from './mentorArchive';
 import { sketchLabel } from './replaySketches';
 
 /**
@@ -12,9 +13,9 @@ import { sketchLabel } from './replaySketches';
  *
  * `time` je čas replaye, `at` skutečný čas. Kroky po kurzoru se nikdy neukazují
  * (`visibleSteps`), takže vrácení replaye neprozradí, co přijde.
- * Ukládá se jen do tohoto prohlížeče, zvlášť pro uživatele a session.
+ * Ukládá se do tohoto prohlížeče, zvlášť pro uživatele a session, a odsud do archivu v účtu (`mentorArchive`).
  */
-export type MentorStep = { id: string; time: number; at: number } & (
+export type MentorStep = { id: string; time: number; at: number; /** Co bylo na trhu, když zpráva vznikla. */ scene?: MentorScene } & (
   | { kind: 'market'; tag: string; text: string; story?: MentorEvent['story'] }
   | { kind: 'note'; note: MentorNote }
   /** Odpověď na kartu. `answer` je záznam v paměti mentora. */

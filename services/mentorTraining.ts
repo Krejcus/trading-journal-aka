@@ -119,6 +119,8 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
       if (record.kind === 'refuse') history.refused.push(record.text);
       else if (record.kind === 'forget') history.forgotten.add(record.answer);
       else if (record.kind === 'rule') {
+        // Kopie backtestu i archiv nesou stejné pravidlo.
+        if (history.rules.some(rule => rule.id === record.id)) continue;
         history.rules.push({ id: record.id, text: record.text, at: record.at, ...(record.example ? { example: record.example } : {}), ...(record.check ? { check: record.check } : {}) });
         if (record.replaces) history.forgotten.add(record.replaces);
       }

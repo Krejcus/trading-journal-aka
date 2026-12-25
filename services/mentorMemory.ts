@@ -43,6 +43,8 @@ export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
     const put = (memory: Omit<MentorMemory, 'known' | 'run'>) => {
       if (memory.text.trim() && !found.has(memory.id)) found.set(memory.id, { ...memory, run, known: horizon(memory.time, memory.at) });
     };
+    /** Přetočení obchod zrušilo. V archivu zůstal, ale nesmí vypadat jako platný. */
+    const undone = (time: number, at: number) => (rewinds.some(rewind => rewind.at > at && rewind.time < time) ? ' (zrušeno přetočením)' : '');
     const entries = new Map<string, Extract<MentorRecord, { kind: 'entry' }>>();
     for (const record of records) {
       const { id, time, at } = record;
@@ -62,7 +64,7 @@ export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
         const { measure: m } = record;
         put({
           id, kind: 'entry', time, at, side: record.side, window: m?.window ?? undefined, order: record.orderId,
-          text: [`Vstup ${record.side}`, record.level && `level ${record.level}`, record.tags.join(', '), m && `${m.breaks}× zlom struktury`, m?.bounce === 'band' ? 'odraz od deviace' : m?.bounce === 'level' ? 'odraz od levelu' : '', m?.fvg === 'edge' ? 'na hraně FVG' : m?.fvg === 'inside' ? 'uvnitř FVG' : '', m?.risk != null && `SL ${m.risk} b.`, m?.rr != null && `TP ${m.rr} R`].filter(Boolean).join(', '),
+          text: [`Vstup ${record.side}`, record.level && `level ${record.level}`, record.tags.join(', '), m && `${m.breaks}× zlom struktury`, m?.bounce === 'band' ? 'odraz od deviace' : m?.bounce === 'level' ? 'odraz od levelu' : '', m?.fvg === 'edge' ? 'na hraně FVG' : m?.fvg === 'inside' ? 'uvnitř FVG' : '', m?.risk != null && `SL ${m.risk} b.`, m?.rr != null && `TP ${m.rr} R`].filter(Boolean).join(', ') + undone(time, at),
         });
       }
     }
@@ -77,7 +79,7 @@ export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
       const entry = entries.get(order);
       if (!entry || !(risk > 0)) continue;
       const r = Math.round(pnl / risk * 100) / 100;
-      put({ id: `result:${order}`, kind: 'result', time: exit, at: entry.at, side: entry.side, window: entry.measure?.window ?? undefined, order, r, text: `Výsledek: ${entry.side}${entry.level ? ` od ${entry.level}` : ''} skončil ${signed(r)}` });
+      put({ id: `result:${order}`, kind: 'result', time: exit, at: entry.at, side: entry.side, window: entry.measure?.window ?? undefined, order, r, text: `Výsledek: ${entry.side}${entry.level ? ` od ${entry.level}` : ''} skončil ${signed(r)}${undone(entry.time, entry.at)}` });
     }
   }
   return [...found.values()].filter(memory => !forgotten.has(memory.id)).sort((a, b) => a.time - b.time || a.at - b.at);

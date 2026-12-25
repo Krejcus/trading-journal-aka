@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Archiv mentora v účtu (`mentor_archive`)
+- Filip chce mít uložené všechno, co si s mentorem řekne, i s datem a místem v replayi. Tabulka je v ostré databázi (migrace `20261225184137`), appka smí jen číst a přidávat, ne měnit ani mazat. Schválně nemá vazbu na backtest, takže smazání backtestu přežije.
+- `services/mentorArchive.ts`: každý krok deníku, záznam session a výsledek pozice je řádek s `market_at` (čas v replayi) a `recorded_at` (skutečný čas). Zprávy nesou i `scene` (cena, levely, pásma). Změněný záznam je nový řádek s jiným `rev`, starý zůstává.
+- Nic se neposílá naslepo: při otevření se porovná s archivem a chybějící se doplní. Tak se převede i dosavadní rozhovor, až Filip backtest otevře. Výpadek hlásí panel a zkouší se znovu po minutě.
+- Pravidla a odpovědi ze smazaných backtestů platí dál (`lessonsOfDeleted`). Rozhovory z archivu má `useMentor` v `live.current.archive`, modelu je zatím nikdo neposílá.
+
 ### 2026-12-25 — Claude · Rozhovor s mentorem se neořezává po 200 zprávách
 - Filip měl po třech obchodních dnech v účtu 193 z 200 zpráv, takže nejstarší
   vysvětlení by z účtu začala mizet. Strop je 2 000. Je to jen rezerva: rozhovor,
