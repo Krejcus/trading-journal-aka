@@ -85,10 +85,10 @@ ne úkoly.
 ### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
 
 - Filip vybral kalendář „Vznášení“. Křivky Reliéf, Stuha, Blok, Vrstvy i Trubka padly (stín vzadu, moc obyčejné);
-  z dalších pěti prošlo jen Potrubí. Zadání: jednoduché, prémiové, s pohybem, ve finále jen křivka. Teď je to jedna
-  tenká oblá linka, zelená když roste, červená když klesá, pod ní měkký stín (Filip ho chtěl; dřív mu vadil jen
-  tmavý pás za Stuhou). Vytvaruje se z rovné čáry a při změně období se přelije z předchozího tvaru. Prochází
-  každým obchodem a nepřestřelí ho (`slopes` v `lib/equityDepth.ts`). Potrubí zrušeno, natáčí se jen kalendář.
+  neprošly ani Tekuté sklo, Kov, Perly, Krystal, Potrubí a oblá linka se stínem. Přelévání mezi obdobími se mu líbí a
+  zůstává. Teď vybírá ze šesti podob kreslených od nuly (`components/equityLooks.ts`, `EquityLook`): Světlo, Odraz,
+  Závoj, Rytina, Hloubka, Prach; po výběru ostatní smazat. Zelená roste, červená klesá, obrat pod 4 % rozsahu
+  barvu nemění (`swings` v `lib/equityDepth.ts`), jinak je rok pruhovaný. Natáčí se jen kalendář.
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
   blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
 - Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se

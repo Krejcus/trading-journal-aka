@@ -12,7 +12,7 @@ import { Switch } from './at-glass/glassUi';
 import { useGlassActive } from './at-glass/glassMode';
 import { thumbSmall } from '../services/imageUrlService';
 import { downsampleEquityPoints } from '../lib/equityDownsample';
-import { useWidgets3d } from '../services/widgets3dLook';
+import { useEquityLook, useWidgets3d } from '../services/widgets3dLook';
 import EquityDepthChart, { type EquityDepthPoint } from './EquityDepthChart';
 
 // Module-level mouse tracker shared with Dashboard — position at render time, no re-renders
@@ -291,6 +291,7 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
   const motionReady = useContext(MotionReadyContext);
   // 3D vzhled (Nastavení → Vzhled): stejná data, tooltip i kliknutí, jen jiné vykreslení.
   const depthLook = useWidgets3d();
+  const equityLook = useEquityLook();
   const [depthPoint, setDepthPoint] = useState<EquityDepthPoint | null>(null);
   const axisColor = theme !== 'light' ? '#64748b' : '#94a3b8';
   const gridColor = theme !== 'light' ? '#334155' : '#e2e8f0';
@@ -457,6 +458,7 @@ const Charts: React.FC<ChartsProps> = ({ stats, theme, onlyEquity, onlyDistribut
                 ticks={yAxisTicks}
                 formatTick={formatAxisTick}
                 dark={theme !== 'light'}
+                look={equityLook}
                 showDisciplined={!!showDisciplinedCurve}
                 showFloor={hasFloor}
                 ready={motionReady}

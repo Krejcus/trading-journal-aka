@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { pointAt, slopes, valueAt } from '../lib/equityDepth';
+import { pointAt, slopes, swings, valueAt } from '../lib/equityDepth';
 
 describe('equity křivka s hloubkou', () => {
   it('bere nejbližší bod a mimo graf nic', () => {
@@ -23,5 +23,11 @@ describe('equity křivka s hloubkou', () => {
       expect(y).toBeGreaterThanOrEqual(Math.min(ys[i - 1], ys[i]) - 1e-9);
       expect(y).toBeLessThanOrEqual(Math.max(ys[i - 1], ys[i]) + 1e-9);
     }
+  });
+  it('barvu mění jen větší obrat', () => {
+    expect(swings([0, 5, 3, 8, 2, 6], 0)).toEqual([0, 0, 1, 0, 1, 0]);
+    expect(swings([0, 5, 4, 8, 2, 2.5, 1, 6], 2)).toEqual([0, 0, 0, 0, 1, 1, 1, 0]);
+    expect(swings([10, 8, 5, 9], 1)).toEqual([1, 1, 1, 0]);
+    expect(swings([5, 5], 1)).toEqual([0, 0]);
   });
 });

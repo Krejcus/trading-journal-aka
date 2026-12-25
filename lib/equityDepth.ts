@@ -22,3 +22,18 @@ export const slopes = (xs: number[], ys: number[]): number[] => {
     return before * after <= 0 ? 0 : (2 * before * after) / (before + after);
   });
 };
+
+/** Směr úseků podle větších pohybů: 1 = klesá, 0 = roste. Obrat menší než `turn` směr nemění; index i patří úseku končícímu v bodě i. */
+export const swings = (values: number[], turn: number): number[] => {
+  const falls = values.map(() => 0); let hi = 0, lo = 0, from = 0, falling: boolean | null = null;
+  const close = (at: number, was: boolean) => { for (let i = from + 1; i <= at; i++) falls[i] = Number(was); from = at; };
+  for (let i = 1; i < values.length; i++) {
+    if (values[i] >= values[hi]) hi = i;
+    if (values[i] <= values[lo]) lo = i;
+    if (falling !== true && values[hi] - values[i] > turn) { close(hi, false); falling = true; lo = i; }
+    else if (falling !== false && values[i] - values[lo] > turn) { close(lo, true); falling = false; hi = i; }
+  }
+  close(values.length - 1, falling ?? values[values.length - 1] < values[0]);
+  falls[0] = falls[1] ?? 0;
+  return falls;
+};
