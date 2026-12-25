@@ -1,6 +1,8 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { EquityPoint } from '../types';
 import { pointAt, splitAtBaseline } from '../lib/equityDepth';
+import { readView, saveView } from '../services/widgets3dLook';
+import ViewReset from './ViewReset';
 
 export type EquityDepthPoint = Pick<EquityPoint, 'equity' | 'date'> & Partial<EquityPoint> & { name: string | number; initial: number };
 
@@ -23,6 +25,8 @@ const COLORS = {
   light: { up: [15, 166, 116], down: [232, 57, 90], label: '#64748b', line: '100,116,139', ink: '#0f172a', card: [255, 255, 255] },
 } as const;
 const LEFT = 48, RIGHT = 16, BOTTOM = 10, REVEAL_MS = 1100, SHRINK = 0.05;
+/** `side` = odkud se na stuhu díváš, `lean` = jak moc je nakloněná k tobě. */
+const HOME = { side: 0, lean: 1 };
 
 const mix = (color: readonly number[], to: readonly number[], amount: number) => color.map((c, i) => Math.round(c + (to[i] - c) * amount));
 const rgba = (color: readonly number[], alpha = 1) => `rgba(${color[0]},${color[1]},${color[2]},${alpha})`;
@@ -38,7 +42,9 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useRef(props);
   latest.current = props;
-  const state = useRef({ w: 0, h: 0, raf: 0, start: 0, tilt: 0, tiltTo: 0, hover: null as number | null, press: null as { x: number; y: number } | null });
+  const [start] = useState(() => readView('equity', HOME));
+  const [turned, setTurned] = useState(() => start.side !== HOME.side || start.lean !== HOME.lean);
+  const state = useRef({ w: 0, h: 0, left: LEFT, width: 0, raf: 0, start: 0, view: { ...start }, to: { ...start }, hover: null as number | null, press: null as { x: number; y: number; side: number; lean: number; moved: boolean } | null });
   const engine = useRef<{ wake: () => void; reveal: () => void } | null>(null);
 
   useEffect(() => {
@@ -58,8 +64,12 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       // Popisky osy nemusí obejmout celá data, křivka se ale nesmí uříznout.
       let lo = ticks[0], hi = ticks[ticks.length - 1];
       for (const point of data) for (const v of [point.equity, showDisciplined ? point.validEquity : undefined, showFloor ? point.propDrawdownFloor : undefined]) if (v !== undefined && Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-      const depth = Math.max(20, Math.min(72, h * 0.15)), top = depth + 8, width = w - LEFT - RIGHT, height = h - top - BOTTOM, floor = h - BOTTOM, step = width / Math.max(1, n - 1);
-      const X = (i: number) => LEFT + i * step, Y = (v: number) => top + ((hi - v) / (hi - lo)) * height;
+      const { side, lean } = s.view, depth = Math.min(h * 0.36, Math.max(20, Math.min(72, h * 0.15)) * lean), top = depth + 8, pull = SHRINK * lean;
+      // Při pohledu ze strany stuha přečnívá, graf jí uvolní místo.
+      const span = w - LEFT - RIGHT, overLeft = Math.max(0, -(0.5 + 0.4 * side) * span * pull), overRight = Math.max(0, (0.4 * side - 0.5) * span * pull - 8);
+      const left = LEFT + overLeft, width = span - overLeft - overRight, height = h - top - BOTTOM, floor = h - BOTTOM, step = width / Math.max(1, n - 1);
+      s.left = left; s.width = width;
+      const X = (i: number) => left + i * step, Y = (v: number) => top + ((hi - v) / (hi - lo)) * height;
 
       // osa
       ctx.font = '500 11px Inter, system-ui, sans-serif'; ctx.textAlign = 'right'; ctx.textBaseline = 'middle'; ctx.lineWidth = 1;
@@ -75,11 +85,11 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       ctx.setLineDash([]);
       if (n < 2) return false;
 
-      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, eased === 1 ? w : LEFT + width * eased, h); ctx.clip();
+      ctx.save(); ctx.beginPath(); ctx.rect(0, 0, eased === 1 ? w : left + width * eased, h); ctx.clip();
       const zero = Y(baseline), { x: px, y: py } = splitAtBaseline(data.map((_, i) => X(i)), data.map(point => Y(point.equity)), zero), m = px.length;
       const tone = (i: number) => (py[i] + py[i + 1] > zero * 2 ? C.down : C.up);
-      // Zadní hrana se sbíhá k úběžníku nad grafem; myš ho posouvá do stran.
-      const eyeX = LEFT + width / 2 + s.tilt * width * 0.4, bx = px.map(x => x + (eyeX - x) * SHRINK), by = py.map(y => y - depth);
+      // Zadní hrana se sbíhá k úběžníku nad grafem; tažení ho posouvá do stran.
+      const eyeX = left + width * (0.5 + 0.4 * side), bx = px.map(x => x + (eyeX - x) * pull), by = py.map(y => y - depth);
       // Světlo podle okolního sklonu, aby se při stovkách obchodů nerozpadlo na proužky. Tvar zůstává po obchodech.
       const reach = Math.ceil(n / 45), light = (i: number) => { const a = Math.max(0, i - reach), b = Math.min(m - 1, i + 1 + reach); return Math.sin(Math.atan2(py[b] - py[a], px[b] - px[a])); };
       const strip = (i: number) => {
@@ -113,7 +123,7 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
 
       // schodové čáry přes graf: disciplinovaná křivka a drawdown limit
       const stairs = (value: (point: EquityDepthPoint) => number | undefined, color: string, line: number, dash: number[]) => {
-        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, LEFT + width * eased + RIGHT, h); ctx.clip();
+        ctx.save(); ctx.beginPath(); ctx.rect(0, 0, left + width * eased + RIGHT, h); ctx.clip();
         ctx.strokeStyle = color; ctx.lineWidth = line; ctx.setLineDash(dash); ctx.beginPath(); let last: number | null = null;
         data.forEach((point, i) => { const v = value(point); if (v === undefined || !Number.isFinite(v)) return; const y = Y(v); if (last === null) ctx.moveTo(X(i), y); else { ctx.lineTo(X(i), last); ctx.lineTo(X(i), y); } last = y; });
         ctx.stroke(); ctx.restore();
@@ -133,7 +143,9 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
     const loop = (now: number) => {
       s.raf = 0;
       let busy = draw(now);
-      if (Math.abs(s.tiltTo - s.tilt) > 0.01) { s.tilt += (s.tiltTo - s.tilt) * 0.16; busy = true; } else s.tilt = s.tiltTo;
+      for (const axis of ['side', 'lean'] as const) {
+        const gap = s.to[axis] - s.view[axis]; if (Math.abs(gap) > 0.004) { s.view[axis] += gap * 0.24; busy = true; } else s.view[axis] = s.to[axis];
+      }
       if (busy) wake();
     };
     const wake = () => { if (!s.raf) s.raf = requestAnimationFrame(loop); };
@@ -155,14 +167,25 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
 
   const locate = (event: React.PointerEvent) => {
     const box = hostRef.current!.getBoundingClientRect(), s = state.current, scale = box.width / (s.w || 1) || 1;
-    return pointAt((event.clientX - box.left) / scale, LEFT, s.w - LEFT - RIGHT, data.length);
+    return pointAt((event.clientX - box.left) / scale, s.left, s.width, data.length);
   };
+  const aim = (next: typeof HOME) => {
+    state.current.to = next; saveView('equity', next); setTurned(Math.abs(next.side - HOME.side) > 0.01 || Math.abs(next.lean - HOME.lean) > 0.01); engine.current?.wake();
+  };
+  const show = (next: number | null, event?: React.PointerEvent) => { state.current.hover = next; props.onHover(next === null ? null : data[next], event); engine.current?.wake(); };
   const move = (event: React.PointerEvent) => {
-    const s = state.current, box = hostRef.current!.getBoundingClientRect(), next = locate(event);
-    if (event.pointerType === 'mouse') s.tiltTo = -((event.clientX - box.left) / box.width - 0.5) * 2;
-    s.hover = next; props.onHover(next === null ? null : data[next], event); engine.current?.wake();
+    const { press } = state.current;
+    // Myší se stuha natáčí tažením, na dotyku tažení dál projíždí obchody.
+    if (press && event.pointerType === 'mouse') {
+      const dx = event.clientX - press.x, dy = event.clientY - press.y;
+      if (!press.moved && Math.hypot(dx, dy) < 6) return;
+      if (!press.moved) { press.moved = true; event.currentTarget.setPointerCapture(event.pointerId); show(null); }
+      aim({ side: Math.max(-5, Math.min(5, press.side + dx * 0.018)), lean: Math.max(0.3, Math.min(2.4, press.lean + dy * 0.008)) });
+      return;
+    }
+    show(locate(event), event);
   };
-  const leave = () => { const s = state.current; s.hover = null; s.press = null; s.tiltTo = 0; props.onHover(null); engine.current?.wake(); };
+  const leave = () => { state.current.press = null; show(null); };
 
   return (
     <div
@@ -170,14 +193,15 @@ export default function EquityDepthChart(props: EquityDepthChartProps) {
       className="relative w-full h-full cursor-pointer select-none"
       style={{ touchAction: 'pan-y' }}
       onPointerMove={move}
-      onPointerLeave={leave}
+      onPointerLeave={() => { if (!state.current.press?.moved) leave(); }}
       onPointerCancel={leave}
-      onPointerDown={event => { state.current.press = { x: event.clientX, y: event.clientY }; move(event); }}
+      onPointerDown={event => { const { side, lean } = state.current.to; show(locate(event), event); state.current.press = { x: event.clientX, y: event.clientY, side, lean, moved: false }; }}
       onPointerUp={event => {
         const { press, hover } = state.current; state.current.press = null;
-        if (press && hover !== null && event.button === 0 && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 9) { const point = data[hover]; leave(); if (point) props.onSelect(point); }
+        if (press && !press.moved && hover !== null && event.button === 0 && Math.hypot(event.clientX - press.x, event.clientY - press.y) < 9) { const point = data[hover]; leave(); if (point) props.onSelect(point); }
       }}
     >
+      {turned && <ViewReset className="right-0 -top-10" onReset={() => aim(HOME)} />}
       <canvas ref={canvasRef} role="img" aria-label={`Equity křivka, ${Math.max(0, data.length - 1)} bodů`} className="absolute inset-0 w-full h-full" />
     </div>
   );

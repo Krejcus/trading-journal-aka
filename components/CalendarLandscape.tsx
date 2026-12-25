@@ -1,5 +1,7 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent } from 'react';
-import { boardCamera, insidePolygon, type ScreenPoint } from '../lib/calendarBoard';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { boardCamera, insidePolygon, zoomAt, type ScreenPoint } from '../lib/calendarBoard';
+import { readView, saveView } from '../services/widgets3dLook';
+import ViewReset from './ViewReset';
 
 export interface LandscapeDay {
   key: string;
@@ -22,7 +24,10 @@ const LOOK = {
   dark: { board: [15, 22, 39], edge: [7, 11, 22], tile: [9, 14, 27], line: 'rgba(148,163,184,.16)', label: '#94a3b8', faint: 'rgba(148,163,184,.5)', up: [18, 170, 120], down: [205, 48, 84], onUp: '#ecfdf5', onDown: '#ffe4e6', upText: '#34d399', downText: '#fb7185', shade: 0.075 },
   light: { board: [236, 241, 247], edge: [190, 201, 215], tile: [248, 250, 252], line: 'rgba(100,116,139,.24)', label: '#64748b', faint: 'rgba(100,116,139,.55)', up: [74, 201, 156], down: [240, 128, 150], onUp: '#04382a', onDown: '#5c0a1e', upText: '#047857', downText: '#be123c', shade: 0.026 },
 } as const;
-const HOME = { yaw: 0, pitch: 54 }, GAP = 0.1, HEAD = 0.56, SLAB = 0.16, RISE = 0.58, SINK = 0.34, REVEAL_MS = 1000;
+const HOME = { yaw: 0, pitch: 54, zoom: 1, panX: 0, panY: 0 };
+type View = typeof HOME;
+const AXES = ['yaw', 'pitch', 'zoom', 'panX', 'panY'] as const;
+const GAP = 0.1, HEAD = 0.56, SLAB = 0.16, RISE = 0.58, SINK = 0.34, REVEAL_MS = 1000;
 const LABELS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'Týden'];
 
 const shade = (color: readonly number[], light: number, alpha = 1) => {
@@ -32,14 +37,23 @@ const shade = (color: readonly number[], light: number, alpha = 1) => {
 
 /**
  * Měsíc jako deska viděná zepředu: ziskové dny z ní rostou jako bloky, ztrátové jsou jámy, výška a hloubka podle výsledku.
- * Tažením se nakloní a po puštění se vrátí. Stejná čísla i kliknutí jako plochý kalendář.
+ * Tažením se natočí, kolečkem přiblíží a tak zůstane. Stejná čísla i kliknutí jako plochý kalendář.
  * Obyčejné 2D plátno bez WebGL; v klidu se nic nekreslí.
  */
 export default function CalendarLandscape({ weeks, light }: { weeks: LandscapeWeek[]; light: boolean }) {
   const hostRef = useRef<HTMLDivElement>(null), canvasRef = useRef<HTMLCanvasElement>(null);
   const latest = useRef({ weeks, light });
   latest.current = { weeks, light };
-  const state = useRef({ yaw: 0, pitch: HOME.pitch, yawTo: 0, pitchTo: HOME.pitch, hover: null as string | null, drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null, hits: [] as { id: string; shapes: ScreenPoint[][]; open?: () => void }[] });
+  const [start] = useState(() => readView('calendar', HOME));
+  const [turned, setTurned] = useState(() => AXES.some(axis => start[axis] !== HOME[axis]));
+  const state = useRef({ view: { ...start }, to: { ...start }, hover: null as string | null, drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null, hits: [] as { id: string; shapes: ScreenPoint[][]; open?: () => void }[] });
+  /** Kam má pohled dojet. Zůstane tam, dokud ho někdo nezmění. */
+  const aim = (next: Partial<View>) => {
+    const to = Object.assign(state.current.to, next);
+    saveView('calendar', to); setTurned(AXES.some(axis => Math.abs(to[axis] - HOME[axis]) > 0.01)); wakeRef.current();
+  };
+  const aimRef = useRef(aim);
+  aimRef.current = aim;
   const wakeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -58,7 +72,7 @@ export default function CalendarLandscape({ weeks, light }: { weeks: LandscapeWe
       // Deska má poměr stran podle widgetu, aby ho vyplnila.
       const width = 6 + GAP * 7 + 0.12, depthUnit = Math.max(0.55, Math.min(1.25, ((h / w) * width * 1.12 - 0.35) / Math.sin((HOME.pitch * Math.PI) / 180) / (rows.length + GAP * (rows.length + 1) + HEAD)));
       const depth = depthUnit * rows.length + GAP * (rows.length + 1) + HEAD, W = width / 2, D = depth / 2, rise = RISE * depthUnit, sink = SINK * depthUnit;
-      const camera = boardCamera({ yaw: s.yaw, pitch: s.pitch, width: w, height: h, halfWidth: W, halfDepth: D, top: rise * 0.7, bottom: -SLAB });
+      const camera = boardCamera({ ...s.view, width: w, height: h, halfWidth: W, halfDepth: D, top: rise * 0.7, bottom: -SLAB });
       const P = camera.project;
 
       const face = (points: Vec[], fill: string | CanvasGradient, always = false): ScreenPoint[] | null => {
@@ -69,7 +83,7 @@ export default function CalendarLandscape({ weeks, light }: { weeks: LandscapeWe
         ctx.fillStyle = fill; ctx.fill(); if (typeof fill === 'string') { ctx.strokeStyle = fill; ctx.lineWidth = 0.6; ctx.stroke(); }
         return screen;
       };
-      const upright = 0.92 / Math.sin((s.pitch * Math.PI) / 180); // písmo zkrácené náklonem se dorovná
+      const upright = 0.92 / Math.sin((s.view.pitch * Math.PI) / 180); // písmo zkrácené náklonem se dorovná
       const between = (from: Vec, to: Vec, a: string, b: string) => {
         const p = P(from[0], from[1], from[2]), q = P(to[0], to[1], to[2]), g = ctx.createLinearGradient(p[0], p[1], q[0], q[1]);
         g.addColorStop(0, a); g.addColorStop(1, b); return g;
@@ -163,8 +177,8 @@ export default function CalendarLandscape({ weeks, light }: { weeks: LandscapeWe
 
     const loop = (now: number) => {
       raf = 0; let busy = draw(now);
-      for (const [key, to] of [['yaw', s.yawTo], ['pitch', s.pitchTo]] as const) {
-        const gap = to - s[key]; if (Math.abs(gap) > 0.04) { s[key] += gap * 0.14; busy = true; } else s[key] = to;
+      for (const axis of AXES) {
+        const gap = s.to[axis] - s.view[axis]; if (Math.abs(gap) > (axis === 'zoom' ? 0.002 : 0.04)) { s.view[axis] += gap * 0.24; busy = true; } else s.view[axis] = s.to[axis];
       }
       if (busy) wake();
     };
@@ -172,8 +186,19 @@ export default function CalendarLandscape({ weeks, light }: { weeks: LandscapeWe
     wakeRef.current = wake;
     const resize = () => { w = host.clientWidth; h = host.clientHeight; const dpr = Math.min(window.devicePixelRatio || 1, 2); canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); draw(performance.now()); wake(); };
     resize();
+    // Kolečko přibližuje, jen když posun začal nad deskou; projíždění stránky se tu nezasekne.
+    let last = 0, own = false, used = false;
+    const trace = (event: WheelEvent) => { if (event.timeStamp - last > 250) { own = host.contains(event.target as Node); used = false; } last = event.timeStamp; };
+    const wheel = (event: WheelEvent) => {
+      if (!own && !event.ctrlKey) return;
+      const box = host.getBoundingClientRect(), scale = box.width / (w || 1) || 1, delta = event.deltaY * (event.deltaMode === 1 ? 16 : 1) * (event.ctrlKey ? 4 : 1);
+      const next = zoomAt(s.to, Math.exp(-Math.max(-120, Math.min(120, delta)) * 0.0022), (event.clientX - box.left) / scale - w / 2, (event.clientY - box.top) / scale - h / 2, w, h);
+      if (next.zoom === s.to.zoom && !used && !event.ctrlKey) return;
+      used = true; event.preventDefault(); aimRef.current(next);
+    };
+    window.addEventListener('wheel', trace, { capture: true, passive: true }); host.addEventListener('wheel', wheel, { passive: false });
     const observer = new ResizeObserver(resize); observer.observe(host);
-    return () => { cancelAnimationFrame(raf); observer.disconnect(); wakeRef.current = () => {}; };
+    return () => { cancelAnimationFrame(raf); observer.disconnect(); window.removeEventListener('wheel', trace, { capture: true }); host.removeEventListener('wheel', wheel); wakeRef.current = () => {}; };
   }, []);
   useEffect(() => { wakeRef.current(); }, [weeks, light]);
 
@@ -181,28 +206,29 @@ export default function CalendarLandscape({ weeks, light }: { weeks: LandscapeWe
     const box = hostRef.current!.getBoundingClientRect(), scale = box.width / (hostRef.current!.clientWidth || 1) || 1, x = (event.clientX - box.left) / scale, y = (event.clientY - box.top) / scale;
     return [...state.current.hits].reverse().find(item => item.shapes.some(shape => insidePolygon(x, y, shape)));
   };
-  const settle = () => { const s = state.current; s.drag = null; s.hover = null; s.yawTo = HOME.yaw; s.pitchTo = HOME.pitch; wakeRef.current(); };
+  const release = () => { const s = state.current; s.drag = null; s.hover = null; wakeRef.current(); };
 
   return (
     <div
       ref={hostRef} className="cal-land"
-      onPointerDown={event => { const s = state.current; s.drag = { x: event.clientX, y: event.clientY, yaw: s.yaw, pitch: s.pitch, moved: false }; }}
+      onPointerDown={event => { const s = state.current; s.drag = { x: event.clientX, y: event.clientY, yaw: s.to.yaw, pitch: s.to.pitch, moved: false }; }}
       onPointerMove={event => {
-        const s = state.current, drag = s.drag, box = event.currentTarget.getBoundingClientRect();
+        const s = state.current, drag = s.drag;
         if (drag) {
           const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
           if (!drag.moved && Math.hypot(dx, dy) < 6) return;
-          if (!drag.moved) { drag.moved = true; s.hover = null; event.currentTarget.setPointerCapture(event.pointerId); }
-          s.yawTo = Math.max(-42, Math.min(42, drag.yaw + dx * 0.25)); s.pitchTo = Math.max(34, Math.min(82, drag.pitch + dy * 0.2));
+          if (!drag.moved) { drag.moved = true; s.hover = null; event.currentTarget.setPointerCapture(event.pointerId); event.currentTarget.style.cursor = 'grabbing'; }
+          aim({ yaw: Math.max(-80, Math.min(80, drag.yaw + dx * 0.3)), pitch: Math.max(26, Math.min(86, drag.pitch + dy * 0.25)) });
         } else if (event.pointerType === 'mouse') {
-          s.hover = at(event)?.id ?? null; s.yawTo = ((event.clientX - box.left) / box.width - 0.5) * -8; s.pitchTo = HOME.pitch + ((event.clientY - box.top) / box.height - 0.5) * 5;
-          event.currentTarget.style.cursor = s.hover ? 'pointer' : 'grab';
+          const over = at(event)?.id ?? null;
+          event.currentTarget.style.cursor = over ? 'pointer' : 'grab';
+          if (over !== s.hover) { s.hover = over; wakeRef.current(); }
         }
-        wakeRef.current();
       }}
-      onPointerUp={event => { const moved = state.current.drag?.moved, target = moved ? undefined : at(event); settle(); if (event.button === 0) target?.open?.(); }}
-      onPointerCancel={settle} onPointerLeave={() => { if (!state.current.drag?.moved) settle(); }}
+      onPointerUp={event => { const target = state.current.drag?.moved === false ? at(event) : undefined; event.currentTarget.style.cursor = ''; release(); if (event.button === 0) target?.open?.(); }}
+      onPointerCancel={release} onPointerLeave={() => { if (!state.current.drag?.moved) release(); }}
     >
+      {turned && <ViewReset onReset={() => aim(HOME)} />}
       <canvas ref={canvasRef} role="img" aria-label="Výsledky měsíce ve 3D: ziskové dny vystupují, ztrátové jsou zapuštěné" className="absolute inset-0 w-full h-full" />
     </div>
   );

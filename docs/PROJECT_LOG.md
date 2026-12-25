@@ -87,7 +87,9 @@ ne úkoly.
 - Filip vybral kalendář „Vznášení“ a u křivky všude Stuhu, víc nakloněnou k sobě (Reliéf zrušen).
   Úsek přes výchozí hodnotu se dělí přesně na ní (`lib/equityDepth.ts`).
 - Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
-  blok, ztráta jáma, částky na ploše, týdenní součty. Tažením se nakloní a vrátí. Platí i bez vypínače.
+  blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
+- Tažením myší se deska i Stuha natočí a tak zůstanou, i po novém otevření (`readView`/`saveView`), kolečko
+  desku přiblíží. Kolečko platí, jen když posun začal nad deskou, aby se na ní nezasekla stránka.
 - Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
   (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.
 - Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js: při pohledu

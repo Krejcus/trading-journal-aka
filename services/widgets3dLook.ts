@@ -30,3 +30,15 @@ export function setWidgets3d(next: boolean): void {
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 export const useWidgets3d = (): boolean => useSyncExternalStore(subscribe, () => enabled, () => false);
+
+/** Natočení 3D pohledu zůstává i po přepnutí měsíce nebo novém otevření. Neznámé či poškozené hodnoty = výchozí pohled. */
+export function readView<T extends Record<string, number>>(name: string, home: T): T {
+  try {
+    const saved = JSON.parse(window.localStorage.getItem(`${KEY}.${name}`) ?? 'null') as Record<string, unknown> | null;
+    return Object.fromEntries(Object.entries(home).map(([key, value]) => [key, Number.isFinite(saved?.[key]) ? saved![key] : value])) as T;
+  } catch { return { ...home }; }
+}
+
+export function saveView(name: string, view: Record<string, number>): void {
+  try { window.localStorage.setItem(`${KEY}.${name}`, JSON.stringify(view)); } catch { /* jen do zavření stránky */ }
+}
