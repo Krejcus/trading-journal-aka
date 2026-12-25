@@ -95,7 +95,7 @@ export const agentTools = (dir: string) => [
 
 const NO_DATA: AgentData = { cursor: 0, symbol: '', zone: 'Europe/Prague', bars: [], entries: [] };
 export async function callTool(dir: string, name: string, args: Record<string, unknown>): Promise<{ ok: boolean; text: string }> {
-  if (SHOW_TOOLS.includes(name)) return { ok: true, text: 'Appka to dostala. Znovu to neposílej a dokonči odpověď.' };
+  if (SHOW_TOOLS.includes(name)) return { ok: true, text: 'Appka to dostala. Znovu to neposílej. Co jsi už napsala, neopakuj a neshrnuj. Když nechybí nic podstatného, skonči.' };
   const data = load(dir, DATA, NO_DATA);
   if (name === 'hledej_v_pameti') {
     const { slova, druhy, strana, okno, stranka } = args, last = localDay(args.do, data.zone);
