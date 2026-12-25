@@ -8,4 +8,10 @@ if /usr/bin/curl --noproxy '*' --fail --max-time 2 --silent http://127.0.0.1:472
   print "Astra už běží."
   exec /usr/bin/open http://127.0.0.1:4721/
 fi
-exec node server.mjs dist 4721 --plan --open
+# Mentor běží na Claude Code přihlášeném tvým předplatným. Bez něj zůstane ChatGPT.
+export PATH="$HOME/.local/bin:$PATH"
+if command -v claude >/dev/null && ! claude auth status >/dev/null 2>&1; then
+  print "Přihlas se ke Claude (otevře se prohlížeč). Ctrl+C to přeskočí."
+  claude auth login || true
+fi
+exec node server.mjs dist 4721 --claude --plan --open

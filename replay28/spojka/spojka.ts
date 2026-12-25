@@ -1,10 +1,10 @@
-// Malá místní stránka jen pro přihlášení k ChatGPT a povolení webové karty.
+// Malá místní stránka jen pro stav modelu (Claude, nebo přihlášení k ChatGPT) a povolení webové karty.
 // Na rozdíl od build-personal.sh nepotřebuje soukromý archiv z mentor-lab-v27
 // a ničeho z jeho dat v prohlížeči se nedotýká.
 import { chartOrigin, receiveChart } from '../../services/replayMac';
 import { runMacSession } from '../../services/replayMacHost';
 
-type Status = { configured?: boolean; waiting?: boolean; model?: string; reason?: string };
+type Status = { configured?: boolean; agent?: boolean; waiting?: boolean; model?: string; reason?: string };
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const login = el<HTMLButtonElement>('login'), allow = el<HTMLButtonElement>('allow'), leave = el<HTMLButtonElement>('leave');
 const pairing = location.hash === '#pripojit';
@@ -27,15 +27,16 @@ function draw() {
   el('status').textContent = ended ? 'Karta je odpojená. Toto okno můžeš zavřít.'
     : stop ? 'Propojeno s Replayem.'
     : !state ? 'Ověřuji připojení…'
+    : state.agent ? 'Mentor běží na Claudovi z tvého předplatného.'
     : ready ? `Připojeno přes tarif ChatGPT · ${state.model ?? ''}`
     : state.waiting ? 'Čekám na dokončení přihlášení v ChatGPT.'
     : state.reason ? reasons[state.reason] ?? 'Přihlášení se nepodařilo dokončit. Zkus to znovu.'
-    : 'ChatGPT zatím není připojený.';
+    : 'Claude není přihlášený. Pro mentora s Claudem zavři okno Terminálu a spusť Astru znovu, nebo pokračuj s ChatGPT.';
   login.hidden = ended || !state || ready;
   login.textContent = state?.waiting ? 'Zkusit přihlášení znovu' : 'Pokračovat s ChatGPT';
   allow.hidden = !pairing || ended || !!stop || !ready;
   allow.disabled = !offer;
-  leave.hidden = pairing || !ready;
+  leave.hidden = pairing || !ready || !!state?.agent;
   el('hint').textContent = ended ? ''
     : stop ? 'Vrať se k grafu a nech toto okno otevřené. Zavřením propojení skončí.'
     : pairing ? 'Karta bude moct posílat dotazy mentora přes tvůj tarif. Přihlašovací údaje nedostane.'

@@ -82,6 +82,16 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-25 — Claude · Mentor jako agent s Claudem
+
+- Filip zvolil „Agent s Claudem“: mentor má přemýšlet a umět si dodělat, co mu chybí. Na Macu běží nepozměněný Claude Code (`claude -p`, stream-json) přihlášený jeho předplatným. Klíče API se z prostředí mažou, takže se nic neúčtuje přes API. Bez přihlášeného Claudea jede dál původní cesta přes ChatGPT.
+- `server/mentorAgent.ts` drží jeden proces na jeden replay, proto odpovídá bez opakovaného startu a pamatuje si rozhovor. Po přetočení zpět začne nový proces, starý by znal budoucnost.
+- Vestavěné nástroje (příkazy, soubory, web) jsou vypnuté. Zůstává jen vlastní MCP server `server/mentorAgentTools.ts`: `spocitej` (JS v QuickJS bez přístupu k počítači, 5 s), `uloz_nastroj` (mentor si uloží vlastní výpočet), `nakresli`, `navrhni_pravidlo`, `navrhni_plan`. Bash sandbox Claude Code podle jeho dokumentace není bezpečnostní hranice, proto QuickJS.
+- Budoucnost: data se řežou na kurzoru při uložení i při výpočtu, vstupy do 2 dnů za kurzorem se neposílají.
+- Kresby a návrhy procházejí stejnou kontrolou jako dřív (`readChatReply`), pravidlo platí až po Filipově klepnutí. Text se zobrazuje průběžně, názor má jít první.
+- Každý další uživatel by potřeboval vlastní Claude Code a vlastní přihlášení. Nabízet přihlášení claude.ai v appce podmínky nedovolují.
+- Výchozí model je Sonnet 5.6, jen prozatím: rychlost Opusu, Sonnetu a Haiku se má změřit na Filipově Macu (`scripts/mentor-agent/bench.mjs`). Se skutečným modelem nevyzkoušeno, jen se zástupným procesem a předepsanými odpověďmi.
+
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
 - Pravidlo smí nést `check` (`services/mentorLearning.ts`): `when`, `must`, `quiet`. Model ho jen navrhne, shodu a výsledky počítá kód. Po potvrzení ho používá i `entryNote`: porušené pravidlo zruší „validní“, `quiet` vypne zbytečnou námitku. SL, vstup po ztrátě a plán session vypnout nejde.
