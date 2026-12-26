@@ -64,7 +64,7 @@ describe('backtest chart trading', () => {
     const entry = lines.find(line => line.ownerType === 'position' && line.kind === 'entry')!;
     expect(entry.actions).toEqual([expect.objectContaining({ id: BACKTEST_BREAK_EVEN_ACTION, label: 'BE', confirm: true, disabled: false })]);
     expect(entry.confirmCancel).toBeUndefined();
-    expect(lines.find(line => line.id === 'MNQ:position:stopLoss')!.dragDeadZonePx).toBe(4);
+    expect(lines.find(line => line.id === 'p1:position:stopLoss')!.dragDeadZonePx).toBe(4);
     const pending = lines.find(line => line.id === 'o1:entry')!;
     expect(pending.confirmCancel).toBe(true);
     expect(pending.dragDeadZonePx).toBe(4);
@@ -72,10 +72,10 @@ describe('backtest chart trading', () => {
   });
 
   it('summarises the open position from the replay price', () => {
-    expect(backtestPositionSummary(position({ averagePrice: 20000, stopLoss: 19980 }), 20010)).toEqual({
+    expect(backtestPositionSummary([position({ averagePrice: 20000, stopLoss: 19980 })], 20010)).toEqual({
       side: 'long', quantity: 2, entry: 20000, mark: 20010, openPnl: 40, stop: 19980, target: null, protection: 'jen SL',
     });
-    expect(backtestPositionSummary(position(), null)).toMatchObject({ mark: null, openPnl: null, protection: 'bez SL a TP' });
+    expect(backtestPositionSummary([position()], null)).toMatchObject({ mark: null, openPnl: null, protection: 'bez SL a TP' });
   });
 
   it('turns only new engine events into trade cards, timed by the replay clock', () => {
@@ -130,11 +130,11 @@ describe('backtest chart trading', () => {
     expect(shiftDraftBrackets({ ...market, stopLoss: null, takeProfit: null }, 5, 0.25)).toMatchObject({ stopLoss: null, takeProfit: null });
   });
 
-  it('warns when a draft would replace the brackets of the open position or reduce it', () => {
+  it('says where an add takes its missing brackets from and warns when a draft would reduce the position', () => {
     const draft = { side: 'buy' as const, stopLoss: 19988, takeProfit: 20024 };
     expect(backtestPositionDraftProblem(draft, null)).toBeNull();
-    expect(backtestPositionDraftProblem(draft, { side: 'long' })?.text).toMatch(/nahradí SL\/TP celé pozice/);
-    expect(backtestPositionDraftProblem({ ...draft, stopLoss: null, takeProfit: null }, { side: 'long' })).toBeNull();
+    expect(backtestPositionDraftProblem(draft, { side: 'long' })).toBeNull();
+    expect(backtestPositionDraftProblem({ ...draft, stopLoss: null, takeProfit: null }, { side: 'long' })?.text).toMatch(/bez vlastního SL a TP převezme/);
     expect(backtestPositionDraftProblem(draft, { side: 'short' })?.text).toMatch(/nejdřív zmenší/);
   });
 

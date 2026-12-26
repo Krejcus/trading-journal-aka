@@ -84,11 +84,13 @@ import {
   type MarketDataSchema,
 } from '../services/marketData';
 import {
+  backtestPositionKey,
   cancelBacktestOrder,
   clearPendingBacktestOrderBracket,
   createBacktestOrder,
   enqueueBacktestOrder,
   executeBacktestMarketOrder,
+  instrumentPositions,
   processBacktestCandles,
   updatePendingBacktestOrder,
   updatePositionBracket,
@@ -925,7 +927,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   }, [updateRun]);
 
   const executeOrder = useCallback((input: {
-    side: 'buy' | 'sell'; type: BacktestOrderType; quantity: number; price?: number; stopLoss?: number; takeProfit?: number; reduceOnly?: boolean;
+    side: 'buy' | 'sell'; type: BacktestOrderType; quantity: number; price?: number; stopLoss?: number; takeProfit?: number; reduceOnly?: boolean; closePositionId?: string;
   }, candle: MarketCandle | null, sourceDrawing?: PositionDrawing) => {
     if (restoringRef.current || !candle || candle.time * 1_000 < runRef.current.startAt) return null;
     const order = createBacktestOrder({
@@ -939,6 +941,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
       stopLoss: input.stopLoss,
       takeProfit: input.takeProfit,
       reduceOnly: input.reduceOnly,
+      closePositionId: input.closePositionId,
       now: candle.time,
     });
     updateRun(current => {
@@ -962,10 +965,13 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     return order;
   }, [emitClosedTrades, updateRun]);
 
-  const closePosition = useCallback((quantity: number, candle: MarketCandle | null) => {
-    const position = runRef.current.runtimeState.positions.find(item => item.instrument === runRef.current.executionSymbol);
-    if (!position || !candle) return;
-    executeOrder({ side: position.side === 'long' ? 'sell' : 'buy', type: 'market', quantity: Math.min(quantity, position.quantity), reduceOnly: true }, candle);
+  /** Bez `positionKey` zavírá od nejstaršího vstupu, s ním jen ten jeden. */
+  const closePosition = useCallback((quantity: number, candle: MarketCandle | null, positionKey?: string) => {
+    const legs = instrumentPositions(runRef.current.runtimeState.positions, runRef.current.executionSymbol)
+      .filter(position => positionKey === undefined || backtestPositionKey(position) === positionKey);
+    if (!legs.length || !candle) return;
+    const held = legs.reduce((sum, position) => sum + position.quantity, 0);
+    executeOrder({ side: legs[0].side === 'long' ? 'sell' : 'buy', type: 'market', quantity: Math.min(quantity, held), reduceOnly: true, closePositionId: positionKey }, candle);
   }, [executeOrder]);
 
   const cancelOrder = useCallback((id: string, candle: MarketCandle | null) => {
@@ -998,7 +1004,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
           updatedAt: Date.now(),
         };
       }
-      const position = current.runtimeState.positions.find(item => item.instrument === line.ownerId);
+      const position = current.runtimeState.positions.find(item => backtestPositionKey(item) === line.ownerId);
       if (!position) return current;
       return {
         ...current,
@@ -1009,6 +1015,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
           kind === 'takeProfit' ? price : position.takeProfit,
           current.runtimeState.replay.cursorTime ?? Math.floor(Date.now() / 1_000),
           Date.now(),
+          line.ownerId,
         ),
         updatedAt: Date.now(),
       };
@@ -1023,14 +1030,14 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     }
     if (line.ownerType === 'position') {
       const current = runRef.current;
-      const position = current.runtimeState.positions.find(item => item.instrument === line.ownerId);
+      const position = current.runtimeState.positions.find(item => backtestPositionKey(item) === line.ownerId);
       if (!position) return;
       if (line.cancelAction === 'close-position' || line.kind === 'entry') {
         const cursor = current.runtimeState.replay.cursorTime;
         const candle = cursor === null
           ? null
           : [...(candlesByRoot[position.instrument] ?? [])].reverse().find(item => item.time <= cursor) ?? null;
-        closePosition(position.quantity, candle);
+        closePosition(position.quantity, candle, line.ownerId);
         return;
       }
       updateRun(runState => ({
@@ -1042,6 +1049,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
           line.kind === 'takeProfit' ? undefined : position.takeProfit,
           runState.runtimeState.replay.cursorTime ?? Math.floor(Date.now() / 1_000),
           Date.now(),
+          line.ownerId,
         ),
         updatedAt: Date.now(),
       }));
@@ -1122,7 +1130,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
           updatedAt: Date.now(),
         };
       }
-      const position = current.runtimeState.positions.find(item => item.instrument === line.ownerId);
+      const position = current.runtimeState.positions.find(item => backtestPositionKey(item) === line.ownerId);
       if (!position) return current;
       const entry = position.averagePrice;
       const oppositeDistance = kind === 'stopLoss' && Number.isFinite(position.takeProfit)
@@ -1154,6 +1162,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
           kind === 'takeProfit' ? bracketPrice : position.takeProfit,
           current.runtimeState.replay.cursorTime ?? Math.floor(current.startAt / 1000),
           Date.now(),
+          line.ownerId,
         ),
         updatedAt: Date.now(),
       };
@@ -1184,8 +1193,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   }, [draft, instrument, markPrice, quote, run.executionSymbol, run.runtimeState, ticketOpen]);
 
   const positionSummary = useMemo(() => {
-    const position = run.runtimeState.positions.find(item => item.instrument === run.executionSymbol);
-    return position ? backtestPositionSummary(position, markPrice) : null;
+    return backtestPositionSummary(instrumentPositions(run.runtimeState.positions, run.executionSymbol), markPrice);
   }, [markPrice, run.executionSymbol, run.runtimeState.positions]);
   // Pravý klik do grafu ukazuje stejný počet kontraktů jako návrh v panelu.
   const chartOrderQuantity = draft && quote ? Math.max(1, ticketQuantity(draft, instrument, quote)) : sizingRef.current.quantity;
@@ -1194,7 +1202,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const orderLineAction = useCallback((line: BacktestChartOrderLine, actionId: string) => {
     if (actionId !== BACKTEST_BREAK_EVEN_ACTION || line.ownerType !== 'position') return;
     const current = runRef.current;
-    const position = current.runtimeState.positions.find(item => item.instrument === line.ownerId);
+    const position = current.runtimeState.positions.find(item => backtestPositionKey(item) === line.ownerId);
     if (!position) return;
     const be = backtestBreakEven(position, executionCandle()?.close, instrument.tickSize);
     if (be.blocked || be.price == null) { setLineNotice({ at: Date.now(), tone: 'bad', text: be.blocked ?? 'BE teď nejde.' }); return; }
@@ -1208,11 +1216,12 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         position.takeProfit,
         runState.runtimeState.replay.cursorTime ?? Math.floor(Date.now() / 1_000),
         Date.now(),
+        line.ownerId,
       ),
       updatedAt: Date.now(),
     }));
     const at = (current.runtimeState.replay.cursorTime ?? Math.floor(Date.now() / 1_000)) * 1_000;
-    setToasts([{ id: `be:${position.instrument}:${Date.now()}`, at, tone: 'amber', badge: 'BE', title: 'SL na break-even', line: `SL → ${price.toFixed(2)}`, pnl: null, accounts: 0, sticky: false }]);
+    setToasts([{ id: `be:${line.ownerId}:${Date.now()}`, at, tone: 'amber', badge: 'BE', title: 'SL na break-even', line: `SL → ${price.toFixed(2)}`, pnl: null, accounts: 0, sticky: false }]);
   }, [executionCandle, instrument.tickSize, updateRun]);
 
   /** Velké tlačítko panelu: návrh do enginu (Market hned za závěr svíčky, Limit/Stop čekají). */
