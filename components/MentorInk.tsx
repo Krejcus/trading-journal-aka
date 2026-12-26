@@ -7,6 +7,7 @@ import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
+import { onChartHome } from '../services/chartContextMenu';
 import { setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
 import { toEmoji } from '../services/smileys';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
@@ -194,16 +195,36 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     covered.current = right > 0 && right < W * 0.7 ? right + 16 : 0;
   }, [edge, W, view.x]);
   useEffect(() => {
-    if (edge === null || !covered.current) return;
-    const scale = api.controller.getChart().timeScale(), last = (api.controller.getBars().at(-1)?.ts ?? 0) / 1000;
-    const x = scale.timeToCoordinate(last as Time), spacing = scale.options().barSpacing;
-    if (x === null || x > scale.width() || x <= scale.width() - covered.current) return;
-    const bars = (x - scale.width() + covered.current) / spacing;
-    const stop = glide(scale, bars, !!still);
+    if (edge === null) return;
+    const chart = api.controller.getChart(), scale = chart.timeScale();
+    const lastX = () => scale.timeToCoordinate(((api.controller.getBars().at(-1)?.ts ?? 0) / 1000) as Time);
+    // O kolik svíček graf uhnul: `extra` je část, o kterou byl posunutý už předtím, `stop` zastaví pohyb a řekne zbytek.
+    let extra = 0, stop = () => 0, task = 0;
+    const x = lastX();
+    if (covered.current && x !== null && x <= scale.width() && x > scale.width() - covered.current) {
+      stop = glide(scale, (x - scale.width() + covered.current) / scale.options().barSpacing, !!still);
+    }
+    // Reset grafu i tlačítko na poslední svíčku ji nechají vedle rozhovoru, ne pod ním.
+    const home = () => {
+      const start = scale.scrollPosition(), margin = scale.options().rightOffset;
+      stop(); extra = start - margin;
+      stop = glide(scale, margin + covered.current / scale.options().barSpacing - start, !!still);
+    };
+    const afterReset = () => { window.cancelAnimationFrame(task); task = window.requestAnimationFrame(home); };
+    const forget = onChartHome(chart, kind => {
+      if (!covered.current) return false;
+      if (kind === 'reset') afterReset(); else home();
+      return true;
+    });
+    // Dvojklik na časovou osu je reset přímo v knihovně grafu.
+    const element = chart.chartElement();
+    const axis = (event: MouseEvent) => { if (covered.current && event.clientY > element.getBoundingClientRect().bottom - scale.height()) afterReset(); };
+    element.addEventListener('dblclick', axis);
     return () => {
-      const moved = stop(), end = scale.timeToCoordinate(((api.controller.getBars().at(-1)?.ts ?? 0) / 1000) as Time);
+      forget(); window.cancelAnimationFrame(task); element.removeEventListener('dblclick', axis);
+      const moved = stop() + extra, end = lastX();
       // Když si graf mezitím odsunul do historie, zůstane, kde je.
-      if (end !== null && end <= scale.width()) glide(scale, -moved, !!still);
+      if (moved && end !== null && end <= scale.width()) glide(scale, -moved, !!still);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při otevření a zavření rozhovoru
   }, [api, edge === null]);

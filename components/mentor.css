@@ -139,7 +139,7 @@
 
 .mentor-window { position: absolute; right: 80px; bottom: 72px; display: flex; width: 320px; height: min(640px, calc(100% - 72px - 58px)); align-items: flex-end; perspective: 1100px; visibility: hidden; transition: visibility 0s .3s; }
 .mentor-dock[data-open] .mentor-window { visibility: visible; transition-delay: 0s; }
-.mentor-window > .mentor-panel { max-height: 100%; border-radius: 26px; pointer-events: auto; background: color-mix(in srgb, var(--card) 95%, transparent) !important; box-shadow: inset 0 0 0 1px var(--card-line), inset 0 1px 0 var(--edge), 0 24px 50px -18px rgba(0,0,0,.6);
+.mentor-window > .mentor-panel { max-height: 100%; border-radius: 26px; pointer-events: auto; box-shadow: inset 0 0 0 1px var(--card-line), inset 0 1px 0 var(--edge), 0 24px 50px -18px rgba(0,0,0,.6);
   transform-origin: calc(100% - 34px) calc(100% - 34px); clip-path: inset(calc(100% - 62px) 6px 6px calc(100% - 62px) round 31px); transform: rotateY(-16deg) rotateX(12deg) scale(.86); opacity: 0; transition: clip-path .28s cubic-bezier(.5, 0, .75, .4), transform .28s cubic-bezier(.5, 0, .75, .4), opacity .12s .18s; }
 .mentor-dock[data-open] .mentor-window > .mentor-panel { clip-path: inset(-40px round 60px); transform: none; opacity: 1; transition: clip-path .55s cubic-bezier(.2, .9, .25, 1), transform .7s var(--spring), opacity .1s; }
 .mentor-window > .mentor-panel > * { opacity: 0; translate: 0 10px; transition: opacity .12s, translate .12s; }
@@ -150,7 +150,7 @@
 [data-replay-full]:has(.mentor-dock[data-open]):has(.replay-side[data-open]) .replay-transport[style*="translateX(-50%)"] { margin-left: -70px; }
 
 /* Připomínka při zavřeném rozhovoru: mentor poskočí a zpráva se od něj odlije jako kapka. */
-.mentor-bubble { position: absolute; right: 148px; bottom: 92px; display: flex; width: max-content; max-width: 288px; align-items: flex-start; gap: 2px; padding: 10px 6px 11px 14px; border-radius: 22px; pointer-events: auto; color: var(--card-ink); background: color-mix(in srgb, var(--card) 94%, transparent); box-shadow: inset 0 0 0 1px var(--card-line), inset 0 1px 0 var(--edge), 0 18px 36px -14px rgba(0,0,0,.6); font: 400 14px/1.42 Inter, system-ui, sans-serif; transform-origin: 100% 100%; }
+.mentor-bubble { position: absolute; right: 148px; bottom: 92px; display: flex; width: max-content; max-width: 288px; align-items: flex-start; gap: 2px; padding: 10px 6px 11px 14px; border-radius: 22px; pointer-events: auto; color: var(--card-ink); background: var(--card); box-shadow: inset 0 0 0 1px var(--card-line), inset 0 1px 0 var(--edge), 0 18px 36px -14px rgba(0,0,0,.6); font: 400 14px/1.42 Inter, system-ui, sans-serif; transform-origin: 100% 100%; }
 .mentor-drop { position: absolute; inset: 0; }
 .mentor-bubble[data-pouring] { background: none; box-shadow: none; } .mentor-bubble[data-pouring] > * { animation: mentor-late .3s both .55s; }
 .mentor-goo { position: absolute; inset: auto 0 0 -500px; height: 272px; filter: url(#mentor-goo) drop-shadow(0 0 .7px var(--ink)) drop-shadow(0 12px 14px rgba(0,0,0,.35)); } .mentor-goo i { position: absolute; background: var(--card); }
@@ -177,9 +177,9 @@
 
 /* Okno je jen tak vysoké, jak je potřeba. */
 .mentor-window .mentor-log { flex: 0 1 auto; }
-/* Nejnovější zpráva je vpředu, starší u horního okraje ustupují dozadu. */
+/* Okno i bubliny jsou plné, aby pod textem neprosvítal graf. */
 .mentor-ink { --sheen: rgba(255,255,255,.7); --edge: #fff; } .mentor-ink[data-dark] { --sheen: rgba(255,255,255,.09); --edge: rgba(255,255,255,.22); }
-.mentor-panel .mentor-log[role=log] { perspective: 640px; perspective-origin: 50% 12%; overflow-x: hidden; mask-image: linear-gradient(transparent, #000 22px); }
+.mentor-panel .mentor-log[role=log] { overflow-x: hidden; mask-image: linear-gradient(transparent, #000 8px); }
 .mentor-log[role=log] > :first-child { margin-top: auto; }
 /* Bubliny jako Zprávy v iPhonu: tvoje vpravo modré, mentorovy vlevo šedé. Ocásek má jen poslední z několika po sobě. */
 .mentor-ink { --say: #e8e9ed; --me: #2563eb; } .mentor-ink[data-dark] { --say: #2a2d36; }
@@ -204,12 +204,7 @@
 .mentor-panel > footer .note-input button { border-radius: 999px; }
 @media (prefers-reduced-motion: no-preference) {
   .mentor-log[role=log] > [data-new] { transform-origin: 0 100%; animation: mentor-pop .42s var(--spring) both; } .mentor-log[role=log] > .ink-me[data-new] { transform-origin: 100% 100%; }
-  @supports (animation-timeline: view()) {
-    .mentor-log[role=log] > * { transform-origin: 50% 100%; animation: mentor-depth linear both; animation-timeline: view(); animation-range: cover 74% cover 100%; }
-    .mentor-log[role=log] > [data-new] { animation: mentor-pop .42s var(--spring) both, mentor-depth linear both; animation-timeline: auto, view(); animation-range: normal, cover 74% cover 100%; }
-  }
 }
-@keyframes mentor-depth { to { opacity: .3; transform: translateZ(-120px) rotateX(20deg); } }
 @media (prefers-reduced-motion: reduce) {
   .mentor-orb, .mentor-window, .mentor-window > .mentor-panel, .mentor-window > .mentor-panel > * { transition: none !important; }
   .mentor-bubble, .mentor-bubble > *, .mentor-hop, .mentor-spark, .mentor-dots i { animation: none !important; } .mentor-goo i { animation-duration: 1ms !important; }

@@ -95,6 +95,8 @@ ne úkoly.
   grafu drží tužku. Při zavřeném chatu je menší.
 - Kresby mentora se překreslují ve stejném snímku jako svíčky (`paneViews` +
   `flushSync` v `MentorInk.tsx`), dřív byly při posouvání opožděné.
+- Okno chatu i bubliny jsou neprůhledné. Reset grafu a tlačítko na poslední svíčku
+  ji nechají vedle otevřeného chatu (`onChartHome` v `services/chartContextMenu.ts`).
 - Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
 
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)
