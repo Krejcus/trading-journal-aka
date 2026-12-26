@@ -18,6 +18,10 @@ export async function askAgent(_owner: string | null, question: { message: strin
   const state = JSON.parse(/^Stav: (.*)$/m.exec(question.message)![1]), last = state.m1.at(-1), start = state.m1.at(-12);
   const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
   if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
+  if (/připrav/i.test(question.message.split('Filip píše: ')[1] ?? '')) {
+    const price = state.price, up = !/short/i.test(question.message), dir = up ? 1 : -1;
+    return { text: 'Připravil jsem limit na hranu FVG, SL za swing a TP na deviaci 🎯 Zadat ho musíš ty.', tools: [{ name: 'nakresli', input: { order: { side: up ? 'long' : 'short', entry: price - dir * 6, stop: price - dir * 15, target: price + dir * 14 } } }] };
+  }
   let text = '';
   const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
   await wait(900);

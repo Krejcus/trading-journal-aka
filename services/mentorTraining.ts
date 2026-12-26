@@ -1,3 +1,4 @@
+import type { MentorHunt } from './mentorHunt';
 import type { BacktestClosedTrade, BacktestPosition } from './backtestTypes';
 import { newYorkSessionHour } from './sessionCalendar';
 import type { MentorContext, MentorSide, MentorWatch, MentorWindow } from './mentorFacts';
@@ -29,6 +30,8 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'view'; ok: boolean }
   /** Rozhovor s mentorem, aby přežil jiný prohlížeč. Jeden záznam, nejvýš `MAX_TALK` posledních zpráv. */
   | { kind: 'chat'; talk: MentorLine[] }
+  /** Hlídání na větu. `off` = Filip ho zrušil. */
+  | { kind: 'hunt'; hunt: MentorHunt; text: string; off?: boolean }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
@@ -45,7 +48,7 @@ export const mergeTalk = (saved: readonly MentorLine[], lines: readonly MentorLi
 export interface MentorExample { at: string; price: number; window: MentorWindow | null; drawings: string[]; market: string }
 export interface MentorRule { id: string; text: string; at: number; example?: MentorExample; check?: RuleCheck }
 export type MentorPrep = Extract<MentorRecord, { kind: 'prep' }>;
-export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: (Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'> & { exitTime?: number })[]; /** Otevřené pozice: částečné zavření ještě není výsledek. */ positions?: Pick<BacktestPosition, 'positionId'>[] | null }
+export interface MentorSource { id: string; name?: string; mentor?: MentorRecord[]; closedTrades?: (Pick<BacktestClosedTrade, 'positionId' | 'pnl' | 'riskAmount' | 'entryTime'> & Partial<BacktestClosedTrade>)[]; /** Otevřené pozice: částečné zavření ještě není výsledek. */ positions?: Pick<BacktestPosition, 'positionId'>[] | null }
 
 export const MENTOR_TAGS = ['Likvidita', 'FVG z 15m', 'S trendem', 'Proti trendu', 'VWAP', 'Už tu reagovala'] as const;
 export const OWN_LEVEL = 'Vlastní hladina';

@@ -82,6 +82,16 @@ ne úkoly.
 
 ## Deník
 
+### 26. 12. 2026 (noc) — Mentor: hlídání na větu a kontrola vstupu (Claude)
+
+- Filip kartou schválil noční stavbu mentora s nasazením na live. Vše je jen v replayi, LIVE a kopírky se to netýká.
+- **Hlídání na větu** (`services/mentorHunt.ts`): běžnou větu přečte kód bez modelu, model až když jí kód nerozumí. Stav se vždy
+  počítá znovu ze svíček od zadání (dotyk → zlom na 1m → 1m FVG), takže po přetočení sedí a budoucnost nečte. Pásmo VWAP se bere
+  v hodnotě té minuty. Ozve se až při 1m FVG, na dřívější kroky jen odškrtne kartu.
+- **Připravený příkaz** jen vyplní Objednávku v replayi. Nikdy ho sám nezadá, ani když ho navrhne model.
+- **Kontrola vstupu** (`services/mentorCheck.ts`): verdikt znamená „sedí na Filipův model“, ne že obchod vyjde. Podobné obchody se berou
+  ze všech backtestů, ale ne ze dnů těsně před kurzorem (prozradily by trh). Pod 20 obchodů píše „malý vzorek“.
+
 ### 2026-12-26 — Claude · Nová postavička mentora (náhled, ne na live)
 
 - Pokus s Codexem Filip nechal být. Mentor je nově vlastní 3D kluk z Blenderu

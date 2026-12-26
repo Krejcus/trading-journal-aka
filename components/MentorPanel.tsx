@@ -8,6 +8,8 @@ import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentor
 import { GUESS_AFTER, OPPOSE_AFTER, type MentorResult } from '../services/mentorTraining';
 import type { PlanOffer } from '../services/mentorPlan';
 import { NoteMessage, openQuestion } from './MentorNote';
+import { MentorOrder } from './MentorOrder';
+import { HuntCard, Weigh } from './MentorHunt';
 import { MentorPrep } from './MentorPrep';
 import { MAX_MESSAGE, MAX_RULE, type RuleProposal } from '../services/mentorChat';
 import { MIN_ENTRIES, checkText, ruleFit, type MeasuredEntry, type RuleCheck } from '../services/mentorLearning';
@@ -235,10 +237,11 @@ function Step({ step, mentor, time, typing }: { step: MentorStep; mentor: Mentor
   const pop = fresh || undefined;
   const row = (tag: string, body: React.ReactNode) => <div className="mentor-step" data-new={pop}>{tag ? <div className="mentor-row"><span>{tag}</span><time>{time}</time></div> : <time className="say-time">{time}</time>}{body}</div>;
   switch (step.kind) {
-    case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
+    case 'market': return row(step.tag, <><p>{step.text}</p>{step.weigh && <Weigh weigh={step.weigh} />}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
+    case 'hunt': return row('', <HuntCard mentor={mentor} hunt={step.hunt} />);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <NoteMessage mentor={mentor} note={step.note} />);
     case 'astra': if (typing) return row(step.review ? 'Rozbor session' : '', <TypedText className="mentor-say" text={toEmoji(step.text)} {...typing} />);
-      return row(step.review ? 'Rozbor session' : '', <><p className="mentor-say">{toEmoji(step.text)}</p>{step.held && <p className="mentor-dim">{step.held}</p>}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
+      return row(step.review ? 'Rozbor session' : '', <><p className="mentor-say">{toEmoji(step.text)}</p>{step.held && <p className="mentor-dim">{step.held}</p>}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
     case 'reply': case 'said': { const text = toEmoji(step.text); return <p className={onlyEmoji(text) ? 'ink-me ink-big' : 'ink-me'} data-new={pop}>{text}</p>; }
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row"><b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b><b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>

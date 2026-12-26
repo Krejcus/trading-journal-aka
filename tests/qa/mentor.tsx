@@ -11,6 +11,7 @@ import { saveMentorSteps, type MentorStep } from '../../services/mentorJournal';
 import { getBacktestRunOwnerId } from '../../services/backtestRunService';
 import { setReplayFullLook } from '../../services/replayFullLook';
 import { setGlassMode } from '../../components/at-glass/glassMode';
+import { generateDay } from '../../mockups/replay-glass/data';
 import { query } from './mentorCloud';
 import '../../index.css';
 
@@ -25,10 +26,17 @@ const tree = buildChartWorkspaceLayout({ id: '1', component: 'alphatrade-chart',
   configs: [{ root: 'MNQ', timeframe: query.get('tf') ?? '1m', showFvg: query.has('lines'), showLevels: query.has('lines'), showStructure: query.has('lines') }],
   global: { tabEnableClose: true, tabEnableRename: false, splitterSize: 2, tabSetMinWidth: 180, tabSetMinHeight: 140 } });
 /** `?trained=1`: vymyšlená historie, na které jde vyzkoušet tip, výsledky a oponování. */
+const day = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
+/** Vymyšlený obchod na stejném dni o pár týdnů dřív. Výsledek vyjde ze svíček, ať miniatury sedí. */
+const pastTrade = (i: number) => {
+  const back = (30 - i) * 86_400, first = day.findIndex(bar => bar.time >= cursor + (10 + i * 9) * 60 * (i % 2 ? 1 : -0.3)), long = i % 3 !== 0, dir = long ? 1 : -1, entry = day[first].close, stop = entry - dir * 14, target = entry + dir * 26;
+  const last = Math.min(day.length - 1, Math.max(first + 5, day.findIndex((bar, k) => k > first && (long ? bar.low <= stop || bar.high >= target : bar.high >= stop || bar.low <= target)))), bar = day[last], won = long ? bar.low > stop : bar.high < stop;
+  return { id: `t${i}`, positionId: `o${i}`, instrument: 'MNQ', direction: long ? 'Long' : 'Short', quantity: 1, entryPrice: entry, exitPrice: won ? target : stop, initialStopLoss: stop, initialTakeProfit: target, entryTime: day[first].time - back, exitTime: bar.time - back, commission: 0, pnl: won ? 52 : -28, riskAmount: 28 } as unknown as BacktestRun['runtimeState']['closedTrades'][number];
+};
 const past = Array.from({ length: query.has('trained') ? 16 : 0 }, (_, i) => {
   const time = cursor - (30 - i) * 86_400, tags = i % 2 ? ['Likvidita'] : ['Likvidita', 'S trendem'], levels = ['Asie low', 'Asie high', 'PDL', 'PDH'].map(name => ({ name, price: 1 }));
   const watch = [{ id: 'asia-low', name: 'Asie low', price: 1, side: 'long' as const, tags, why: '', since: time, window: 'london' as const }];
-  return { trade: { id: `t${i}`, positionId: `o${i}`, instrument: 'MNQ', side: 'long', quantity: 1, entryPrice: 25_000, exitPrice: 25_000, entryTime: time, exitTime: time + 600, commission: 0, pnl: i % 4 ? -100 : 180, riskAmount: 100 } as unknown as BacktestRun['runtimeState']['closedTrades'][number], records: [
+  return { trade: pastTrade(i), records: [
     { id: `p${i}`, kind: 'prep', time, at: i + 1, day: `d${i}`, session: 'london', bias: 'long', watch, guess: [], market: { price: 1, pace: 1, levels, structure: { m1: null, m5: null, m15: null } } },
     { id: `e${i}`, kind: 'entry', time, at: i + 1, orderId: `o${i}`, side: 'long', level: 'Asie low', watch: 'asia-low', tags, plan: true, measure: { side: 'long', window: 'london', start: time, minute: 20, breaks: 1 + i % 2, bounce: 'band', fvg: 'edge', stop: i % 5 ? 1 : 4, risk: 10, rr: 2, target: 'band', loss: null, objection: null } },
     { id: `l${i}`, kind: 'level', time, at: i + 1, watch: 'asia-low', level: 'Asie low', side: 'long', tags, steps: i % 3 ? 5 : 0 },

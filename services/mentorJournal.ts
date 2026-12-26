@@ -1,4 +1,6 @@
+import type { OrderOffer } from './mentorOrder';
 import { get, update } from 'idb-keyval';
+import type { MentorHunt } from './mentorHunt';
 import type { MentorAnswer, MentorEvent, MentorNote } from './mentorTalk';
 import type { BacktestOrderEvent } from './backtestTypes';
 import type { Sketch } from './replaySketches';
@@ -16,13 +18,15 @@ import { sketchLabel } from './replaySketches';
  * Ukládá se do tohoto prohlížeče, zvlášť pro uživatele a session, a odsud do archivu v účtu (`mentorArchive`).
  */
 export type MentorStep = { id: string; time: number; at: number; /** Co bylo na trhu, když zpráva vznikla. */ scene?: MentorScene } & (
-  | { kind: 'market'; tag: string; text: string; story?: MentorEvent['story'] }
+  | { kind: 'market'; tag: string; text: string; story?: MentorEvent['story']; order?: OrderOffer; weigh?: MentorEvent['weigh'] }
+  /** Začátek hlídání na větu. Stav karty se počítá ze svíček. */
+  | { kind: 'hunt'; hunt: MentorHunt }
   | { kind: 'note'; note: MentorNote }
   /** Odpověď na kartu. `answer` je záznam v paměti mentora. */
   | { kind: 'reply'; note: string; text: string; answer: string }
   | { kind: 'said'; text: string }
   /** Odpověď modelu. `rule` je jen návrh, platí až po potvrzení. `note` = karta, ke které patří. */
-  | { kind: 'astra'; text: string; story?: MentorEvent['story']; rule?: RuleProposal; note?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
+  | { kind: 'astra'; text: string; story?: MentorEvent['story']; order?: OrderOffer; rule?: RuleProposal; note?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
   /** `level`: vodorovná hladina, kterou jde vybrat v přípravě. Bez ceny = smazaná. */
   | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }

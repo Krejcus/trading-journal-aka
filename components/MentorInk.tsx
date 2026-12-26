@@ -9,6 +9,7 @@ import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../serv
 import { onChartHome } from '../services/chartContextMenu';
 import { setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
 import { mentorR, type InkMark } from '../services/mentorTalk';
+import { MentorCheck } from './MentorCheck';
 import './mentor.css';
 
 /**
@@ -274,6 +275,26 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   }, [api, call, frame, H, W, left, top, view]);
   useEffect(() => () => setCallSpot(null), []);
 
+  // Kontrola vstupu sedí vedle pozice tam, kde nezakryje svíčky ani čáry příkazu. Místo drží, dokud se nápad nezmění.
+  const checked = mentor.checked, [checkAt, setCheckAt] = useState<P | null>(null), checkBox = useRef<HTMLDivElement>(null);
+  const checkKey = checked && !compact && W ? `${checked.key}|${Math.round(W)}|${Math.round(H)}|${edge === null}` : '';
+  useLayoutEffect(() => {
+    if (!checkKey || !checked || !checkBox.current) { setCheckAt(null); return; }
+    const project = projector(api, frame), bars = api.controller.getBars(), w = CHECK_W, h = checkBox.current.offsetHeight, right = W - covered.current - 12;
+    const spots = bars.slice(-160).flatMap(bar => { const a = project(bar.ts / 1000, bar.high), b = project(bar.ts / 1000, bar.low); return a && b ? [{ x: a.x - 4, y: a.y, w: 8, h: Math.max(3, b.y - a.y) }] : []; });
+    const last = (bars.at(-1)?.ts ?? 0) / 1000, lines = [checked.probe.entry, checked.probe.stop, checked.probe.target].flatMap(price => { const p = price === undefined ? null : project(last, price); return p ? [p] : []; });
+    const labels = lines.map(p => ({ x: W - 218, y: p.y - 14, w: 218, h: 28 })), end = project(last, checked.probe.entry), y = lines[0]?.y ?? H / 2;
+    let best: P = { x: Math.max(left + 12, right - w), y: top + 40 }, score = Infinity;
+    for (const x of [(end?.x ?? 0) + 36, right - w, right - w - 218, (end?.x ?? 0) - w - 60, (end?.x ?? 0) - w - 220, left + 12]) for (const at of [y - h / 2, y + 24, y - h - 24, top + 40, H - h - 40]) {
+      if (x < left + 8 || x + w > right || at < top + 34 || at + h > H - 28) continue;
+      const area = { x, y: at, w, h }, dock = edge === null && x + w > W - 130 && at + h > H - 130 ? 25 : 0;
+      const cost = spots.filter(s => hits(s, area)).length + labels.filter(s => hits(s, area)).length * 14 + dock + Math.abs(at + h / 2 - y) / 90 + Math.abs(x - (end?.x ?? 0)) / 160;
+      if (cost < score) { score = cost; best = { x, y: at }; }
+    }
+    setCheckAt(best);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- box nemá za svíčkami poskakovat
+  }, [checkKey]);
+
   // Prohlídka: kroky přibývají jeden po druhém a tužka mentora jde s nimi.
   const count = Math.max(0, ...marks.map(m => m.step ?? 0));
   const [at, setAt] = useState(99), pen = useRef<P | null>(null);
@@ -284,7 +305,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     return () => timers.forEach(window.clearTimeout);
   }, [shown?.key, count, still]);
 
-  const drawing = marks.length && W ? draw({ project: projector(api, frame), api, mentor, marks, at, count, W, H, left, top, compact, frame, still: !!still, arrow }) : null;
+  const drawing = marks.length && W ? draw({ project: projector(api, frame), api, mentor, marks, at, count, W, H, left, top, compact, frame, still: !!still, arrow, room: W - covered.current }) : null;
   return (
     <>
       <div className="mentor-veil-box" data-snapshot-hide="" data-dark={dark || undefined} aria-hidden>
@@ -301,6 +322,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
               {at <= count && <div className="ink-name">Astra</div>}
             </Pen>
           )}
+          {checked && !compact && W > 0 && <div ref={checkBox} className="absolute" style={{ left: checkAt?.x ?? 0, top: checkAt?.y ?? 0, visibility: checkAt ? undefined : 'hidden' }}><MentorCheck mentor={mentor} /></div>}
           <AnimatePresence>
             {mentor.why && !note && (
               <motion.div key={mentor.why} className="ink-why" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} role="status">Zastavil jsem to: {mentor.why}</motion.div>
@@ -321,12 +343,13 @@ function Pen({ at, last, still, children }: { at: P; last: React.RefObject<P | n
   </div>;
 }
 const NONE: InkMark[] = [];
+const CHECK_W = 308;
 
 interface Scene {
   project: Project; api: ChartViewApi; mentor: MentorApi; marks: InkMark[]; at: number; count: number;
-  W: number; H: number; left: number; top: number; compact: boolean; frame: MarketTimeframe; still: boolean; arrow: boolean;
+  W: number; H: number; left: number; top: number; compact: boolean; frame: MarketTimeframe; still: boolean; arrow: boolean; /** Šířka grafu, kterou nezakrývá rozhovor. */ room: number;
 }
-function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still, arrow: arrowOnly }: Scene) {
+function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still, arrow: arrowOnly, room }: Scene) {
   const { note, shown: story, focus } = mentor;
   const dimOf = (m: InkMark) => focus !== null && m.step !== undefined && m.step !== focus;
   // Popisky hledají volné místo: skórují se překryvy se svíčkami, štítky příkazů i mezi sebou.
@@ -349,7 +372,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
     let best = opts[0], score = Infinity;
     opts.forEach((o, i) => {
       const b = boxOf(o);
-      const out = b.x < 4 || b.x + w > W - 8 || b.y < top + 34 || b.y + 22 > H - 20;
+      const out = b.x < 4 || b.x + w > room - 8 || b.y < top + 34 || b.y + 22 > H - 20;
       const v = taken.reduce((n, t) => n + (hits(t, b) ? (t.w > 20 ? 6 : 1) : 0), 0) + (out ? 12 : 0) + i * 0.15;
       if (v < score) { score = v; best = o; }
     });
