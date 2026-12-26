@@ -67,8 +67,8 @@ export const agentData = (symbol: string, zone: string, cursor: number, bars: re
 };
 
 const MUTE = /^[-–—\s.]*$/;
-/** Pomlčka znamená mlčení, takže se neukáže ani průběžně. */
-export const agentSay = (text: string): string => (MUTE.test(text) ? '' : text.replace(/\n+/g, '\n').trim());
+/** Pomlčka znamená mlčení, takže se neukáže ani průběžně. Po kresbě ji agent někdy přidá na vlastní řádek za odpověď. */
+export const agentSay = (text: string): string => text.split('\n').filter(line => !MUTE.test(line)).join('\n').trim();
 /** Volání nástrojů a text složí do stejného tvaru, jaký čte `readChatReply` se všemi kontrolami. */
 export function readAgentReply({ text, tools }: AgentEvent, input: Parameters<typeof readChatReply>[1]): ChatReply {
   const pick = (name: string) => tools.findLast(tool => tool.name === name)?.input ?? {};

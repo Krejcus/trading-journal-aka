@@ -125,6 +125,41 @@ describe('stálý proces', () => {
     expect(cursor()).toBeNull();
     children[2].say(done); await third.text();
   });
+  it('vedlejší úkol běží ve vlastním procesu a rozhovor nepřeruší', async () => {
+    const { agent, children } = open(), task = (message: string) => ({ system: 'shrň den', message });
+    const chat = agent.ask(ask(), signal());
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    const first = agent.aside(task('den 1'), signal()), second = agent.aside(task('den 2'), signal());
+    await vi.waitFor(() => expect(children[1]?.got.map(sent)).toEqual(['den 1']));
+    const { args } = children[1];
+    expect(args[args.indexOf('--tools') + 1]).toBe(''); expect(args).not.toContain('--allowedTools');
+    expect(JSON.parse(args[args.indexOf('--mcp-config') + 1])).toEqual({ mcpServers: {} });
+    children[0].say(text('Nech ho.')); children[0].say(done);
+    expect(await frames(chat)).toEqual([{ delta: 'Nech ho.' }, { done: true }]);
+    // Druhý úkol čeká na první, proces po úkolu skončí.
+    expect(children).toHaveLength(2);
+    children[1].say(text('Shrnutí')); children[1].say(done);
+    expect(await frames(first)).toEqual([{ delta: 'Shrnutí' }, { done: true }]);
+    await vi.waitFor(() => expect(children[2]?.got.map(sent)).toEqual(['den 2']));
+    expect(children[1].kill).toHaveBeenCalled(); expect(children[0].kill).not.toHaveBeenCalled();
+    children[2].say(done); await second.text();
+    const again = agent.ask(ask({ message: 'dál' }), signal());
+    await vi.waitFor(() => expect(children[0].got.map(sent)).toEqual(['ÚVOD\n\nahoj', 'dál']));
+    children[0].say(done); await again.text();
+  });
+  it('zrušený vedlejší úkol skončí a další se pustí', async () => {
+    const { agent, children } = open(), quit = new AbortController();
+    const first = agent.aside({ system: 's', message: 'jedna' }, quit.signal);
+    await vi.waitFor(() => expect(children[0]?.got).toHaveLength(1));
+    quit.abort();
+    expect(await frames(first)).toEqual([{ error: 'claude_failed' }]);
+    expect(children[0].kill).toHaveBeenCalled();
+    const second = agent.aside({ system: 's', message: 'dvě' }, signal());
+    await vi.waitFor(() => expect(children[1]?.got).toHaveLength(1));
+    agent.stop();
+    expect(await frames(second)).toEqual([{ error: 'claude_failed' }]);
+    expect(children[1].kill).toHaveBeenCalled();
+  });
   it('vypršené přihlášení, limit a pád procesu řekne jako chybu', async () => {
     for (const [result, error] of [['Failed to authenticate. API Error: 401 OAuth access token has expired', 'claude_login'], ["You've hit your session limit", 'claude_limit'], ['?', 'claude_failed']]) {
       const { agent, children } = open(), reply = agent.ask(ask(), signal());
@@ -183,6 +218,8 @@ describe('spojení s Macem', () => {
     const good = { mode: 'agent', session: 'a', system: 's', intro: 'i', message: 'm' };
     expect(acceptsMacRequest(good)).toBe(true);
     expect(acceptsMacRequest({ mode: 'data', session: 'a', data: '{}' })).toBe(true);
+    expect(acceptsMacRequest({ mode: 'aside', system: 's', message: 'm' })).toBe(true);
+    for (const bad of [{ mode: 'aside', system: 's' }, { mode: 'aside', system: 's', message: 'm', session: 'a' }, { mode: 'aside', system: 's', message: 'x'.repeat(200_001) }]) expect(acceptsMacRequest(bad)).toBe(false);
     for (const bad of [{ ...good, command: 'ls' }, { ...good, message: '' }, { ...good, image: 'data:text/html,x' }, { mode: 'data', session: 'a', data: '{}', file: '../x' }, { mode: 'data', session: 'a', data: {} }, { mode: 'data', data: '{}' }]) expect(acceptsAgentRequest(bad)).toBe(false);
   });
 });
@@ -226,5 +263,6 @@ describe('rozhovor s agentem', () => {
     expect(reply.rule).toEqual({ text: 'Nové' });
     expect(readAgentReply({ text: '-', tools: [] }, input).say).toBeNull();
     expect(agentSay('–')).toBe('');
+    expect(agentSay('Zbývá jen spodek.\n-')).toBe('Zbývá jen spodek.');
   });
 });

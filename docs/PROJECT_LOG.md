@@ -82,6 +82,11 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Vedlejší úkoly pro Clauda a pomlčka v odpovědích
+- `askAside` (`services/replayCloud.ts`, `agent.aside` na Macu) pustí jednorázový úkol, třeba shrnutí dne, ve vlastním procesu bez nástrojů. `askAgent` se na to nehodí: jiná `session` nebo `system` ukončí proces, ve kterém běží Filipův rozhovor. Úkoly jdou po jednom.
+- Starší Astra ho neumí, proto ho volat jen při `mentorStatus().aside`. Na Macu je potřeba nová Astra.
+- První skutečná session s Claudem proběhla dnes ráno, odpovědi chodily za 2 až 9 s. Agent někdy přidá pomlčku na vlastní řádek i za odpověď, `agentSay` ji teď zahodí.
+
 ### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
 - V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.
 - `services/mentorVault.ts` skládá obsah, `mentorVaultFolder.ts` zapisuje jen změněné soubory a nic nemaže. Pod značkou `%% AlphaTrade … %%` jsou Filipovy vlastní poznámky, ty se nepřepisují. Zásah do horní části se přesune pod ni.

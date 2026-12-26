@@ -116,6 +116,8 @@ export async function mentorStatus(owner: string | null, signal: AbortSignal) {
     astra?: boolean;
     /** Na Macu běží agent s Claudem. */
     agent?: boolean;
+    /** Astra umí i `askAside`. */
+    aside?: boolean;
     model?: string;
     reason?: string;
     waiting?: boolean;
@@ -175,7 +177,15 @@ export async function sendAgentData(owner: string | null, session: string, data:
 }
 /** Text chodí průběžně, kresby a návrhy jako volání nástrojů. */
 export async function askAgent(owner: string | null, question: AgentQuestion, signal: AbortSignal, show: (now: AgentEvent) => void): Promise<AgentEvent> {
-  const res = await post(owner, { mode: 'agent', ...question }, signal);
+  return readAgent(await post(owner, { mode: 'agent', ...question }, signal), signal, show);
+}
+/**
+ * Jednorázový úkol mimo rozhovor (shrnutí dne). Běží vedle něj, takže ho nezdrží ani nepřeruší.
+ * Volat, jen když `mentorStatus` hlásí `aside`. Starší Astra ho odmítne.
+ */
+export const askAside = async (owner: string | null, task: { system: string; message: string; model?: string }, signal: AbortSignal): Promise<string> =>
+  (await readAgent(await post(owner, { mode: 'aside', ...task }, signal), signal, () => {})).text;
+async function readAgent(res: Response, signal: AbortSignal, show: (now: AgentEvent) => void): Promise<AgentEvent> {
   if (!res.body || !res.headers.get('content-type')?.includes('application/x-ndjson')) throw new MentorFailure(unavailable);
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   const now: AgentEvent = { text: '', tools: [] };

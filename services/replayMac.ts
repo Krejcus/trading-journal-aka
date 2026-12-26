@@ -29,6 +29,13 @@ export function acceptsAgentRequest(value: unknown) {
       isText(d.session, 200) &&
       isText(d.data, 700000)
     );
+  if (d.mode === 'aside')
+    return (
+      only(['mode', 'system', 'message', 'model']) &&
+      isText(d.system, 24000) &&
+      isText(d.message, 200000) &&
+      (d.model === undefined || isText(d.model, 40))
+    );
   return (
     d.mode === 'agent' &&
     only(['mode', 'session', 'system', 'intro', 'message', 'image', 'model']) &&
