@@ -7,6 +7,7 @@ import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
 import { useMentorArrow } from '../services/mentorLook';
+import { toEmoji } from '../services/smileys';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
 import './mentor.css';
 
@@ -441,7 +442,7 @@ function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNo
   const heard = mentor.steps.findLast(step => step.kind === 'astra' && step.note === note.id), said = heard?.kind === 'astra' ? heard.text : null;
   const again = !!note.recalled && !mentor.asking.has(note.id);
   const { question, quick } = again || !note.fresh ? note : note.fresh;
-  const send = (text: string) => { if (text.trim()) { mentor.reply(note, text); setDraft(''); } };
+  const send = (text: string) => { if (text.trim()) { mentor.reply(note, toEmoji(text)); setDraft(''); } };
   return (
     <motion.section aria-label={note.title} className={`note ${compact ? 'note-compact' : ''} pointer-events-auto`}
       style={{ width: compact ? undefined : CARD_W, left: compact ? undefined : left + 12, top: top + (compact || short ? 44 : 76), maxHeight: compact ? H * 0.62 : H - (short ? 70 : 100) }}

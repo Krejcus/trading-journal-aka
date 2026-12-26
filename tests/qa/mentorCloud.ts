@@ -21,10 +21,10 @@ export async function askAgent(_owner: string | null, question: { message: strin
   let text = '';
   const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
   await wait(900);
-  await type('Nech vstup nahoře, čekáním na spodní FVG bys přišel o půlku výher.');
+  await type('Nech vstup nahoře, čekáním na spodní FVG bys přišel o půlku výher 😅');
   show({ text, tools: [], working: 'spocitej' }); await wait(2500);
   text += '\n';
-  await type('Z 25 podobných obchodů, které došly na TP, se jich 14 na spodní FVG nevrátilo.');
+  await type('Z 25 podobných obchodů, které došly na TP, se jich 14 na spodní FVG nevrátilo 👀 Jestli chceš jistotu, dej tam půlku pozice 🎯');
   return { text: text.trim(), tools: [{ name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'spodní FVG' }] } }] };
 }
 /** Shrnutí dne. Poslední bod má schválně vymyšlený zdroj. */
