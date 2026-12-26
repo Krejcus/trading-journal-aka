@@ -35,6 +35,13 @@ describe('viditelná analýza', () => {
       if (draw.taken === undefined) expect(beyond).toEqual([]); else expect(bars.find(bar => bar.time === draw.taken)).toBeDefined();
     }
   });
+  it('level pozdější session nesebere cena, která byla dál už před jejím koncem', () => {
+    const facts = withLateGap(readMentorFacts(bars, cut)!, bars), seen = bars.filter(bar => bar.time <= cut), high = Math.max(...seen.map(bar => bar.high));
+    const since = seen.at(-60)!.time, price = Math.max(...seen.slice(-60).map(bar => bar.high)) + 1;
+    expect(price).toBeLessThan(high);
+    const tour = mentorTour({ ...facts, levels: [{ key: 'london-high', name: 'London high', price, since }] }, bars, clock, tourEnd(facts, clock))!;
+    expect(tour.steps.find(step => step.id === 'london-high')!.draw).not.toHaveProperty('taken');
+  });
   it('swingy se střídají a zatáček není moc', () => {
     const points = tourSwings(bars.slice(0, 600), 4), turns = points.slice(1).map((p, i) => Math.sign(p.price - points[i].price));
     expect(points.length).toBeLessThanOrEqual(9);

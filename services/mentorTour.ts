@@ -92,7 +92,8 @@ export function mentorTour(facts: MentorFacts, bars: readonly MentorBar[], clock
   const levels = facts.levels.filter(level => !level.key.startsWith('day-')).map(level => {
     const low = levelSide(level) === 'long';
     let taken: number | undefined;
-    for (let i = day; i < count && taken === undefined; i += 1) if (low ? bars[i].low < level.price : bars[i].high > level.price) taken = bars[i].time;
+    // Pozdější session: co se stalo před jejím koncem, ji sebrat nemohlo.
+    for (let i = Math.max(day, level.since === undefined ? 0 : indexFrom(bars, level.since)); i < count && taken === undefined; i += 1) if (low ? bars[i].low < level.price : bars[i].high > level.price) taken = bars[i].time;
     return { level, taken };
   });
   const near = (a: { level: { price: number } }, b: { level: { price: number } }) => Math.abs(a.level.price - facts.price) - Math.abs(b.level.price - facts.price);

@@ -664,7 +664,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const record: SketchSink = (time, changes) => {
       const at = Date.now();
       add(changes.filter(change => change.action === 'edit').map(change => drawingStep(time, change, at)));
-      for (const change of changes) if (change.tool === 'LongPosition' || change.tool === 'ShortPosition') setDrawn(old => (change.change === 'removed' ? old?.id === change.drawingId ? null : old : drawnIdea(change, time) ?? old));
+      // Pozice nad jiným trhem se podle svíček tohohle posoudit nedá.
+      for (const change of changes) if (change.market === live.current.run.executionSymbol && (change.tool === 'LongPosition' || change.tool === 'ShortPosition')) setDrawn(old => (change.change === 'removed' ? old?.id === change.drawingId ? null : old : drawnIdea(change, time) ?? old));
       setSketched(at);
     };
     sketchSink.current = record;
@@ -734,7 +735,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   // Viditelná analýza. Věty přibývají, jak kurzory dokreslují, a závěr přijde až po nich.
   const [tour, setTour] = useState<{ id: string; tour: MentorTour; /** `performance.now()`, kdy začalo kreslení. */ start: number; said: number } | null>(null);
   const [tourFocus, setTourFocus] = useState<{ id: string; step: string } | null>(null);
-  const tourTimers = useRef<number[]>([]), tourOver = useRef<{ wait: Promise<void>; done: () => void } | null>(null);
+  const tourCursor = useRef<number | null>(null), tourTimers = useRef<number[]>([]), tourOver = useRef<{ wait: Promise<void>; done: () => void } | null>(null);
   const stopTour = useCallback(() => {
     tourTimers.current.forEach(window.clearTimeout); tourTimers.current = [];
     tourOver.current?.done(); tourOver.current = null; touring.current = null;
@@ -747,7 +748,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     let done = () => {};
     const over = new Promise<void>(resolve => { done = resolve; });
     tourOver.current = { wait: over, done };
-    touring.current = id;
+    touring.current = id; tourCursor.current = head.current.cursor;
     setTour({ id, tour: value, start: performance.now() + wait, said: conclude && !still ? 0 : value.steps.length });
     const later = (ms: number, run: () => void) => { tourTimers.current.push(window.setTimeout(run, ms)); };
     if (conclude && !still) value.steps.forEach((step, i) => later(wait + (step.at + step.lasts) * 1000, () => setTour(old => old && { ...old, said: i + 1 })));
@@ -771,7 +772,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     return value;
   }, [add, playTour, weighed]);
   // Jak se replay pohne, prohlídka by kreslila do minulosti.
-  useEffect(() => { if (playing) stopTour(); }, [playing, stopTour]);
+  useEffect(() => { if (playing || touring.current && cursor !== tourCursor.current) stopTour(); }, [cursor, playing, stopTour]);
   useEffect(() => stopTour, [stopTour, enabled, owner, run.id]);
 
   /** Mentor nakreslí svůj pohled. Verdikt říká, jak často se dívá stejně jako Filip. */
@@ -846,7 +847,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, say, forget, hide,
     tour, tourFocus, setTourFocus, playTour: (id: string, value: MentorTour) => playTour(id, value, false),
-    orderWaits: (order: OrderOffer, since: number) => cursor !== null && orderWaits(order, since, live.current.bars, cursor),
+    orderWaits: (order: OrderOffer, since: number) => /* Rozjetá minuta má v datech už celé rozpětí, cena ho ale ještě neukázala. */ cursor !== null && orderWaits(order, since, live.current.bars, cursor - 60),
     huntState: (hunt: MentorHunt) => (cursor === null || !last.current ? null : { ...readHunt(hunt, live.current.bars, last.current.time), place: huntPlace(hunt, last.current), over: last.current.time >= hunt.until }),
     huntOn: (hunt: MentorHunt) => hunts.some(known => known.id === hunt.id), stopHunt,
     checked, closeCheck: () => { setClosed(ideaKey); setDrawn(null); },

@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Minus, X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import { loadMarketCandles, resolveMarketSymbol, type MarketCandle } from '../services/marketData';
-import { SMALL, VERDICT, type PastTrade } from '../services/mentorCheck';
+import { SMALL, VERDICT, seenBars, type PastTrade } from '../services/mentorCheck';
 import { mentorR } from '../services/mentorTalk';
 import type { BacktestInstrument } from '../services/backtestTypes';
 
@@ -69,14 +69,16 @@ function Mini({ trade, large = false, now, onClick }: { trade: PastTrade; large?
   const W = large ? 284 : 134, H = large ? 168 : 64;
   const drawing = useMemo(() => {
     if (!bars || bars === 'none') return null;
-    const rows = squeeze(bars, large ? 140 : 66), prices = [trade.entry, ...(trade.stop === undefined ? [] : [trade.stop]), ...(trade.target === undefined ? [] : [trade.target])];
+    const seenNow = seenBars(bars, trade, now);
+    if (seenNow.length < 6) return null;
+    const rows = squeeze(seenNow, large ? 140 : 66), prices = [trade.entry, ...(trade.stop === undefined ? [] : [trade.stop]), ...(trade.target === undefined ? [] : [trade.target])];
     const seen = Math.max(...rows.map(b => b.high)) - Math.min(...rows.map(b => b.low));
     // Vzdálený TP by svíčky zmáčkl do čáry.
     const inside = prices.filter(price => price <= Math.max(...rows.map(b => b.high)) + seen * 0.4 && price >= Math.min(...rows.map(b => b.low)) - seen * 0.4);
     const high = Math.max(...rows.map(b => b.high), ...inside), low = Math.min(...rows.map(b => b.low), ...inside), y = (price: number) => 4 + ((high - Math.max(low, Math.min(high, price))) / (high - low || 1)) * (H - 8);
     const step = W / rows.length, x = (time: number) => { const i = rows.findLastIndex(b => b.time <= time); return (Math.max(0, i) + 0.5) * step; };
     return { rows, y, step, x1: x(trade.time), x2: Math.max(x(trade.time) + 6, x(trade.exit)) };
-  }, [bars, large, trade, H, W]);
+  }, [bars, large, trade, H, W, Math.min(now, trade.exit + AFTER)]);
   const won = trade.r > 0, label = `${trade.side === 'long' ? 'Long' : 'Short'} ${mentorR(tenth(trade.r))}`;
   const when = trade.exit <= now ? new Date(trade.time * 1000).toLocaleDateString('cs-CZ', { day: 'numeric', month: 'numeric', year: '2-digit', timeZone: 'Europe/Prague' }) : 'jiné období';
   return (

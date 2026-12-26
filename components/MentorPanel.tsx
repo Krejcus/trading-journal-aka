@@ -70,7 +70,7 @@ export function MentorPanel({ mentor, dark, open, check = false }: { mentor: Men
     setDraft('');
   };
   return (
-    <section className="mentor-ink mentor-panel" data-dark={dark || undefined} aria-label="Mentor" onKeyDown={event => event.stopPropagation()}>
+    <section className="mentor-ink mentor-panel" data-dark={dark || undefined} aria-label="Mentor" onKeyDown={event => { if (event.key !== 'Escape') event.stopPropagation(); }}>
       <header>
         <small>{mentor.seenUntil !== null ? `Přetočeno, do ${clock(mentor.seenUntil)} to už znáš` : mentor.playedIn ? `Den už znáš z „${mentor.playedIn}“, nepočítám ho` : facts ? facts.window === 'london' ? 'Londýn, okno je otevřené' : facts.window === 'ny' ? 'New York, okno je otevřené' : 'Mimo tvoje okna' : 'Čekám na svíčky'}</small>
         <button type="button" className="note-icon" aria-pressed={memory} aria-label={memory ? 'Zpátky do rozhovoru' : 'Paměť'} title={memory ? 'Zpátky do rozhovoru' : 'Paměť'} onClick={() => setMemory(!memory)}><BookOpen className="size-4" /></button>
