@@ -1,10 +1,11 @@
 // Náhled: skutečný Dashboard z appky s vymyšlenými obchody a vypínačem 3D widgetů. Nic neukládá ani nenačítá.
 import { useEffect, useMemo, useState } from 'react';
+import { WIDGET_CONSTRAINTS, WIDGET_CONSTRAINTS_XXL } from '../../lib/dashboardConstraints';
 import { createRoot } from 'react-dom/client';
 import Dashboard from '../../components/Dashboard';
 import { calculateStats } from '../../services/analysis';
 import { setWidgets3d, useWidgets3d } from '../../services/widgets3dLook';
-import type { Account, DashboardWidgetConfig, PnLDisplayMode, Trade } from '../../types';
+import type { Account, DashboardLayouts, DashboardWidgetConfig, PnLDisplayMode, Trade } from '../../types';
 import { TRADES } from './data';
 import { backtestLayout, drawdown, leak, missedTrades, preps, reviews, restLayout, rules, sessions } from './rest';
 import '../../index.css';
@@ -29,7 +30,10 @@ const layout = [
   widget('equity', 'Equity křivka', 0, 2, 6, 6), widget('calendar', 'Kalendář', 6, 2, 6, 6),
   ...restLayout.map(([id, label, x, y, w, h]) => widget(id, label, x, y + 8, w, h)),
 ];
-const both = (list: DashboardWidgetConfig[]) => ({ lg: list, xxl: list.map(w => ({ ...w, x: w.x * 2, w: w.w * 2 })) });
+const both = (list: DashboardWidgetConfig[]): DashboardLayouts => ({
+  lg: list.map(w => ({ ...w, ...WIDGET_CONSTRAINTS[w.id] })),
+  xxl: list.map(w => ({ ...w, x: w.x * 2, w: w.w * 2, ...WIDGET_CONSTRAINTS_XXL[w.id] })),
+});
 const layouts = both(layout), backtestLayouts = both(backtestLayout.map(([id, label, x, y, w, h]) => widget(id, label, x, y, w, h)));
 const PERIODS = [['year', 'Rok', '2026-01-01'], ['month', 'Prosinec', '2026-12-01'], ['week', 'Týden', '2026-12-14']] as const;
 type Period = (typeof PERIODS)[number][0];
@@ -51,6 +55,8 @@ function App() {
     return { stats: calculateStats(real, START), whatIf: [...real, ...missedTrades.filter(t => t.date >= from)] };
   }, [period]);
   const user = useMemo(() => ({ id: 'demo', email: '', name: 'Ukázka', currency: 'USD' as const }), []);
+  const [mine, setMine] = useState<DashboardLayouts>(layouts);
+  const [editing, setEditing] = useState(query.has('edit') && innerWidth >= 1024), [phoneEditing, setPhoneEditing] = useState(query.has('edit') && innerWidth < 1024);
   const shared = {
     stats, theme, preps, reviews, sessions, ironRules: rules, onUpdateLayouts: () => {}, isEditing: false, accounts: [account], emotions: [], viewMode: 'individual' as const,
     user, pnlDisplayMode: unit, exchangeRates: null, allTrades: trades, whatIfTrades: whatIf, labTopLeak: leak, drawdownSummaries: [drawdown], onNavigateToSettings: () => {},
@@ -61,10 +67,11 @@ function App() {
       <Choice label="Období" value={period} options={PERIODS.map(([id, text]) => [id, text] as const)} onChange={setPeriod} />
       <Choice label="Jednotky" value={unit} options={[['usd', '$'], ['percent', '%'], ['rr', 'R']]} onChange={setUnit} />
       <Choice label="Vzhled" value={theme} options={[['dark', 'Tmavý'], ['light', 'Světlý']]} onChange={setTheme} />
+      <button type="button" onClick={() => (innerWidth >= 1024 ? setEditing(on => !on) : setPhoneEditing(true))} className="h-11 px-4 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-card)] text-[13px] font-semibold">{editing ? 'Hotovo' : 'Upravit dashboard'}</button>
       <span className="text-[13px] text-[var(--text-secondary)]">Ukázková data</span>
     </div>
     <div className="p-4 [&_.min-h-screen]:min-h-0 [&_.pb-40]:pb-4">
-      <Dashboard {...shared} layouts={layouts} />
+      <Dashboard {...shared} layouts={mine} defaultLayouts={layouts} onUpdateLayouts={setMine} isEditing={editing} onCloseEdit={() => setEditing(false)} isMobileEditing={phoneEditing} setIsMobileEditing={setPhoneEditing} />
       <h2 className="mt-8 mb-1 lg:-mb-12 text-[15px] font-semibold">Widgety jen pro backtest</h2>
       <Dashboard {...shared} layouts={backtestLayouts} dashboardMode="backtesting" />
     </div>

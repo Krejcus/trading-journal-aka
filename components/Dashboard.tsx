@@ -122,7 +122,9 @@ import {
   arrangeDuringDrag, firstFreeSpot, packMidLayout, phoneLayoutFromRows, phoneRows, PHONE_LAYOUT_KEY, type PhoneRow,
 } from '../lib/dashboardLayoutEdit';
 import MonteCarloLab from './MonteCarloLab';
-import { Responsive as ResponsiveGridLayout, useContainerWidth, verticalCompactor } from 'react-grid-layout';
+import { getBreakpointFromWidth, Responsive as ResponsiveGridLayout, useContainerWidth, verticalCompactor } from 'react-grid-layout';
+import { WIDGET_CONSTRAINTS, WIDGET_CONSTRAINTS_XXL } from '../lib/dashboardConstraints';
+import { followDragAtEdge } from '../lib/dragEdgeScroll';
 import type { Compactor } from 'react-grid-layout/core';
 import type { Layout, LayoutItem } from 'react-grid-layout';
 import { perfMarkOnce } from '../lib/perfTrace';
@@ -996,18 +998,16 @@ function newWidgetConfig(id: string, bp: string): DashboardWidgetConfig | null {
   if (!template) return null;
   const isKpi = (template as { defaultRowSpan?: number }).defaultRowSpan === 1;
   const isXxl = bp === 'xxl';
+  const limits = (isXxl ? WIDGET_CONSTRAINTS_XXL : WIDGET_CONSTRAINTS)[id] ?? { minW: isXxl ? 4 : 2, minH: 2, maxW: isXxl ? 24 : 12, maxH: 8 };
   return {
     id: template.id,
     label: template.label,
     visible: true,
     x: 0,
     y: Infinity,
-    w: isKpi ? (isXxl ? 4 : 2) : (isXxl ? 12 : 6),
-    h: isKpi ? 2 : 4,
-    minW: isKpi ? (isXxl ? 3 : 2) : (isXxl ? 6 : 4),
-    minH: isKpi ? 2 : 3,
-    maxW: isKpi ? (isXxl ? 8 : 6) : (isXxl ? 24 : 12),
-    maxH: isKpi ? 4 : 8,
+    w: Math.max(limits.minW, isKpi ? (isXxl ? 4 : 2) : (isXxl ? 12 : 6)),
+    h: Math.max(limits.minH, isKpi ? 2 : 4),
+    ...limits,
   };
 }
 
@@ -2053,8 +2053,13 @@ const Dashboard: React.FC<DashboardProps> = ({
   const drillPnlFormatter = (t: Trade) =>
     formatTradePnL(t, pnlDisplayMode, stats.initialBalance, tradeRMultiple(t), true, targetCurrency, exchangeRates);
 
-  // Detect current breakpoint from container width
-  const [currentBreakpoint, setCurrentBreakpoint] = useState<string>('lg');
+  // react-grid-layout: width measurement
+  // Mřížka se vykreslí až se skutečnou šířkou — jinak se widgety při otevření
+  // dashboardu animovaně zúžily z odhadu 1280 px na skutečnou šířku.
+  const { width: containerWidth, containerRef, mounted: widthMounted } = useContainerWidth({ initialWidth: 1280, measureBeforeMount: true });
+  // Šířkový režim stejně jako mřížka přímo ze šířky. Mřížka hlásí jen změnu, takže okno
+  // otevřené rovnou široké by zůstalo na „lg“ a úpravy by se uložily do rozložení pro notebook.
+  const currentBreakpoint: string = widthMounted ? getBreakpointFromWidth(GRID_BREAKPOINTS, containerWidth) : 'lg';
 
   // Get the layout for the current breakpoint, falling back to lg
   const activeLayout = useMemo(() => {
@@ -2169,10 +2174,6 @@ const Dashboard: React.FC<DashboardProps> = ({
     }));
   };
 
-  // react-grid-layout: width measurement
-  // Mřížka se vykreslí až se skutečnou šířkou — jinak se widgety při otevření
-  // dashboardu animovaně zúžily z odhadu 1280 px na skutečnou šířku.
-  const { width: containerWidth, containerRef, mounted: widthMounted } = useContainerWidth({ initialWidth: 1280, measureBeforeMount: true });
   // Krátce po otevření bez přechodů (dorovnání šířky, posuvník) — animace jen při úpravách.
   const [gridSettled, setGridSettled] = useState(false);
   useEffect(() => {
@@ -2190,8 +2191,9 @@ const Dashboard: React.FC<DashboardProps> = ({
         y: widget.y,
         w: widget.w,
         h: widget.h,
-        minW: widget.minW,
-        minH: widget.minH,
+        // Uložený widget může být menší než dnešní minimum; jinak by se v úpravách roztáhl přes souseda.
+        minW: Math.min(widget.minW ?? 1, widget.w),
+        minH: Math.min(widget.minH ?? 1, widget.h),
         maxW: widget.maxW,
         maxH: widget.maxH,
         // Ne `static`: zamčené položky mřížka nesesouvá, takže by mimo úpravy
@@ -2272,13 +2274,9 @@ const Dashboard: React.FC<DashboardProps> = ({
       nextLayouts.lg = updatedLg;
     }
 
-    onUpdateLayouts(nextLayouts);
-  }, [currentBreakpoint, layouts, onUpdateLayouts]);
-
-  // Track breakpoint changes from react-grid-layout
-  const handleBreakpointChange = useCallback((newBreakpoint: string) => {
-    setCurrentBreakpoint(newBreakpoint);
-  }, []);
+    // Přes historii, aby šel tah i změna velikosti vzít zpět; puštění na stejném místě se nepočítá.
+    if (JSON.stringify(nextLayouts) !== JSON.stringify(layouts)) applyLayouts(nextLayouts);
+  }, [currentBreakpoint, layouts, applyLayouts]);
 
   // ── Úpravy mřížky: náhled během tažení, přidávání, odebírání, Zpět ──────────
   // Střední a úzká šířka se skládá automaticky; úprava tam by se uložila do
@@ -2291,7 +2289,12 @@ const Dashboard: React.FC<DashboardProps> = ({
   const dragStartRef = useRef<Layout>([]);
   const swapRef = useRef<string | null>(null);
   const dropWidgetRef = useRef<LibraryWidget | null>(null);
-  const [swapId, setSwapId] = useState<string | null>(null);
+  const placeholderRef = useRef<{ x: number; y: number } | null>(null);
+  const stopEdgeScroll = useRef<(() => void) | null>(null);
+  /** Zvýrazní widget, se kterým se tažený prohodí. Přímo v DOM: přes stav by se uprostřed tahu překreslil celý dashboard. */
+  const markSwap = useCallback((id: string | null) => {
+    containerRef.current?.querySelectorAll<HTMLElement>('[data-widget]').forEach(el => el.toggleAttribute('data-swap', el.dataset.widget === id));
+  }, [containerRef]);
   const [libraryDrag, setLibraryDrag] = useState<LibraryWidget | null>(null);
   const dragGhostRef = useRef<HTMLDivElement>(null);
   const [freshWidget, setFreshWidget] = useState<string | null>(null);
@@ -2313,17 +2316,22 @@ const Dashboard: React.FC<DashboardProps> = ({
       const result = arrangeDuringDrag(dragStartRef.current, moving, cols);
       if (swapRef.current !== result.swapWith) {
         swapRef.current = result.swapWith;
-        const next = result.swapWith;
-        queueMicrotask(() => setSwapId(next));
+        markSwap(result.swapWith);
       }
+      // Mřížka bere modrý rámeček z předchozího kroku; bez dorovnání ukazoval jiné místo, než kam widget dopadne.
+      const landing = result.layout.find(item => item.i === id);
+      if (landing && placeholderRef.current) Object.assign(placeholderRef.current, { x: landing.x, y: landing.y });
       return result.layout;
     },
-  }), []);
+  }), [markSwap]);
 
   const endMove = () => {
     movingRef.current = null;
+    placeholderRef.current = null;
     swapRef.current = null;
-    setSwapId(null);
+    markSwap(null);
+    stopEdgeScroll.current?.();
+    stopEdgeScroll.current = null;
   };
 
   const undoLayout = useCallback(() => {
@@ -2841,7 +2849,10 @@ const Dashboard: React.FC<DashboardProps> = ({
                 if (oldItem?.i === DROP_ITEM_ID) return;
                 dragStartRef.current = layout.map(item => ({ ...item }));
                 movingRef.current = oldItem?.i ?? null;
+                stopEdgeScroll.current?.();
+                stopEdgeScroll.current = followDragAtEdge(containerRef.current);
               }}
+              onDrag={(_layout, _oldItem, _newItem, placeholder) => { placeholderRef.current = placeholder as { x: number; y: number } | null; }}
               onDragStop={(layout) => { endMove(); handleDragOrResizeStop(layout); }}
               // Štítek velikosti se píše rovnou do prvku: přes React stav by každý
               // pohyb myši překreslil celý dashboard i s grafy (sekalo se to).
@@ -2856,7 +2867,6 @@ const Dashboard: React.FC<DashboardProps> = ({
                 setLibraryDrag(null);
                 if (widget && item) addWidget(widget.id, { x: item.x, y: item.y });
               }}
-              onBreakpointChange={handleBreakpointChange}
               autoSize
             >
               {currentLayout.map(widget => {
@@ -2871,11 +2881,11 @@ const Dashboard: React.FC<DashboardProps> = ({
                 return (
                   <div
                     key={widget.id}
+                    data-widget={widget.id}
                     style={clamp}
                     className={[
                       'h-full',
-                      isEditing ? 'group relative' : '',
-                      swapId === widget.id ? 'dbe-swap' : '',
+                      isEditing ? 'group/edit relative' : '',
                       freshWidget === widget.id ? 'dbe-new' : '',
                       leavingWidget === widget.id ? 'dbe-out' : '',
                     ].join(' ')}

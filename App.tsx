@@ -1,3 +1,4 @@
+import { WIDGET_CONSTRAINTS, WIDGET_CONSTRAINTS_XXL } from './lib/dashboardConstraints';
 import { inReviewQueue, REVIEW_QUEUE_SINCE_MS } from './lib/tradeReviewFacts';
 import { publishDailyPreps, publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
 import { mergeAnalysisMaps } from './lib/sessionAnalysisPrep';
@@ -249,64 +250,6 @@ const DEFAULT_ACCOUNT: Account = {
   currency: 'USD',
   createdAt: Date.now(),
   instrumentFees: { 'NQ': 2.8, 'MNQ': 0.74 }
-};
-
-// Widget min/max constraints for react-grid-layout (lg = 12 cols)
-const WIDGET_CONSTRAINTS: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
-  what_if: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  avg_win_loss: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  streak: { minW: 4, minH: 2, maxW: 6, maxH: 4 },
-  discipline_streak: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  challenge_target: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  kpi_pnl: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  kpi_winrate: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  kpi_execution_rate: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  kpi_profit_factor: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  kpi_day_winrate: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  kpi_max_drawdown: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  prop_drawdown_room: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  discipline: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  winners_losers: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  monthly_performance: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  equity: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  session_performance: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  hourly_edge: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  daily_edge: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  calendar: { minW: 4, minH: 5, maxW: 12, maxH: 10 },
-  lab_top_leak: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  bt_avg_r: { minW: 2, minH: 2, maxW: 6, maxH: 4 },
-  bt_confluence_wr: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-  bt_sample_size: { minW: 2, minH: 2, maxW: 12, maxH: 6 },
-  bt_monte_carlo: { minW: 4, minH: 3, maxW: 12, maxH: 8 },
-};
-
-// Widget constraints for xxl breakpoint (24 cols) — doubled widths
-const WIDGET_CONSTRAINTS_XXL: Record<string, { minW: number; minH: number; maxW: number; maxH: number }> = {
-  what_if: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  avg_win_loss: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  streak: { minW: 3, minH: 2, maxW: 12, maxH: 4 },
-  discipline_streak: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  challenge_target: { minW: 2, minH: 2, maxW: 12, maxH: 4 },
-  kpi_pnl: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  kpi_winrate: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  kpi_execution_rate: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  kpi_profit_factor: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  kpi_day_winrate: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  kpi_max_drawdown: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  prop_drawdown_room: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  discipline: { minW: 8, minH: 3, maxW: 24, maxH: 8 },
-  winners_losers: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  monthly_performance: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  equity: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  session_performance: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  hourly_edge: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  daily_edge: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  calendar: { minW: 6, minH: 5, maxW: 24, maxH: 10 },
-  lab_top_leak: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  bt_avg_r: { minW: 2, minH: 2, maxW: 8, maxH: 4 },
-  bt_confluence_wr: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
-  bt_sample_size: { minW: 3, minH: 2, maxW: 24, maxH: 6 },
-  bt_monte_carlo: { minW: 6, minH: 3, maxW: 24, maxH: 8 },
 };
 
 /** Generate a 24-column xxl layout from a 12-column lg layout by scaling positions & widths ×2 */

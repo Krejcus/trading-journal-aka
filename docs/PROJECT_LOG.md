@@ -121,6 +121,13 @@ ne úkoly.
   (`.cal-leave` = odjíždějící měsíc, jen na dobu animace), částky dojedou na novou hodnotu jako KPI (`CalendarAmount`), barva a výška dne se
   přelévá přes `@property --cal-a/--cal-b/--cal-z`. 3D deska při změně dat i měsíce přelije bloky ze starých hodnot
   do nových místo růstu od nuly (`Change` v `CalendarLandscape`). Stíny dnů teď platí i ve stylu Aurora.
+- **Úpravy dashboardu (26. 12., platí i s vypnutým vzhledem 3D):** uložený widget menší než dnešní
+  minimum se v úpravách roztahoval přes souseda, minimum se proto bere nejvýš jako jeho velikost.
+  Šířkový režim se počítá přímo ze šířky (`getBreakpointFromWidth`); v okně od 1920 px se dřív úpravy
+  ukládaly do rozložení pro notebook. ⌘Z vrací i posun a změnu velikosti. „Dnes hlídat“ po načtení
+  mizel, chyběl v `lib/dashboardConstraints.ts` (hlídá test). Modrý rámeček ukazuje skutečné místo dopadu,
+  nad horní polovinou velkého widgetu se tažený zařadí před něj, u okraje se stránka posouvá
+  (`lib/dragEdgeScroll.ts`). Telefon: seznam drží stejné dvojice jako plocha (`pairPhoneRows`).
 
 ### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
 - V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.
