@@ -67,6 +67,7 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
               plan: true,
               astra: !!d.astra,
               agent: !!d.agent,
+              aside: !!d.aside,
               held: Number.isSafeInteger(d.held) ? d.held : undefined,
               model: d.model,
               reason: d.reason,

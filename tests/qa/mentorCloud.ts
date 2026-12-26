@@ -24,6 +24,7 @@ export async function askAgent(_owner: string | null, question: { message: strin
   await type('Z 25 podobných obchodů, které došly na TP, se jich 14 na spodní FVG nevrátilo.');
   return { text: text.trim(), tools: [{ name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'spodní FVG' }] } }] };
 }
+export const askAside = async () => '';
 export const planAction = async () => undefined;
 export const checkChartImage = async () => '';
 export const exchangeOffer = async () => '';

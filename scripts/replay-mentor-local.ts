@@ -142,13 +142,14 @@ const server = createServer(async (req, res) => {
       }
       if (agent && acceptsAgentRequest(body)) {
         if (body.mode === 'agent') return await writeMentorResponse(res, agent.ask(body, controller.signal));
+        if (body.mode === 'aside') return await writeMentorResponse(res, agent.aside(body, controller.signal));
         const data = body.mode === 'data' ? readData(body.data) : null, parcel = body.mode === 'memory' ? readParcel(body.data) : null;
         if (!data && !parcel) return fail(400);
         const held = data ? agent.keep(body.session, data) : agent.remember(body.session, parcel!);
         return await writeMentorResponse(res, Response.json({ configured: true, held }));
       }
       const signedIn = agent && body?.mode === 'status' ? (await agent.status()).signedIn : false;
-      if (signedIn) return await writeMentorResponse(res, Response.json({ configured: true, plan: true, agent: true, model: 'Claude' }));
+      if (signedIn) return await writeMentorResponse(res, Response.json({ configured: true, plan: true, agent: true, aside: true, model: 'Claude' }));
       if (plan) {
         const id = browser || randomBytes(32).toString('hex');
         if (!browser) res.setHeader('Set-Cookie', cookie + '=' + id + '; HttpOnly; SameSite=Lax; Path=/');
