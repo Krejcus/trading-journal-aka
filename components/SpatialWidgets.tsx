@@ -23,20 +23,47 @@ export const SpatialSwitch = <T extends string>({ label, value, options, onChang
   </div>
 );
 
-export interface Beam { from: number; to: number; tone: Tone }
+export interface Tip { title: string; lines: { label: string; value: string; tone?: number }[] }
+interface Spot { x: number; top: number; bottom: number }
+/** Popisek nad dílem grafu. Je připnutý k obrazovce, proto ho posun stránky zavře (`onClose`). */
+const TipBox: React.FC<{ spot: Spot; onClose: () => void; children: React.ReactNode }> = ({ spot, onClose, children }) => {
+  const box = useRef<HTMLDivElement>(null), close = useRef(onClose); close.current = onClose;
+  useLayoutEffect(() => {
+    const el = box.current; if (!el) return; const above = spot.top - el.offsetHeight - 10;
+    el.style.left = `${Math.max(8, Math.min(spot.x - el.offsetWidth / 2, window.innerWidth - el.offsetWidth - 8))}px`; el.style.top = `${above > 8 ? above : spot.bottom + 10}px`;
+  });
+  useEffect(() => { const end = () => close.current(); window.addEventListener('scroll', end, { capture: true, passive: true }); return () => window.removeEventListener('scroll', end, { capture: true }); }, []);
+  return createPortal(<div ref={box} role="tooltip" className="pointer-events-none fixed left-0 top-0 z-[9999] max-w-[calc(100vw-16px)] rounded-md bg-[#232d42] px-2.5 py-1.5 text-[12px] font-semibold text-white shadow-lg">{children}</div>, document.body);
+};
+const TipLines: React.FC<{ tip: Tip }> = ({ tip }) => <div className="min-w-[150px] py-0.5">
+  <p className="mb-1 font-bold">{tip.title}</p>
+  {tip.lines.map(line => <p key={line.label} className="flex justify-between gap-5 leading-5"><span className="font-medium text-slate-300">{line.label}</span><span className={`tabular-nums ${line.tone ? (line.tone > 0 ? 'text-emerald-400' : 'text-rose-400') : ''}`}>{line.value}</span></p>)}
+</div>;
+
+export interface Beam { from: number; to: number; tone: Tone; tip?: Tip }
 /** Ležící trám. Souřadnice jsou podíly šířky, roste od `zero`. */
-export const SpatialBeam: React.FC<{ beams: Beam[]; zero?: number; mark?: number; groove?: boolean; high?: number }> = ({ beams, zero = 0, mark, groove = false, high = 8 }) => {
-  const id = useId().replace(/\W/g, ''), [box, w] = useSize<HTMLDivElement>(), lid = 4, h = high + lid + 1, motion = useMotion(beams.flatMap(beam => [beam.from, beam.to])), k = ease(motion.grow);
-  const back = ([x, y]: Point): Point => [x + (w / 2 - x) * Math.min(0.03, 12 / Math.max(w, 1)), y - lid], at = (v: number) => w * (zero + (v - zero) * k);
-  return <div ref={box} className="relative w-full" style={{ height: h }} aria-hidden="true">
+export const SpatialBeam: React.FC<{ beams: Beam[]; zero?: number; mark?: number; groove?: boolean; thick?: boolean }> = ({ beams, zero = 0, mark, groove = false, thick = false }) => {
+  const id = useId().replace(/\W/g, ''), [box, w] = useSize<HTMLDivElement>(), high = thick ? 14 : 8, lid = thick ? 6 : 4, h = high + lid + 1, base = h - 1, motion = useMotion(beams.flatMap(beam => [beam.from, beam.to])), k = ease(motion.grow);
+  const back = ([x, y]: Point): Point => [x + (w / 2 - x) * Math.min(0.05, (thick ? 20 : 12) / Math.max(w, 1)), y - lid], at = (v: number) => w * (zero + (v - zero) * k), some = (beam: Beam) => Math.abs(beam.to - beam.from) >= 1e-4;
+  const [on, setOn] = useState<{ i: number; spot: Spot } | null>(null), timer = useRef(0); useEffect(() => () => window.clearTimeout(timer.current), []);
+  // Díl pod kurzorem, jinak nejbližší: krátký trám jde trefit z celého řádku.
+  const point = (event: React.PointerEvent) => {
+    const r = event.currentTarget.getBoundingClientRect(), x = (event.clientX - r.left) / r.width, far = (beam: Beam) => Math.max(beam.from - x, x - beam.to, 0);
+    const i = beams.reduce((best, beam, j) => (some(beam) && beam.tip && (best < 0 || far(beam) < far(beams[best])) ? j : best), -1);
+    window.clearTimeout(timer.current); setOn(i < 0 ? null : { i, spot: { x: r.left + ((beams[i].from + beams[i].to) / 2) * r.width, top: r.top, bottom: r.bottom } });
+  };
+  const leave = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') setOn(null); else timer.current = window.setTimeout(() => setOn(null), 2500); };
+  const live = beams.some(beam => beam.tip), tip = on ? beams[on.i]?.tip : undefined;
+  return <div ref={box} className="relative w-full" style={{ height: h }} aria-hidden="true" {...(live ? { onPointerDown: point, onPointerMove: point, onPointerLeave: leave, onPointerCancel: leave } : {})}>
     {w > 0 && motion.values.length === beams.length * 2 && <svg width={w} height={h} className="absolute inset-0 block overflow-visible">
       <defs>{[...new Set(beams.map(beam => beam.tone))].map(tone => <linearGradient key={tone} id={`${id}-${tone}`} x1={0} x2={0} y1={0} y2={1}><stop stopColor={PAINT[tone][0]} /><stop offset={1} stopColor={PAINT[tone][1]} /></linearGradient>)}</defs>
-      {groove && <><rect y={lid} width={w} height={high} fill="var(--text-muted)" opacity={0.14} /><rect y={lid} width={w} height={2} fill="#000" opacity={0.14} /></>}
+      {thick && <polygon points={poly([[0, base], back([0, base]), back([w, base]), [w, base]])} fill="var(--text-muted)" opacity={0.2} />}
+      {groove && <><rect y={base - high} width={w} height={high} fill="var(--text-muted)" opacity={0.14} /><rect y={base - high} width={w} height={2} fill="#000" opacity={0.14} /></>}
       {mark !== undefined && <rect x={w * mark - 0.5} y={0} width={1} height={h} fill="var(--text-muted)" opacity={0.7} />}
       {beams.map((beam, i) => {
-        const x0 = at(motion.values[i * 2]), x1 = Math.max(x0 + 1, at(motion.values[i * 2 + 1])), top = lid, base = lid + high, side = x0 > w / 2 ? x0 : x1 < w / 2 ? x1 : null;
-        if (Math.abs(beam.to - beam.from) < 1e-4) return null;
-        return <g key={i}>
+        if (!some(beam)) return null;
+        const x0 = at(motion.values[i * 2]), x1 = Math.max(x0 + 1, at(motion.values[i * 2 + 1])), top = base - high, side = x0 > w / 2 ? x0 : x1 < w / 2 ? x1 : null;
+        return <g key={i} style={{ transformOrigin: `0 ${base}px`, transform: on?.i === i ? 'scaleY(1.16)' : 'none', opacity: on && on.i !== i ? 0.4 : 1, transition: 'transform 180ms ease-out, opacity 150ms ease-out' }}>
           {side !== null && <polygon points={poly([[side, top], back([side, top]), back([side, base]), [side, base]])} fill={PAINT[beam.tone][3]} />}
           <polygon points={poly([[x0, top], back([x0, top]), back([x1, top]), [x1, top]])} fill={PAINT[beam.tone][2]} />
           <rect x={x0} y={top} width={x1 - x0} height={high} fill={`url(#${id}-${beam.tone})`} />
@@ -44,18 +71,19 @@ export const SpatialBeam: React.FC<{ beams: Beam[]; zero?: number; mark?: number
       })}
       {zero > 0 && <rect x={w * zero - 0.5} y={0} width={1} height={h} fill="var(--text-secondary)" opacity={0.8} />}
     </svg>}
+    {on && tip && <TipBox spot={on.spot} onClose={() => setOn(null)}><TipLines tip={tip} /></TipBox>}
   </div>;
 };
 
 /** Trámy zisku a ztráty kolem společné nuly. `span` = [největší ztráta, největší zisk] přes všechny řádky. */
-export const aroundZero = (loss: number, win: number, [mostLoss, mostWin]: readonly [number, number]): { beams: Beam[]; zero: number } => {
+export const aroundZero = (loss: number, win: number, [mostLoss, mostWin]: readonly [number, number], tips: { loss?: Tip; win?: Tip } = {}): { beams: Beam[]; zero: number } => {
   const all = mostLoss + mostWin || 1, zero = mostLoss / all;
-  return { zero, beams: [{ from: zero - Math.abs(loss) / all, to: zero, tone: 'loss' }, { from: zero, to: zero + Math.abs(win) / all, tone: 'win' }] };
+  return { zero, beams: [{ from: zero - Math.abs(loss) / all, to: zero, tone: 'loss', tip: tips.loss }, { from: zero, to: zero + Math.abs(win) / all, tone: 'win', tip: tips.win }] };
 };
 
 export interface Row { key: string; label: React.ReactNode; note?: React.ReactNode; value: React.ReactNode; beams: Beam[]; zero?: number; mark?: number; groove?: boolean; onSelect?: () => void; about?: string }
 /** Řádky „název · hodnota“ s trámem pod nimi. Řádek s `onSelect` je tlačítko. */
-export const SpatialRows: React.FC<{ rows: Row[]; className?: string }> = ({ rows, className = '' }) => (
+export const SpatialRows: React.FC<{ rows: Row[]; className?: string; thick?: boolean }> = ({ rows, className = '', thick }) => (
   <div className={`flex min-h-0 flex-1 flex-col justify-around gap-2.5 ${className}`}>
     {rows.map(row => {
       const inner = <>
@@ -63,24 +91,29 @@ export const SpatialRows: React.FC<{ rows: Row[]; className?: string }> = ({ row
           <span className="flex min-w-0 items-baseline gap-2"><span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">{row.label}</span>{row.note && <span className="shrink-0 text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">{row.note}</span>}</span>
           <span className="shrink-0 text-[13px] font-bold tabular-nums">{row.value}</span>
         </span>
-        <SpatialBeam beams={row.beams} zero={row.zero} mark={row.mark} groove={row.groove} />
+        <SpatialBeam beams={row.beams} zero={row.zero} mark={row.mark} groove={row.groove} thick={thick} />
       </>;
       return row.onSelect
-        ? <button key={row.key} type="button" onClick={row.onSelect} aria-label={row.about} className="-mx-2 rounded-md px-2 py-1 text-left transition-colors hover:bg-[var(--text-primary)]/5">{inner}</button>
+        ? <button key={row.key} type="button" onClick={row.onSelect} aria-label={row.about} className="-mx-2 rounded-md px-2 py-0.5 text-left transition-colors hover:bg-[var(--text-primary)]/5">{inner}</button>
         : <div key={row.key}>{inner}</div>;
     })}
   </div>
 );
 
-export interface Bar { key: string; label: string; up: number; down: number; note: string; noteTone: number; hint: string }
+export interface Bar { key: string; label: string; up: number; down: number; note: string; noteTone: number; hint: string; tip?: Tip }
 /** Velký sloupcový graf: zisk nad nulou, ztráta pod ní. Popisek sloupce je tlačítko, když jde rozkliknout. */
 export const SpatialBars: React.FC<{ bars: Bar[]; rest: React.ReactNode; onSelect?: (index: number) => void }> = ({ bars, rest, onSelect }) => {
   const id = useId().replace(/\W/g, ''), [box, w, h] = useSize<HTMLDivElement>(), [on, setOn] = useState<number | null>(null), n = bars.length;
   const up = Math.max(0, ...bars.map(bar => bar.up)), down = Math.max(0, ...bars.map(bar => Math.abs(bar.down))), all = up + down || 1;
-  const motion = useMotion(bars.flatMap(bar => [bar.up / all, Math.abs(bar.down) / all])), slot = w / Math.max(n, 1), wide = Math.max(4, Math.min(slot * 0.4, 22));
-  const head = 10, room = Math.max(1, h - head - 2), zero = head + room * (up / all), eye: Point = [w / 2, -h * 0.6], depth = 0.045, back = (p: Point): Point => [p[0] + (eye[0] - p[0]) * Math.min(depth, 14 / Math.max(w, 1)), p[1] + (eye[1] - p[1]) * depth];
+  const motion = useMotion(bars.flatMap(bar => [bar.up / all, Math.abs(bar.down) / all])), slot = w / Math.max(n, 1), wide = Math.max(4, Math.min(slot * 0.46, 36));
+  const head = 18, room = Math.max(1, h - head - 2), zero = head + room * (up / all), eye: Point = [w / 2, -h * 0.6], depth = 0.07, back = (p: Point): Point => [p[0] + (eye[0] - p[0]) * Math.min(depth, 24 / Math.max(w, 1)), p[1] + (eye[1] - p[1]) * depth];
   const timer = useRef(0); useEffect(() => () => window.clearTimeout(timer.current), []);
   const at = (event: React.PointerEvent | React.MouseEvent) => { const r = event.currentTarget.getBoundingClientRect(), i = Math.floor(((event.clientX - r.left) / r.width) * n); return i >= 0 && i < n ? i : null; };
+  const [spot, setSpot] = useState<Spot | null>(null), tip = on !== null && spot ? bars[on]?.tip : undefined;
+  const point = (event: React.PointerEvent) => {
+    const i = at(event), r = event.currentTarget.getBoundingClientRect(), y = i === null ? 0 : zero - (bars[i].up / all) * room; window.clearTimeout(timer.current); setOn(i);
+    setSpot(i === null ? null : { x: r.left + slot * (i + 0.5), top: r.top + y - 12, bottom: r.bottom });
+  };
   const leave = (event: React.PointerEvent) => { window.clearTimeout(timer.current); if (event.pointerType === 'mouse') setOn(null); else timer.current = window.setTimeout(() => setOn(null), 2500); };
   const block = (key: string, x: number, y0: number, y1: number, tone: Tone, lid: boolean) => {
     const x0 = x - wide / 2, x1 = x + wide / 2, edge = x0 > eye[0] ? x0 : x1 < eye[0] ? x1 : null;
@@ -92,12 +125,12 @@ export const SpatialBars: React.FC<{ bars: Bar[]; rest: React.ReactNode; onSelec
   };
   // Od krajů ke středu, aby bližší hrana vždy zakryla vzdálenější.
   const order = bars.map((_, i) => i).sort((a, b) => Math.abs(b - (n - 1) / 2) - Math.abs(a - (n - 1) / 2)), turn = (i: number) => ease(motion.grow * 1.5 - (n > 1 ? i / (n - 1) : 0) * 0.5);
-  const side = (which: 0 | 1) => order.map(i => { const size = motion.values[i * 2 + which] * room * turn(i), x = slot * (i + 0.5); return size < 0.5 ? null : <g key={i} opacity={on === null || on === i ? 1 : 0.4} className="transition-opacity duration-150">{which ? block('d', x, zero, zero + size, 'loss', false) : block('u', x, zero - size, zero, 'win', true)}</g>; });
+  const side = (which: 0 | 1) => order.map(i => { const size = motion.values[i * 2 + which] * room * turn(i), x = slot * (i + 0.5); return size < 0.5 ? null : <g key={i} style={{ transformOrigin: `${x}px ${zero}px`, transform: on === i ? 'scale(1.1, 1.04)' : 'none', opacity: on === null || on === i ? 1 : 0.4, transition: 'transform 180ms ease-out, opacity 150ms ease-out' }}>{which ? block('d', x, zero, zero + size, 'loss', false) : block('u', x, zero - size, zero, 'win', true)}</g>; });
   const notes = slot >= 50;
   return <div className="flex min-h-0 flex-1 flex-col">
     <div ref={box} className="relative min-h-[90px] flex-1">
       {w > 0 && h > 0 && motion.values.length === n * 2 && <svg role="img" aria-label={bars.map(bar => bar.hint).join('; ')} width={w} height={h} className={`absolute inset-0 block overflow-visible ${onSelect ? 'cursor-pointer' : ''}`} style={{ touchAction: 'pan-y' }}
-        onPointerDown={event => { window.clearTimeout(timer.current); setOn(at(event)); }} onPointerMove={event => { window.clearTimeout(timer.current); setOn(at(event)); }} onPointerLeave={leave} onPointerCancel={leave} onClick={event => { const i = at(event); if (i !== null && onSelect) { setOn(null); onSelect(i); } }}>
+        onPointerDown={point} onPointerMove={point} onPointerLeave={leave} onPointerCancel={leave} onClick={event => { const i = at(event); if (i !== null && onSelect) { setOn(null); onSelect(i); } }}>
         <rect width={w} height={h} fill="transparent" />
         <defs>{(['win', 'loss'] as const).map(tone => <linearGradient key={tone} id={`${id}-${tone}`} gradientUnits="userSpaceOnUse" x1={0} x2={0} y1={0} y2={h}><stop stopColor={PAINT[tone][0]} /><stop offset={1} stopColor={PAINT[tone][1]} /></linearGradient>)}</defs>
         {side(1)}
@@ -111,7 +144,8 @@ export const SpatialBars: React.FC<{ bars: Bar[]; rest: React.ReactNode; onSelec
         return onSelect ? <button key={bar.key} type="button" aria-label={bar.hint} onClick={() => onSelect(i)} className="min-w-0 rounded py-0.5 text-center leading-4">{inner}</button> : <div key={bar.key} className="min-w-0 py-0.5 text-center leading-4">{inner}</div>;
       })}
     </div>
-    <p className="mt-1.5 h-4 shrink-0 truncate text-center text-[11px] font-semibold leading-4 tabular-nums text-[var(--text-secondary)]">{on !== null && on < n ? bars[on].hint : rest}</p>
+    <p className="mt-1.5 h-4 shrink-0 truncate text-center text-[11px] font-semibold leading-4 tabular-nums text-[var(--text-secondary)]">{on !== null && on < n && !bars[on].tip ? bars[on].hint : rest}</p>
+    {tip && spot && <TipBox spot={spot} onClose={() => setOn(null)}><TipLines tip={tip} /></TipBox>}
   </div>;
 };
 
@@ -131,22 +165,16 @@ export const SpatialRing: React.FC<{ value: number; share: number; tone: Tone }>
 
 /** Díl, který se po najetí, klepnutí nebo zaostření zvětší a nad sebou ukáže, co znamená. */
 export const SpatialTip: React.FC<{ text: string; children: React.ReactNode }> = ({ text, children }) => {
-  const [open, setOpen] = useState(false), part = useRef<HTMLButtonElement>(null), tip = useRef<HTMLDivElement>(null), timer = useRef(0);
+  const [open, setOpen] = useState<Spot | null>(null), part = useRef<HTMLButtonElement>(null), timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
-  useLayoutEffect(() => {
-    if (!open || !part.current || !tip.current) return;
-    const near = part.current.getBoundingClientRect(), el = tip.current, wide = el.offsetWidth, high = el.offsetHeight, above = near.top - high - 10;
-    el.style.left = `${Math.max(8, Math.min(near.left + near.width / 2 - wide / 2, window.innerWidth - wide - 8))}px`; el.style.top = `${above > 8 ? above : near.bottom + 10}px`;
-    // Popisek je připnutý k obrazovce, při posunu stránky by zůstal viset.
-    const close = () => setOpen(false); window.addEventListener('scroll', close, { capture: true, passive: true }); return () => window.removeEventListener('scroll', close, { capture: true });
-  }, [open]);
-  const enter = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') setOpen(true); };
-  const leave = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') setOpen(false); };
-  const tap = () => { window.clearTimeout(timer.current); setOpen(true); if (window.matchMedia?.('(hover: none)').matches) timer.current = window.setTimeout(() => setOpen(false), 2500); };
+  const show = () => { const near = part.current?.getBoundingClientRect(); if (near) setOpen({ x: near.left + near.width / 2, top: near.top, bottom: near.bottom }); };
+  const enter = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') show(); };
+  const leave = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') setOpen(null); };
+  const tap = () => { window.clearTimeout(timer.current); show(); if (window.matchMedia?.('(hover: none)').matches) timer.current = window.setTimeout(() => setOpen(null), 2500); };
   return <>
-    <button ref={part} type="button" aria-label={text} onPointerEnter={enter} onPointerLeave={leave} onClick={tap} onBlur={() => setOpen(false)}
-      onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setOpen(true); }} className={`relative block shrink-0 cursor-help transition-transform duration-200 ease-out ${open ? 'z-10 scale-[1.18]' : ''}`}>{children}</button>
-    {open && createPortal(<div ref={tip} role="tooltip" className="pointer-events-none fixed z-[9999] max-w-[calc(100vw-16px)] rounded-md bg-[#232d42] px-2.5 py-1.5 text-[12px] font-semibold text-white shadow-lg">{text}</div>, document.body)}
+    <button ref={part} type="button" aria-label={text} onPointerEnter={enter} onPointerLeave={leave} onClick={tap} onBlur={() => setOpen(null)}
+      onFocus={event => { if (event.currentTarget.matches(':focus-visible')) show(); }} className={`relative block shrink-0 cursor-help transition-transform duration-200 ease-out ${open ? 'z-10 scale-[1.18]' : ''}`}>{children}</button>
+    {open && <TipBox spot={open} onClose={() => setOpen(null)}>{text}</TipBox>}
   </>;
 };
 

@@ -18,7 +18,7 @@ import DashboardCalendar from './DashboardCalendar';
 import KpiArt, { type KpiShape } from './KpiArt';
 import { dayTotals, dipsOf, drawdownDips, periodColumns, rHistogram, shortDate } from '../lib/kpiSeries';
 import { useWidgets3d } from '../services/widgets3dLook';
-import { aroundZero, SpatialBars, SpatialBeam, SpatialChip, SpatialPanel, SpatialRing, SpatialRows, SpatialSwitch, SpatialTip, toneText, type Row } from './SpatialWidgets';
+import { aroundZero, type Tip, SpatialBars, SpatialBeam, SpatialChip, SpatialPanel, SpatialRing, SpatialRows, SpatialSwitch, SpatialTip, toneText, type Row } from './SpatialWidgets';
 import CountUpText, { MotionReadyContext } from './CountUpText';
 import { useTilt } from '../lib/useTilt';
 import DisciplineDashboard from './DisciplineDashboard';
@@ -393,7 +393,7 @@ const StreakWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light' | 'ole
           </SpatialTip>
           <div className="min-w-0">
             <p className="mb-1.5 text-[11px] font-semibold leading-none text-[var(--text-primary)]">{label}</p>
-            <div className="flex gap-1.5">
+            <div className="flex flex-col items-start gap-1.5">
               <SpatialTip text={`Nejlepší série: ${best} ziskových ${unit} v řadě`}><SpatialChip value={best} tone="win" /></SpatialTip>
               <SpatialTip text={`Nejhorší série: ${worst} ztrátových ${unit} v řadě`}><SpatialChip value={worst} tone="loss" /></SpatialTip>
             </div>
@@ -1481,6 +1481,10 @@ const WinnersLosersWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light'
       { label: 'Doba v obchodu', win: stats.avgDurationWin, loss: stats.avgDurationLoss, left: formatDur(stats.avgDurationWin), right: formatDur(stats.avgDurationLoss), money: false },
       { label: 'Nejvíc v řadě', win: stats.maxConsecutiveWins, loss: stats.maxConsecutiveLosses, left: String(stats.maxConsecutiveWins), right: String(stats.maxConsecutiveLosses), money: false },
     ];
+    const pairTip = (pair: (typeof pairs)[number]): Tip => ({ title: pair.label, lines: [
+      { label: 'Ziskové obchody', value: pair.left, tone: pair.money ? 1 : 0 }, { label: 'Ztrátové obchody', value: pair.right, tone: pair.money ? -1 : 0 },
+      ...(pair.win > 0 && pair.loss > 0 ? [{ label: 'Poměr', value: `${(pair.win / pair.loss).toFixed(2)} : 1` }] : []),
+    ] });
     return (
       <SpatialPanel title={<>Výhry a prohry <InfoIcon text="Ziskové obchody vlevo, ztrátové vpravo. Délky v jednom řádku mají stejné měřítko." theme={theme} /></>}
         aside={<span className="flex gap-4 text-[11px] font-semibold"><span className={COLORS.textProfit}>ziskové</span><span className={COLORS.textLoss}>ztrátové</span></span>}>
@@ -1492,7 +1496,10 @@ const WinnersLosersWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light'
                 <div className="mb-1.5 grid grid-cols-[1fr_auto_1fr] items-baseline gap-2 text-[13px] font-bold tabular-nums">
                   <span className={pair.money ? COLORS.textProfit : ''}>{pair.left}</span><span className="text-[11px] font-semibold text-[var(--text-secondary)]">{pair.label}</span><span className={`text-right ${pair.money ? COLORS.textLoss : ''}`}>{pair.right}</span>
                 </div>
-                <SpatialBeam zero={0.5} beams={[{ from: 0.5 - (pair.win || 0) / most / 2, to: 0.5, tone: 'win' }, { from: 0.5, to: 0.5 + (pair.loss || 0) / most / 2, tone: 'loss' }]} />
+                <SpatialBeam thick zero={0.5} beams={[
+                  { from: 0.5 - (pair.win || 0) / most / 2, to: 0.5, tone: 'win', tip: pairTip(pair) },
+                  { from: 0.5, to: 0.5 + (pair.loss || 0) / most / 2, tone: 'loss', tip: pairTip(pair) },
+                ]} />
               </div>
             );
           })}
@@ -1699,6 +1706,12 @@ const EdgeDrilldownModal: React.FC<{
 /** Jeden řádek o hodině nebo dni: zisk, ztráta, úspěšnost a počet obchodů. */
 const edgeHint = (stat: TimeStat) => `${stat.label} · ${_money(stat.profit || 0)} / ${_money(-Math.abs(stat.loss || 0))} · ${stat.winRate.toFixed(0)} % · ${stat.trades}×`;
 
+const edgeTip = (title: string, stat: TimeStat): Tip => ({ title, lines: [
+  { label: 'Čistý výsledek', value: _money(stat.pnl), tone: stat.pnl }, { label: 'Hrubý zisk', value: _money(stat.profit || 0), tone: stat.profit },
+  { label: 'Hrubá ztráta', value: _money(-Math.abs(stat.loss || 0)), tone: stat.loss ? -1 : 0 }, { label: 'Úspěšnost', value: `${stat.winRate.toFixed(0)} %` },
+  { label: 'Obchodů', value: String(stat.trades) }, { label: 'Na obchod', value: _money(stat.trades ? stat.pnl / stat.trades : 0), tone: stat.pnl },
+] });
+
 const HourlyEdgeWidget: React.FC<{
   data: TimeStat[], theme: 'dark' | 'light' | 'oled',
   trades?: Trade[], onOpenTrade?: (t: Trade) => void, formatTradePnl?: (t: Trade) => string,
@@ -1724,7 +1737,7 @@ const HourlyEdgeWidget: React.FC<{
         aside={<span className="flex gap-4 text-[11px] font-semibold"><span className={COLORS.textProfit}>zisk</span><span className={COLORS.textLoss}>ztráta</span></span>}>
         <SpatialBars onSelect={onOpenTrade ? index => setDrillHour(parseInt(data[index].label, 10)) : undefined}
           rest={best && best.pnl > 0 ? <>nejlepší hodina {best.label} <span className={COLORS.textProfit}>{_money(best.pnl)}</span></> : ''}
-          bars={data.map(hour => ({ key: hour.label, label: data.length > 9 ? String(parseInt(hour.label, 10)) : hour.label, up: hour.profit || 0, down: hour.loss || 0, note: compactMoney(hour.pnl, _money), noteTone: hour.pnl, hint: edgeHint(hour) }))} />
+          bars={data.map(hour => ({ key: hour.label, label: data.length > 9 ? String(parseInt(hour.label, 10)) : hour.label, up: hour.profit || 0, down: hour.loss || 0, note: compactMoney(hour.pnl, _money), noteTone: hour.pnl, hint: edgeHint(hour), tip: edgeTip(`${parseInt(hour.label, 10)}:00 až ${parseInt(hour.label, 10) + 1}:00`, hour) }))} />
       {drillHour != null && onOpenTrade && formatTradePnl && (
         <EdgeDrilldownModal
           title={`${drillHour}:00 — ${drillHour + 1}:00`}
@@ -1821,9 +1834,9 @@ const DailyEdgeWidget: React.FC<{
     return (
       <SpatialPanel title={<>Denní výkon <InfoIcon text="Hrubá ztráta vlevo, hrubý zisk vpravo, u dne čistý výsledek. Klikni na den pro jeho obchody." theme={theme} /></>}
         aside={<span className="flex gap-4 text-[11px] font-semibold"><span className={COLORS.textLoss}>ztráta</span><span className={COLORS.textProfit}>zisk</span></span>}>
-        <SpatialRows className="!gap-1" rows={tradingDays.map(day => ({
+        <SpatialRows thick className="!gap-0.5" rows={tradingDays.map(day => ({
           key: day.label, label: WEEKDAY_NAMES[day.label] ?? day.label, note: `${day.winRate.toFixed(0)} % · ${day.trades}×`, value: <span className={toneText(day.pnl)}>{_money(day.pnl)}</span>,
-          ...aroundZero(day.loss || 0, day.profit || 0, span), onSelect: onOpenTrade ? () => setDrillDay(day.label) : undefined, about: edgeHint(day),
+          ...aroundZero(day.loss || 0, day.profit || 0, span, { loss: edgeTip(WEEKDAY_NAMES[day.label] ?? day.label, day), win: edgeTip(WEEKDAY_NAMES[day.label] ?? day.label, day) }), onSelect: onOpenTrade ? () => setDrillDay(day.label) : undefined, about: edgeHint(day),
         }))} />
       {drillDay != null && onOpenTrade && formatTradePnl && (
         <EdgeDrilldownModal
@@ -1929,10 +1942,14 @@ const SessionBreakdownWidget: React.FC<{ trades: any[], theme: 'dark' | 'light' 
     return (
       <SpatialPanel title={<>Výkon sessions <InfoIcon text="Výkon podle obchodních seancí (Asie, Londýn, New York). Každá seance má jinou volatilitu a charakteristiku." theme={theme} /></>}>
         {sessions.length === 0 ? <p className="flex flex-1 items-center justify-center text-xs text-[var(--text-secondary)]">Seance nastavíš v Nastavení.</p> : (
-          <SpatialRows rows={sessions.map(({ cfg, startTime, endTime, sessionTrades, pnl, isLive }) => {
+          <SpatialRows thick rows={sessions.map(({ cfg, startTime, endTime, sessionTrades, pnl, isLive }) => {
             const wins = sessionTrades.filter(_isWin).length, closed = wins + sessionTrades.filter(_isLoss).length;
+            const tip: Tip = { title: `${cfg.name}, ${startTime} až ${endTime}`, lines: [
+              { label: 'Výsledek', value: _money(pnl), tone: pnl }, { label: 'Úspěšnost', value: closed > 0 ? `${Math.round((wins / closed) * 100)} %` : '–' },
+              { label: 'Obchodů', value: String(sessionTrades.length) }, { label: 'Na obchod', value: _money(sessionTrades.length ? pnl / sessionTrades.length : 0), tone: pnl },
+            ] };
             return {
-              key: cfg.id, value: <span className={toneText(pnl)}>{_money(pnl)}</span>, ...aroundZero(Math.min(0, pnl), Math.max(0, pnl), span),
+              key: cfg.id, value: <span className={toneText(pnl)}>{_money(pnl)}</span>, ...aroundZero(Math.min(0, pnl), Math.max(0, pnl), span, { loss: tip, win: tip }),
               label: <span className="inline-flex items-center gap-2"><span className="h-2 w-2 shrink-0" style={{ backgroundColor: cfg.color || '#3b82f6' }} />{cfg.name}{isLive && <span className="text-[11px] font-semibold text-emerald-500">teď</span>}</span>,
               note: <><span className="hidden @md:inline">{startTime} až {endTime} · </span>{sessionTrades.length}×{closed > 0 && ` · ${Math.round((wins / closed) * 100)} %`}</>,
             };
@@ -2716,7 +2733,7 @@ const Dashboard: React.FC<DashboardProps> = ({
           {isMobile && !isEditing && (() => {
             const chartHeights: Record<string, number> = {
               equity: 340, hourly_edge: 320, daily_edge: 320, monthly_performance: 320, calendar: 520,
-              streak: spatialKpi ? 132 : 180, avg_win_loss: 140, ...(spatialKpi ? { monthly_performance: 290, winners_losers: 300 } : {}),
+              streak: spatialKpi ? 132 : 180, avg_win_loss: 140, ...(spatialKpi ? { daily_edge: 340, monthly_performance: 290, winners_losers: 330 } : {}),
             };
             const wiggleAnimate = isMobileEditing
               ? { rotate: [0, -1.5, 1.5, -1.5, 0], scale: [1, 1.01, 1.01, 1.01, 1] }
