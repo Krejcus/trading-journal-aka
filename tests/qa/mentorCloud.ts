@@ -1,13 +1,16 @@
 // Mac a model pro zkušební stránku. `?ai=1` = připojeno, odpovědi jsou předepsané. Nic se nikam neposílá.
+/** Odkaz na náhled parametry nést neumí, proto má sestavený soubor výchozí stav z `VITE_QA_QUERY` a za # jde připsat třeba `light`. */
+export const query = new URLSearchParams(location.search || import.meta.env.VITE_QA_QUERY || '');
+if (location.hash === '#light') query.set('theme', 'light');
 export const macEvent = 'alphatrade:astra-desktop-change', personalOrigin = '', chartOrigin = '';
 export const disconnectMac = () => {};
 export const openMac = async () => ({ owner: '' });
-const on = () => new URLSearchParams(location.search).has('ai');
+const on = () => query.has('ai');
 export const hasMac = on;
 export const canLink = on;
 export class MentorFailure extends Error {}
 export const cloudError = (reason: unknown) => (reason instanceof Error ? reason.message : 'Spojení se přerušilo.');
-export const mentorStatus = async () => ({ configured: on(), plan: true, aside: on(), agent: new URLSearchParams(location.search).has('agent') });
+export const mentorStatus = async () => ({ configured: on(), plan: true, aside: on(), agent: query.has('agent') });
 export const sendAgentData = async (_owner: string | null, _session: string, data: object, _signal: AbortSignal, mode = 'data') => { Object.assign(window, { [mode]: data }); return 0; };
 /** `?ai=1&agent=1`: agent s Claudem. Napřed názor, potom výpočet a kresba. */
 export async function askAgent(_owner: string | null, question: { message: string }, _signal: AbortSignal, show: (now: { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string }) => void) {

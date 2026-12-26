@@ -9,9 +9,10 @@ import type { MentorRecord } from '../../services/mentorTraining';
 import { setMentorArrow, setNewMentor } from '../../services/mentorLook';
 import { setReplayFullLook } from '../../services/replayFullLook';
 import { setGlassMode } from '../../components/at-glass/glassMode';
+import { query } from './mentorCloud';
 import '../../index.css';
 
-const query = new URLSearchParams(location.search), dark = query.get('theme') !== 'light';
+const dark = query.get('theme') !== 'light';
 document.documentElement.classList.toggle('light-theme', !dark);
 document.documentElement.classList.toggle('dark', dark);
 const [hour, minute] = (query.get('at') ?? '8:55').split(':').map(Number);
