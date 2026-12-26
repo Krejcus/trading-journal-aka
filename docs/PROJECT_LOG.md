@@ -82,6 +82,14 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Avatar mentora předán Codexu
+
+- Filip chce mentora jako kluka ve stylu Memoji. Tři pokusy odmítl (shader,
+  výstřih z nahrávky, vlastní hlava z Blenderu) a chce to zkusit s Codexem.
+- Zadání, zdroje a změřené pohyby: `docs/mentor-avatar/ZADANI_CODEX.md`.
+  Claude na avatarovi do té doby nepokračuje.
+- Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
+
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)
 - Filip ladí panel v náhledu. Tmavý panel je v barvě ostatních karet, přepínače jsou pod ikonou nastavení, odpověď se dopisuje po písmenech (`TypedText`) a samostatné smajlíky se mění na emoji (`services/smileys.ts`).
 - Filip vybral 3D a chtěl víc místa pro graf: Astra je kapka vpravo dole na grafu (`MentorDock`, `AstraOrb` = malý vlastní shader) a rozhovor se z ní rozbalí jako úzké okno 320 px. Záložka Astra v pravém panelu s novým mentorem není, objednávka a rozhovor můžou být otevřené spolu. Vzhledy Klid a Sklo jsou smazané.
