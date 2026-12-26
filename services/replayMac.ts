@@ -13,7 +13,35 @@ export function handshake(data: unknown, kind: LinkKind) {
   return d?.protocol === protocol && d.kind === kind && d.state === 'ready';
 }
 export const greeting = (kind: LinkKind) => ({ protocol, kind, state: 'ready' });
+const isJpeg = (image: unknown) =>
+  image === undefined ||
+  (typeof image === 'string' && image.startsWith('data:image/jpeg;base64,') && image.length < 700000);
+const isText = (value: unknown, max: number): value is string =>
+  typeof value === 'string' && value.length > 0 && value.length <= max;
+/** Agent s Claudem: dotaz a data, nad kterými počítá. Nic z toho nespouští příkazy na Macu. */
+export function acceptsAgentRequest(value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const d = value as Record<string, unknown>;
+  const only = (keys: string[]) => Object.keys(d).every((key) => keys.includes(key));
+  if (d.mode === 'data' || d.mode === 'memory')
+    return (
+      only(['mode', 'session', 'data']) &&
+      isText(d.session, 200) &&
+      isText(d.data, 700000)
+    );
+  return (
+    d.mode === 'agent' &&
+    only(['mode', 'session', 'system', 'intro', 'message', 'image', 'model']) &&
+    isText(d.session, 120) &&
+    isText(d.system, 24000) &&
+    isText(d.intro, 60000) &&
+    isText(d.message, 60000) &&
+    (d.model === undefined || isText(d.model, 40)) &&
+    isJpeg(d.image)
+  );
+}
 export function acceptsMacRequest(value: unknown) {
+  if (acceptsAgentRequest(value)) return true;
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const d = value as Record<string, unknown>;
   if (d.mode === 'status') return Object.keys(d).length === 1;

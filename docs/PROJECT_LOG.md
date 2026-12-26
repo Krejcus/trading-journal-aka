@@ -111,6 +111,39 @@ ne úkoly.
   Profit Factor, kostky dnů, propad v čase a dva bloky průměrného zisku a ztráty. Velká čísla
   počítá dál původní kód, najetí nebo klepnutí vysvětlí díl grafu v řádku pod ním.
 
+### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
+- V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.
+- `services/mentorVault.ts` skládá obsah, `mentorVaultFolder.ts` zapisuje jen změněné soubory a nic nemaže. Pod značkou `%% AlphaTrade … %%` jsou Filipovy vlastní poznámky, ty se nepřepisují. Zásah do horní části se přesune pod ni.
+- Ukazuje i dny za kurzorem, je to pohled pro Filipa. Do modelu se z těchto souborů nic nečte.
+- Archiv teď uloží i zprávy, které jsou jen ve stavu backtestu a v deníku prohlížeče chybí.
+
+### 2026-12-25 — Claude · Archiv mentora v účtu (`mentor_archive`)
+- Filip chce mít uložené všechno, co si s mentorem řekne, i s datem a místem v replayi. Tabulka je v ostré databázi (migrace `20261225184137`), appka smí jen číst a přidávat, ne měnit ani mazat. Schválně nemá vazbu na backtest, takže smazání backtestu přežije.
+- `services/mentorArchive.ts`: každý krok deníku, záznam session a výsledek pozice je řádek s `market_at` (čas v replayi) a `recorded_at` (skutečný čas). Zprávy nesou i `scene` (cena, levely, pásma). Změněný záznam je nový řádek s jiným `rev`, starý zůstává.
+- Nic se neposílá naslepo: při otevření se porovná s archivem a chybějící se doplní. Tak se převede i dosavadní rozhovor, až Filip backtest otevře. Výpadek hlásí panel a zkouší se znovu po minutě.
+- Pravidla a odpovědi ze smazaných backtestů platí dál (`lessonsOfDeleted`). Rozhovory z archivu má `useMentor` v `live.current.archive`, posílá je jen agent s Claudem (`ask`).
+
+### 2026-12-25 — Claude · Mentor jako agent s Claudem
+
+- Filip zvolil „Agent s Claudem“: mentor má přemýšlet a umět si dodělat, co mu chybí. Na Macu běží nepozměněný Claude Code (`claude -p`, stream-json) přihlášený jeho předplatným. Klíče API se z prostředí mažou, takže se nic neúčtuje přes API. Bez přihlášeného Claudea jede dál původní cesta přes ChatGPT.
+- `server/mentorAgent.ts` drží jeden proces na jeden replay, proto odpovídá bez opakovaného startu a pamatuje si rozhovor. Po přetočení zpět začne nový proces, starý by znal budoucnost.
+- Vestavěné nástroje (příkazy, soubory, web) jsou vypnuté. Zůstává jen vlastní MCP server `server/mentorAgentTools.ts`: `spocitej` (JS v QuickJS bez přístupu k počítači, 5 s), `uloz_nastroj` (mentor si uloží vlastní výpočet), `nakresli`, `navrhni_pravidlo`, `navrhni_plan`. Bash sandbox Claude Code podle jeho dokumentace není bezpečnostní hranice, proto QuickJS.
+- Budoucnost: data se řežou na kurzoru při uložení i při výpočtu, vstupy do 2 dnů za kurzorem se neposílají.
+- Paměť: na začátku rozhovoru výběr z `pickMemories`, zbytek najde nástroj `hledej_v_pameti`. Na Mac jdou vlastní zásilkou jen `visibleMemories`, poprvé celé a pak změny (`services/mentorAgentMemory.ts`). Data i vzpomínky patří ke kartě a zapíšou se, až na její dotaz přijde řada.
+- Kresby a návrhy procházejí stejnou kontrolou jako dřív (`readChatReply`), pravidlo platí až po Filipově klepnutí. Text se zobrazuje průběžně, názor má jít první.
+- Každý další uživatel by potřeboval vlastní Claude Code a vlastní přihlášení. Nabízet přihlášení claude.ai v appce podmínky nedovolují.
+- Model je Opus 5.6 s nízkou námahou. Na Filipově Macu (`scripts/mentor-agent/bench.mjs`) má navazující odpověď celou asi za 3 s, Sonnet za 2–3 s, Haiku je na výpočtech nejpomalejší. První odpověď trvá 13–20 s, proto se podklady posílají hned po otevření replaye a po přetočení zpět (spoušť `warm`). Celý agent se skutečným Claudem prošel na Macu nad vymyšleným dnem (`scripts/mentor-agent/trial.ts`): výpočet, paměť, kresba, ukázka svíček i návrh pravidla. V panelu appky se skutečným modelem zatím nejel.
+
+### 2026-12-25 — Claude · Rozhovor s mentorem se neořezává po 200 zprávách
+- Filip měl po třech obchodních dnech v účtu 193 z 200 zpráv, takže nejstarší
+  vysvětlení by z účtu začala mizet. Strop je 2 000. Je to jen rezerva: rozhovor,
+  pravidla i odpovědi dál leží v `runtimeState.mentor` jednoho backtestu a jeho
+  smazáním se ztratí. Vlastní uložení paměti a výběr vzpomínek pro model se navrhuje.
+- `services/mentorMemory.ts`: vzpomínky v jednom tvaru, hledání a výběr k situaci.
+  Volá ho jen agent s Claudem, cesta přes ChatGPT ne. `visibleMemories` je jediná brána: co vzniklo nad
+  dobou za kurzorem (i po přetočení), mentor nedostane, jinak by prozradil trh. Projdou
+  jen pravidla a Filipova vysvětlení z období víc než 30 dní po kurzoru, bez cen a data.
+
 ### 2026-12-25 — Claude · Mentor se učí z Filipových vstupů
 - Každý vstup se ukládá v číslech (`EntryMeasure` v záznamu `entry`: zlomy, odraz, FVG, SL za swingem, TP, čas, námitka hlídače). Starší vstupy běžícího backtestu se dopočítají při otevření.
 - Pravidlo smí nést `check` (`services/mentorLearning.ts`): `when`, `must`, `quiet`. Model ho jen navrhne, shodu a výsledky počítá kód. Po potvrzení ho používá i `entryNote`: porušené pravidlo zruší „validní“, `quiet` vypne zbytečnou námitku. SL, vstup po ztrátě a plán session vypnout nejde.

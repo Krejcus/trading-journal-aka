@@ -7,11 +7,33 @@ export const hasMac = on;
 export const canLink = on;
 export class MentorFailure extends Error {}
 export const cloudError = (reason: unknown) => (reason instanceof Error ? reason.message : 'Spojení se přerušilo.');
-export const mentorStatus = async () => ({ configured: on(), plan: true });
+export const mentorStatus = async () => ({ configured: on(), plan: true, agent: new URLSearchParams(location.search).has('agent') });
+export const sendAgentData = async (_owner: string | null, _session: string, data: object, _signal: AbortSignal, mode = 'data') => { Object.assign(window, { [mode]: data }); return 0; };
+/** `?ai=1&agent=1`: agent s Claudem. Napřed názor, potom výpočet a kresba. */
+export async function askAgent(_owner: string | null, question: { message: string }, _signal: AbortSignal, show: (now: { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string }) => void) {
+  (window as unknown as { asked: object[] }).asked = [...((window as unknown as { asked?: object[] }).asked ?? []), question];
+  const state = JSON.parse(/^Stav: (.*)$/m.exec(question.message)![1]), last = state.m1.at(-1), start = state.m1.at(-12);
+  const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+  if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
+  let text = '';
+  const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
+  await wait(900);
+  await type('Nech vstup nahoře, čekáním na spodní FVG bys přišel o půlku výher.');
+  show({ text, tools: [], working: 'spocitej' }); await wait(2500);
+  text += '\n';
+  await type('Z 25 podobných obchodů, které došly na TP, se jich 14 na spodní FVG nevrátilo.');
+  return { text: text.trim(), tools: [{ name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'spodní FVG' }] } }] };
+}
 export const planAction = async () => undefined;
 export const checkChartImage = async () => '';
 export const exchangeOffer = async () => '';
-export async function askChatGPT(_owner: string | null, question: string, sight: { context: string; image?: string }) {
+/** Odpověď chodí po kouscích, stejně jako ze skutečného modelu. */
+export async function askChatGPT(owner: string | null, question: string, sight: { context: string; image?: string }, _signal: AbortSignal, show: (text: string) => void) {
+  const text = await answer(owner, question, sight);
+  for (let end = 24; end < text.length; end += 24) { show(text.slice(0, end)); await new Promise(done => setTimeout(done, 60)); }
+  return text;
+}
+async function answer(_owner: string | null, question: string, sight: { context: string; image?: string }) {
   const context = JSON.parse(sight.context), bar = context.m1.at(-8), last = context.m1.at(-1);
   (window as unknown as { sent: unknown[] }).sent = [...((window as unknown as { sent?: unknown[] }).sent ?? []), { question, size: sight.context.length, image: !!sight.image, context }];
   await new Promise(done => setTimeout(done, 1800));

@@ -29,7 +29,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
   const talking = preparing && mentor.linked && editing !== session!.start;
   const [draftPlan, setDraftPlan] = useState<PlanOffer | undefined>();
   const count = steps.length;
-  useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking]);
+  useEffect(() => { if (!memory) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking, mentor.partial]);
   const spoken = talking && steps.some(step => step.kind === 'astra' && step.start === session!.start);
   const last = talking ? steps.findLast(step => step.kind === 'astra' && step.start === session!.start) : undefined;
   // Platí jen poslední odpověď. Když v ní plán není, dřívější návrh je stažený.
@@ -63,6 +63,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
       </div>}
       {preparing && !talking ? <MentorPrep key={session!.start} mentor={mentor} draft={draftPlan} onDone={() => { setEditing(null); setDraftPlan(undefined); }} /> : memory ? (
         <div className="mentor-log">
+          <Vault vault={mentor.vault} />
           <div><h4>Jak ti to vychází</h4>
             <p className="mentor-dim">{history.preps.length < GUESS_AFTER
               ? `Mám ${history.preps.length} z ${GUESS_AFTER} příprav. Potom začnu tipovat, na co bys koukal.`
@@ -76,10 +77,10 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
           {history.views.n > 0 && <div className="mentor-results"><b>Můj pohled na graf</b><p className="mentor-row"><span>Viděla jsem to jako ty</span><span>{history.views.ok} z {history.views.n}</span></p></div>}
           <div><h4>Tvoje pravidla</h4><p className="mentor-dim">{history.rules.length ? 'Podle nich čtu trh a kontroluju tvoje vstupy, ve všech backtestech.' : 'Zatím žádná. Vysvětli mi něco v rozhovoru a já navrhnu pravidlo, které potvrdíš.'}</p></div>
           {[...history.rules].reverse().map(rule => (
-            <div key={rule.id} className="mentor-memory"><div><p>{rule.text}</p>{rule.check ? <RuleFitLine check={rule.check} entries={history.entries} /> : <small>Hlídá ho jen ChatGPT, v číslech ho nemám.</small>}{rule.example && <small>Příklad: {rule.example.at}{rule.example.drawings.length > 0 && `, tvoje kresby: ${rule.example.drawings.length}`}</small>}</div>
+            <div key={rule.id} className="mentor-memory"><div><p>{rule.text}</p>{rule.check ? <RuleFitLine check={rule.check} entries={history.entries} /> : <small>Hlídá ho jen model, v číslech ho nemám.</small>}{rule.example && <small>Příklad: {rule.example.at}{rule.example.drawings.length > 0 && `, tvoje kresby: ${rule.example.drawings.length}`}</small>}</div>
               <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
           ))}
-          <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
+          <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Zůstane to i po smazání backtestu.</p></div>
           {!answers.length && <p>Zatím nic. Odpověz mi na kartu u vstupu nebo u levelu.</p>}
           {[...answers].reverse().map(answer => (
             <div key={answer.id} className="mentor-memory">
@@ -97,10 +98,12 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             {!spoken && <><b>Začíná {session!.window === 'london' ? 'Londýn' : 'New York'}. Co čekáš?</b><p>Nakresli mi to šipkami do grafu, nebo mi to napiš. Přečtu si to, řeknu ti, jak tomu rozumím, a zeptám se.</p></>}
             <div className="note-quick">{!mentor.thinking && <button type="button" onClick={mentor.readPlan}>{spoken ? 'Přečíst kresby znovu' : 'Přečti moje kresby'}</button>}<button type="button" onClick={() => setEditing(session!.start)}>Vyplnit ručně</button><button type="button" onClick={() => mentor.prepare('neutral', [], true)}>Dnes přeskočit</button></div>
           </div>}
-          {mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">Koukám na graf…</p>}
+          {mentor.partial ? <div className="mentor-step"><p>{mentor.partial}</p>{mentor.counting && <p className="mentor-dim" role="status">Počítám to na datech…</p>}</div>
+            : mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">{mentor.counting ? 'Počítám to na datech…' : 'Koukám na graf…'}</p>}
         </div>
       )}
       <footer>
+        {mentor.archiveError && <p role="alert" className="mentor-alert">Paměť v účtu teď není dostupná. Rozhovor zůstává v prohlížeči a doplní se, až to půjde.</p>}
         {mentor.saveError && <p role="alert" className="mentor-alert">Deník kroků se nepodařilo uložit. Zkontroluj místo v prohlížeči.</p>}
         <div className="mentor-row">
           <label><input type="checkbox" checked={mayPause} onChange={event => setMentorPause(event.target.checked)} /> Smí zastavit replay</label>
@@ -109,7 +112,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             : <button type="button" onClick={() => setNewMentor(false)}>Původní Astra</button>}
         </div>
         {mentor.chatError && <p role="alert" className="mentor-alert">{mentor.chatError}</p>}
-        {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ChatGPT přes svůj Mac.'}</p>
+        {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ho přes svůj Mac.'}</p>
           {mentor.linkUrl ? <a className="ink-chip" href={mentor.linkUrl} target="_blank" rel="opener"><Laptop className="size-3.5" />Otevřít okno Astry</a> : <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button>}</div>}
         {mentor.linked && (!preparing || talking) && !memory && <div className="note-quick mentor-look"><button type="button" disabled={!!mentor.thinking && mentor.thinking !== 'market'} onClick={mentor.look}>Co vidíš ty?</button>{mentor.canReview && <button type="button" disabled={!!mentor.thinking && mentor.thinking !== 'market'} onClick={mentor.reviewWindow}>Projdi moje obchody</button>}</div>}
         <div className="note-input">
@@ -120,6 +123,17 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
       </footer>
     </section>
   );
+}
+
+const VAULT_TEXT = { none: 'Zápis za chvíli začne.', ask: 'Prohlížeč chce zápis znovu povolit.', writing: 'Zapisuju…', saved: 'Poznámky jsou aktuální.', error: 'Zápis se nepovedl. V účtu je všechno uložené, zkusím to znovu po další zprávě.' };
+/** Poznámky do složky v počítači, kterou čte Obsidian. */
+function Vault({ vault }: { vault: MentorApi['vault'] }) {
+  return <div className="mentor-vault"><h4>Poznámky pro Obsidian</h4>
+    {!vault.supported ? <p className="mentor-dim">Zápis do složky jde jen v Chromu nebo Edgi na počítači.</p>
+      : !vault.name ? <p className="mentor-dim">Vyber složku a já do ní budu psát všechno, co spolu řešíme.</p>
+      : <p className={vault.state === 'error' ? 'mentor-alert' : 'mentor-dim'} role="status">Složka {vault.name}. {VAULT_TEXT[vault.state]}</p>}
+    {vault.supported && <div className="note-quick">{vault.name && vault.state === 'ask' && <button type="button" onClick={() => void vault.allow()}>Povolit zápis</button>}<button type="button" onClick={() => void vault.choose()}>{vault.name ? 'Změnit složku' : 'Vybrat složku'}</button></div>}
+  </div>;
 }
 
 /** Seděl mentorův pohled? Oprava jde rovnou do rozhovoru. */
