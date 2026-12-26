@@ -11,9 +11,11 @@ import { TREND_BREAKS, entryGap, swingBehind, trendReady, mentorDone, mentorSetu
 export interface GhostBar { slot: number; open: number; close: number; high: number; low: number; label?: string; below?: boolean }
 /** Kresba mentora. `step` = pořadí v příběhu, kreslí se postupně. */
 export interface InkMark {
-  id: string; kind: 'zone' | 'candle' | 'line' | 'break' | 'gap' | 'ghost';
+  id: string; kind: 'zone' | 'candle' | 'line' | 'break' | 'gap' | 'ghost' | 'trade';
   from: number; to: number; top: number; bottom: number;
   label?: string; step?: number; ghosts?: GhostBar[]; up?: boolean;
+  /** Navržený obchod, který ještě nikdo nezadal. */
+  trade?: { entry: number; stop: number; target?: number };
   /** FVG ve scénáři, `slot` jako u svíček. */
   ghostGap?: { slot: number; top: number; bottom: number };
   /** Zlom struktury ve scénáři: swing a svíčka, která ho prorazí. */

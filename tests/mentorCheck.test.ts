@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { generateDay } from '../mockups/replay-glass/data';
-import { alikeText, alikeTrades, checkEntryIdea, pastTrades, type PastTrade, type Probe } from '../services/mentorCheck';
+import { alikeText, alikeTrades, checkEntryIdea, pastTrades, type PastTrade, type Probe, seenBars } from '../services/mentorCheck';
 import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
 import { gapOrder, orderWaits, readOrder } from '../services/mentorOrder';
 import type { MentorSource } from '../services/mentorTraining';
@@ -65,5 +65,15 @@ describe('kontrola vstupu a připravený příkaz', () => {
     expect(orderWaits(offer, 60, [bar(60, 90), bar(120, 96)], 120)).toBe(true);
     expect(orderWaits(offer, 60, [bar(120, 95)], 120)).toBe(false);
     expect(orderWaits(offer, 60, [bar(180, 90)], 120)).toBe(true);
+  });
+});
+
+describe('obrázek starého obchodu', () => {
+  const bars = Array.from({ length: 30 }, (_, i) => ({ time: i * 60 }));
+  it('neukáže svíčky, které jsou v replayi teprve před kurzorem', () => {
+    expect(seenBars(bars, { time: 300 }, 600).map(b => b.time)).toEqual(bars.slice(0, 10).map(b => b.time));
+  });
+  it('obchod z jiného období ukáže celý', () => {
+    expect(seenBars(bars, { time: 90 * 86400 }, 600)).toHaveLength(30);
   });
 });

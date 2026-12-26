@@ -46,6 +46,10 @@ export const setCallSpot = (next: CallSpot | null): void => {
   if (old === next || (old && next && (Object.keys(next) as (keyof CallSpot)[]).every(key => old[key] === next[key]))) return;
   state.spot = next; notify();
 };
+/** Kolik obrazovky dole zakrývá rozhovor na telefonu. Během tahu se mění v každém snímku, proto jde mimo React. */
+const sheet = { cover: 0, watchers: new Set<(cover: number, resting: boolean) => void>() };
+export const setSheetCover = (cover: number, resting: boolean): void => { if (!resting && sheet.cover === cover) return; sheet.cover = cover; sheet.watchers.forEach(tell => tell(cover, resting)); };
+export const watchSheetCover = (tell: (cover: number, resting: boolean) => void): (() => void) => { sheet.watchers.add(tell); tell(sheet.cover, true); return () => { sheet.watchers.delete(tell); }; };
 /** Kreslíš zrovna do grafu? Mentor si pak vezme tužku taky. */
 export const setMentorDrawing = (next: boolean): void => { if (state.drawing === next) return; state.drawing = next; notify(); };
 export const useMentorDrawing = (): boolean => useSyncExternalStore(subscribe, () => state.drawing, () => false);

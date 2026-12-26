@@ -45,6 +45,10 @@ export interface Alike { n: number; won: number; r: number; /** Podle čeho jsou
 export const SMALL = 20;
 const ENOUGH = 5;
 
+/** Svíčky do obrázku starého obchodu. Co je v replayi teprve před kurzorem, obrázek neprozradí. */
+export const seenBars = <T extends { time: number }>(bars: readonly T[], trade: Pick<PastTrade, 'time'>, cursor: number): T[] =>
+  trade.time > cursor + MONTH ? [...bars] : bars.filter(bar => bar.time + 60 <= cursor);
+
 export function alikeTrades(trades: readonly PastTrade[], entries: readonly MeasuredEntry[], probe: Pick<Probe, 'side'>, measure: Pick<MeasuredEntry['measure'], 'window' | 'fvg'>, cursor: number): Alike {
   const open = trades.filter(trade => known(trade, cursor) && trade.side === probe.side);
   const fvg = new Map(entries.map(entry => [entry.id, entry.measure.fvg]));
@@ -131,3 +135,8 @@ export function checkEntryIdea(input: CheckInput): EntryCheck {
           : con.length ? `Sedí to. Nejspíš to zkazí, že ${con[0]}.` : 'Sedí to na tvůj model, za mě v pořádku.';
   return { verdict, note, rr: measure.rr, rows, advice, fix, pro, con, alike: alikeTrades(trades, entries, probe, measure, now) };
 }
+
+export const VERDICT = { good: 'Dobrý obchod', weak: 'Slabší obchod', bad: 'Špatný obchod' } as const;
+/** Kontrola vstupu jednou větou tam, kde na celý box není místo. */
+export const checkLine = ({ result }: { result: Pick<EntryCheck, 'verdict' | 'advice' | 'alike'> }): string =>
+  `${VERDICT[result.verdict]}${result.alike.n ? `, ${result.alike.won} z ${result.alike.n} v zisku` : ''}. ${result.advice}`;

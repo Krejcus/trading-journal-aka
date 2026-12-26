@@ -82,6 +82,24 @@ ne úkoly.
 
 ## Deník
 
+### 27. 12. 2026 (noc) — Mentor na telefonu (Claude)
+
+- Nový mentor jde i pod 1024 px (dřív tam zůstávala původní Astra). Rozhovor leží dole, jde za prstem (úchyt, hlava, tah v rozhovoru od horního kraje)
+  a sbalí se do hlavy jako kapka tekutého skla. Výpočty `services/mentorSheet.ts`, tah `components/MentorSheet.tsx`, kreslení `components/mentorGlass.ts`.
+- Sklo je vlastní efekt mimo knihovnu liquid-glass, čte plátna grafu a kreslí jen během pohybu. Bez WebGL2 se hýbe plná karta, s omezeným pohybem skočí rovnou.
+- Otevřený rozhovor posune svíčky i kresby nad sebe (spodní okraj cenové osy) a přehrávač vyjede nad něj; po sbalení se vše vrátí.
+- Box u pozice je na telefonu v rozhovoru, v Objednávce a v bublině je jeho věta. Objednávka a rozhovor se vzájemně zavírají.
+- Opravy podle kontroly kódu: miniatura starého obchodu neukazuje svíčky za kurzorem, hladina má `since` (od kdy platí), prohlídka skončí při posunu kurzoru,
+  pozice nad jiným trhem se neposuzuje, nabídka příkazu nevyprší kvůli ještě neukázané části minuty, Esc zavře rozhovor i z psacího pole.
+- Ověřeno v emulaci iPhonu 13 (dotyk, tmavý, světlý, omezený pohyb). Na skutečném iPhonu a s jeho klávesnicí zatím ne.
+
+### 26. 12. 2026 (noc) — Mentor: viditelná analýza se třemi kurzory (Claude)
+
+- „Jak to vidíš od rána?“ nebo „Co vidíš ty?“ spustí prohlídku (`services/mentorTour.ts`, `components/MentorTour.tsx`): graf se oddálí, tři kurzory
+  kreslí najednou strukturu, levely a deviace s FVG, ke každému kroku přibude věta. Kresby i věty počítá kód jen ze svíček do kurzoru.
+- Model se ptá hned na začátku, jeho názor se ale ukáže až po prohlídce a závěr nepřekreslí. Bez připojeného Macu funguje prohlídka i závěr stejně.
+- FVG do 15 minut po zlomu bere prohlídka stejně jako hlídání, jinak by si obě části protiřečily.
+
 ### 26. 12. 2026 (noc) — Mentor: hlídání na větu a kontrola vstupu (Claude)
 
 - Filip kartou schválil noční stavbu mentora s nasazením na live. Vše je jen v replayi, LIVE a kopírky se to netýká.

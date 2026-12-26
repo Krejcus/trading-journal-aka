@@ -28,6 +28,8 @@ export interface MentorLevel {
   price: number;
   /** Jen vlastní hladina: odkud ji cena sebere. U ostatních to říká `key`. */
   side?: MentorSide;
+  /** Od kdy hladina platí. Dřívější cena ji sebrat nemohla. */
+  since?: number;
   /** Filip ho označil v přípravě session. */
   mine?: { id: string; why: string };
 }
@@ -434,7 +436,9 @@ export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: 
   const levels: MentorLevel[] = [];
   for (const l of [...londonLevels, ...asiaLevels, ...dayLevels, ...own,
     ...(current ? [level('day-high', 'dHigh', current.high), level('day-low', 'dLow', current.low)] : [])]) {
-    if (!levels.some(known => Math.abs(known.price - l.price) < 1)) levels.push(l);
+    if (levels.some(known => Math.abs(known.price - l.price) < 1)) continue;
+    const marked = l.side && watch.find(w => w.id === l.mine?.id);
+    levels.push({ ...l, since: marked ? marked.since + MINUTE : l.key.startsWith('london') ? windows.london.end : l.key.startsWith('asia') ? asia.end : asia.start });
   }
   const live = setups.filter(s => !s.broken && last.time < windows[s.window].end + AFTER_WINDOW && (!window || s.window === window));
   const focus = live.reduce<MentorSetup | null>((best, s) => (!best || s.sweep.time > best.sweep.time

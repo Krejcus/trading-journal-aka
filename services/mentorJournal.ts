@@ -1,6 +1,7 @@
 import type { OrderOffer } from './mentorOrder';
 import { get, update } from 'idb-keyval';
 import type { MentorHunt } from './mentorHunt';
+import type { MentorTour } from './mentorTour';
 import type { MentorAnswer, MentorEvent, MentorNote } from './mentorTalk';
 import type { BacktestOrderEvent } from './backtestTypes';
 import type { Sketch } from './replaySketches';
@@ -21,6 +22,8 @@ export type MentorStep = { id: string; time: number; at: number; /** Co bylo na 
   | { kind: 'market'; tag: string; text: string; story?: MentorEvent['story']; order?: OrderOffer; weigh?: MentorEvent['weigh'] }
   /** Začátek hlídání na větu. Stav karty se počítá ze svíček. */
   | { kind: 'hunt'; hunt: MentorHunt }
+  /** Viditelná analýza: věty kroků i to, co se k nim kreslí. */
+  | { kind: 'tour'; tour: MentorTour }
   | { kind: 'note'; note: MentorNote }
   /** Odpověď na kartu. `answer` je záznam v paměti mentora. */
   | { kind: 'reply'; note: string; text: string; answer: string }
