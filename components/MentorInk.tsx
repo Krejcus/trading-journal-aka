@@ -10,6 +10,7 @@ import { onChartHome } from '../services/chartContextMenu';
 import { setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
 import { mentorR, type InkMark } from '../services/mentorTalk';
 import { MentorCheck } from './MentorCheck';
+import { TourInk } from './MentorTour';
 import './mentor.css';
 
 /**
@@ -110,6 +111,22 @@ const glide = (scale: ReturnType<ReturnType<ChartViewApi['controller']['getChart
   return () => { window.cancelAnimationFrame(frame); return done; };
 };
 
+/** Plynule přejde na jiný výřez grafu. Vrací zastavení. */
+const zoom = (scale: ReturnType<ReturnType<ChartViewApi['controller']['getChart']>['timeScale']>, to: { from: number; to: number }, still: boolean) => {
+  let frame = 0, first = 0;
+  const from = scale.getVisibleLogicalRange();
+  const step = (now: number) => {
+    first ||= now;
+    const part = still || !from ? 1 : Math.min(1, (now - first) / 700), k = part < 0.5 ? 4 * part ** 3 : 1 - (-2 * part + 2) ** 3 / 2;
+    try { scale.setVisibleLogicalRange({ from: (from?.from ?? to.from) * (1 - k) + to.from * k, to: (from?.to ?? to.to) * (1 - k) + to.to * k }); } catch { return; /* panel už neexistuje */ }
+    if (part < 1) frame = window.requestAnimationFrame(step);
+  };
+  frame = window.requestAnimationFrame(step);
+  return () => window.cancelAnimationFrame(frame);
+};
+/** Prohlídka, ze které si Filip ukazuje jednu větu. */
+const focused = (mentor: MentorApi) => { const step = mentor.steps.find(item => item.id === mentor.tourFocus?.id); return step?.kind === 'tour' ? { id: step.id, tour: step.tour } : null; };
+
 /** `left`, `top`: kolik px z okraje grafu zakrývají plovoucí lišty (karta se posune, kresby ne). */
 export function MentorInk({ api, frame, mentor, dark, left, top }: {
   api: ChartViewApi; frame: MarketTimeframe; mentor: MentorApi; dark: boolean; left: number; top: number;
@@ -154,7 +171,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       paneViews: () => views,
       // Scénář a vzdálený TP musí být v obraze. Platí jen při automatickém měřítku.
       autoscaleInfo: () => {
-        const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap' || (m.kind === 'line' && m.id.startsWith('ai')));
+        const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap' || m.kind === 'trade' || (m.kind === 'line' && m.id.startsWith('ai')));
         return wide.length ? { priceRange: { minValue: Math.min(...wide.map(m => m.bottom)), maxValue: Math.max(...wide.map(m => m.top)) }, margins: { above: latest.current.top + 50, below: 30 } } : null;
       },
     };
@@ -229,9 +246,36 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při otevření a zavření rozhovoru
   }, [api, edge === null]);
+  // Prohlídka: graf se oddálí na celé ráno a po ní se vrátí, kde byl. Když Filip grafem pohne sám, má přednost.
+  const landing = useRef(false);
+  const toured = mentor.tour ?? (mentor.tourFocus && focused(mentor)), running = mentor.tour;
+  useEffect(() => {
+    if (!running || !wide) return;
+    const chart = api.controller.getChart(), scale = chart.timeScale(), element = chart.chartElement(), bars = api.controller.getBars(), before = scale.getVisibleLogicalRange();
+    if (!before) return;
+    const first = Math.max(0, bars.findIndex(bar => bar.ts / 1000 >= running.tour.from)), last = bars.length - 1, room = 1 - covered.current / Math.max(1, scale.width()), span = (last - first + 6) / Math.max(0.3, room);
+    let stop = zoom(scale, { from: first - 3, to: first - 3 + span }, !!still), mine = true;
+    const taken = () => { mine = false; stop(); };
+    element.addEventListener('wheel', taken, { passive: true });
+    element.addEventListener('pointerdown', taken);
+    return () => {
+      element.removeEventListener('wheel', taken); element.removeEventListener('pointerdown', taken);
+      stop();
+      if (!mine) return;
+      // Závěr má vlastní kresbu: graf se přiblíží rovnou k ní, vedle rozhovoru, ne pod něj.
+      const story = running.tour.end.story, end = api.controller.getBars().length - 1;
+      if (!story) { zoom(scale, before, !!still); return; }
+      const start = Math.min(end - 45, api.controller.getBars().findIndex(bar => bar.ts / 1000 >= story.from) - 4);
+      landing.current = true;
+      zoom(scale, { from: start, to: start + (end - start + 20) / Math.max(0.3, room) }, !!still);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- jen na začátku a na konci prohlídky
+  }, [api, running?.start, wide]);
   // Nový příběh: když některá kresba není vidět, graf se na ni posune.
   useEffect(() => {
-    if (!shown || !shown.marks.length || !wide) return;
+    const landed = landing.current;
+    landing.current = false;
+    if (!shown || !shown.marks.length || !wide || landed) return;
     const chart = api.controller.getChart(), bars = api.controller.getBars(), scale = chart.timeScale(), width = scale.width() - covered.current;
     const project = projector(api, frame);
     const seen = shown.marks.filter(m => m.kind !== 'line').flatMap(m => [project(m.from, m.top), project(m.to, m.bottom)]);
@@ -322,6 +366,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
               {at <= count && <div className="ink-name">Astra</div>}
             </Pen>
           )}
+          {toured && W > 0 && <TourInk key={`${toured.id}|${mentor.tour?.start ?? ''}`} tour={toured.tour} start={mentor.tour?.start ?? null} only={mentor.tour ? null : mentor.tourFocus?.step ?? null} project={projector(api, frame)} W={W} H={H} left={left} room={W - covered.current} still={!!still} />}
           {checked && !compact && W > 0 && <div ref={checkBox} className="absolute" style={{ left: checkAt?.x ?? 0, top: checkAt?.y ?? 0, visibility: checkAt ? undefined : 'hidden' }}><MentorCheck mentor={mentor} /></div>}
           <AnimatePresence>
             {mentor.why && !note && (
@@ -467,6 +512,16 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         const p = m.label ? spot(m.label, [{ x: (a.x + b.x) / 2, y: a.y - 7, anchor: 'middle' }, { x: (a.x + b.x) / 2, y: a.y + 19, anchor: 'middle' }, { x: a.x - 8, y: a.y + 5, anchor: 'end' }, { x: a.x, y: a.y - 7, anchor: 'end' }, { x: b.x + 14, y: a.y - 9, anchor: 'start' }]) : null;
         drawn.push(<g key={key}><Stroke d={line(a, b)} dim={dim} w={1.8} />{p && <Word {...p} delay={0.35} dim={dim}>{m.label!}</Word>}</g>);
         if (m.step === Math.min(at, count) || !m.step) pen = { x: b.x + 4, y: b.y + 5 };
+      } else if (m.kind === 'trade' && m.trade) {
+        const y = (price: number) => project(m.from, price)?.y ?? 0, { entry, stop, target } = m.trade, x = a.x + 10, w = Math.max(70, Math.min(150, room - x - 74)), e = y(entry), s = y(stop), t = target === undefined ? null : y(target);
+        const words = [...(t === null ? [] : [{ s: `TP ${mentorR(Math.abs(target! - entry) / Math.abs(entry - stop))}`, y: t }]), { s: 'vstup', y: e }, { s: 'SL', y: s }];
+        drawn.push(<motion.g key={key} initial={still ? false : { opacity: 0 }} animate={{ opacity: dim ? 0.25 : 1 }} transition={{ delay: still ? 0 : 0.5, duration: 0.3 }}>
+          {t !== null && <rect x={x} y={Math.min(e, t)} width={w} height={Math.abs(t - e)} fill="var(--good)" opacity={0.12} rx={3} />}
+          <rect x={x} y={Math.min(e, s)} width={w} height={Math.abs(s - e)} fill="var(--bad)" opacity={0.12} rx={3} />
+          {([[t, 'var(--good)'], [e, 'var(--ink)'], [s, 'var(--bad)']] as const).map(([at, color]) => at !== null && <path key={color} d={`M${f(x)} ${f(at)}H${f(x + w)}`} stroke={color} strokeWidth={1.4} strokeDasharray="5 4" />)}
+          {words.map((word, i) => <text key={word.s} x={x + w + 6} y={word.y + (i && Math.abs(word.y - words[i - 1].y) < 16 ? word.y > words[i - 1].y ? 14 : -6 : 5)} className="ink-word">{word.s}</text>)}
+        </motion.g>);
+        taken.push({ x, y: Math.min(e, s, t ?? e), w: w + 70, h: Math.abs(s - (t ?? e)) });
       } else if (m.kind === 'gap') {
         // Oboustranná šipka mezi dvěma cenami (třeba nejbližší úroveň a TP).
         const up = { x: a.x, y: Math.min(a.y, b.y) + 3 }, dn = { x: a.x, y: Math.max(a.y, b.y) - 3 };

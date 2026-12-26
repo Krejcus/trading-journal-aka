@@ -10,6 +10,7 @@ import type { PlanOffer } from '../services/mentorPlan';
 import { NoteMessage, openQuestion } from './MentorNote';
 import { MentorOrder } from './MentorOrder';
 import { HuntCard, Weigh } from './MentorHunt';
+import { TourList } from './MentorTour';
 import { MentorPrep } from './MentorPrep';
 import { MAX_MESSAGE, MAX_RULE, type RuleProposal } from '../services/mentorChat';
 import { MIN_ENTRIES, checkText, ruleFit, type MeasuredEntry, type RuleCheck } from '../services/mentorLearning';
@@ -37,7 +38,7 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
   const talking = preparing && mentor.linked && editing !== session!.start;
   const [draftPlan, setDraftPlan] = useState<PlanOffer | undefined>();
   const count = steps.length;
-  useEffect(() => { if (!memory && open) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking, open]);
+  useEffect(() => { if (!memory && open) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking, mentor.tour?.said, open]);
   // Nová odpověď se dopíše po písmenech, starší se ukážou rovnou celé.
   const shown = useRef(''), newest = steps.findLast(step => step.kind === 'astra');
   const fresh = useMemo(() => !!newest && Date.now() - newest.at < FRESH_MS, [newest?.id]);
@@ -132,7 +133,8 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
             <b>Začíná {session!.window === 'london' ? 'Londýn' : 'New York'}. Co čekáš?</b><p>Nakresli mi to šipkami do grafu, nebo mi to napiš. Přečtu si to, řeknu ti, jak tomu rozumím, a zeptám se.</p>
             <div className="note-quick">{!mentor.thinking && <button type="button" onClick={mentor.readPlan}>Přečti moje kresby</button>}<button type="button" onClick={() => mentor.prepare('neutral', [], true)}>Dnes přeskočit</button></div>
           </div>}
-          {mentor.partial ? <div className="mentor-step"><TypedText className="mentor-say" text={toEmoji(mentor.partial)} shown={shown} onGrow={follow} />{mentor.counting && <p className="mentor-dim" role="status">Počítám to na datech…</p>}</div>
+          {/* Během prohlídky mluví kurzory, názor modelu přijde až po nich. */}
+          {mentor.tour ? null : mentor.partial ? <div className="mentor-step"><TypedText className="mentor-say" text={toEmoji(mentor.partial)} shown={shown} onGrow={follow} />{mentor.counting && <p className="mentor-dim" role="status">Počítám to na datech…</p>}</div>
             : mentor.thinking && mentor.thinking !== 'market' && <div className="mentor-step mentor-dots" role="status" data-new><i /><i /><i /><span className={mentor.counting ? 'mentor-dim' : 'sr-only'}>{mentor.counting ? 'Počítám to na datech' : 'Koukám na graf'}</span></div>}
         </div>
       )}
@@ -143,7 +145,7 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
         {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ho přes svůj Mac.'}</p>
           {mentor.linkUrl ? <a className="ink-chip" href={mentor.linkUrl} target="_blank" rel="opener"><Laptop className="size-3.5" />Otevřít okno Astry</a> : <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button>}</div>}
         {!memory && (asking || mentor.shown) && <div className="note-quick mentor-look">
-          {asking && <button type="button" disabled={busy} onClick={mentor.look}>Co vidíš ty?</button>}
+          {asking && <button type="button" disabled={busy || !!mentor.tour} onClick={mentor.look}>Co vidíš ty?</button>}
           {asking && spoken && <button type="button" disabled={busy} onClick={mentor.readPlan}>Přečti kresby</button>}
           {asking && !spoken && mentor.canReview && <button type="button" disabled={busy} onClick={mentor.reviewWindow}>Projdi obchody</button>}
           {mentor.shown && <button type="button" className="note-icon mentor-hide" aria-label="Skrýt kresby" title="Skrýt kresby" onClick={mentor.closeNote}><EyeOff className="size-4" /></button>}
@@ -238,6 +240,7 @@ function Step({ step, mentor, time, typing }: { step: MentorStep; mentor: Mentor
   const row = (tag: string, body: React.ReactNode) => <div className="mentor-step" data-new={pop}>{tag ? <div className="mentor-row"><span>{tag}</span><time>{time}</time></div> : <time className="say-time">{time}</time>}{body}</div>;
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.weigh && <Weigh weigh={step.weigh} />}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
+    case 'tour': return row('Procházím graf', <TourList mentor={mentor} id={step.id} tour={step.tour} />);
     case 'hunt': return row('', <HuntCard mentor={mentor} hunt={step.hunt} />);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <NoteMessage mentor={mentor} note={step.note} />);
     case 'astra': if (typing) return row(step.review ? 'Rozbor session' : '', <TypedText className="mentor-say" text={toEmoji(step.text)} {...typing} />);

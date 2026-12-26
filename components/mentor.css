@@ -223,3 +223,24 @@
 .check-minis { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
 .check-mini { display: block; min-width: 0; padding: 4px 6px; border-radius: 11px; text-align: left; background: var(--card-fill); } .check-mini:hover { box-shadow: inset 0 0 0 1px var(--card-line); }
 .check-mini svg, .check-empty { display: grid; place-items: center; width: 100%; font-size: 12px; color: var(--card-dim); } .check-mini small { color: var(--card-dim); font-size: 12px; } .check-mini b { font-size: 13px; }
+
+/* Viditelná analýza: tři kurzory, každý má svou barvu v grafu i u věty v rozhovoru. */
+.mentor-ink [data-lane="structure"] { color: #2748b8; }
+.mentor-ink [data-lane="levels"] { color: #0b7566; }
+.mentor-ink [data-lane="bands"] { color: #b9470f; }
+.mentor-ink[data-dark] [data-lane="structure"] { color: #ffe6bd; }
+.mentor-ink[data-dark] [data-lane="levels"] { color: #57d9bd; }
+.mentor-ink[data-dark] [data-lane="bands"] { color: #ff9a6e; }
+.mentor-tour .ink-word { fill: currentColor; }
+.tour-cursor { position: absolute; left: -2px; top: -1.5px; transition: opacity .3s; will-change: transform; }
+.tour-cursor > b { position: absolute; left: 17px; top: 17px; padding: 3px 9px; border-radius: 9px; background: currentColor; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.tour-cursor > b > span { color: var(--ink-on); }
+.tour-cursor > b[data-left] { left: auto; right: 10px; }
+.tour-list { display: grid; gap: 2px; }
+.tour-list > button[data-lane] { display: grid; grid-template-columns: 8px 1fr; gap: 9px; align-items: baseline; padding: 4px 6px; margin: 0 -6px; border-radius: 9px; text-align: left; }
+.tour-list > button[data-lane] > i { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.tour-list > button[data-lane] > span { color: var(--card-ink); }
+.tour-list > button[data-lane]:is(:hover, [aria-pressed="true"]):not(:disabled) { background: var(--card-fill); }
+.tour-list > button[data-new] { animation: tour-say .28s ease-out both; }
+@keyframes tour-say { from { opacity: 0; transform: translateY(5px); } }
+@media (prefers-reduced-motion: reduce) { .tour-list > button[data-new] { animation: none; } }

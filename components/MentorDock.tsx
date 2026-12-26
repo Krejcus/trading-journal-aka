@@ -112,7 +112,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
     const timer = window.setTimeout(() => setPencil(false), 1_200);
     return () => window.clearTimeout(timer);
   }, [drawing]);
-  const pose: MentorPose = thinking && !talking ? 'think' : pencil && !talking ? 'draw' : face ?? (talking ? 'talk' : 'calm');
+  const pose: MentorPose = mentor.tour ? 'draw' : thinking && !talking ? 'think' : pencil && !talking ? 'draw' : face ?? (talking ? 'talk' : 'calm');
   return (
     <div className="mentor-ink mentor-dock" data-dark={dark || undefined} data-open={open || undefined}>
       <div ref={chat} className="mentor-window" inert={!open} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
