@@ -47,7 +47,7 @@ import { Info, Loader2, PanelRightClose, PanelRightOpen, X } from 'lucide-react'
 import type { Trade } from '../types';
 import AlphaTradeChartWorkspace, { type BacktestChartSessionBridge, type MarketRoot } from './AlphaTradeChartWorkspace';
 import type { OrderOffer } from '../services/mentorOrder';
-import type { Probe } from '../services/mentorCheck';
+import { checkLine, type Probe } from '../services/mentorCheck';
 import BacktestOrderTicket, { type BacktestTicketSubmitResult } from './BacktestOrderTicket';
 import LiveTradeToasts from './LiveTradeToasts';
 import { formatUsd } from './LiveOrderTicket';
@@ -1371,7 +1371,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const docked = glassReady && fullLook && wideLook && !scratch;
   const [sideHost, setSideHost] = useState<HTMLDivElement | null>(null);
   // Nový mentor (přepínač v menu Workspace): vlastní vrstva v grafu a kapka s rozhovorem místo původní Astry a její záložky.
-  const newMentor = useNewMentor() && docked;
+  const newMentor = useNewMentor() && glassReady && fullLook && !scratch, mentorSheet = newMentor && !docked;
   newMentorRef.current = newMentor;
   const [mentorHost, setMentorHost] = useState<HTMLDivElement | null>(null);
   const sideOpen: Record<ReplaySideTab, boolean> = { astra: mentorOpen && !newMentor, trades: notesUi.journal, plan: notesUi.plan, session: sessionInfoOpen, trade: ticketOpen };
@@ -1391,14 +1391,22 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     const open = (Object.keys(sideOpen) as ReplaySideTab[]).filter(tab => sideOpen[tab]);
     if (open.length > 1) showSide(open.find(tab => !before[tab]) ?? open[0]);
   });
+  // Na telefonu se vedle grafu vejde jen jedno: Objednávka, nebo rozhovor s mentorem.
+  const sheetBefore = useRef({ ticketOpen, mentorOpen });
+  useLayoutEffect(() => {
+    const before = sheetBefore.current;
+    sheetBefore.current = { ticketOpen, mentorOpen };
+    if (!mentorSheet || !ticketOpen || !mentorOpen) return;
+    if (before.ticketOpen) setTicketOpenState(false); else setMentorOpen(false);
+  }, [mentorSheet, ticketOpen, mentorOpen]);
   const pauseReplay = useRef<(() => void) | null>(null);
   const [mentorPrompt, setMentorPrompt] = useState<{ id: string; text: string } | null>(null);
   // Nabídka Objednávky, kterou Filip teprve skládá. Mentor ji posoudí dřív, než ji zadá.
   const mentorIdea = useMemo((): Probe | null => {
-    if (!newMentor || !draft || !quote || !ticketOpen) return null;
+    if (!newMentor || !draft || !quote || !(ticketOpen || mentorSheet && mentorOpen)) return null;
     const market = draft.type === 'market';
     return { side: draft.side === 'buy' ? 'long' : 'short', entry: market ? (draft.side === 'buy' ? quote.ask : quote.bid) : draft.price, stop: draft.stopLoss ?? undefined, target: draft.takeProfit ?? undefined, limit: draft.type === 'limit', from: 'draft' };
-  }, [draft, newMentor, quote, ticketOpen]);
+  }, [draft, newMentor, quote, ticketOpen, mentorSheet, mentorOpen]);
   const mentor = useMentor({ enabled: newMentor, chart: mentorChart, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: setMentorPrompt, onOrder: draftMentorOrder, idea: mentorIdea });
   mentorStep.current = newMentor ? mentor.onStep : null;
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
@@ -1549,15 +1557,19 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         {sideTab === 'trade' && ticketPanel(true)}
         {sideTab === 'session' && <ReplaySessionCard closed={run.runtimeState.closedTrades} balance={run.runtimeState.balance}>{sessionInfo}</ReplaySessionCard>}
       </ReplaySideDock>
-    </>) : (
+    </>) : (<>
+      {newMentor && <div ref={setMentorHost} className="mentor-dock-host" data-sheet="" data-snapshot-hide="" />}
       <div className={`live-chart-ticket-dock ${ticketOpen ? 'is-open' : ''}`} inert={!ticketOpen} aria-hidden={!ticketOpen || undefined}>
         <ReplayFold place="order" open={ticketOpen}>
         <aside data-bt-ticket="" className="live-chart-ticket h-full w-[304px]">
-          {ticketPanel(false)}
+          {mentorSheet ? <div className="flex h-full flex-col">
+            <div className="min-h-0 flex-1">{ticketPanel(false)}</div>
+            {mentor.checked && <button type="button" className="mentor-ink ticket-check" data-dark={isDark || undefined} data-verdict={mentor.checked.result.verdict} onClick={() => setMentorOpen(true)}>{checkLine(mentor.checked)}</button>}
+          </div> : ticketPanel(false)}
         </aside>
         </ReplayFold>
       </div>
-    ),
+    </>),
     renderChartOverlay: () => (
       <>
         {lineNotice && <div role="status" className={`pointer-events-none absolute left-1/2 top-11 z-[700] max-w-[440px] -translate-x-1/2 rounded-lg border px-3 py-1.5 text-[11.5px] font-bold shadow-lg ${lineNotice.tone === 'ok'
@@ -1669,7 +1681,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         embedded={Boolean(scratch)}
       />
       {newMentor ? null : astra.surface}
-      {newMentor && mentorHost && createPortal(<React.Suspense fallback={null}><MentorDock mentor={mentor} dark={isDark} open={mentorOpen} onOpen={setMentorOpen} prompt={mentorPrompt} /></React.Suspense>, mentorHost)}
+      {newMentor && mentorHost && createPortal(<React.Suspense fallback={null}><MentorDock mentor={mentor} dark={isDark} open={mentorOpen} onOpen={setMentorOpen} prompt={mentorPrompt} sheet={mentorSheet} busy={ticketOpen} /></React.Suspense>, mentorHost)}
       {!scratch && !newMentor && <ReplayMentor dock={docked ? sideHost : undefined} orderDockOpen={docked ? sideTab !== null : ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
         study={study}
         readCurrent={readMentorRun} interrupt={interruptMentor}

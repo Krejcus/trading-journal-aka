@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Minus, X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import { loadMarketCandles, resolveMarketSymbol, type MarketCandle } from '../services/marketData';
-import { SMALL, type PastTrade } from '../services/mentorCheck';
+import { SMALL, VERDICT, type PastTrade } from '../services/mentorCheck';
 import { mentorR } from '../services/mentorTalk';
 import type { BacktestInstrument } from '../services/backtestTypes';
 
@@ -10,7 +10,6 @@ import type { BacktestInstrument } from '../services/backtestTypes';
  * Box u připravované pozice: sedí na Filipův model, jak dopadly podobné obchody a co by mentor upravil.
  * Nic nezadává. Oprava jen přepíše čísla v Objednávce.
  */
-const VERDICT = { good: 'Dobrý obchod', weak: 'Slabší obchod', bad: 'Špatný obchod' } as const;
 const tenth = (value: number) => Math.round(value * 10) / 10;
 
 export function MentorCheck({ mentor, style, className = '' }: { mentor: MentorApi; style?: React.CSSProperties; className?: string }) {

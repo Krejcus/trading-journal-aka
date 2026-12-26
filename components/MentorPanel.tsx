@@ -8,6 +8,7 @@ import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentor
 import { GUESS_AFTER, OPPOSE_AFTER, type MentorResult } from '../services/mentorTraining';
 import type { PlanOffer } from '../services/mentorPlan';
 import { NoteMessage, openQuestion } from './MentorNote';
+import { MentorCheck } from './MentorCheck';
 import { MentorOrder } from './MentorOrder';
 import { HuntCard, Weigh } from './MentorHunt';
 import { TourList } from './MentorTour';
@@ -23,7 +24,7 @@ const FRESH_MS = 4_000;
 const STEPS = ['Sebrání', 'Návrat', 'Struktura', 'FVG', 'Do FVG'];
 
 /** Panel mentora: jak daleko je setup, co se v replayi stalo a co si mentor pamatuje. */
-export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: boolean; open: boolean }) {
+export function MentorPanel({ mentor, dark, open, check = false }: { mentor: MentorApi; dark: boolean; open: boolean; /** Kontrola vstupu patří do rozhovoru, protože v grafu na ni není místo. */ check?: boolean }) {
   const [draft, setDraft] = useState('');
   const [memory, setMemory] = useState(false);
   const [options, setOptions] = useState(false);
@@ -38,14 +39,18 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
   const talking = preparing && mentor.linked && editing !== session!.start;
   const [draftPlan, setDraftPlan] = useState<PlanOffer | undefined>();
   const count = steps.length;
-  useEffect(() => { if (!memory && open) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [count, memory, mentor.thinking, mentor.tour?.said, open]);
+  // Kontrola vstupu stojí pod zprávami: nová zpráva ukáže svůj konec, nová kontrola svůj začátek.
+  const toEnd = () => { const box = log.current, card = box?.querySelector<HTMLElement>('.in-chat'); box?.scrollTo({ top: card ? card.offsetTop - box.offsetTop - box.clientHeight : box.scrollHeight }); };
+  useEffect(() => { if (!memory && open) toEnd(); }, [count, memory, mentor.thinking, mentor.tour?.said, open]);
+  const checkKey = check ? mentor.checked?.key : undefined;
+  useEffect(() => { const box = log.current, card = box?.querySelector<HTMLElement>('.in-chat'); if (open && box && card) box.scrollTo({ top: card.offsetTop - box.offsetTop - 10 }); }, [checkKey, open]);
   // Nová odpověď se dopíše po písmenech, starší se ukážou rovnou celé.
   const shown = useRef(''), newest = steps.findLast(step => step.kind === 'astra');
   const fresh = useMemo(() => !!newest && Date.now() - newest.at < FRESH_MS, [newest?.id]);
   const [finished, setFinished] = useState<string | null>(null);
   const typing = fresh && newest!.id !== finished ? newest!.id : null;
-  useEffect(() => { if (finished) log.current?.scrollTo({ top: log.current.scrollHeight }); }, [finished]);
-  const follow = () => { const box = log.current; if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight; };
+  useEffect(() => { if (finished) toEnd(); }, [finished]);
+  const follow = () => { const box = log.current; if (box && !box.querySelector('.in-chat') && box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight; };
   const spoken = talking && steps.some(step => step.kind === 'astra' && step.start === session!.start);
   const last = talking ? steps.findLast(step => step.kind === 'astra' && step.start === session!.start) : undefined;
   // Platí jen poslední odpověď. Když v ní plán není, dřívější návrh je stažený.
@@ -136,6 +141,7 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
           {/* Během prohlídky mluví kurzory, názor modelu přijde až po nich. */}
           {mentor.tour ? null : mentor.partial ? <div className="mentor-step"><TypedText className="mentor-say" text={toEmoji(mentor.partial)} shown={shown} onGrow={follow} />{mentor.counting && <p className="mentor-dim" role="status">Počítám to na datech…</p>}</div>
             : mentor.thinking && mentor.thinking !== 'market' && <div className="mentor-step mentor-dots" role="status" data-new><i /><i /><i /><span className={mentor.counting ? 'mentor-dim' : 'sr-only'}>{mentor.counting ? 'Počítám to na datech' : 'Koukám na graf'}</span></div>}
+          {check && <MentorCheck mentor={mentor} className="in-chat" />}
         </div>
       )}
       <footer>

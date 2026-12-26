@@ -9,7 +9,9 @@ import { poseOf, type MentorPose } from '../services/mentorPose';
 import { toEmoji } from '../services/smileys';
 import { CALL_W } from './MentorInk';
 import { MentorFace } from './MentorFace';
+import { checkLine } from '../services/mentorCheck';
 import { MentorPanel } from './MentorPanel';
+import { MentorSheet, dragBy, type SheetDrag } from './MentorSheet';
 import { QuickReplies } from './MentorNote';
 import { MentorOrder } from './MentorOrder';
 import { TypedText } from './TypedText';
@@ -25,11 +27,16 @@ const readMs = (text: string) => Math.min(20_000, 6_000 + text.length * 60);
  * Výraz a gesto má podle toho, co zrovna dělá a píše. Při zavřeném rozhovoru se zpráva odlije vedle něj,
  * a když mluví o místě v grafu, vyletí k němu jiskra a zpráva se ukáže tam.
  */
-export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
+export function MentorDock({ mentor, dark, open, onOpen, prompt, sheet = false, busy = false }: {
   mentor: MentorApi; dark: boolean; open: boolean; onOpen: (open: boolean) => void;
   /** Začalo okno a mentor čeká na přípravu. */
   prompt: { id: string; text: string } | null;
+  /** Telefon: rozhovor leží dole a jde za prstem. */
+  sheet?: boolean;
+  /** Přes graf je otevřená Objednávka, kontrola vstupu je v ní. */
+  busy?: boolean;
 }) {
+  const drag = useRef<SheetDrag>(null);
   const [used, setUsed] = useState(open);
   if (open && !used) setUsed(true);
   const chat = useRef<HTMLDivElement>(null), orb = useRef<HTMLButtonElement>(null);
@@ -85,7 +92,8 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
     return () => { watch.disconnect(); window.clearTimeout(settled); setChatEdge(null); };
   }, [open]);
 
-  useEffect(() => { if (open) chat.current?.querySelector<HTMLTextAreaElement>('[data-say]')?.focus({ preventScroll: true }); }, [open]);
+  // Na telefonu by se s otevřením vysunula klávesnice přes graf.
+  useEffect(() => { if (open && !sheet) chat.current?.querySelector<HTMLTextAreaElement>('[data-say]')?.focus({ preventScroll: true }); }, [open, sheet]);
   const close = () => { onOpen(false); orb.current?.blur(); (document.activeElement as HTMLElement | null)?.blur?.(); };
   // Výraz k poslední zprávě chvíli zůstane i po dopsání, potom se mentor vrátí ke sledování grafu.
   const latest = mentor.steps.reduce<MentorStep | undefined>((best, step) => (step.at > born.current && poseOf(step) && (!best || step.at >= best.at) ? step : best), undefined);
@@ -114,17 +122,18 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   }, [drawing]);
   const pose: MentorPose = mentor.tour ? 'draw' : thinking && !talking ? 'think' : pencil && !talking ? 'draw' : face ?? (talking ? 'talk' : 'calm');
   return (
-    <div className="mentor-ink mentor-dock" data-dark={dark || undefined} data-open={open || undefined}>
-      <div ref={chat} className="mentor-window" inert={!open} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
+    <div className="mentor-ink mentor-dock" data-dark={dark || undefined} data-open={open || undefined} data-sheet={sheet || undefined}>
+      {sheet ? <MentorSheet open={open} onOpen={next => (next ? onOpen(true) : close())} orb={orb} drag={drag}><MentorPanel mentor={mentor} dark={dark} open={open} check /></MentorSheet> : <div ref={chat} className="mentor-window" inert={!open} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
         {used && <MentorPanel mentor={mentor} dark={dark} open={open} />}
-      </div>
+      </div>}
       <AnimatePresence>
-        {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}
+        {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} plain={sheet} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}
           replies={question && <QuickReplies mentor={mentor} note={question} onSent={text => { if (text === RECALL_OTHER) onOpen(true); else setBubble(null); }} /> || order && <MentorOrder brief mentor={mentor} order={order} time={asked!.time} onDone={() => setBubble(null)} />}>
           <TypedText reserve text={bubble.text} shown={shown} onDone={() => setTyping(false)} />
         </Call>}
+        {sheet && !bubble && !open && !busy && mentor.checked && <Call key="check" plain spot={null} onOpen={() => onOpen(true)} onClose={mentor.closeCheck}><p>{checkLine(mentor.checked)}</p></Call>}
       </AnimatePresence>
-      <button ref={orb} type="button" className="mentor-orb" aria-expanded={open} aria-label={open ? 'Zavřít rozhovor s Astrou' : unread ? `Otevřít rozhovor s Astrou, nové zprávy: ${unread}` : 'Otevřít rozhovor s Astrou'} title={open ? 'Zavřít' : 'Astra'} onClick={() => (open ? close() : onOpen(true))}>
+      <button ref={orb} type="button" className="mentor-orb" aria-expanded={open} aria-label={open ? 'Zavřít rozhovor s Astrou' : unread ? `Otevřít rozhovor s Astrou, nové zprávy: ${unread}` : 'Otevřít rozhovor s Astrou'} title={open ? 'Zavřít' : 'Astra'} {...(sheet && dragBy({ take: y => drag.current?.take(y), move: y => drag.current?.move(y), drop: () => drag.current?.drop() }))} onClick={() => { if (drag.current?.moved()) return; if (open) close(); else onOpen(true); }}>
         <span key={`hop${open ? 0 : wave}`} className={wave > 0 && !open ? 'mentor-hop' : undefined}><MentorFace size={84} pose={pose} /></span>
         {unread > 0 && <b className="mentor-unread">{unread > 9 ? '9+' : unread}</b>}
       </button>
@@ -133,10 +142,10 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
 }
 
 /** Zpráva při zavřeném rozhovoru: kapka vedle mentora, nebo štítek přímo u místa v grafu. */
-function Call({ spot, onOpen, onClose, replies, children }: { spot: CallSpot | null; onOpen: () => void; onClose: () => void; replies?: React.ReactNode; children: React.ReactNode }) {
+function Call({ spot, plain = false, onOpen, onClose, replies, children }: { spot: CallSpot | null; /** Bez odlévání od mentora, bublina je jinde. */ plain?: boolean; onOpen: () => void; onClose: () => void; replies?: React.ReactNode; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number; x: number; y: number; H: number } | null>(null);
-  const [pouring, setPouring] = useState(!spot);
+  const [pouring, setPouring] = useState(!spot && !plain);
   useLayoutEffect(() => {
     const at = box.current!, dock = at.closest('.mentor-dock')!.getBoundingClientRect();
     setSize({ w: at.offsetWidth, h: at.offsetHeight, x: dock.left, y: dock.top, H: dock.height });

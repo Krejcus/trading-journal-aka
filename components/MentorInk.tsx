@@ -7,7 +7,7 @@ import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
 import { onChartHome } from '../services/chartContextMenu';
-import { setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
+import { watchSheetCover, setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
 import { mentorR, type InkMark } from '../services/mentorTalk';
 import { MentorCheck } from './MentorCheck';
 import { TourInk } from './MentorTour';
@@ -138,6 +138,8 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   const arrow = useMentorArrow();
   const marks = shown?.marks ?? NONE;
   const latest = useRef({ marks, shown, top });
+  /** Nad rozhovorem na telefonu je málo výšky, okraje měřítka tam musí být menší. */
+  const squeezed = useRef(false);
   latest.current = { marks, shown, top };
   const refresh = useRef<() => void>(() => {}), rescale = useRef<() => void>(() => {});
 
@@ -172,7 +174,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       // Scénář a vzdálený TP musí být v obraze. Platí jen při automatickém měřítku.
       autoscaleInfo: () => {
         const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap' || m.kind === 'trade' || (m.kind === 'line' && m.id.startsWith('ai')));
-        return wide.length ? { priceRange: { minValue: Math.min(...wide.map(m => m.bottom)), maxValue: Math.max(...wide.map(m => m.top)) }, margins: { above: latest.current.top + 50, below: 30 } } : null;
+        return wide.length ? { priceRange: { minValue: Math.min(...wide.map(m => m.bottom)), maxValue: Math.max(...wide.map(m => m.top)) }, margins: squeezed.current ? { above: 24, below: 12 } : { above: latest.current.top + 50, below: 30 } } : null;
       },
     };
     series.attachPrimitive(listener);
@@ -199,7 +201,31 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     return () => { stop(); setMentorDrawing(false); };
   }, [api]);
 
-  const { W, H } = view;
+  // Rozhovor na telefonu zakryje spodek grafu. Svíčky se zároveň s ním vejdou nad něj a kresby taky.
+  const [under, setUnder] = useState(0);
+  squeezed.current = under > 0;
+  useEffect(() => {
+    const chart = api.controller.getChart();
+    let base: { top: number; bottom: number } | null = null, low = 0, high = 0;
+    const fit = (cover: number, resting: boolean) => {
+      try {
+        const scale = chart.priceScale('right');
+        if (!cover) { if (base) scale.applyOptions({ scaleMargins: base }); base = null; if (resting) setUnder(0); return; }
+        if (!base) {
+          base = { ...scale.options().scaleMargins };
+          high = chart.panes()[0]?.getHeight() ?? 0;
+          const room = chart.chartElement().closest('[data-bt-workspace]')?.getBoundingClientRect();
+          low = (room?.bottom ?? window.innerHeight) - chart.chartElement().getBoundingClientRect().top - high;
+        }
+        const part = high ? Math.max(0, Math.min(0.62, (cover - low) / high)) : 0;
+        scale.applyOptions({ scaleMargins: { top: base.top, bottom: Math.min(0.9 - base.top, part + base.bottom * (1 - part)) } });
+        if (resting) setUnder(Math.round(part * high));
+      } catch { /* panel se právě přestavuje */ }
+    };
+    const stop = watchSheetCover(fit);
+    return () => { stop(); fit(0, false); };
+  }, [api]);
+  const { W } = view, H = Math.max(0, view.H - under);
   const compact = W < 620;
   const wide = W > 0;
   // Rozhovor leží přes pravý kraj grafu. Když by zakryl poslední svíčky, graf plynule uhne a po zavření se vrátí.
