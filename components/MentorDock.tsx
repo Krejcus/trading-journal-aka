@@ -11,6 +11,7 @@ import { CALL_W } from './MentorInk';
 import { MentorFace } from './MentorFace';
 import { MentorPanel } from './MentorPanel';
 import { QuickReplies } from './MentorNote';
+import { MentorOrder } from './MentorOrder';
 import { TypedText } from './TypedText';
 
 /** Co z deníku je připomínka. */
@@ -62,10 +63,10 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   const spot = useCallSpot(), place = bubble?.pinned && spot?.id === bubble.id ? spot : null;
   useEffect(() => { if (open) { setBubble(null); setTyping(false); } }, [open]);
   // Otázka má v bublině i připravené odpovědi, na ně se nemusí rozhovor otevírat.
-  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null;
+  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null, order = asked && 'order' in asked ? asked.order : undefined;
   useEffect(() => {
     if (!bubble) return;
-    const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text) + (question ? 15_000 : 0));
+    const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text) + (question || order ? 15_000 : 0));
     return () => window.clearTimeout(timer);
   }, [bubble]);
 
@@ -119,7 +120,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
       </div>
       <AnimatePresence>
         {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}
-          replies={question && <QuickReplies mentor={mentor} note={question} onSent={text => { if (text === RECALL_OTHER) onOpen(true); else setBubble(null); }} />}>
+          replies={question && <QuickReplies mentor={mentor} note={question} onSent={text => { if (text === RECALL_OTHER) onOpen(true); else setBubble(null); }} /> || order && <MentorOrder brief mentor={mentor} order={order} time={asked!.time} onDone={() => setBubble(null)} />}>
           <TypedText reserve text={bubble.text} shown={shown} onDone={() => setTyping(false)} />
         </Call>}
       </AnimatePresence>

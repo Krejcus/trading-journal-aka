@@ -46,6 +46,8 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { Info, Loader2, PanelRightClose, PanelRightOpen, X } from 'lucide-react';
 import type { Trade } from '../types';
 import AlphaTradeChartWorkspace, { type BacktestChartSessionBridge, type MarketRoot } from './AlphaTradeChartWorkspace';
+import type { OrderOffer } from '../services/mentorOrder';
+import type { Probe } from '../services/mentorCheck';
 import BacktestOrderTicket, { type BacktestTicketSubmitResult } from './BacktestOrderTicket';
 import LiveTradeToasts from './LiveTradeToasts';
 import { formatUsd } from './LiveOrderTicket';
@@ -1269,6 +1271,15 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     setTicketOpen(true);
   }, [instrument, setTicketOpen]);
 
+  /** Návrh mentora do Objednávky. Zadá ho až tlačítko v panelu se všemi jeho kontrolami. */
+  const draftMentorOrder = useCallback((offer: OrderOffer): boolean => {
+    const current = quoteRef.current, side = offer.side === 'long' ? 'buy' : 'sell';
+    if (!current || clickedOrderType(side, offer.entry, current, instrument.tickSize) !== 'limit') return false;
+    setDraft({ ...newTicketDraft(side, 'limit', offer.entry, instrument, current, sizingRef.current), stopLoss: snapToTick(offer.stop, instrument.tickSize), takeProfit: offer.target === undefined ? null : snapToTick(offer.target, instrument.tickSize) });
+    setTicketOpen(true);
+    return true;
+  }, [instrument, setTicketOpen]);
+
   const executeQuickOrder = useCallback((drawing: PositionDrawing, candle: MarketCandle | null, instrument: MarketRoot) => {
     if (instrument !== runRef.current.executionSymbol) {
       return { ok: false, message: `Quick Order lze zadat jen z ${runRef.current.executionSymbol} grafu.` };
@@ -1382,7 +1393,13 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   });
   const pauseReplay = useRef<(() => void) | null>(null);
   const [mentorPrompt, setMentorPrompt] = useState<{ id: string; text: string } | null>(null);
-  const mentor = useMentor({ enabled: newMentor, chart: mentorChart, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: setMentorPrompt });
+  // Nabídka Objednávky, kterou Filip teprve skládá. Mentor ji posoudí dřív, než ji zadá.
+  const mentorIdea = useMemo((): Probe | null => {
+    if (!newMentor || !draft || !quote || !ticketOpen) return null;
+    const market = draft.type === 'market';
+    return { side: draft.side === 'buy' ? 'long' : 'short', entry: market ? (draft.side === 'buy' ? quote.ask : quote.bid) : draft.price, stop: draft.stopLoss ?? undefined, target: draft.takeProfit ?? undefined, limit: draft.type === 'limit', from: 'draft' };
+  }, [draft, newMentor, quote, ticketOpen]);
+  const mentor = useMentor({ enabled: newMentor, chart: mentorChart, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: setMentorPrompt, onOrder: draftMentorOrder, idea: mentorIdea });
   mentorStep.current = newMentor ? mentor.onStep : null;
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
   const astra = useReplayAstraDesk({run,bars:mentorBars,owner:getBacktestRunOwnerId(initialRun),study:baseStudy,enabled:!scratch && !newMentor,dark:isDark,chart:mentorChart,

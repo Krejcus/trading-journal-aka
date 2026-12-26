@@ -82,6 +82,16 @@ ne úkoly.
 
 ## Deník
 
+### 26. 12. 2026 (noc) — Mentor: hlídání na větu a kontrola vstupu (Claude)
+
+- Filip kartou schválil noční stavbu mentora s nasazením na live. Vše je jen v replayi, LIVE a kopírky se to netýká.
+- **Hlídání na větu** (`services/mentorHunt.ts`): běžnou větu přečte kód bez modelu, model až když jí kód nerozumí. Stav se vždy
+  počítá znovu ze svíček od zadání (dotyk → zlom na 1m → 1m FVG), takže po přetočení sedí a budoucnost nečte. Pásmo VWAP se bere
+  v hodnotě té minuty. Ozve se až při 1m FVG, na dřívější kroky jen odškrtne kartu.
+- **Připravený příkaz** jen vyplní Objednávku v replayi. Nikdy ho sám nezadá, ani když ho navrhne model.
+- **Kontrola vstupu** (`services/mentorCheck.ts`): verdikt znamená „sedí na Filipův model“, ne že obchod vyjde. Podobné obchody se berou
+  ze všech backtestů, ale ne ze dnů těsně před kurzorem (prozradily by trh). Pod 20 obchodů píše „malý vzorek“.
+
 ### 2026-12-26 — Claude · Přikoupení v replayi je samostatný vstup
 - Dřív engine držel na instrumentu jednu pozici a SL/TP přikoupení přepsal ty první. 6. 1. 2026 tak SL na 44 kontraktech zavřel i prvních 16.
 - `services/backtestEngine.ts`: `runtime.positions` může mít na jednom instrumentu víc vstupů, vždy na stejné straně. Každý má `positionId` = id svého příkazu, vlastní SL, TP, riziko a uzavřený obchod. Hledat pozici jen podle instrumentu je proto chyba, klíč je `backtestPositionKey`.

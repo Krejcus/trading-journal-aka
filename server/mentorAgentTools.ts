@@ -88,6 +88,8 @@ export const agentTools = (dir: string) => [
   tool('nakresli', 'Nakreslí do grafu značky nebo ukázku vlastních svíček.', {
     draw: { type: 'array', maxItems: 6, items: { type: 'object', properties: { kind: { enum: ['line', 'zone', 'candle', 'break'] }, from: text, to: text, top: number, bottom: number, label: text }, required: ['kind', 'from', 'to'] } },
     sim: { type: 'object', properties: { level: nullable(number), name: text, bars: { type: 'array', items: { type: 'array' } }, trade: { type: 'object' } }, required: ['bars'] },
+    hunt: { type: 'object', properties: { side: { enum: ['long', 'short', null] }, place: nullable({ type: 'string' }) } },
+    order: { type: 'object', properties: { side: { enum: ['long', 'short'] }, entry: number, stop: number, target: nullable(number) }, required: ['side', 'entry', 'stop'] },
   }, []),
   tool('navrhni_pravidlo', 'Nabídne Filipovi pravidlo k potvrzení. Platí, až ho potvrdí.', { rule: text, replaces: nullable(text), check: nullable({ type: 'object' }) }, ['rule']),
   tool('navrhni_plan', 'Nabídne Filipovi plán session k potvrzení.', { bias: { enum: ['long', 'short', 'neutral'] }, watch: { type: 'array', items: { type: 'object', properties: { level: nullable(text), price: number, side: { enum: ['long', 'short'] }, why: text }, required: ['price', 'side', 'why'] } } }, ['bias', 'watch']),

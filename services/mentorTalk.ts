@@ -1,3 +1,4 @@
+import { gapOrder, type OrderOffer } from './mentorOrder';
 import { OPPOSE_AFTER, type MentorRule } from './mentorTraining';
 import { brokenText, checkEntry, type EntryMeasure, type Objection } from './mentorLearning';
 import { TREND_BREAKS, entryGap, swingBehind, trendReady, mentorDone, mentorSetupKey, type MentorBar, type MentorFacts, type MentorGap, type MentorLevel, type MentorSetup, type MentorSide, type MentorTrend, type MentorWatch } from './mentorFacts';
@@ -162,7 +163,7 @@ const withRecall = (note: MentorNote, answers: readonly MentorAnswer[]): MentorN
   };
 };
 
-interface EntryInput {
+export interface EntryInput {
   facts: MentorFacts; bars: readonly MentorBar[]; order: MentorOrder; clock: MentorClock; answers: readonly MentorAnswer[]; lossAt?: number;
   /** Co se v tomhle okně hlídá, aby se vstup spojil se svým důvodem. */
   watch?: readonly MentorWatch[];
@@ -382,7 +383,7 @@ export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[
   }, answers);
 }
 
-export interface MentorEvent { key: string; tag: string; text: string; time: number; pause?: string; story?: InkStory }
+export interface MentorEvent { key: string; tag: string; text: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[]; alike?: string } }
 
 /** Co se od minulého čtení změnilo. Každá věc se hlásí jednou (`key`). */
 export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bars: readonly MentorBar[], clock: MentorClock): MentorEvent[] {
@@ -419,7 +420,7 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
   if (trend?.gap && !trend.touch && facts.window && trendReady(trend) && (!trendReady(before?.trend) || before.trend.breaks.at(-1)!.time !== trend.breaks.at(-1)!.time || !before.trend.gap)) {
     const long = trend.side === 'long', edge = long ? trend.gap.top : trend.gap.bottom, target = nextBand(facts, trend.side, edge, Math.max(facts.pace, 2 * (trend.gap.top - trend.gap.bottom)));
     events.push({
-      key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po ${trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}`, time: facts.time, story: trendStory(trend, facts.time, trend.gap, target),
+      key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po ${trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}`, time: facts.time, story: trendStory(trend, facts.time, trend.gap, target), order: gapOrder(facts, bars, trend.side, trend.gap, target),
       text: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom struktury'} ${breakWord(trend.side)} (${breakList(trend, clock)}) a čerstvá 1m FVG. Limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name} ${mentorPrice(target.price)}` : ''}.${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`,
     });
   }

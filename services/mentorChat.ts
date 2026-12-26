@@ -1,6 +1,8 @@
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
 import type { MentorStep } from './mentorJournal';
 import type { GhostBar, InkMark, InkStory, MentorClock } from './mentorTalk';
+import { ORDER_TASK, readOrder, type OrderOffer } from './mentorOrder';
+import { HUNT_TASK, readHuntOffer, type MentorHunt } from './mentorHunt';
 import { readPlanOffer, type DrawnPlan, type PlanOffer } from './mentorPlan';
 import type { MentorExample, MentorPrep, MentorRule } from './mentorTraining';
 import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredEntry, type RuleCheck } from './mentorLearning';
@@ -11,7 +13,7 @@ import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredE
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
 export type ChatTrigger = 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review';
-export interface ChatReply { say: string | null; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
+export interface ChatReply { say: string | null; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
 export interface RuleProposal { text: string; replaces?: string; check?: RuleCheck }
 
 /** Kolik textu se vejde do jedné zprávy: přenos dovolí 3 000 znaků i s pokyny. */
@@ -27,7 +29,7 @@ const GUIDE = [
   '„Deviace“ jsou pásma VWAP v bands. Zeptej se, jen když bez odpovědi nejde dál, většina zpráv otázkou nekončí. Když se mnou nesouhlasíš, řekni proč, podle dat.',
   'Odpověz jen JSON a say piš jako první: {"say": text, "draw": [], "rule": null, "replaces": null}.',
   'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. Když mluvíš o levelu nebo pásmu z facts, dej line na jeho cenu a do label přesně jeho jméno: appka rozsvítí čáru, která v grafu už je. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
-  'Když chceš něco předvést nebo tě o to žádám (ukaž, nasimuluj, jak by to vypadalo), nakresli vlastní svíčky do sim podle pole simulace.',
+  'Když tě žádám o ukázku, nakresli svíčky do sim podle pole simulace. Vstup připrav podle pole prikaz, hlídání podle pole hlidani.',
   `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces. Když řeknu, ať si něco pamatuješ, rule vyplň vždy.`,
 ].join(' ');
 const TASK: Record<ChatTrigger, string> = {
@@ -109,7 +111,7 @@ export interface ChatInput {
   symbol: string; bars: readonly MentorBar[]; facts: MentorFacts; steps: readonly MentorStep[]; rules: readonly MentorRule[]; clock: MentorClock;
   orders: readonly { side: MentorSide; entry: number; stop?: number; target?: number; state: string }[];
   prep?: { bias: string; watch: { name: string; price: number; why: string; tags: string[] }[] } | null;
-  drawings?: readonly unknown[]; frame?: string;
+  drawings?: readonly unknown[]; frame?: string; hunts?: readonly MentorHunt[];
   plans?: readonly DrawnPlan[]; before?: readonly Pick<MentorPrep, 'day' | 'session' | 'bias' | 'watch' | 'plans'>[]; trigger?: ChatTrigger;
   /** Všechny změřené vstupy a návrhy, které Filip odmítl. */
   entries?: readonly MeasuredEntry[]; refused?: readonly string[]; review?: WindowReview;
@@ -147,7 +149,7 @@ export function chatData(input: ChatInput, minutes: number, rules: number) {
     mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
     mine: input.trigger === 'message' || input.trigger === 'entry' ? mineOf(input.entries) : undefined,
-    simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
+    prikaz: ORDER_TASK, hlidani: HUNT_TASK, hlidam: input.hunts?.length ? input.hunts.map(h => [h.place ?? 'deviace', h.side, `do ${clock(h.until)}`]) : undefined, simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
     rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, check: rule.check, fit: rule.check && input.entries ? fitOf(rule.check, input.entries) : undefined, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
     facts: {
@@ -240,6 +242,9 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
     if (level !== null && !marks.some(m => m.kind === 'line' && Math.abs(m.top - level) <= 1)) marks.push({ id: 'level', kind: 'line', from: now - 14 * 60, to: now + (ghosts.length + 2) * 60, top: level, bottom: level, label: text(sim!.name, 24) ?? undefined });
   }
   const plan = readPlanOffer(data.plan, input.facts, { high: high + room, low: low - room });
+  // K události od hlídače patří jeho vlastní příkaz, druhý vedle něj by mátl.
+  const order = input.trigger === 'market' ? undefined : readOrder(data.order, input.facts, { high: high + room, low: low - room }), lost = !!data.order && input.trigger !== 'market' && !order;
+  const hunt = input.trigger === 'market' ? undefined : readHuntOffer(data.hunt, input.facts);
   const rule = text(data.rule, MAX_RULE), replaces = input.rules.find(known => known.id === data.replaces)?.id, check = rule ? readRuleCheck(data.check) : undefined;
   // Co mentor vymyslí sám, musí napřed sedět na datech. Co vysvětlil Filip, platí i bez nich.
   const fit = check && ruleFit(check, input.entries ?? []), alone = input.trigger === 'review';
@@ -248,7 +253,10 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
   return {
     say: text(data.say, 1_500),
     ...(plan ? { plan } : {}),
+    ...(order ? { order } : {}),
+    ...(hunt ? { hunt } : {}),
     ...(marks.length ? { story: { from: Math.min(...marks.map(m => m.from)) - 5 * 60, to: Math.max(now + 8 * 60, ...marks.map(m => m.to + 60)), marks } } : {}),
+    ...(lost ? { held: 'Příkaz jsem nepřipravil, ceny k teď nesedí.' } : {}),
     ...(held ? { held } : rule ? { rule: { text: rule, ...(replaces ? { replaces } : {}), ...(check ? { check } : {}) } } : {}),
   };
 }

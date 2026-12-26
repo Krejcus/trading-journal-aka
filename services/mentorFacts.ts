@@ -145,7 +145,7 @@ const localTime = (day: number, minutes: number, timeZone: string): number => {
   return time;
 };
 
-const indexFrom = (bars: readonly MentorBar[], time: number) => replayCandleCountAt(bars as MarketCandle[], time - 1);
+export const indexFrom = (bars: readonly MentorBar[], time: number) => replayCandleCountAt(bars as MarketCandle[], time - 1);
 
 const extremes = (bars: readonly MentorBar[], from: number, to: number) => {
   let high = -Infinity, low = Infinity;
@@ -192,7 +192,7 @@ const framesOf = (bars: readonly MentorBar[], from: number, count: number, minut
 
 type FoundGap = { gap: MentorGap; touch?: { time: number } };
 /** Neporušené FVG ve směru obchodu, jejichž prostřední svíčka nekončí před `since`. */
-const gapsSince = (bars: readonly MentorBar[], since: number, count: number, long: boolean, sizes: readonly MentorGap['minutes'][]): FoundGap[] => {
+export const gapsSince = (bars: readonly MentorBar[], since: number, count: number, long: boolean, sizes: readonly MentorGap['minutes'][]): FoundGap[] => {
   const found: FoundGap[] = [];
   for (const minutes of sizes) {
     const size = minutes * MINUTE;
@@ -305,10 +305,12 @@ export const mentorSteps = (setup: MentorSetup): boolean[] => [true, !!setup.bac
 export const mentorDone = (setup: MentorSetup): number => mentorSteps(setup).filter(Boolean).length;
 export const mentorSetupKey = (setup: MentorSetup): string => `${setup.window}:${setup.level.key}:${setup.sweep.time}`;
 
-const BANDS = [['vwap', 'VWAP'], ['upper1', '+1. deviace'], ['lower1', '−1. deviace'], ['upper2', '+2. deviace'], ['lower2', '−2. deviace']] as const;
+/** Jak dlouho po zlomu má ještě smysl čekat na jeho 1m FVG. */
+export const AFTER_BREAK = 15 * 60;
+export const BANDS = [['vwap', 'VWAP'], ['upper1', '+1. deviace'], ['lower1', '−1. deviace'], ['upper2', '+2. deviace'], ['lower2', '−2. deviace']] as const;
 
 /** VWAP od otevření obchodního dne (18:00 New York), stejný výpočet jako čáry v grafu. */
-const readBands = (bars: readonly MentorBar[], count: number) => {
+export const readBands = (bars: readonly MentorBar[], count: number) => {
   const today = newYorkSessionHour(bars[count - 1].time).day;
   let start = count;
   while (start > 0 && newYorkSessionHour(bars[start - 1].time).day === today) start -= 1;
@@ -350,6 +352,12 @@ const readTrend = (
   }
   return trend;
 };
+
+/** Okno, do kterého čas patří. */
+export function windowAt(time: number): MentorWindow | null {
+  const day = Math.floor(wallClock(time, LONDON) / 86_400) * 86_400, inside = (from: number, to: number) => time >= from && time < to;
+  return inside(localTime(day, 9 * 60 + 30, NEW_YORK), localTime(day, 11 * 60, NEW_YORK)) ? 'ny' : inside(localTime(day, 9 * 60, LONDON), localTime(day, 11 * 60, LONDON)) ? 'london' : null;
+}
 
 /** @param cut Čas poslední UZAVŘENÉ 1m svíčky, kterou smí mentor vidět. */
 export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: readonly MentorWatch[] = []): MentorFacts | null {
