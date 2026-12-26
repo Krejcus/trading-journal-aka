@@ -75,9 +75,9 @@ export const SpatialBeam: React.FC<{ beams: Beam[]; zero?: number; mark?: number
   </div>;
 };
 
-/** Trámy zisku a ztráty kolem společné nuly. `span` = [největší ztráta, největší zisk] přes všechny řádky. */
-export const aroundZero = (loss: number, win: number, [mostLoss, mostWin]: readonly [number, number], tips: { loss?: Tip; win?: Tip } = {}): { beams: Beam[]; zero: number } => {
-  const all = mostLoss + mostWin || 1, zero = mostLoss / all;
+/** Trámy zisku a ztráty od nuly uprostřed řádku. `span` = [největší ztráta, největší zisk] přes všechny řádky, obě strany mají stejné měřítko. */
+export const aroundZero = (loss: number, win: number, span: readonly [number, number], tips: { loss?: Tip; win?: Tip } = {}): { beams: Beam[]; zero: number } => {
+  const zero = 0.5, all = 2 * Math.max(...span) || 1;
   return { zero, beams: [{ from: zero - Math.abs(loss) / all, to: zero, tone: 'loss', tip: tips.loss }, { from: zero, to: zero + Math.abs(win) / all, tone: 'win', tip: tips.win }] };
 };
 
