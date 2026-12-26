@@ -82,6 +82,12 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)
+- Filip ladí panel v náhledu. Tmavý panel je v barvě ostatních karet, přepínače jsou pod ikonou nastavení, odpověď se dopisuje po písmenech (`TypedText`) a samostatné smajlíky se mění na emoji (`services/smileys.ts`).
+- Tři vzhledy rozhovoru (`useChatLook`): Klid (výchozí), Sklo a 3D (`AstraOrb`, vlastní malý shader bez knihovny). Filip zatím nevybral, zbylé dva se potom smažou.
+- Sklo se překresluje jen při pohybu rozhovoru. Trvalé `live` nad grafem dřív sekalo.
+- Náhled: `/tests/qa/mentor.html?ai=1&agent=1&trained=1&at=9:40&talk=1&looks=prostor`.
+
 ### 2026-12-26 — Claude · Shrnutí dne od mentora
 - 10 minut po poslední zprávě mentor na Macu shrne den replaye: co se řešilo, co si Filip odnesl, co zůstalo otevřené. Běží přes `askAside`, vedle rozhovoru. Přibude-li k dni rozhovor, napíše se nová verze a stará v archivu zůstane.
 - `services/mentorDigest.ts`: každý bod musí ukázat na čísla řádků přepisu, bod bez skutečného zdroje kód zahodí. Uloženo v `mentor_archive` jako `digest`, v Obsidianu nahoře v souboru dne s odkazy na zprávy.

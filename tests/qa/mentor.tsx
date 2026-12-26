@@ -6,7 +6,9 @@ import { createBacktestRuntime } from '../../services/backtestEngine';
 import { DEFAULT_BACKTEST_CONFIG, type BacktestRun } from '../../services/backtestTypes';
 import { buildChartWorkspaceLayout } from '../../services/chartWorkspaceLayouts';
 import type { MentorRecord } from '../../services/mentorTraining';
-import { setMentorArrow, setNewMentor } from '../../services/mentorLook';
+import { CHAT_LOOKS, setChatLook, setMentorArrow, setNewMentor, useChatLook } from '../../services/mentorLook';
+import { saveMentorSteps, type MentorStep } from '../../services/mentorJournal';
+import { getBacktestRunOwnerId } from '../../services/backtestRunService';
 import { setReplayFullLook } from '../../services/replayFullLook';
 import { setGlassMode } from '../../components/at-glass/glassMode';
 import { query } from './mentorCloud';
@@ -40,10 +42,30 @@ const makeRun = (): BacktestRun => ({
   runtimeState: { ...createBacktestRuntime(50_000), ...(past.length ? { mentor: past.flatMap(day => day.records), closedTrades: past.map(day => day.trade) } : {}), maxRevealedTime: cursor, replay: { phase: 'active', cursorTime: cursor, startTime: cursor, playing: false, speed: 5, stepMinutes: 1 } },
   revision: 0, schemaVersion: 1, createdAt: Date.now(), updatedAt: Date.now(), lastOpenedAt: Date.now(),
 });
+/** `?talk=1`: rozhovor už běží, ať jde posoudit vzhled chatu. Vymyšlený, stejně jako celý den. */
+const TALK: [number, 'said' | 'astra', string][] = [
+  [24, 'said', 'dobré ráno :) dneska koukám na Asie low'],
+  [24, 'astra', 'Ráno 🙌 Beru, likvidita pod ním zůstala nedotčená. Počkala bych na sebrání a teprve potom na zlom nahoru 👀'],
+  [16, 'said', 'přesně tak, na průraz nevstupuju'],
+  [16, 'astra', 'Dobře, dokud minuta nezavře zpátky nad levelem, mlčím 🤐'],
+  [7, 'said', 'tak a máme to sebraný :D'],
+  [7, 'astra', 'Hezky 🔥 Teď mi chybí jen 1m FVG po zlomu. Limit bych dala na jeho hranu a SL těsně za swing.\nPrvní cíl vidím na +1. deviaci 🎯'],
+];
+const talkSteps = TALK.map(([before, kind, text], i): MentorStep => ({ id: `qa:${i}`, kind, text, time: cursor - before * 60, at: Date.now() - 60_000 * before + i }));
+/** Přepínač vzhledů jen v náhledu. V appce je v nastavení mentora. */
+function Looks() {
+  const look = useChatLook();
+  return <div style={{ position: 'fixed', left: '50%', top: 104, transform: 'translateX(-60%)', zIndex: 900, display: 'flex', alignItems: 'center', gap: 4, padding: 5, borderRadius: 999, font: '600 13px/18px Inter, system-ui, sans-serif', color: dark ? '#f4f1ea' : '#131a2e', background: dark ? '#0b0d11' : '#fff', boxShadow: `0 0 0 1px ${dark ? 'rgba(255,255,255,.2)' : 'rgba(15,23,42,.15)'}, 0 10px 30px rgba(0,0,0,.3)` }}>
+    <span style={{ padding: '0 6px 0 10px', opacity: .7 }}>Vzhled chatu</span>
+    {CHAT_LOOKS.map(([key, name]) => <button key={key} type="button" aria-pressed={look === key} onClick={() => setChatLook(key)} style={{ padding: '6px 14px', borderRadius: 999, background: look === key ? (dark ? 'rgba(255,230,189,.2)' : '#2748b8') : 'transparent', color: look === key && !dark ? '#fff' : 'inherit' }}>{name}</button>)}
+  </div>;
+}
 function Harness() {
   const [run, setRun] = useState(makeRun);
   const [open, setOpen] = useState(true);
-  return open ? <BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={[]} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} />
+  return open ? <>{query.has('looks') && <Looks />}<BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={[]} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} /></>
     : <button onClick={() => setOpen(true)}>Otevřít replay</button>;
 }
-createRoot(document.getElementById('root')!).render(<Harness />);
+if (query.has('looks')) setChatLook(CHAT_LOOKS.find(([key]) => key === query.get('looks'))?.[0] ?? 'klid');
+void (query.has('talk') ? saveMentorSteps(getBacktestRunOwnerId(makeRun()), id, talkSteps).catch(() => {}) : Promise.resolve())
+  .then(() => createRoot(document.getElementById('root')!).render(<Harness />));
