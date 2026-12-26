@@ -12,7 +12,7 @@ def ss(a,b,x): t=np.clip((x-a)/(b-a),0,1); return float(t*t*(3-2*t))
 def back(t): t=min(1,max(0,t)); c=1.5; return 1+(c+1)*(t-1)**3+c*(t-1)**2
 def count(n): a,b,h,k,_=CLIPS[n]; return b-a+1+k
 # Pohledy za kurzorem: sloupce zleva doprava, řádky shora dolů. Mrknutí je jen u každého druhého směru.
-GX,GY=13,7
+GX,GY=25,13
 def gaze(p,x,y):
     p.yaw=.50*x; p.pitch=-.27*y; p.roll=.05*x*y; p.dx=.05*x; p.dy=.03*y; p.look=(.62*x,.55*y); up=.030*max(0,y)-.012*max(0,-y)
     p.bLi+=up; p.bRi+=up; p.bLo+=up; p.bRo+=up; return p

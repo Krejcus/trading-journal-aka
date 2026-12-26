@@ -128,11 +128,13 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   useLayoutEffect(() => {
     const chart = api.controller.getChart(), series = api.controller.getSeries() as ISeriesApi<'Candlestick'>;
     let task = 0, gone = false, seen = '';
-    const measure = (now = false) => {
+    let bounds: DOMRect | null = null, host: DOMRect | null = null;
+    const measure = (now = false, painting = false) => {
       window.cancelAnimationFrame(task); task = 0;
       if (gone || !box.current) return;
       try {
-        const bounds = chart.chartElement().getBoundingClientRect(), host = box.current.getBoundingClientRect();
+        // Při kreslení grafu (i při každém pohybu myši) se prvky stránky neměří, brzdilo by to. Jejich posun hlídá ResizeObserver.
+        if (!painting || !bounds || !host) { bounds = chart.chartElement().getBoundingClientRect(); host = box.current.getBoundingClientRect(); }
         const project = projector(api, frame), at = latest.current.shown?.time ?? (api.controller.getBars().at(-1)?.ts ?? 0) / 1000;
         const price = series.coordinateToPrice(0) ?? 0, a = project(at, price), low = series.coordinateToPrice(100) ?? 0;
         const W = Math.round(chart.timeScale().width()), H = Math.round(chart.panes()[0]?.getHeight() ?? bounds.height);
@@ -146,7 +148,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     };
     const schedule = () => { if (!gone && !task) task = window.requestAnimationFrame(() => measure(true)); };
     // Graf si o vykreslení řekne ve chvíli, kdy sám kreslí svíčky. Kresby se posunou ve stejném snímku, takže se neopožďují.
-    const views = [{ renderer: () => ({ draw: () => measure(true) }) }];
+    const views = [{ renderer: () => ({ draw: () => measure(true, true) }) }];
     const listener: ISeriesPrimitive<Time> = {
       attached: ({ requestUpdate }) => { rescale.current = requestUpdate; },
       updateAllViews: schedule,

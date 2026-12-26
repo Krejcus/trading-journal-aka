@@ -3,12 +3,12 @@ import json, math, sys
 from PIL import Image
 import anim, memo
 
-SIZE, ROW, OUT = 272, 8, '../../../assets/mentor/'
+SIZE, ROW, OUT = 208, 8, '../../../assets/mentor/'
 COUNT = json.load(open('count.json'))
 # Nástup ruky, začátek smyčky a snímek pro omezený pohyb.
 LEAD = dict(think=12, point=12, remind=12, warn=12, praise=12, draw=12)
 LOOP = dict(think=14, point=26, remind=12, warn=14, praise=27, draw=12)
-STILL = dict(calm=5, talk=0, think=20, point=32, remind=40, warn=30, doubt=10, praise=18, comfort=10, draw=30, look=45, blink=0)
+STILL = dict(calm=5, talk=0, think=20, point=32, remind=40, warn=30, doubt=10, praise=18, comfort=10, draw=30, look=162, blink=0)
 
 
 def face(name, k):

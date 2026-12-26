@@ -42,18 +42,27 @@ export function MentorFace({ size, pose }: { size: number; pose: MentorPose }) {
     const box = canvas.current, ink = box?.getContext('2d');
     if (!box || !ink) return;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches, player = mentorPlayer(), unit = box.width / FRAME;
-    let frame = 0, last = 0, seen = true, gone = false, drawn = '', mouse: { x: number; y: number; at: number } | null = null;
-    const put = ({ pose: name, index, shift }: MentorFrame, alpha: number, dx = shift?.[0] ?? 0, dy = shift?.[1] ?? 0) => {
+    let frame = 0, last = 0, seen = true, gone = false, drawn = '', spot: DOMRect | null = null, spotAt = 0, mouse: { x: number; y: number; at: number } | null = null;
+    // Pohled mezi snímky se nejdřív smíchá stranou, sčítáním podílů, aby hlava při otáčení neprosvítala.
+    const blend = document.createElement('canvas'), mixer = blend.getContext('2d')!;
+    blend.width = blend.height = box.width;
+    mixer.globalCompositeOperation = 'lighter'; mixer.imageSmoothingQuality = 'high';
+    const put = ({ pose: name, index, mix }: MentorFrame, alpha: number, dx = 0, dy = 0) => {
       const image = ready.get(name);
       if (!image) return;
       // Okraj snímku se vynechá, jinak by prosvítal soused v listu.
       const edge = box.width - 2 * unit;
+      const copy = (on: CanvasRenderingContext2D, i: number, x: number, y: number) => on.drawImage(image, (i % PER_ROW) * FRAME + 1, Math.floor(i / PER_ROW) * FRAME + 1, FRAME - 2, FRAME - 2, x, y, edge, edge);
+      if (mix) {
+        mixer.clearRect(0, 0, box.width, box.height);
+        for (const [i, share] of mix) { mixer.globalAlpha = share; copy(mixer, i, unit, unit); }
+      }
       ink.globalAlpha = alpha;
-      ink.drawImage(image, (index % PER_ROW) * FRAME + 1, Math.floor(index / PER_ROW) * FRAME + 1, FRAME - 2, FRAME - 2, unit + dx * unit, unit + dy * unit, edge, edge);
+      if (mix) ink.drawImage(blend, dx * unit, dy * unit); else copy(ink, index, unit + dx * unit, unit + dy * unit);
       ink.globalAlpha = 1;
     };
     const paint = ({ from, fade, ...to }: MentorPicture) => {
-      const key = `${to.pose}${to.index}${to.shift ?? ''}${from ? fade : ''}`;
+      const key = `${to.pose}${to.index}${to.mix?.map(([i, share]) => `${i}:${share.toFixed(2)}`) ?? ''}${from ? fade : ''}`;
       if (key === drawn) return;
       drawn = key; ink.imageSmoothingQuality = 'high'; ink.clearRect(0, 0, box.width, box.height);
       if (!from) { put(to, 1); return; }
@@ -70,7 +79,8 @@ export function MentorFace({ size, pose }: { size: number; pose: MentorPose }) {
       last = stamp;
       const name = target(), watching = name === 'calm' && mouse && stamp - mouse.at < WATCH_MS && ready.has('look') && ready.has('blink');
       if (watching) {
-        const spot = box.getBoundingClientRect();
+        // Poloha obličeje se mění jen s oknem a rozbalením rozhovoru, měřit ji v každém snímku by brzdilo graf.
+        if (!spot || stamp - spotAt > 400) { spot = box.getBoundingClientRect(); spotAt = stamp; }
         player.look(gazeTo(mouse!.x - spot.left - spot.width / 2, mouse!.y - spot.top - spot.height * 0.42));
       }
       player.go(watching ? 'look' : name); paint(player.step(step));

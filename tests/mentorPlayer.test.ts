@@ -43,10 +43,17 @@ describe('pohyb postavičky mentora', () => {
     player.look(gazeTo(0, 0));
     run(player, 0.6); expect(player.step(1 / 60).index).toBe((CLIPS.look.n - 1) / 2);
   });
-  it('při sledování kurzoru občas mrkne a hlava přitom neposkočí', () => {
+  it('hlava se otáčí plynule: mezi dvěma snímky obrazovky se podíly pohledů mění jen o málo', () => {
+    const player = mentorPlayer('calm', () => 1); player.go('look'); player.look({ x: 0, y: 0 }); run(player, 1); player.look({ x: -0.9, y: 0.6 });
+    const cols = 25, place = (p: ReturnType<typeof player.step>) => p.mix!.reduce((sum, [i, share]) => sum + (i % cols) * share, 0);
+    const path = [12, ...run(player, 1).map(place)], moves = path.slice(1).map((x, i) => Math.abs(x - path[i]));
+    for (const p of run(player, 0.5)) expect(p.mix!.reduce((sum, [, share]) => sum + share, 0)).toBeCloseTo(1, 6);
+    expect(Math.abs(path.at(-1)! - 1.2)).toBeLessThan(0.1);
+    expect(moves[0]).toBeLessThan(0.3); expect(Math.max(...moves)).toBeLessThan(1);
+  });
+  it('při sledování kurzoru občas mrkne', () => {
     const player = mentorPlayer('calm', () => 0.5); player.go('look'); player.look({ x: -0.5, y: 0.4 });
-    const seen = run(player, 9), blinks = seen.filter(p => p.pose === 'blink');
+    const blinks = run(player, 9).filter(p => p.pose === 'blink');
     expect(blinks.length).toBeGreaterThan(5); expect(blinks.length).toBeLessThan(40);
-    for (const p of blinks) expect(Math.max(...p.shift!.map(Math.abs))).toBeLessThan(12);
   });
 });
