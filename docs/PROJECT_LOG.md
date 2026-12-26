@@ -82,6 +82,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Přikoupení v replayi je samostatný vstup
+- Dřív engine držel na instrumentu jednu pozici a SL/TP přikoupení přepsal ty první. 6. 1. 2026 tak SL na 44 kontraktech zavřel i prvních 16.
+- `services/backtestEngine.ts`: `runtime.positions` může mít na jednom instrumentu víc vstupů, vždy na stejné straně. Každý má `positionId` = id svého příkazu, vlastní SL, TP, riziko a uzavřený obchod. Hledat pozici jen podle instrumentu je proto chyba, klíč je `backtestPositionKey`.
+- Přikoupení bez vlastního SL nebo TP převezme úroveň posledního vstupu. Příkaz proti pozici zavírá od nejstaršího vstupu, každému s vlastním plněním; `closePositionId` zavře jen jeden (SL/TP, × v grafu).
+- Příkaz tak může mít víc plnění a graf čáry pro každý vstup zvlášť. Karta pozice ukazuje součet.
+- Staré uložené obchody a rozjeté sloučené pozice se nepřepočítávají. Kopírka a LIVE beze změny.
+
 ### 2026-12-26 — Claude · Shrnutí dne od mentora
 - 10 minut po poslední zprávě mentor na Macu shrne den replaye: co se řešilo, co si Filip odnesl, co zůstalo otevřené. Běží přes `askAside`, vedle rozhovoru. Přibude-li k dni rozhovor, napíše se nová verze a stará v archivu zůstane.
 - `services/mentorDigest.ts`: každý bod musí ukázat na čísla řádků přepisu, bod bez skutečného zdroje kód zahodí. Uloženo v `mentor_archive` jako `digest`, v Obsidianu nahoře v souboru dne s odkazy na zprávy.

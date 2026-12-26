@@ -6,7 +6,7 @@ import type {
   BacktestPosition,
   BacktestRuntimeState,
 } from '../services/backtestTypes';
-import { backtestPointValue, backtestTickSize } from '../services/backtestEngine';
+import { backtestPointValue, backtestPositionKey, backtestTickSize } from '../services/backtestEngine';
 import { projectedBacktestPnl, type BacktestChartOrderLine } from '../services/backtestOrderLines';
 import { breakEvenStop } from './liveChartPosition';
 import { snapToTick, ticketProblems, ticketQuantity, type TicketDraft, type TicketInstrument, type TicketProblem, type TicketQuote } from './liveOrderTicket';
@@ -68,9 +68,9 @@ export function backtestSubmitDraft(
 }
 
 /**
- * Upozornění panelu, když session už drží pozici: engine při přikoupení
- * nahradí SL/TP celé pozice závorkami nového příkazu (i SL na BE) a příkaz
- * proti pozici ji nejdřív zmenší — jeho závorky platí jen pro případný zbytek.
+ * Upozornění panelu, když session už drží pozici: přikoupení je samostatný
+ * vstup s vlastním SL/TP (chybějící převezme z předchozího) a příkaz proti
+ * pozici ji nejdřív zmenší — jeho závorky platí jen pro případný zbytek.
  */
 export function backtestPositionDraftProblem(
   draft: Pick<TicketDraft, 'side' | 'stopLoss' | 'takeProfit'>,
@@ -79,9 +79,8 @@ export function backtestPositionDraftProblem(
   if (!position) return null;
   const adds = (draft.side === 'buy') === (position.side === 'long');
   if (adds) {
-    return draft.stopLoss != null || draft.takeProfit != null
-      ? { level: 'warning', text: 'Přikoupení: SL/TP návrhu nahradí SL/TP celé pozice (i SL na BE).' }
-      : null;
+    const missing = [draft.stopLoss == null ? 'SL' : null, draft.takeProfit == null ? 'TP' : null].filter(Boolean).join(' a ');
+    return missing ? { level: 'warning', text: `Přikoupení bez vlastního ${missing} převezme ${missing} předchozího vstupu.` } : null;
   }
   return { level: 'warning', text: 'Příkaz proti pozici ji nejdřív zmenší; SL/TP návrhu platí jen pro případnou novou pozici.' };
 }
@@ -120,7 +119,7 @@ export function withBacktestLineControls(
   return lines.map(line => {
     if (line.ownerId === draftOwnerId) return line;
     if (line.ownerType === 'position' && line.kind === 'entry') {
-      const position = positions.find(item => item.instrument === line.ownerId);
+      const position = positions.find(item => backtestPositionKey(item) === line.ownerId);
       if (!position) return line;
       const be = backtestBreakEven(position, mark, backtestTickSize(position.instrument));
       return {
@@ -152,19 +151,27 @@ export interface BacktestPositionSummary {
   protection: string;
 }
 
-export function backtestPositionSummary(position: BacktestPosition, mark: number | null | undefined): BacktestPositionSummary {
-  const stop = Number.isFinite(position.stopLoss) ? Number(position.stopLoss) : null;
-  const target = Number.isFinite(position.takeProfit) ? Number(position.takeProfit) : null;
+/** Všechny otevřené vstupy instrumentu v jedné kartě: součet kontraktů, průměrný vstup, společné P&L. */
+export function backtestPositionSummary(positions: readonly BacktestPosition[], mark: number | null | undefined): BacktestPositionSummary | null {
+  if (!positions.length) return null;
+  const level = (value: number | undefined) => (Number.isFinite(value) ? Number(value) : null);
+  const shared = (values: Array<number | null>) => (values.every(value => value === values[0]) ? values[0] : null);
+  const stops = positions.map(position => level(position.stopLoss)), targets = positions.map(position => level(position.takeProfit));
+  const stop = shared(stops), target = shared(targets);
+  const quantity = positions.reduce((sum, position) => sum + position.quantity, 0);
   const priced = mark != null && Number.isFinite(mark);
+  const same = positions.length === 1 || (stops.every(value => value === stops[0]) && targets.every(value => value === targets[0]));
+  const cover = stop != null && target != null ? 'SL i TP' : stop != null ? 'jen SL' : target != null ? 'jen TP' : 'bez SL a TP';
   return {
-    side: position.side,
-    quantity: position.quantity,
-    entry: position.averagePrice,
+    side: positions[0].side,
+    quantity,
+    entry: positions.reduce((sum, position) => sum + position.averagePrice * position.quantity, 0) / quantity,
     mark: priced ? Number(mark) : null,
-    openPnl: priced ? projectedBacktestPnl(position.instrument, position.side, position.quantity, position.averagePrice, Number(mark)) : null,
+    openPnl: priced ? positions.reduce((sum, position) => sum
+      + projectedBacktestPnl(position.instrument, position.side, position.quantity, position.averagePrice, Number(mark)), 0) : null,
     stop,
     target,
-    protection: stop != null && target != null ? 'SL i TP' : stop != null ? 'jen SL' : target != null ? 'jen TP' : 'bez SL a TP',
+    protection: same ? cover : `${positions.length} ${positions.length < 5 ? 'vstupy' : 'vstupů'}, každý svůj SL/TP`,
   };
 }
 

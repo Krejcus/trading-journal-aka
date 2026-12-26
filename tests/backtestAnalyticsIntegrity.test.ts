@@ -25,8 +25,9 @@ describe('quantity-aware gross open P&L excursion', () => {
       state = processBacktestCandle(state, 'r', 'MNQ', quote(2, 80), config);
       state = market(state, side, 1, quote(2, 80));
       state = market(state, opposite, 2, quote(3, 90), undefined, true);
+      expect(state.closedTrades.map(value => [value.pnl, value.mfeAmount, value.maeAmount])).toEqual([[-20, 40, 40], [20, 20, 0]]);
       expect(intel(state.closedTrades[0])).toMatchObject({ runUp: 40, drawdown: 40 });
-      expect(state.closedTrades[0]).toMatchObject({ pnl: 0, mfeAmount: 40, maeAmount: 40 });
+      expect(intel(state.closedTrades[1])).toMatchObject({ runUp: 20, drawdown: 0 });
     });
     it(`${long ? 'long' : 'short'} adding at a favorable price never manufactures past drawdown`, () => {
       let state = market(createBacktestRuntime(10000), side, 1, quote(0, 100));
