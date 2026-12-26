@@ -122,7 +122,7 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
             <div className="note-quick">{!mentor.thinking && <button type="button" onClick={mentor.readPlan}>Přečti moje kresby</button>}<button type="button" onClick={() => mentor.prepare('neutral', [], true)}>Dnes přeskočit</button></div>
           </div>}
           {mentor.partial ? <div className="mentor-step"><TypedText className="mentor-say" text={toEmoji(mentor.partial)} shown={shown} onGrow={follow} />{mentor.counting && <p className="mentor-dim" role="status">Počítám to na datech…</p>}</div>
-            : mentor.thinking && mentor.thinking !== 'market' && <p className="mentor-dim" role="status">{mentor.counting ? 'Počítám to na datech…' : 'Koukám na graf…'}</p>}
+            : mentor.thinking && mentor.thinking !== 'market' && <div className="mentor-step mentor-dots" role="status" data-new><i /><i /><i /><span className={mentor.counting ? 'mentor-dim' : 'sr-only'}>{mentor.counting ? 'Počítám to na datech' : 'Koukám na graf'}</span></div>}
         </div>
       )}
       <footer>
@@ -214,16 +214,22 @@ function Results({ title, rows }: { title: string; rows: Map<string, MentorResul
 /** Převod uprostřed textu by přesunul kurzor na konec. */
 const atEnd = (field: HTMLTextAreaElement) => field.selectionStart === field.value.length;
 
+/** Jeden až tři smajlíci bez textu se jako v iPhonu ukážou velcí a bez bubliny. */
+const onlyEmoji = (text: string) => /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(text) && (text.match(/\p{Extended_Pictographic}(?:[\ufe0f\p{Emoji_Modifier}]*\u200d\p{Extended_Pictographic})*/gu)?.length ?? 9) <= 3;
+
 interface Typing { shown: React.RefObject<string>; onGrow: () => void; onDone: () => void }
 function Step({ step, mentor, time, typing }: { step: MentorStep; mentor: MentorApi; time: string; typing?: Typing }) {
   // Vlastní odpověď hlavičku nepotřebuje, čas má v rohu a řádek zbude pro text.
-  const row = (tag: string, body: React.ReactNode) => <div className="mentor-step">{tag ? <div className="mentor-row"><span>{tag}</span><time>{time}</time></div> : <time className="say-time">{time}</time>}{body}</div>;
+  // Čerstvá zpráva vyskočí. Odpověď mentora ne, ta se píše do bubliny, ve které předtím běžely tečky.
+  const [fresh] = useState(() => step.kind !== 'astra' && Date.now() - step.at < 1500);
+  const pop = fresh || undefined;
+  const row = (tag: string, body: React.ReactNode) => <div className="mentor-step" data-new={pop}>{tag ? <div className="mentor-row"><span>{tag}</span><time>{time}</time></div> : <time className="say-time">{time}</time>}{body}</div>;
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}{step.note.seen === undefined && step.note.played && <p className="mentor-dim">Den už znáš z „{step.note.played}“, nepočítám ho.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
     case 'astra': if (typing) return row(step.review ? 'Rozbor session' : '', <TypedText className="mentor-say" text={toEmoji(step.text)} {...typing} />);
       return row(step.review ? 'Rozbor session' : '', <><p className="mentor-say">{toEmoji(step.text)}</p>{step.held && <p className="mentor-dim">{step.held}</p>}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
-    case 'reply': case 'said': return <p className="ink-me">{toEmoji(step.text)}</p>;
+    case 'reply': case 'said': { const text = toEmoji(step.text); return <p className={onlyEmoji(text) ? 'ink-me ink-big' : 'ink-me'} data-new={pop}>{text}</p>; }
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row"><b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b><b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>
       <p>{step.next}</p>

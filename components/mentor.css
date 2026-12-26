@@ -177,13 +177,24 @@
 
 /* Okno je jen tak vysoké, jak je potřeba. */
 .mentor-window .mentor-log { flex: 0 1 auto; }
-/* Zprávy jsou desky v prostoru: nejnovější je vpředu, starší u horního okraje ustupují dozadu. */
+/* Nejnovější zpráva je vpředu, starší u horního okraje ustupují dozadu. */
 .mentor-ink { --sheen: rgba(255,255,255,.7); --edge: #fff; } .mentor-ink[data-dark] { --sheen: rgba(255,255,255,.09); --edge: rgba(255,255,255,.22); }
 .mentor-panel .mentor-log[role=log] { perspective: 640px; perspective-origin: 50% 12%; overflow-x: hidden; mask-image: linear-gradient(transparent, #000 22px); }
 .mentor-log[role=log] > :first-child { margin-top: auto; }
-.mentor-log .mentor-step { padding: 9px 12px 10px; border-radius: 16px; background: linear-gradient(170deg, var(--sheen), transparent 50%), color-mix(in srgb, var(--card) 86%, var(--card-ink)); box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 rgba(0,0,0,.28), 0 14px 22px -14px rgba(0,0,0,.55); }
-.mentor-ink:not([data-dark]) .mentor-log .mentor-step { background: #fff; box-shadow: 0 0 0 1px var(--card-line), 0 3px 0 rgba(39,72,184,.10), 0 16px 24px -16px rgba(15,23,42,.35); }
-.mentor-log .ink-me { padding: 7px 12px; border-radius: 16px; box-shadow: inset 0 1px 0 var(--edge), 0 2px 0 rgba(0,0,0,.18), 0 12px 20px -14px rgba(0,0,0,.5); }
+/* Bubliny jako Zprávy v iPhonu: tvoje vpravo modré, mentorovy vlevo šedé. Ocásek má jen poslední z několika po sobě. */
+.mentor-ink { --say: #e8e9ed; --me: #2563eb; } .mentor-ink[data-dark] { --say: #2a2d36; }
+.mentor-log[role=log] .mentor-step, .mentor-log[role=log] .ink-me { position: relative; width: fit-content; max-width: 88%; padding: 8px 13px 9px; border-radius: 18px; }
+.mentor-log[role=log] .mentor-step { background: var(--say); } .mentor-log[role=log] .mentor-step:has(> .mentor-row) { min-width: 68%; }
+.mentor-log[role=log] .ink-me { color: #fff; background: var(--me); }
+.mentor-log[role=log] .mentor-step::after, .mentor-log[role=log] .ink-me::after { content: ''; position: absolute; bottom: 0; width: 16px; height: 18px; background: inherit; clip-path: path('M0 0H11V5C11 11 13 15.6 16 17.4C11.4 18.6 7 17.2 4 14.4L0 17Z'); pointer-events: none; }
+.mentor-log[role=log] .ink-me::after { right: -5px; } .mentor-log[role=log] .mentor-step::after { left: -5px; transform: scaleX(-1); }
+.mentor-log[role=log] .mentor-step:has(+ .mentor-step), .mentor-log[role=log] .ink-me:has(+ .ink-me) { margin-bottom: -6px; }
+.mentor-log[role=log] .mentor-step:has(+ .mentor-step)::after, .mentor-log[role=log] .ink-me:has(+ .ink-me)::after, .mentor-log[role=log] .ink-big::after { display: none; }
+.mentor-log[role=log] .ink-big { padding: 0 2px; background: none; font-size: 40px; line-height: 1.15; }
+.mentor-log[role=log] .mentor-dots { display: flex; min-height: 36px; align-items: center; gap: 5px; padding: 8px 14px; }
+.mentor-dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--card-dim); opacity: .45; animation: mentor-dot 1.3s ease-in-out infinite; } .mentor-dots i:nth-child(2) { animation-delay: .18s; } .mentor-dots i:nth-child(3) { animation-delay: .36s; } .mentor-dots .mentor-dim { margin-left: 4px; }
+@keyframes mentor-dot { 30% { opacity: 1; transform: translateY(-3px); } 60% { opacity: .45; transform: none; } }
+@keyframes mentor-pop { from { opacity: 0; transform: translateY(14px) scale(.55); } }
 .say-time { float: right; margin: 1px 0 0 10px; color: var(--card-dim); font-size: 11.5px; line-height: 19px; font-variant-numeric: tabular-nums; }
 .mentor-panel > footer { padding: 6px 10px 13px; border: 0; }
 .mentor-panel > footer .mentor-look { flex-wrap: nowrap; margin: 0 2px; }
@@ -192,12 +203,14 @@
 .mentor-panel > footer .note-input:focus-within { box-shadow: inset 0 2px 5px rgba(0,0,0,.2), 0 0 0 1.5px var(--ink); }
 .mentor-panel > footer .note-input button { border-radius: 999px; }
 @media (prefers-reduced-motion: no-preference) {
+  .mentor-log[role=log] > [data-new] { transform-origin: 0 100%; animation: mentor-pop .42s var(--spring) both; } .mentor-log[role=log] > .ink-me[data-new] { transform-origin: 100% 100%; }
   @supports (animation-timeline: view()) {
     .mentor-log[role=log] > * { transform-origin: 50% 100%; animation: mentor-depth linear both; animation-timeline: view(); animation-range: cover 74% cover 100%; }
+    .mentor-log[role=log] > [data-new] { animation: mentor-pop .42s var(--spring) both, mentor-depth linear both; animation-timeline: auto, view(); animation-range: normal, cover 74% cover 100%; }
   }
 }
 @keyframes mentor-depth { to { opacity: .3; transform: translateZ(-120px) rotateX(20deg); } }
 @media (prefers-reduced-motion: reduce) {
   .mentor-orb, .mentor-window, .mentor-window > .mentor-panel, .mentor-window > .mentor-panel > * { transition: none !important; }
-  .mentor-bubble, .mentor-bubble > *, .mentor-hop, .mentor-spark { animation: none !important; } .mentor-goo i { animation-duration: 1ms !important; }
+  .mentor-bubble, .mentor-bubble > *, .mentor-hop, .mentor-spark, .mentor-dots i { animation: none !important; } .mentor-goo i { animation-duration: 1ms !important; }
 }

@@ -89,6 +89,8 @@ ne úkoly.
 - `components/MentorFace.tsx` přehrává listy snímků z `assets/mentor/` (3,1 MB,
   stahují se až s mentorem, service worker je předem nestahuje). Shader je smazaný.
 - Zdroj modelu a postup vykreslení: `docs/mentor-avatar/README.md`.
+- Zprávy v chatu jsou bubliny jako ve Zprávách v iPhonu: ocásek, vyskočení,
+  tři tečky při přemýšlení, samotní smajlíci velcí bez bubliny.
 - Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
 
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)
