@@ -5790,3 +5790,8 @@ header.at-bar { background: rgba(10, 32, 41, 0.82); border-color: rgba(165, 243,
   .cal-float.cal-rows > div > *, .cal-name--next, .cal-name--prev { animation: none; }
   .cal-float.cal-leave { visibility: hidden; animation-duration: 1ms; }
 }
+
+/* Ztrátový den v KPI je zapuštěná kostka. Na bílé by průsvitná červená s tmavou hranou vypadala jako znaménko minus. */
+.kpi-pit { opacity: 0.5; }
+.light-theme .kpi-pit { fill: #ee5a76; opacity: 1; }
+.light-theme .kpi-pit-edge { fill: #d23a58; }

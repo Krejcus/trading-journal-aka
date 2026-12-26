@@ -98,7 +98,7 @@ const draw = (shape: KpiShape, values: number[], grow: number, w: number, h: num
       const x = left + (i % cols) * cell + (cell - size) / 2, y = topY + Math.floor(i / cols) * cell + (cell - size), tone = shape.kind === 'cells' ? shape.cells[i].tone : toneOf(Math.round(v)), rise = turn(i, n, 1.6);
       if (tone !== 'loss') return <g key={i} opacity={rise}>{block(i, x, x + size, y, y + size, tone, lift * rise)}</g>;
       const edge = size * 0.22;
-      return <g key={i} opacity={rise * (on === null || on === i ? 1 : 0.45)}><rect x={x} y={y} width={size} height={size} fill={PAINT.loss[1]} opacity={0.5} /><rect x={x} y={y} width={size} height={edge} fill={PAINT.loss[3]} /></g>;
+      return <g key={i} opacity={rise * (on === null || on === i ? 1 : 0.45)}><rect className="kpi-pit" x={x} y={y} width={size} height={size} fill={PAINT.loss[1]} /><rect className="kpi-pit-edge" x={x} y={y} width={size} height={edge} fill={PAINT.loss[3]} /></g>;
     })}</>;
   }
   const n = values.length, depth = 0.05, top = h * 0.1, room = h - top - 5, x = (i: number) => (n > 1 ? (i / (n - 1)) * w : w / 2), line = values.map((v, i): Point => [x(i), top + 1.5 + v * room * turn(i, n, 0.8)]), worst = values.indexOf(Math.max(...values));
