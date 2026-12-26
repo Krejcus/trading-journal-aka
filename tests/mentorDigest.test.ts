@@ -55,4 +55,9 @@ describe('shrnutí dne', () => {
     const row = seqs([digestRow(readDigestReply(job, digestRequest(job).lines, reply)!, job, LATER)], 100);
     expect(archiveSources([...rows, ...row])).toEqual(archiveSources(rows));
   });
+  it('obchod zrušený přetočením si vyžádá nové shrnutí', () => {
+    const entry = { id: 'entry:o', kind: 'entry' as const, time: T + 60, at: AT + 5, orderId: 'o', side: 'long' as const, level: null, watch: null, tags: [], plan: false };
+    const rows = (undone: boolean) => seqs(archiveRows({ id: 'r', name: 'Test', steps: talk(4), records: [entry, ...(undone ? [{ id: 'rewind:1', kind: 'rewind' as const, time: T, at: AT + 9, from: T + 600 }] : [])], trades: [], positions: [] }));
+    expect(nextDigest(rows(true), LATER)!.basis).not.toBe(nextDigest(rows(false), LATER)!.basis);
+  });
 });

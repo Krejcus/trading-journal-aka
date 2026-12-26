@@ -1,7 +1,7 @@
 import { archiveSources, type ArchivedRow, type MentorScene } from './mentorArchive';
 import { DIARY_LABEL, clockOf, dayOf, diaryDays } from './mentorDiary';
 import { DIGEST_PARTS, readDigests } from './mentorDigest';
-import { readMemories, type MemoryKind } from './mentorMemory';
+import { UNDONE, readMemories, type MemoryKind } from './mentorMemory';
 
 /**
  * Poznámky pro Obsidian: z archivu mentora složí soubory Markdown. Čistý kód, zápis dělá `mentorVaultFolder`.
@@ -26,7 +26,7 @@ export function vaultFiles(rows: readonly ArchivedRow[]): Map<string, string> {
   const files = new Map<string, string>(), overview: string[] = [];
   for (const [day, list] of [...days].sort(([a], [b]) => (a < b ? -1 : 1))) {
     const runs = [...new Set(list.map(item => item.run))], said = list.filter(item => item.kind === 'said' || item.kind === 'mentor').length;
-    const entries = list.filter(item => item.kind === 'entry').length, results = list.filter(item => item.r !== undefined && !item.text.endsWith('(zrušeno přetočením)'));
+    const entries = list.filter(item => item.kind === 'entry').length, results = list.filter(item => item.r !== undefined && !item.text.endsWith(UNDONE));
     const total = results.length ? Math.round(results.reduce((sum, item) => sum + item.r!, 0) * 100) / 100 : null;
     const digest = digests.get(day), present = new Set(list.map(item => item.id)), cited = new Set(digest?.points.flatMap(point => point.from) ?? []);
     const at = new Map(list.map(item => [item.id, clockOf(item.time)]));

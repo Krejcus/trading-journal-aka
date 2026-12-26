@@ -33,6 +33,9 @@ const SIDE = { long: 'long', short: 'short', neutral: 'oba směry' } as const;
 const WINDOW = { london: 'Londýn', ny: 'New York' } as const;
 const signed = (r: number) => `${r > 0 ? '+' : ''}${(Math.round(r * 100) / 100).toLocaleString('cs-CZ')} R`;
 
+/** Konec textu u obchodu, který přetočení zrušilo. */
+export const UNDONE = '(zrušeno přetočením)';
+
 /** Složí vzpomínky ze všech backtestů. Kopie backtestu nese stejná id, proto se každá vezme jednou. */
 export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
   const found = new Map<string, MentorMemory>(), forgotten = new Set<string>();
@@ -44,7 +47,7 @@ export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
       if (memory.text.trim() && !found.has(memory.id)) found.set(memory.id, { ...memory, run, known: horizon(memory.time, memory.at) });
     };
     /** Přetočení obchod zrušilo. V archivu zůstal, ale nesmí vypadat jako platný. */
-    const undone = (time: number, at: number) => (rewinds.some(rewind => rewind.at > at && rewind.time < time) ? ' (zrušeno přetočením)' : '');
+    const undone = (time: number, at: number) => (rewinds.some(rewind => rewind.at > at && rewind.time < time) ? ` ${UNDONE}` : '');
     const entries = new Map<string, Extract<MentorRecord, { kind: 'entry' }>>();
     for (const record of records) {
       const { id, time, at } = record;

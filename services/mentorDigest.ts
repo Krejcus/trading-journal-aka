@@ -1,4 +1,5 @@
 import { hash, type ArchiveRow, type ArchivedRow } from './mentorArchive';
+import { UNDONE } from './mentorMemory';
 import { DIARY_LABEL, clockOf, diaryDays, type DiaryItem } from './mentorDiary';
 
 /**
@@ -17,7 +18,8 @@ const MIN_TALK = 4, MAX_POINTS = 12, MAX_TEXT = 400, MAX_FROM = 4;
 /** Zásilka na Mac má pro vedlejší volání strop 200 000 znaků. */
 const MAX_MESSAGE = 180_000;
 
-const basisOf = (items: readonly DiaryItem[]) => hash(items.map(item => `${item.id}:${item.r ?? ''}`).sort().join('|'));
+/** Celý text schválně ne, změna formulace v appce by přepsala všechna shrnutí. Zrušení obchodu ale ano. */
+const basisOf = (items: readonly DiaryItem[]) => hash(items.map(item => `${item.id}:${item.r ?? ''}${item.text.endsWith(UNDONE) ? ':x' : ''}`).sort().join('|'));
 
 /** Poslední shrnutí každého dne. */
 export function readDigests(rows: readonly ArchivedRow[]): Map<string, Digest> {
