@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import { boardCamera, insidePolygon, smooth, zoomAt, type ScreenPoint } from '../lib/calendarBoard';
+import { easeOutCubic } from '../lib/countUp';
 import { mixRgba, readSheet, roundedPath, toRgba, type CellSkin, type Rgba, type SkinText } from '../lib/calendarSkin';
 import { readView, saveView } from '../services/widgets3dLook';
 import ViewReset from './ViewReset';
@@ -9,17 +10,19 @@ export interface LandscapeDay {
   dayNum: number;
   /** Den bez obchodů nemá částku ani výšku. */
   amount: string | null;
+  /** Hodnota částky, ze které a do které číslo při změně dojede. */
+  value: number | null;
   /** −1 až 1 podle velikosti výsledku: zisk vystupuje, ztráta je jáma, nula zůstává v rovině. */
   level: number;
   /** Den ze sousedního měsíce, jen tlumené číslo. */
   dim?: boolean;
   onOpen?: () => void;
 }
-export interface LandscapeWeek { days: Array<LandscapeDay | null>; label: string; amount: string; tone: number; onOpen?: () => void }
+export interface LandscapeWeek { days: Array<LandscapeDay | null>; label: string; amount: string; value: number | null; format: (value: number) => string; tone: number; onOpen?: () => void }
 
 interface Cell { x0: number; x1: number; z0: number; z1: number; order: number; day?: LandscapeDay; week?: LandscapeWeek; lift: number; level: number; change: Change; skin?: CellSkin }
 /** Co den právě ukazuje a z čeho se mění: výška, číslo dne i částka. */
-interface Change { from: number; to: number; num: string; amount: string; oldNum: string; oldAmount: string; tone: number; oldTone: number; at: number; slide: number }
+interface Change { from: number; to: number; num: string; amount: string; oldNum: string; oldAmount: string; tone: number; oldTone: number; value: number | null; oldValue: number | null; format: (value: number) => string; at: number; slide: number }
 type Color = readonly [number, number, number];
 type Vec = readonly [number, number, number];
 
@@ -30,7 +33,7 @@ const LOOK = {
 const HOME = { yaw: 0, pitch: 54, zoom: 1, panX: 0, panY: 0 };
 type View = typeof HOME;
 const AXES = ['yaw', 'pitch', 'zoom', 'panX', 'panY'] as const;
-const GAP = 0.1, HEAD = 0.56, SLAB = 0.16, RISE = 0.58, SINK = 0.34, GROW_MS = 1000, CHANGE_MS = 560, OPEN_MS = 850, CLOSE_MS = 650;
+const GAP = 0.1, HEAD = 0.56, SLAB = 0.16, RISE = 0.58, SINK = 0.34, GROW_MS = 1000, CHANGE_MS = 560, COUNT_MS = 900, OPEN_MS = 850, CLOSE_MS = 650;
 const LABELS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'Týden'];
 
 const shade = (color: readonly number[], light: number, alpha = 1) => {
@@ -72,6 +75,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
     const measure = () => {
       // Rozběhnutý pohyb plochého kalendáře se dokončí, aby se změřil jeho klidový stav.
       for (const motion of sheet?.getAnimations({ subtree: true }) ?? []) if (motion.effect?.getComputedTiming().endTime !== Infinity) motion.finish();
+      sheet?.querySelectorAll<HTMLElement>('[data-amount]').forEach(el => { el.textContent = el.dataset.amount ?? ''; });
       skins = readSheet(sheet, host);
     };
 
@@ -85,7 +89,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
       if (!span || still || s.open < 1) span = rows.length;
       else if (Math.abs(rows.length - span) < 0.01) span = rows.length;
       else { span += (rows.length - span) * 0.16; busy = true; }
-      const along = (change: Change) => smooth(clock, change.at, change.at + CHANGE_MS), levelOf = (change: Change) => change.from + (change.to - change.from) * along(change);
+      const along = (change: Change) => smooth(clock, change.at, change.at + CHANGE_MS), counted = (change: Change) => easeOutCubic(Math.max(0, Math.min(1, (clock - change.at) / COUNT_MS))), valueOf = (change: Change) => change.value === null ? null : (change.oldValue ?? 0) + (change.value - (change.oldValue ?? 0)) * counted(change), levelOf = (change: Change) => change.from + (change.to - change.from) * along(change);
 
       // Deska má poměr stran podle widgetu, aby ho vyplnila.
       const width = 6 + GAP * 7 + 0.12, depthUnit = Math.max(0.55, Math.min(1.25, ((h / w) * width * 1.12 - 0.35) / Math.sin((HOME.pitch * Math.PI) / 180) / (span + GAP * (span + 1) + HEAD)));
@@ -158,14 +162,14 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
           if (c < 5 && !day) continue;
           const id = day ? day.key : `w${r}`, target = s.hover === id ? 1 : 0, was = lifts.get(id) ?? 0, lift = Math.abs(target - was) < 0.02 ? target : was + (target - was) * 0.22;
           lifts.set(id, lift); if (lift !== target) busy = true;
-          const level = day?.level ?? 0, num = day ? String(day.dayNum) : row.label, amount = (day ? day.amount : row.amount) ?? '', tone = day ? 0 : row.tone, spot = `${r}:${c}`;
+          const level = day?.level ?? 0, num = day ? String(day.dayNum) : row.label, amount = (day ? day.amount : row.amount) ?? '', tone = day ? 0 : row.tone, value = day ? day.value : row.value, { format } = row, spot = `${r}:${c}`;
           let change = changes.get(spot);
-          if (!change || still) changes.set(spot, change = { from: change || !s.dir ? level : 0, to: level, num, amount, oldNum: num, oldAmount: amount, tone, oldTone: tone, at: change || !s.dir || still ? -CHANGE_MS : clock + c * 34, slide: 0 });
+          if (!change || still) changes.set(spot, change = { from: change || !s.dir ? level : 0, to: level, num, amount, oldNum: num, oldAmount: amount, tone, oldTone: tone, value, oldValue: value, format, at: change || !s.dir || still ? -COUNT_MS : clock + c * 34, slide: 0 });
           else if (change.to !== level || change.num !== num || change.amount !== amount) {
             const wait = s.dir > 0 ? c * 46 + r * 16 : s.dir < 0 ? (5 - c) * 46 + r * 16 : (r + c) * 26;
-            changes.set(spot, change = { from: levelOf(change), to: level, num, amount, oldNum: change.num, oldAmount: change.amount, tone, oldTone: change.tone, at: clock + wait, slide: s.dir });
+            changes.set(spot, change = { from: levelOf(change), to: level, num, amount, oldNum: change.num, oldAmount: change.amount, tone, oldTone: change.tone, value, oldValue: change.format === format ? valueOf(change) : 0, format, at: clock + wait, slide: s.dir });
           }
-          if (clock < change.at + CHANGE_MS) busy = true;
+          if (clock < change.at + COUNT_MS) busy = true;
           cells.push({ x0, x1: x0 + 1, z0, z1, order: r + c, day, week: c === 5 ? row : undefined, lift, change, level: levelOf(change), skin: skins.cells[r]?.[c] });
         }
       });
@@ -177,14 +181,15 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
         const full = Math.max(0.002, grown(cell) * raise);
         return level > 0 ? (0.1 * near + 0.9 * level) * rise * full + cell.lift * 0.07 : level < 0 ? (-0.18 * near + 0.82 * level) * sink * full : 0;
       };
-      /** Při změně starý text odjede a nový přijede: při listování do strany, při změně dat nahoru. Nezměněný text stojí. */
-      const roll = (cell: Cell, put: (num: string, amount: string, dx: number, dz: number, tone: number) => void) => {
-        const { change } = cell, t = along(change), slide = change.slide * 0.26, up = change.slide ? 0 : 0.24;
-        if (t >= 1) { put(change.num, change.amount, 0, 0, change.tone); return; }
-        const sameNum = change.num === change.oldNum, sameAmount = change.amount === change.oldAmount, out = Math.min(1, t * 2), into = Math.max(0, t * 2 - 1);
-        put(sameNum ? change.num : '', sameAmount ? change.amount : '', 0, 0, change.tone);
-        ctx.globalAlpha = 1 - out; put(sameNum ? '' : change.oldNum, sameAmount ? '' : change.oldAmount, -slide * out, -up * out, change.oldTone);
-        ctx.globalAlpha = into; put(sameNum ? '' : change.num, sameAmount ? '' : change.amount, slide * (1 - into), up * (1 - into), change.tone);
+      /** Částka při změně dojede ze staré hodnoty na novou. Číslo dne se při listování vymění posunem do strany; částka, která zmizela, zhasne. */
+      const roll = (cell: Cell, put: (num: string, amount: string, dx: number, tone: number) => void) => {
+        const { change } = cell, t = along(change), slide = change.slide * 0.26, value = valueOf(change);
+        const amount = counted(change) >= 1 || value === null ? change.amount : change.format(value), fresh = !change.oldAmount && change.amount !== '';
+        if (t >= 1) { put(change.num, amount, 0, change.tone); return; }
+        const sameNum = change.num === change.oldNum, out = Math.min(1, t * 2), into = Math.max(0, t * 2 - 1);
+        put(sameNum ? change.num : '', fresh ? '' : amount, 0, t < 0.5 ? change.oldTone : change.tone);
+        ctx.globalAlpha = 1 - out; put(sameNum ? '' : change.oldNum, change.amount ? '' : change.oldAmount, -slide * out, change.oldTone);
+        ctx.globalAlpha = into; put(sameNum ? '' : change.num, fresh ? amount : '', slide * (1 - into), change.tone);
         ctx.globalAlpha = 1;
       };
       const caption = (cell: Cell, y: number, tint: string, softTint: string) => {
@@ -192,9 +197,9 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
         const near = Math.min(1, Math.abs(cell.level) / 0.08), partial = near > 0 && near < 1;
         const color = partial ? mixRgba(toRgba(C.label), toRgba(tint), near) : tint, soft = partial ? mixRgba(toRgba(C.faint), toRgba(softTint), near) : softTint;
         const day = cell.day!, x = (cell.x0 + cell.x1) / 2, len = cell.z1 - cell.z0;
-        roll(cell, (num, amount, dx, dz) => {
+        roll(cell, (num, amount, dx) => {
           if (num) write(num, cell.x1 - 0.1 + dx, y, cell.z0 + 0.15, 0.13, soft, cell.skin?.texts[0], 600, 'right');
-          if (amount) write(amount, x + dx, y, cell.z0 + len * (day.level < 0 ? 0.45 : 0.47) + dz, 0.215, color, cell.skin?.texts[1], 700, 'center', 0.84);
+          if (amount) write(amount, x, y, cell.z0 + len * (day.level < 0 ? 0.45 : 0.47), 0.215, color, cell.skin?.texts[1], 700, 'center', 0.84);
         });
       };
       s.hits = [];
@@ -208,7 +213,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
         const shape = face(flat(cell.x0, cell.z0, cell.x1, cell.z1, 0), shade(C.tile, cell.lift * (isLight ? -0.03 : 0.05), cell.day?.dim ? 0.35 : cell.week ? 0.5 : 0.85), true);
         const x = (cell.x0 + cell.x1) / 2, mid = (cell.z0 + cell.z1) / 2;
         outline(shape, C.line); ctx.globalAlpha = 1; if (cell.level) continue; hit(cell, [shape]);
-        if (cell.week) roll(cell, (num, amount, dx, dz, tone) => { if (num) write(num, x + dx, 0, mid - 0.15, 0.13, C.label, cell.skin?.texts[0], 600); if (amount) write(amount, x + dx, 0, mid + 0.1 + dz, 0.19, tone > 0 ? C.upText : tone < 0 ? C.downText : C.label, cell.skin?.texts[1], 700, 'center', 0.88); });
+        if (cell.week) roll(cell, (num, amount, dx, tone) => { if (num) write(num, x + dx, 0, mid - 0.15, 0.13, C.label, cell.skin?.texts[0], 600); if (amount) write(amount, x, 0, mid + 0.1, 0.19, tone > 0 ? C.upText : tone < 0 ? C.downText : C.label, cell.skin?.texts[1], 700, 'center', 0.88); });
         else caption(cell, 0, C.label, C.faint);
       }
       // stíny bloků na desce, světlo jde zleva shora

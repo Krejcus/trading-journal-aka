@@ -118,7 +118,7 @@ ne úkoly.
   V Aktuální sérii jsou rekordy kostky s číslem; po najetí nebo klepnutí se zvětší a popíšou (`SpatialTip`).
   Hodiny, dny, výhry a prohry a sessions mají tlustší tvary (`thick`) a tooltip u každého dílu.
 - 26. 12.: animace kalendáře (jen se zapnutými 3D widgety). Při listování jede starý a nový měsíc jako jeden pás
-  (`.cal-leave` = odjíždějící měsíc, jen na dobu animace), částky se přetáčejí (`RollText`), barva a výška dne se
+  (`.cal-leave` = odjíždějící měsíc, jen na dobu animace), částky dojedou na novou hodnotu jako KPI (`CalendarAmount`), barva a výška dne se
   přelévá přes `@property --cal-a/--cal-b/--cal-z`. 3D deska při změně dat i měsíce přelije bloky ze starých hodnot
   do nových místo růstu od nuly (`Change` v `CalendarLandscape`). Stíny dnů teď platí i ve stylu Aurora.
 

@@ -10,7 +10,7 @@ import { ExchangeRates } from '../services/currencyService';
 import ImageZoomModal from './ImageZoomModal';
 import CalendarLandscape, { type LandscapeWeek } from './CalendarLandscape';
 import CountUpText from './CountUpText';
-import RollText from './RollText';
+import CalendarAmount from './CalendarAmount';
 import { useWidgets3d } from '../services/widgets3dLook';
 import {
    ChevronLeft,
@@ -406,6 +406,8 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
       return {
          label: `T${summary.weekIndex}`,
          amount: formatPnLCompact(summary.pnl, pnlFormat as PnLDisplayMode, weekTrades, initialBalance),
+         value: compactValue(summary.pnl, pnlFormat as PnLDisplayMode, weekTrades, initialBalance),
+         format: compactText(pnlFormat as PnLDisplayMode),
          tone: Math.sign((pnlFormat === 'rr' ? calculateTotalRR(weekTrades) : summary.pnl) || 0),
          onOpen: () => onWeekClick(summary),
          days: row.filter(cell => cell.type !== 'summary').map(cell => {
@@ -420,6 +422,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                dayNum: day.dayNum,
                dim,
                amount: !dim && day.hasTrades ? formatPnLCompact(day.pnl, pnlFormat as PnLDisplayMode, realTrades, initialBalance) : null,
+               value: !dim && day.hasTrades ? compactValue(day.pnl, pnlFormat as PnLDisplayMode, realTrades, initialBalance) : null,
                level: drawable ? Math.sign(metric as number) * Math.max(0.08, Math.min(1, Math.abs(day.pnl) / maxDayPnL)) : 0,
                onOpen: () => onDayClick(day),
             };
@@ -428,10 +431,10 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
    }), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick, onWeekClick]);
    const showLandscape = landscapeMounted && !resultsHidden;
    const rowsClass = `cal-rows ${floating ? `cal-float ${theme === 'light' ? 'cal-float--light' : ''}` : ''} ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`;
-   const renderRows = (rows: GridCell[][], max: number) => rows.map((row, rIdx) => (
+   const renderRows = (rows: GridCell[][], max: number, leaving = false) => rows.map((row, rIdx) => (
       <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
          {row.map((cell, cIdx) => (
-            <CalendarCell key={cIdx} floating={floating} cell={cell} theme={theme} maxPnL={max} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
+            <CalendarCell key={cIdx} floating={floating} leaving={leaving} cell={cell} theme={theme} maxPnL={max} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
          ))}
       </div>
    ));
@@ -499,7 +502,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
          <div className={`relative flex-1 min-h-0 flex flex-col ${floating ? 'overflow-x-clip' : ''}`}>
          {floating && nav.leaving && !landscapeMounted && (
             <div key={`leave-${monthKey}`} aria-hidden="true" onAnimationEnd={event => { if (event.target === event.currentTarget) setNav(now => ({ ...now, leaving: null })); }}
-               className={`${rowsClass} cal-leave absolute inset-0`}>{renderRows(nav.leaving.rows, nav.leaving.max)}</div>
+               className={`${rowsClass} cal-leave absolute inset-0`}>{renderRows(nav.leaving.rows, nav.leaving.max, true)}</div>
          )}
          <div key={monthKey} ref={floatRef} onPointerMove={floating ? tiltCalendar : undefined} onPointerLeave={floating ? settleCalendar : undefined} className={rowsClass}>
             {renderRows(gridRows, maxDayPnL)}
@@ -514,25 +517,33 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
 
 const tradeWord = (count: number) => count === 1 ? 'obchod' : count >= 2 && count <= 4 ? 'obchody' : 'obchodů';
 
-const formatPnLCompact = (val: number, mode: PnLDisplayMode, trades?: Trade[], initialBalance?: number): string => {
-   if (mode === 'rr') {
-      const rr = trades ? calculateTotalRR(trades) : null;
-      if (rr === null) return '—';
-      return `${rr >= 0 ? '+' : ''}${formatRMultiple(rr, 1)}R`;
-   }
-   if (!Number.isFinite(val)) return '—';
-   if (mode === 'percent') {
-      const pct = initialBalance && initialBalance > 0 ? (val / initialBalance) * 100 : 0;
-      return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-   }
-   const abs = Math.abs(val);
-   const sign = val >= 0 ? '+' : '-';
-   if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(0)}k`;
-   if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
-   return `${sign}$${abs.toFixed(0)}`;
+/** Hodnota dne nebo týdne ve zvolené jednotce; null = nedá se určit. */
+const compactValue = (val: number, mode: PnLDisplayMode, trades?: Trade[], initialBalance?: number): number | null => {
+   if (mode === 'rr') return trades ? calculateTotalRR(trades) : null;
+   if (!Number.isFinite(val)) return null;
+   if (mode === 'percent') return initialBalance && initialBalance > 0 ? (val / initialBalance) * 100 : 0;
+   return val;
 };
 
-const CalendarCell: React.FC<{ floating?: boolean; cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ floating = false, cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
+const COMPACT_TEXT = {
+   rr: (value: number) => `${value >= 0 ? '+' : ''}${formatRMultiple(value, 1)}R`,
+   percent: (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`,
+   usd: (value: number) => {
+      const abs = Math.abs(value);
+      const sign = value >= 0 ? '+' : '-';
+      if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(0)}k`;
+      if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+      return `${sign}$${abs.toFixed(0)}`;
+   },
+};
+const compactText = (mode: PnLDisplayMode) => mode === 'rr' ? COMPACT_TEXT.rr : mode === 'percent' ? COMPACT_TEXT.percent : COMPACT_TEXT.usd;
+
+const formatPnLCompact = (val: number, mode: PnLDisplayMode, trades?: Trade[], initialBalance?: number): string => {
+   const value = compactValue(val, mode, trades, initialBalance);
+   return value === null ? '—' : compactText(mode)(value);
+};
+
+const CalendarCell: React.FC<{ floating?: boolean; leaving?: boolean; cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ floating = false, leaving = false, cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
    const formatVal = (val: number, mode: PnLDisplayMode = pnlFormat, bal?: number, rr?: number | null, sign: boolean = true) => {
       return formatPnL(val, mode, bal, rr, sign, currency, rates);
    };
@@ -555,7 +566,7 @@ const CalendarCell: React.FC<{ floating?: boolean; cell: GridCell; theme: 'dark'
          <div onClick={() => onWeekClick(week)} className={`cal-cell rounded-lg flex flex-col items-center justify-center p-2 border transition-colors cursor-pointer relative overflow-hidden group text-[var(--text-secondary)] ${summaryTone}`}>
             <span className="text-[10px] font-semibold opacity-70 mb-0.5">T{weekIndex}</span>
             <span className={`font-semibold font-mono text-[11px] md:text-sm leading-tight ${summaryPnlColor}`}>
-               {floating ? <RollText text={formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)} /> : formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
+               {floating ? <CalendarAmount text={formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)} value={compactValue(pnl, pnlFormat, weekTrades, initialBalance)} unit={pnlFormat} format={compactText(pnlFormat)} still={leaving} /> : formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
             </span>
          </div>
       );
@@ -618,7 +629,7 @@ const CalendarCell: React.FC<{ floating?: boolean; cell: GridCell; theme: 'dark'
          <div className="flex-1 flex items-center justify-center py-0.5">
             {(floating || pnlCompact) && (
                <span className={`font-bold text-[11px] md:text-sm tracking-tight leading-none text-center tabular-nums ${textColor}`}>
-                  {floating ? <RollText text={pnlCompact ?? ''} /> : pnlCompact}
+                  {floating ? <CalendarAmount text={pnlCompact ?? ''} value={day.hasTrades ? compactValue(day.pnl, pnlFormat, day.trades, initialBalance) : null} unit={pnlFormat} format={compactText(pnlFormat)} still={leaving} /> : pnlCompact}
                </span>
             )}
          </div>

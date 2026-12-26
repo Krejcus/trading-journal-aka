@@ -5766,17 +5766,8 @@ header.at-bar { background: rgba(10, 32, 41, 0.82); border-color: rgba(165, 243,
 .cal-name--next, .cal-name--prev { animation: cal-name 0.42s cubic-bezier(0.16, 0.9, 0.25, 1); }
 .cal-name--next { --cal-dir: 1; } .cal-name--prev { --cal-dir: -1; }
 @keyframes cal-name { from { opacity: 0; transform: translateX(calc(var(--cal-dir) * 22px)); } }
-/* Částka, ve které se přetočí změněné znaky. */
-.roll { display: inline-flex; --roll: 1; } .roll--down { --roll: -1; }
-.roll__slot { position: relative; display: inline-block; white-space: pre; }
-.roll__slot > span { display: inline-block; } .roll__slot > .roll__old { position: absolute; inset: 0 -4em; text-align: center; }
-.roll__new, .roll__old { animation: roll-in 0.44s cubic-bezier(0.6, 0, 0.15, 1) both; animation-delay: calc(var(--cal-wait, 0ms) + var(--i) * 28ms); }
-.roll__old { animation-name: roll-out; }
-@keyframes roll-in { from { opacity: 0; transform: translateY(calc(var(--roll) * 130%)); } }
-@keyframes roll-out { to { opacity: 0; transform: translateY(calc(var(--roll) * -130%)); } }
 @media (prefers-reduced-motion: reduce) {
   .cal-float, .cal-rows.cal-float .cal-lift, .cal-float .cal-cell span { transition: none; }
   .cal-float.cal-rows > div > *, .cal-name--next, .cal-name--prev { animation: none; }
   .cal-float.cal-leave { visibility: hidden; animation-duration: 1ms; }
-  .roll__new, .roll__old { animation-duration: 1ms; animation-delay: 0ms; }
 }

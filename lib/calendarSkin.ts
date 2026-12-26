@@ -34,7 +34,7 @@ const textOf = (el: Element, box: DOMRect, scale: number, fade = 1): SkinText =>
   const color = [...toRgba(css.color)] as Rgba; color[3] *= Number(css.opacity) * fade;
   return { x: ((r.left + r.right) / 2 - box.left) / scale, y: ((r.top + r.bottom) / 2 - box.top) / scale, size: parseFloat(css.fontSize) * ratio, width: r.width / scale, color, font: `${css.fontWeight} 100px ${css.fontFamily}` };
 };
-const leaves = (el: Element) => Array.from(el.querySelectorAll('*')).filter(node => (node.hasAttribute('data-roll') || (!node.childElementCount && !node.closest('[data-roll]'))) && node.getClientRects().length);
+const leaves = (el: Element) => Array.from(el.querySelectorAll('*')).filter(node => !node.childElementCount && node.getClientRects().length);
 
 export const readSheet = (sheet: HTMLElement | null, host: HTMLElement): { cells: CellSkin[][]; labels: SkinText[] } => {
   if (!sheet) return { cells: [], labels: [] };
