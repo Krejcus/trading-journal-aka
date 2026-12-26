@@ -29,7 +29,7 @@ export function ReplayTimeframeBar({ value, onChange }: { value: MarketTimeframe
   return (
     <div className="tf-bar flex shrink-0 items-center gap-[3px]">
       {favs.length > 0 && (
-        <GlassTabs aria-label="Oblíbené timeframy" size="sm" highlightClassName="bg-white dark:bg-[#3b4157]" value={inFavs ? value : null} onValueChange={onChange}
+        <GlassTabs aria-label="Oblíbené timeframy" size="sm" highlightClassName="bg-white dark:bg-[#34373d]" value={inFavs ? value : null} onValueChange={onChange}
           options={favs.map(v => ({ value: v, label: label(v), 'aria-label': options.find(o => o.value === v)?.title ?? v }))} />
       )}
       <GlassMenu modal={false} open={open} onOpenChange={setOpen}>

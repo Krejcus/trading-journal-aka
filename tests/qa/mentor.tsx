@@ -7,11 +7,14 @@ import { DEFAULT_BACKTEST_CONFIG, type BacktestRun } from '../../services/backte
 import { buildChartWorkspaceLayout } from '../../services/chartWorkspaceLayouts';
 import type { MentorRecord } from '../../services/mentorTraining';
 import { setMentorArrow, setNewMentor } from '../../services/mentorLook';
+import { saveMentorSteps, type MentorStep } from '../../services/mentorJournal';
+import { getBacktestRunOwnerId } from '../../services/backtestRunService';
 import { setReplayFullLook } from '../../services/replayFullLook';
 import { setGlassMode } from '../../components/at-glass/glassMode';
+import { query } from './mentorCloud';
 import '../../index.css';
 
-const query = new URLSearchParams(location.search), dark = query.get('theme') !== 'light';
+const dark = query.get('theme') !== 'light';
 document.documentElement.classList.toggle('light-theme', !dark);
 document.documentElement.classList.toggle('dark', dark);
 const [hour, minute] = (query.get('at') ?? '8:55').split(':').map(Number);
@@ -39,10 +42,21 @@ const makeRun = (): BacktestRun => ({
   runtimeState: { ...createBacktestRuntime(50_000), ...(past.length ? { mentor: past.flatMap(day => day.records), closedTrades: past.map(day => day.trade) } : {}), maxRevealedTime: cursor, replay: { phase: 'active', cursorTime: cursor, startTime: cursor, playing: false, speed: 5, stepMinutes: 1 } },
   revision: 0, schemaVersion: 1, createdAt: Date.now(), updatedAt: Date.now(), lastOpenedAt: Date.now(),
 });
+/** `?talk=1`: rozhovor už běží, ať jde posoudit vzhled chatu. Vymyšlený, stejně jako celý den. */
+const TALK: [number, 'said' | 'astra', string][] = [
+  [24, 'said', 'dobré ráno :) dneska koukám na Asie low'],
+  [24, 'astra', 'Ráno 🙌 Beru, likvidita pod ním zůstala nedotčená. Počkal bych na sebrání a teprve potom na zlom nahoru 👀'],
+  [16, 'said', 'přesně tak, na průraz nevstupuju'],
+  [16, 'astra', 'Dobře, dokud minuta nezavře zpátky nad levelem, mlčím 🤐'],
+  [7, 'said', 'tak a máme to sebraný :D'],
+  [7, 'astra', 'Hezky 🔥 Teď mi chybí jen 1m FVG po zlomu. Limit bych dal na jeho hranu a SL těsně za swing.\nPrvní cíl vidím na +1. deviaci 🎯'],
+];
+const talkSteps = TALK.map(([before, kind, text], i): MentorStep => ({ id: `qa:${i}`, kind, text, time: cursor - before * 60, at: Date.now() - 60_000 * before + i }));
 function Harness() {
   const [run, setRun] = useState(makeRun);
   const [open, setOpen] = useState(true);
   return open ? <BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={[]} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} />
     : <button onClick={() => setOpen(true)}>Otevřít replay</button>;
 }
-createRoot(document.getElementById('root')!).render(<Harness />);
+void (query.has('talk') ? saveMentorSteps(getBacktestRunOwnerId(makeRun()), id, talkSteps).catch(() => {}) : Promise.resolve())
+  .then(() => createRoot(document.getElementById('root')!).render(<Harness />));

@@ -125,6 +125,7 @@ import { isPositionDrawing, type PositionDrawing } from '../services/chartPositi
 import { countChartIndicators } from '../services/chartContextMenu';
 import type { LivePcAlertBridge } from './LivePcPriceAlerts';
 import { useResetViewOnOpen } from '../hooks/useResetViewOnOpen';
+import { showLatestCandle } from '../services/chartContextMenu';
 import { captureChartViewport, type AnchoredChartViewport } from '../services/chartViewportContinuity';
 import BacktestOrderLinesOverlay from './BacktestOrderLinesOverlay';
 import BacktestTradeExecutionsOverlay from './BacktestTradeExecutionsOverlay';
@@ -3714,7 +3715,7 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           }}
           lens={lens}
           onLens={() => setLens(on => !on)}
-          onLatest={() => activeControl?.chartApi?.controller.getChart().timeScale().scrollToRealTime()}
+          onLatest={() => showLatestCandle(activeControl?.chartApi)}
           onSnapshot={() => { void downloadReplaySnapshot(); }}
           onSettings={() => activeControl?.openChartSettings()}
           mentor={backtestSession.mentor}

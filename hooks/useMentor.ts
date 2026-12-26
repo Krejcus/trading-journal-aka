@@ -79,7 +79,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   /** Uloží záznam tréninku do stavu session, a tím i do účtu. */
   onRecord: (record: MentorRecord) => void;
   /** Začíná okno a příprava chybí: otevřít panel mentora. */
-  onPrep: () => void;
+  /** Začalo okno bez přípravy. */
+  onPrep: (call: { id: string; text: string }) => void;
 }) {
   const runtime = run.runtimeState, cursor = runtime.replay.cursorTime, playing = runtime.replay.playing;
   const clock = useMemo(() => mentorClock(run.config.timezone || 'Europe/Prague'), [run.config.timezone]);
@@ -415,7 +416,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     if (session && !prompted.current.has(session.start)) {
       prompted.current.add(session.start);
       if (!prepFor(live.current.run.runtimeState.mentor, session.day, session.window, next.time)) {
-        onPrep();
+        onPrep({ id: `prep:${session.start}`, text: `Začíná ${session.window === 'london' ? 'Londýn' : 'New York'} 👋 Co čekáš? Nakresli mi to šipkami, nebo mi to napiš.` });
         pause(`začíná ${session.window === 'london' ? 'Londýn' : 'New York'}, ukaž mi šipkami nebo napiš, co čekáš`);
       }
     }
