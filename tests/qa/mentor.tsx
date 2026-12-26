@@ -45,11 +45,11 @@ const makeRun = (): BacktestRun => ({
 /** `?talk=1`: rozhovor už běží, ať jde posoudit vzhled chatu. Vymyšlený, stejně jako celý den. */
 const TALK: [number, 'said' | 'astra', string][] = [
   [24, 'said', 'dobré ráno :) dneska koukám na Asie low'],
-  [24, 'astra', 'Ráno 🙌 Beru, likvidita pod ním zůstala nedotčená. Počkala bych na sebrání a teprve potom na zlom nahoru 👀'],
+  [24, 'astra', 'Ráno 🙌 Beru, likvidita pod ním zůstala nedotčená. Počkal bych na sebrání a teprve potom na zlom nahoru 👀'],
   [16, 'said', 'přesně tak, na průraz nevstupuju'],
   [16, 'astra', 'Dobře, dokud minuta nezavře zpátky nad levelem, mlčím 🤐'],
   [7, 'said', 'tak a máme to sebraný :D'],
-  [7, 'astra', 'Hezky 🔥 Teď mi chybí jen 1m FVG po zlomu. Limit bych dala na jeho hranu a SL těsně za swing.\nPrvní cíl vidím na +1. deviaci 🎯'],
+  [7, 'astra', 'Hezky 🔥 Teď mi chybí jen 1m FVG po zlomu. Limit bych dal na jeho hranu a SL těsně za swing.\nPrvní cíl vidím na +1. deviaci 🎯'],
 ];
 const talkSteps = TALK.map(([before, kind, text], i): MentorStep => ({ id: `qa:${i}`, kind, text, time: cursor - before * 60, at: Date.now() - 60_000 * before + i }));
 function Harness() {

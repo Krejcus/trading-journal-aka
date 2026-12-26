@@ -4,22 +4,23 @@ import { X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import type { MentorStep } from '../services/mentorJournal';
 import { setChatEdge, readCallSpot, setMentorCall, useCallSpot, type CallSpot } from '../services/mentorLook';
+import { poseOf, type MentorPose } from '../services/mentorPose';
 import { toEmoji } from '../services/smileys';
-import { AstraOrb } from './AstraOrb';
 import { CALL_W } from './MentorInk';
+import { MentorFace } from './MentorFace';
 import { MentorPanel } from './MentorPanel';
 import { TypedText } from './TypedText';
 
-/** Co z deníku je připomínka. Karta u vstupu už v grafu svítí, u ní se kapka jen ozve. */
+/** Co z deníku je připomínka. Karta u vstupu už v grafu svítí, u ní se mentor jen ozve. */
 const callText = (step: MentorStep): string | null =>
   step.kind === 'astra' || step.kind === 'market' ? toEmoji(step.text) : step.kind === 'review' ? step.next : step.kind === 'note' ? '' : null;
 /** Bublina zůstane tak dlouho, aby šla v klidu přečíst. */
 const readMs = (text: string) => Math.min(20_000, 6_000 + text.length * 60);
 
 /**
- * Astra jako kapka vpravo dole v grafu. Klik z ní rozbalí rozhovor, graf jinak zůstává přes celou šířku.
- * Zavřená se při připomínce rozvlní. Zpráva se z ní odlije jako další kapka, a když mluví o místě
- * v grafu, vyletí k němu jiskra a zpráva se ukáže tam.
+ * Mentor sedí vpravo dole v grafu. Klik na něj rozbalí rozhovor, graf jinak zůstává přes celou šířku.
+ * Výraz a gesto má podle toho, co zrovna dělá a píše. Při zavřeném rozhovoru se zpráva odlije vedle něj,
+ * a když mluví o místě v grafu, vyletí k němu jiskra a zpráva se ukáže tam.
  */
 export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   mentor: MentorApi; dark: boolean; open: boolean; onOpen: (open: boolean) => void;
@@ -32,7 +33,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   const [typing, setTyping] = useState(false);
 
   // Nepřečtené: co přibylo, zatímco byl rozhovor zavřený.
-  const readTo = useRef(Date.now());
+  const readTo = useRef(Date.now()), born = useRef(Date.now());
   const calls = mentor.steps.filter(step => step.at > readTo.current && callText(step) !== null);
   if (open) readTo.current = Date.now();
   const unread = open ? 0 : calls.length;
@@ -78,8 +79,25 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
 
   useEffect(() => { if (open) chat.current?.querySelector<HTMLTextAreaElement>('[data-say]')?.focus({ preventScroll: true }); }, [open]);
   const close = () => { onOpen(false); orb.current?.blur(); (document.activeElement as HTMLElement | null)?.blur?.(); };
+  // Výraz k poslední zprávě chvíli zůstane i po dopsání, potom se mentor vrátí ke sledování grafu.
+  const latest = mentor.steps.reduce<MentorStep | undefined>((best, step) => (step.at > born.current && poseOf(step) && (!best || step.at >= best.at) ? step : best), undefined);
+  const said = latest ? poseOf(latest) : null;
+  const [face, setFace] = useState<MentorPose | null>(null);
+  useEffect(() => {
+    if (!latest || !said) return;
+    setFace(said);
+    const timer = window.setTimeout(() => setFace(null), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [latest?.id, said]);
+  useEffect(() => {
+    if (!prompt) return;
+    setFace('remind');
+    const timer = window.setTimeout(() => setFace(null), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [prompt?.id]);
   const thinking = !!mentor.thinking && mentor.thinking !== 'market';
-  const mood = typing || mentor.partial && !mentor.counting ? 'talk' : thinking ? 'think' : 'calm';
+  const talking = typing || !!mentor.partial && !mentor.counting;
+  const pose: MentorPose = thinking && !talking ? 'think' : face ?? (talking ? 'talk' : 'calm');
   return (
     <div className="mentor-ink mentor-dock" data-dark={dark || undefined} data-open={open || undefined}>
       <div ref={chat} className="mentor-window" inert={!open} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
@@ -92,14 +110,14 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
       </AnimatePresence>
       <button ref={orb} type="button" className="mentor-orb" aria-expanded={open} aria-label={open ? 'Zavřít rozhovor s Astrou' : unread ? `Otevřít rozhovor s Astrou, nové zprávy: ${unread}` : 'Otevřít rozhovor s Astrou'} title={open ? 'Zavřít' : 'Astra'} onClick={() => (open ? close() : onOpen(true))}>
         {wave > 0 && !open && <span key={wave} className="mentor-rings"><i /><i /><i /></span>}
-        <span key={`hop${open ? 0 : wave}`} className={wave > 0 && !open ? 'mentor-hop' : undefined}><AstraOrb size={56} dark={dark} mood={mood} /></span>
+        <span key={`hop${open ? 0 : wave}`} className={wave > 0 && !open ? 'mentor-hop' : undefined}><MentorFace size={88} dark={dark} pose={pose} talking={talking} /></span>
         {unread > 0 && <b className="mentor-unread">{unread > 9 ? '9+' : unread}</b>}
       </button>
     </div>
   );
 }
 
-/** Zpráva zavřené Astry: kapka vedle ní, nebo štítek přímo u místa v grafu. */
+/** Zpráva při zavřeném rozhovoru: kapka vedle mentora, nebo štítek přímo u místa v grafu. */
 function Call({ spot, onOpen, onClose, children }: { spot: CallSpot | null; onOpen: () => void; onClose: () => void; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number; x: number; y: number; H: number } | null>(null);
@@ -119,7 +137,7 @@ function Call({ spot, onOpen, onClose, children }: { spot: CallSpot | null; onOp
     <svg width="0" height="0" className="absolute" aria-hidden><filter id="mentor-goo" colorInterpolationFilters="sRGB"><feGaussianBlur stdDeviation="8" /><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 22 -9" /></filter></svg>
   </motion.div>;
   // Souřadnice jsou z obrazovky, rozhovor má vlastní počátek v pravém horním rohu grafu.
-  const from = size ? { x: -114, y: size.H - 106 } : null, to = size ? { x: spot.x - size.x, y: spot.y - size.y } : null;
+  const from = size ? { x: -120, y: size.H - 114 } : null, to = size ? { x: spot.x - size.x, y: spot.y - size.y } : null;
   const stem = size ? Math.abs(spot.edge - spot.y) : 0;
   return <motion.div className="mentor-drop" exit={leave} role="status">
     {from && to && <span className="mentor-spark" aria-hidden style={{ offsetPath: `path('M${from.x} ${from.y}C${from.x - 30} ${from.y - 130} ${to.x + 60} ${to.y + 60} ${to.x} ${to.y}')` }} />}

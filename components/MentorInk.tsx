@@ -268,7 +268,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
           </AnimatePresence>
           <AnimatePresence>
             {mentor.why && !note && (
-              <motion.div key={mentor.why} className="ink-why" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} role="status">Zastavila jsem to: {mentor.why}</motion.div>
+              <motion.div key={mentor.why} className="ink-why" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} role="status">Zastavil jsem to: {mentor.why}</motion.div>
             )}
           </AnimatePresence>
           {mentor.seenUntil !== null && !mentor.why && !note && <div className="ink-why ink-seen" role="status">Přetočeno: tohle už znáš do {mentor.clock(mentor.seenUntil)}, obchody nepočítám</div>}
