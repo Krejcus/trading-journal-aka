@@ -82,6 +82,17 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Shrnutí dne od mentora
+- 10 minut po poslední zprávě mentor na Macu shrne den replaye: co se řešilo, co si Filip odnesl, co zůstalo otevřené. Běží přes `askAside`, vedle rozhovoru. Přibude-li k dni rozhovor, napíše se nová verze a stará v archivu zůstane.
+- `services/mentorDigest.ts`: každý bod musí ukázat na čísla řádků přepisu, bod bez skutečného zdroje kód zahodí. Uloženo v `mentor_archive` jako `digest`, v Obsidianu nahoře v souboru dne s odkazy na zprávy.
+- Shrnutí se schválně nečte zpátky do vzpomínek mentora, aby se jeho slova nevydávala za Filipova.
+- Potřebuje Astru, která hlásí `aside`. Se starší se nic neděje a dny se dopíšou později.
+
+### 2026-12-26 — Claude · Vedlejší úkoly pro Clauda a pomlčka v odpovědích
+- `askAside` (`services/replayCloud.ts`, `agent.aside` na Macu) pustí jednorázový úkol, třeba shrnutí dne, ve vlastním procesu bez nástrojů. `askAgent` se na to nehodí: jiná `session` nebo `system` ukončí proces, ve kterém běží Filipův rozhovor. Úkoly jdou po jednom.
+- Starší Astra ho neumí, proto ho volat jen při `mentorStatus().aside`. Na Macu je potřeba nová Astra.
+- První skutečná session s Claudem proběhla dnes ráno, odpovědi chodily za 2 až 9 s. Agent někdy přidá pomlčku na vlastní řádek i za odpověď, `agentSay` ji teď zahodí.
+
 ### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
 
 - Filip vybral kalendář „Vznášení“. U equity zkusil přes dvacet 3D a efektových podob a žádná neprošla; 25. 12.

@@ -24,6 +24,7 @@ import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '..
 import { loadMentorSources } from '../services/mentorHistory';
 import { archiveKey, archiveRows, archiveSources, lessonsOfDeleted, loadArchive, loadArchivedKeys, saveArchive, sceneOf } from '../services/mentorArchive';
 import type { MemorySource } from '../services/mentorMemory';
+import { useMentorDigest } from './useMentorDigest';
 import { useMentorVault } from './useMentorVault';
 import { useMentorPause } from '../services/mentorLook';
 import { createBacktestNoteId, type BacktestNote } from '../services/backtestSessionNotes';
@@ -225,6 +226,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
 
   // Rozhovor s modelem z předplatného přes Astru na Macu. Bez připojení mentor funguje dál jako dřív.
   const [linked, setLinked] = useState(() => hasMac(owner));
+  useMentorDigest(enabled, owner, linked, useCallback(() => setArchived(value => value + 1), []));
   const [thinking, setThinking] = useState<ChatTrigger | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
   /** Odpověď, která se právě píše. Do deníku jde až celá. */
