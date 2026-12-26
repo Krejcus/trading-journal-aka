@@ -2,16 +2,16 @@ import { useEffect, useRef } from 'react';
 import { saveArchive, type ArchivedRow } from '../services/mentorArchive';
 import { DIGEST_SYSTEM, digestRequest, digestRow, nextDigest, readDigestReply } from '../services/mentorDigest';
 import { loadDiary } from '../services/mentorVaultFolder';
+import { askAside, mentorStatus } from '../services/replayCloud';
 
 const CHECK_MS = 5 * 60_000, FIRST_MS = 60_000;
-export type AskAside = (question: { system: string; message: string }, signal: AbortSignal) => Promise<string>;
 
-/** Na pozadí doplňuje shrnutí dnů. `ask` je null, dokud vedlejší volání na Macu není k dispozici. */
-export function useMentorDigest(enabled: boolean, owner: string | null, ask: AskAside | null, saved: () => void) {
+/** Na pozadí doplňuje shrnutí dnů, jeden po druhém. Běží na Macu vedle rozhovoru, takže ho nezdrží. */
+export function useMentorDigest(enabled: boolean, owner: string | null, linked: boolean, saved: () => void) {
   const done = useRef(saved);
   done.current = saved;
   useEffect(() => {
-    if (!enabled || !owner || !ask) return;
+    if (!enabled || !owner || !linked) return;
     const stop = new AbortController(), failed = new Set<string>();
     let rows: ArchivedRow[] = [], timer: ReturnType<typeof setTimeout>;
     const check = async () => {
@@ -20,9 +20,10 @@ export function useMentorDigest(enabled: boolean, owner: string | null, ask: Ask
         rows = [...rows, ...await loadDiary(owner, rows)];
         // Den, na kterém to spadlo, nesmí zdržet ostatní ani se zkoušet pořád dokola.
         const job = nextDigest(rows, Date.now(), failed);
-        if (job && !stop.signal.aborted) {
+        // Starší Astra vedlejší úkoly neumí. Shrnutí se dožene, až bude na Macu nová.
+        if (job && !stop.signal.aborted && (await mentorStatus(owner, stop.signal)).aside) {
           const { message, lines } = digestRequest(job);
-          const digest = readDigestReply(job, lines, await ask({ system: DIGEST_SYSTEM, message }, stop.signal));
+          const digest = readDigestReply(job, lines, await askAside(owner, { system: DIGEST_SYSTEM, message }, stop.signal));
           if (stop.signal.aborted) return;
           more = true;
           if (!digest) failed.add(`${job.day}:${job.basis}`);
@@ -33,5 +34,5 @@ export function useMentorDigest(enabled: boolean, owner: string | null, ask: Ask
     };
     timer = setTimeout(() => void check(), FIRST_MS);
     return () => { stop.abort(); clearTimeout(timer); };
-  }, [ask, enabled, owner]);
+  }, [enabled, linked, owner]);
 }
