@@ -5729,15 +5729,54 @@ header.at-bar { background: rgba(10, 32, 41, 0.82); border-color: rgba(165, 243,
 /* 3D widgety (Nastavení → Vzhled): dny kalendáře se vznášejí. Pohled zepředu, náklon jen za myší. */
 .cal-float { transform-style: preserve-3d; transform: perspective(1300px) rotateX(var(--cal-rx, 7deg)) rotateY(var(--cal-ry, 0deg)) scale(0.97); transition: transform 0.35s ease-out; }
 .cal-float > div { transform-style: preserve-3d; }
-.cal-float > div > * { transform: translateZ(var(--cal-z, 0px)); }
+.cal-float > div > * { transform: translateZ(calc(var(--cal-z, 0px) + var(--cal-rise, 0px))); }
 /* Zapadlé dny leží za rovinou řádku; bez tohohle by klik zachytil prázdný řádek před nimi. */
 .cal-float, .cal-float > div { pointer-events: none; }
 .cal-float > div > * { pointer-events: auto; }
-.cal-float .cal-lift:hover { transform: translateZ(calc(var(--cal-z, 0px) + 10px)); }
-.cal-float .cal-up { background: linear-gradient(150deg, #13986e, #0a5f47); border-color: #2cc795; box-shadow: 0 22px 34px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.28); }
-.cal-float .cal-down { background: linear-gradient(150deg, #54172a, #7c1f38); border-color: rgba(244, 63, 94, 0.4); box-shadow: inset 0 8px 18px rgba(0, 0, 0, 0.45); }
+/* Barva, výška i stín dne jsou animovatelné hodnoty, takže se den při změně dat plynule přelije ze zisku do ztráty. */
+@property --cal-z { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --cal-rise { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --cal-a { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@property --cal-b { syntax: '<color>'; inherits: false; initial-value: transparent; }
+.cal-rows.cal-float .cal-lift {
+  --cal-wait: calc((var(--cal-r, 0) + var(--cal-c, 0)) * 26ms);
+  background-image: linear-gradient(150deg, var(--cal-a), var(--cal-b));
+  box-shadow: 0 0 0 transparent, inset 0 0 0 transparent, inset 0 1px 0 transparent;
+  transition: --cal-a 0.55s ease var(--cal-wait), --cal-b 0.55s ease var(--cal-wait), --cal-z 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) var(--cal-wait), box-shadow 0.55s ease var(--cal-wait), border-color 0.55s ease var(--cal-wait), background-color 0.3s, --cal-rise 0.2s cubic-bezier(0.3, 1.5, 0.5, 1), scale 0.15s;
+}
+@media (hover: hover) and (pointer: fine) { .cal-float .cal-lift:hover { --cal-rise: 10px; } }
+.cal-rows.cal-float .cal-up { --cal-a: #13986e; --cal-b: #0a5f47; border-color: #2cc795; box-shadow: 0 22px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 transparent, inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+.cal-rows.cal-float .cal-down { --cal-a: #54172a; --cal-b: #7c1f38; border-color: rgba(244, 63, 94, 0.4); box-shadow: 0 0 0 transparent, inset 0 8px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 transparent; }
+.cal-float .cal-cell span { transition: color 0.45s; }
 .cal-float .cal-up span { color: #d1fae5; } .cal-float .cal-down span { color: #ffe4e6; }
-.cal-float--light .cal-up { background: linear-gradient(150deg, #b9efdb, #7fd9b9); border-color: #4fc39b; box-shadow: 0 18px 26px rgba(15, 23, 42, 0.2), inset 0 1px 0 #fff; }
-.cal-float--light .cal-down { background: linear-gradient(150deg, #f0b3bf, #f8ccd4); box-shadow: inset 0 6px 14px rgba(120, 10, 40, 0.22); }
+.cal-rows.cal-float--light .cal-up { --cal-a: #b9efdb; --cal-b: #7fd9b9; border-color: #4fc39b; box-shadow: 0 18px 26px rgba(15, 23, 42, 0.2), inset 0 0 0 transparent, inset 0 1px 0 #fff; }
+.cal-rows.cal-float--light .cal-down { --cal-a: #f0b3bf; --cal-b: #f8ccd4; box-shadow: 0 0 0 transparent, inset 0 6px 14px rgba(120, 10, 40, 0.22), inset 0 1px 0 transparent; }
 .cal-float--light .cal-up span { color: #053b2b; } .cal-float--light .cal-down span { color: #5c0a1e; }
-@media (prefers-reduced-motion: reduce) { .cal-float { transition: none; } }
+/* Listování: starý a nový měsíc jedou za sebou jako jeden pás, přední sloupce vyrazí o chlup dřív. Nikdy se nepřekryjí. */
+.cal-rows--next { --cal-dir: 1; } .cal-rows--prev { --cal-dir: -1; }
+.cal-float { --cal-page: calc(600% + 2.25rem); }
+@media (min-width: 768px) { .cal-float { --cal-page: calc(600% + 3rem); } }
+.cal-float:is(.cal-rows--next, .cal-rows--prev) > div > * { --cal-turn: var(--cal-c, 0); animation: cal-enter 0.6s cubic-bezier(0.6, 0, 0.15, 1) backwards; animation-delay: calc((var(--cal-turn) + 6) * 13ms); }
+.cal-float.cal-rows--prev > div > * { --cal-turn: calc(5 - var(--cal-c, 0)); }
+.cal-float.cal-leave { pointer-events: none; animation: cal-hold 0.7s linear; }
+.cal-float.cal-leave > div > * { pointer-events: none; animation-name: cal-exit; animation-fill-mode: both; animation-delay: calc(var(--cal-turn) * 13ms); }
+@keyframes cal-hold { to { visibility: visible; } }
+@keyframes cal-enter { from { transform: translateX(calc(var(--cal-dir) * var(--cal-page))); } }
+@keyframes cal-exit { to { transform: translateX(calc(var(--cal-dir) * -1 * var(--cal-page))); } }
+.cal-name--next, .cal-name--prev { animation: cal-name 0.42s cubic-bezier(0.16, 0.9, 0.25, 1); }
+.cal-name--next { --cal-dir: 1; } .cal-name--prev { --cal-dir: -1; }
+@keyframes cal-name { from { opacity: 0; transform: translateX(calc(var(--cal-dir) * 22px)); } }
+/* Částka, ve které se přetočí změněné znaky. */
+.roll { display: inline-flex; --roll: 1; } .roll--down { --roll: -1; }
+.roll__slot { position: relative; display: inline-block; white-space: pre; }
+.roll__slot > span { display: inline-block; } .roll__slot > .roll__old { position: absolute; inset: 0 -4em; text-align: center; }
+.roll__new, .roll__old { animation: roll-in 0.44s cubic-bezier(0.6, 0, 0.15, 1) both; animation-delay: calc(var(--cal-wait, 0ms) + var(--i) * 28ms); }
+.roll__old { animation-name: roll-out; }
+@keyframes roll-in { from { opacity: 0; transform: translateY(calc(var(--roll) * 130%)); } }
+@keyframes roll-out { to { opacity: 0; transform: translateY(calc(var(--roll) * -130%)); } }
+@media (prefers-reduced-motion: reduce) {
+  .cal-float, .cal-rows.cal-float .cal-lift, .cal-float .cal-cell span { transition: none; }
+  .cal-float.cal-rows > div > *, .cal-name--next, .cal-name--prev { animation: none; }
+  .cal-float.cal-leave { visibility: hidden; animation-duration: 1ms; }
+  .roll__new, .roll__old { animation-duration: 1ms; animation-delay: 0ms; }
+}

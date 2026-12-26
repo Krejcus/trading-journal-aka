@@ -34,18 +34,18 @@ const textOf = (el: Element, box: DOMRect, scale: number, fade = 1): SkinText =>
   const color = [...toRgba(css.color)] as Rgba; color[3] *= Number(css.opacity) * fade;
   return { x: ((r.left + r.right) / 2 - box.left) / scale, y: ((r.top + r.bottom) / 2 - box.top) / scale, size: parseFloat(css.fontSize) * ratio, width: r.width / scale, color, font: `${css.fontWeight} 100px ${css.fontFamily}` };
 };
-const leaves = (el: Element) => Array.from(el.querySelectorAll('*')).filter(node => !node.childElementCount && node.getClientRects().length);
+const leaves = (el: Element) => Array.from(el.querySelectorAll('*')).filter(node => (node.hasAttribute('data-roll') || (!node.childElementCount && !node.closest('[data-roll]'))) && node.getClientRects().length);
 
 export const readSheet = (sheet: HTMLElement | null, host: HTMLElement): { cells: CellSkin[][]; labels: SkinText[] } => {
   if (!sheet) return { cells: [], labels: [] };
   const box = host.getBoundingClientRect(), scale = box.width / (host.clientWidth || 1) || 1;
-  const cells = Array.from(sheet.querySelectorAll('.cal-rows > div')).map(row => Array.from(row.children).map((cell): CellSkin => {
-    const css = getComputedStyle(cell), r = cell.getBoundingClientRect(), opacity = Number(css.opacity), gradient = colorsIn(css.backgroundImage);
+  const cells = Array.from(sheet.querySelectorAll('.cal-rows:not(.cal-leave) > div')).map(row => Array.from(row.children).map((cell): CellSkin => {
+    const css = getComputedStyle(cell), r = cell.getBoundingClientRect(), opacity = Number(css.opacity), gradient = colorsIn(css.backgroundImage).map(toRgba);
     const cast = css.boxShadow.split(/,(?![^(]*\))/).find(part => !part.includes('inset') && /px/.test(part)), lengths = cast?.replace(/\([^)]*\)/g, '').match(/-?[\d.]+px/g)?.map(parseFloat) ?? [];
     const color = cast ? toRgba(colorsIn(cast)[0] ?? 'transparent') : null;
     return {
       x: (r.left - box.left) / scale + 0.5, y: (r.top - box.top) / scale + 0.5, w: r.width / scale - 1, h: r.height / scale - 1, radius: parseFloat(css.borderTopLeftRadius) || 0, opacity,
-      fill: gradient.length > 1 ? gradient.map(toRgba) : [toRgba(css.backgroundColor)], border: toRgba(css.borderTopColor), dashed: css.borderTopStyle === 'dashed',
+      fill: gradient.length > 1 && gradient.some(color => color[3]) ? gradient : [toRgba(css.backgroundColor)], border: toRgba(css.borderTopColor), dashed: css.borderTopStyle === 'dashed',
       cast: color?.[3] && lengths.length > 2 && lengths[2] > 0 ? { y: lengths[1], blur: lengths[2], color } : null, sunk: cell.classList.contains('cal-down'),
       texts: leaves(cell).filter(node => node.textContent?.trim()).map(node => textOf(node, box, scale, opacity)),
       dots: leaves(cell).filter(node => !node.textContent?.trim() && node.classList.contains('rounded-full')).map(node => { const d = node.getBoundingClientRect(); return { x: ((d.left + d.right) / 2 - box.left) / scale, y: ((d.top + d.bottom) / 2 - box.top) / scale, r: d.width / 2 / scale, color: toRgba(getComputedStyle(node).backgroundColor) }; }),

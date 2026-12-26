@@ -117,6 +117,10 @@ ne úkoly.
   „Součet“ v měsíční výkonnosti v původním widgetu nic nedělá, v prostorovém sčítá od začátku roku.
   V Aktuální sérii jsou rekordy kostky s číslem; po najetí nebo klepnutí se zvětší a popíšou (`SpatialTip`).
   Hodiny, dny, výhry a prohry a sessions mají tlustší tvary (`thick`) a tooltip u každého dílu.
+- 26. 12.: animace kalendáře (jen se zapnutými 3D widgety). Při listování jede starý a nový měsíc jako jeden pás
+  (`.cal-leave` = odjíždějící měsíc, jen na dobu animace), částky se přetáčejí (`RollText`), barva a výška dne se
+  přelévá přes `@property --cal-a/--cal-b/--cal-z`. 3D deska při změně dat i měsíce přelije bloky ze starých hodnot
+  do nových místo růstu od nuly (`Change` v `CalendarLandscape`). Stíny dnů teď platí i ve stylu Aurora.
 
 ### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
 - V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.

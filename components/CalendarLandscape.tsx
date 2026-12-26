@@ -17,7 +17,9 @@ export interface LandscapeDay {
 }
 export interface LandscapeWeek { days: Array<LandscapeDay | null>; label: string; amount: string; tone: number; onOpen?: () => void }
 
-interface Cell { x0: number; x1: number; z0: number; z1: number; order: number; day?: LandscapeDay; week?: LandscapeWeek; lift: number; skin?: CellSkin }
+interface Cell { x0: number; x1: number; z0: number; z1: number; order: number; day?: LandscapeDay; week?: LandscapeWeek; lift: number; level: number; change: Change; skin?: CellSkin }
+/** Co den právě ukazuje a z čeho se mění: výška, číslo dne i částka. */
+interface Change { from: number; to: number; num: string; amount: string; oldNum: string; oldAmount: string; tone: number; oldTone: number; at: number; slide: number }
 type Color = readonly [number, number, number];
 type Vec = readonly [number, number, number];
 
@@ -28,7 +30,7 @@ const LOOK = {
 const HOME = { yaw: 0, pitch: 54, zoom: 1, panX: 0, panY: 0 };
 type View = typeof HOME;
 const AXES = ['yaw', 'pitch', 'zoom', 'panX', 'panY'] as const;
-const GAP = 0.1, HEAD = 0.56, SLAB = 0.16, RISE = 0.58, SINK = 0.34, GROW_MS = 1000, OPEN_MS = 850, CLOSE_MS = 650;
+const GAP = 0.1, HEAD = 0.56, SLAB = 0.16, RISE = 0.58, SINK = 0.34, GROW_MS = 1000, CHANGE_MS = 560, OPEN_MS = 850, CLOSE_MS = 650;
 const LABELS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'Týden'];
 
 const shade = (color: readonly number[], light: number, alpha = 1) => {
@@ -50,7 +52,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
   latest.current = { weeks, light, open, onClosed };
   const [start] = useState(() => readView('calendar', HOME));
   const [turned, setTurned] = useState(() => AXES.some(axis => start[axis] !== HOME[axis]));
-  const state = useRef({ open: 0, grow: 0, view: { ...start }, to: { ...start }, hover: null as string | null, drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null, hits: [] as { id: string; shapes: ScreenPoint[][]; open?: () => void }[] });
+  const state = useRef({ dir: 0, open: 0, grow: 0, view: { ...start }, to: { ...start }, hover: null as string | null, drag: null as { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null, hits: [] as { id: string; shapes: ScreenPoint[][]; open?: () => void }[] });
   /** Kam má pohled dojet. Zůstane tam, dokud ho někdo nezmění. */
   const aim = (next: Partial<View>) => {
     const to = Object.assign(state.current.to, next);
@@ -58,16 +60,20 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
   };
   const aimRef = useRef(aim);
   aimRef.current = aim;
-  const measureRef = useRef<() => void>(() => {});
   const wakeRef = useRef<() => void>(() => {});
 
   useEffect(() => {
     const host = hostRef.current!, canvas = canvasRef.current!, ctx = canvas.getContext('2d'), s = state.current;
     if (!ctx) return;
-    const sheet = flat.current, still = window.matchMedia('(prefers-reduced-motion: reduce)').matches, lifts = new Map<string, number>();
+    const sheet = flat.current, still = window.matchMedia('(prefers-reduced-motion: reduce)').matches, lifts = new Map<string, number>(), changes = new Map<string, Change>();
+    let clock = 0, span = 0;
     let w = 0, h = 0, raf = 0, then = 0, wanted = 1;
     let skins = readSheet(null, host);
-    const measure = () => { skins = readSheet(sheet, host); };
+    const measure = () => {
+      // Rozběhnutý pohyb plochého kalendáře se dokončí, aby se změřil jeho klidový stav.
+      for (const motion of sheet?.getAnimations({ subtree: true }) ?? []) if (motion.effect?.getComputedTiming().endTime !== Infinity) motion.finish();
+      skins = readSheet(sheet, host);
+    };
 
     const draw = (): boolean => {
       const { weeks: rows, light: isLight } = latest.current, C = isLight ? LOOK.light : LOOK.dark, dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -75,10 +81,15 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
       if (w < 80 || h < 80 || !rows.length) return false;
       const progress = s.grow, tilt = smooth(s.open, 0, 0.8), raise = smooth(s.open, 0.34, 0.92);
       let busy = false;
+      // Měsíce mají 4 až 6 týdnů, deska se mezi nimi plynule prodlouží.
+      if (!span || still || s.open < 1) span = rows.length;
+      else if (Math.abs(rows.length - span) < 0.01) span = rows.length;
+      else { span += (rows.length - span) * 0.16; busy = true; }
+      const along = (change: Change) => smooth(clock, change.at, change.at + CHANGE_MS), levelOf = (change: Change) => change.from + (change.to - change.from) * along(change);
 
       // Deska má poměr stran podle widgetu, aby ho vyplnila.
-      const width = 6 + GAP * 7 + 0.12, depthUnit = Math.max(0.55, Math.min(1.25, ((h / w) * width * 1.12 - 0.35) / Math.sin((HOME.pitch * Math.PI) / 180) / (rows.length + GAP * (rows.length + 1) + HEAD)));
-      const depth = depthUnit * rows.length + GAP * (rows.length + 1) + HEAD, W = width / 2, D = depth / 2, rise = RISE * depthUnit, sink = SINK * depthUnit;
+      const width = 6 + GAP * 7 + 0.12, depthUnit = Math.max(0.55, Math.min(1.25, ((h / w) * width * 1.12 - 0.35) / Math.sin((HOME.pitch * Math.PI) / 180) / (span + GAP * (span + 1) + HEAD)));
+      const depth = depthUnit * span + GAP * (span + 1) + HEAD, W = width / 2, D = depth / 2, rise = RISE * depthUnit, sink = SINK * depthUnit;
       const camera = boardCamera({ ...s.view, width: w, height: h, halfWidth: W, halfDepth: D, top: rise * 0.7, bottom: -SLAB });
       // Na začátku přechodu leží každý den přesně na svém místě v plochém kalendáři, pak se body přesunou do prostoru.
       let anchor: { skin: CellSkin; cell: Cell } | null = null;
@@ -125,7 +136,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
         const slant = ctx.createLinearGradient(shape[0][0] + skin.w * 0.18, shape[0][1], shape[2][0] - skin.w * 0.18, shape[2][1]); skin.fill.forEach((color, i) => slant.addColorStop(skin.fill.length > 1 ? i / (skin.fill.length - 1) : 0, mixRgba(color, color, 0)));
         if (skin.cast) { ctx.shadowColor = mixRgba(skin.cast.color, [...skin.cast.color.slice(0, 3), 0] as Rgba, solid); ctx.shadowBlur = skin.cast.blur * dpr; ctx.shadowOffsetY = skin.cast.y * dpr; }
         ctx.fillStyle = slant; ctx.fill(); ctx.shadowColor = 'transparent';
-        if (skin.sunk && solid > 0) { ctx.globalAlpha = skin.opacity * Math.min(1, solid * 2.5); const dim = ctx.createLinearGradient(0, shape[0][1], 0, shape[0][1] + 20); dim.addColorStop(0, isLight ? 'rgba(120,10,40,.2)' : 'rgba(0,0,0,.4)'); dim.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = dim; ctx.fill(); }
+        if (skin.sunk) { ctx.globalAlpha = skin.opacity; const dim = ctx.createLinearGradient(0, shape[0][1], 0, shape[0][1] + 20); dim.addColorStop(0, isLight ? 'rgba(120,10,40,.2)' : 'rgba(0,0,0,.4)'); dim.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = dim; ctx.fill(); }
         ctx.globalAlpha = skin.opacity * left; if (skin.dashed) ctx.setLineDash([3, 3]); ctx.strokeStyle = mixRgba(skin.border, skin.border, 0); ctx.lineWidth = 1; ctx.stroke();
         for (const dot of skin.dots) { ctx.globalAlpha = left; ctx.fillStyle = mixRgba(dot.color, dot.color, 0); ctx.beginPath(); ctx.arc(dot.x, dot.y, dot.r, 0, Math.PI * 2); ctx.fill(); }
         ctx.restore();
@@ -140,27 +151,51 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
 
       const cells: Cell[] = [];
       rows.forEach((row, r) => {
+        if (r > span - 0.4) return;
         const z0 = -D + HEAD + GAP + r * (depthUnit + GAP), z1 = z0 + depthUnit;
         for (let c = 0; c < 6; c++) {
           const x0 = -W + GAP + c * (1 + GAP) + (c === 5 ? 0.12 : 0), day = c < 5 ? row.days[c] ?? undefined : undefined;
           if (c < 5 && !day) continue;
           const id = day ? day.key : `w${r}`, target = s.hover === id ? 1 : 0, was = lifts.get(id) ?? 0, lift = Math.abs(target - was) < 0.02 ? target : was + (target - was) * 0.22;
           lifts.set(id, lift); if (lift !== target) busy = true;
-          cells.push({ x0, x1: x0 + 1, z0, z1, order: r + c, day, week: c === 5 ? row : undefined, lift, skin: skins.cells[r]?.[c] });
+          const level = day?.level ?? 0, num = day ? String(day.dayNum) : row.label, amount = (day ? day.amount : row.amount) ?? '', tone = day ? 0 : row.tone, spot = `${r}:${c}`;
+          let change = changes.get(spot);
+          if (!change || still) changes.set(spot, change = { from: change || !s.dir ? level : 0, to: level, num, amount, oldNum: num, oldAmount: amount, tone, oldTone: tone, at: change || !s.dir || still ? -CHANGE_MS : clock + c * 34, slide: 0 });
+          else if (change.to !== level || change.num !== num || change.amount !== amount) {
+            const wait = s.dir > 0 ? c * 46 + r * 16 : s.dir < 0 ? (5 - c) * 46 + r * 16 : (r + c) * 26;
+            changes.set(spot, change = { from: levelOf(change), to: level, num, amount, oldNum: change.num, oldAmount: change.amount, tone, oldTone: change.tone, at: clock + wait, slide: s.dir });
+          }
+          if (clock < change.at + CHANGE_MS) busy = true;
+          cells.push({ x0, x1: x0 + 1, z0, z1, order: r + c, day, week: c === 5 ? row : undefined, lift, change, level: levelOf(change), skin: skins.cells[r]?.[c] });
         }
       });
       LABELS.forEach((label, c) => write(label, -W + GAP + c * (1 + GAP) + (c === 5 ? 0.12 : 0) + 0.5, 0, -D + 0.19, 0.17, C.label, skins.labels[c], 600));
 
       const grown = (cell: Cell) => { const t = Math.min(1, Math.max(0, (progress - cell.order * 0.045) / 0.55)); return t >= 1 ? 1 : 1 + 1.9 * Math.pow(t - 1, 3) + 0.9 * Math.pow(t - 1, 2); };
       const heightOf = (cell: Cell) => {
-        const level = cell.day?.level ?? 0;
+        const { level } = cell, near = Math.min(1, Math.abs(level) / 0.08);
         const full = Math.max(0.002, grown(cell) * raise);
-        return level > 0 ? (0.1 + 0.9 * level) * rise * full + cell.lift * 0.07 : level < 0 ? (-0.18 + 0.82 * level) * sink * full : 0;
+        return level > 0 ? (0.1 * near + 0.9 * level) * rise * full + cell.lift * 0.07 : level < 0 ? (-0.18 * near + 0.82 * level) * sink * full : 0;
       };
-      const caption = (cell: Cell, y: number, color: string, soft: string) => {
+      /** Při změně starý text odjede a nový přijede: při listování do strany, při změně dat nahoru. Nezměněný text stojí. */
+      const roll = (cell: Cell, put: (num: string, amount: string, dx: number, dz: number, tone: number) => void) => {
+        const { change } = cell, t = along(change), slide = change.slide * 0.26, up = change.slide ? 0 : 0.24;
+        if (t >= 1) { put(change.num, change.amount, 0, 0, change.tone); return; }
+        const sameNum = change.num === change.oldNum, sameAmount = change.amount === change.oldAmount, out = Math.min(1, t * 2), into = Math.max(0, t * 2 - 1);
+        put(sameNum ? change.num : '', sameAmount ? change.amount : '', 0, 0, change.tone);
+        ctx.globalAlpha = 1 - out; put(sameNum ? '' : change.oldNum, sameAmount ? '' : change.oldAmount, -slide * out, -up * out, change.oldTone);
+        ctx.globalAlpha = into; put(sameNum ? '' : change.num, sameAmount ? '' : change.amount, slide * (1 - into), up * (1 - into), change.tone);
+        ctx.globalAlpha = 1;
+      };
+      const caption = (cell: Cell, y: number, tint: string, softTint: string) => {
+        // Písmo přejde do barvy bloku spolu s tím, jak blok vyrůstá.
+        const near = Math.min(1, Math.abs(cell.level) / 0.08), partial = near > 0 && near < 1;
+        const color = partial ? mixRgba(toRgba(C.label), toRgba(tint), near) : tint, soft = partial ? mixRgba(toRgba(C.faint), toRgba(softTint), near) : softTint;
         const day = cell.day!, x = (cell.x0 + cell.x1) / 2, len = cell.z1 - cell.z0;
-        write(String(day.dayNum), cell.x1 - 0.1, y, cell.z0 + 0.15, 0.13, soft, cell.skin?.texts[0], 600, 'right');
-        if (day.amount) write(day.amount, x, y, cell.z0 + len * (day.level < 0 ? 0.45 : 0.47), 0.215, color, cell.skin?.texts[1], 700, 'center', 0.84);
+        roll(cell, (num, amount, dx, dz) => {
+          if (num) write(num, cell.x1 - 0.1 + dx, y, cell.z0 + 0.15, 0.13, soft, cell.skin?.texts[0], 600, 'right');
+          if (amount) write(amount, x + dx, y, cell.z0 + len * (day.level < 0 ? 0.45 : 0.47) + dz, 0.215, color, cell.skin?.texts[1], 700, 'center', 0.84);
+        });
       };
       s.hits = [];
       const hit = (cell: Cell, shapes: (ScreenPoint[] | null)[]) => s.hits.push({ id: cell.day?.key ?? `w${rows.indexOf(cell.week!)}`, shapes: shapes.filter((shape): shape is ScreenPoint[] => shape !== null), open: cell.day ? cell.day.onOpen : cell.week?.onOpen });
@@ -168,18 +203,18 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
 
       // dny bez výsledku a týdny leží v rovině
       for (const cell of cells) {
-        if (cell.day?.level) continue;
+        if (cell.level && Math.abs(cell.level) >= 0.08) continue;
         anchor = cell.skin ? { skin: cell.skin, cell } : null; wear(cell, 0); ctx.globalAlpha = solid;
         const shape = face(flat(cell.x0, cell.z0, cell.x1, cell.z1, 0), shade(C.tile, cell.lift * (isLight ? -0.03 : 0.05), cell.day?.dim ? 0.35 : cell.week ? 0.5 : 0.85), true);
         const x = (cell.x0 + cell.x1) / 2, mid = (cell.z0 + cell.z1) / 2;
-        outline(shape, C.line); ctx.globalAlpha = 1; hit(cell, [shape]);
-        if (cell.week) { write(cell.week.label, x, 0, mid - 0.15, 0.13, C.label, cell.skin?.texts[0], 600); write(cell.week.amount, x, 0, mid + 0.1, 0.19, cell.week.tone > 0 ? C.upText : cell.week.tone < 0 ? C.downText : C.label, cell.skin?.texts[1], 700, 'center', 0.88); }
+        outline(shape, C.line); ctx.globalAlpha = 1; if (cell.level) continue; hit(cell, [shape]);
+        if (cell.week) roll(cell, (num, amount, dx, dz, tone) => { if (num) write(num, x + dx, 0, mid - 0.15, 0.13, C.label, cell.skin?.texts[0], 600); if (amount) write(amount, x + dx, 0, mid + 0.1 + dz, 0.19, tone > 0 ? C.upText : tone < 0 ? C.downText : C.label, cell.skin?.texts[1], 700, 'center', 0.88); });
         else caption(cell, 0, C.label, C.faint);
       }
       // stíny bloků na desce, světlo jde zleva shora
       for (const cell of cells) {
         const y = heightOf(cell); if (y <= 0) continue;
-        anchor = cell.skin ? { skin: cell.skin, cell } : null; ctx.globalAlpha = raise;
+        anchor = cell.skin ? { skin: cell.skin, cell } : null; ctx.globalAlpha = raise * Math.min(1, cell.level / 0.08);
         for (let k = 1; k <= 12; k++) { const o = (y * k) / 12; face(flat(cell.x0 + o * 0.4 - 0.02, cell.z0 + o * 0.1, cell.x1 + o * 0.42 + 0.02, cell.z1 + o * 0.42, 0).map(p => [Math.min(p[0], W), 0, Math.min(p[2], D)] as Vec), `rgba(0,0,0,${C.shade})`, true); }
       }
       ctx.globalAlpha = 1;
@@ -189,13 +224,13 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
         anchor = cell.skin ? { skin: cell.skin, cell } : null; wear(cell, 0);
         const { x0, x1, z0, z1 } = cell, red = C.down as Color, glow = cell.lift * 0.12;
         const mouth = flat(x0, z0, x1, z1, 0).map(p => P(p[0], p[1], p[2]));
-        ctx.save(); roundedPath(ctx, mouth, (cell.skin?.radius ?? 0) * (1 - solid)); ctx.clip(); ctx.globalAlpha = solid;
+        ctx.save(); roundedPath(ctx, mouth, (cell.skin?.radius ?? 0) * (1 - solid)); ctx.clip(); ctx.globalAlpha = solid * Math.min(1, Math.abs(cell.level) / 0.08);
         face(flat(x0, z0, x1, z1, y), between([0, y, z0], [0, y, z1], shade(red, (isLight ? 0.05 : -0.42) + glow), shade(red, (isLight ? 0.3 : -0.2) + glow)), true);
         face([[x0, 0, z1], [x0, 0, z0], [x0, y, z0], [x0, y, z1]], shade(red, isLight ? -0.22 : -0.68)); face([[x1, 0, z0], [x1, 0, z1], [x1, y, z1], [x1, y, z0]], shade(red, isLight ? -0.02 : -0.4));
         face([[x0, 0, z0], [x1, 0, z0], [x1, y, z0], [x0, y, z0]], between([0, 0, z0], [0, y, z0], shade(red, isLight ? -0.3 : -0.76), shade(red, isLight ? -0.12 : -0.5)));
         ctx.globalAlpha = 1; caption(cell, y, C.onDown, isLight ? 'rgba(92,10,30,.65)' : 'rgba(255,228,230,.65)');
         ctx.restore();
-        ctx.globalAlpha = solid; outline(mouth, shade(red, isLight ? -0.1 : -0.05, 0.55 + cell.lift * 0.45), 1); ctx.globalAlpha = 1; hit(cell, [mouth]);
+        ctx.globalAlpha = solid * Math.min(1, Math.abs(cell.level) / 0.08); outline(mouth, shade(red, isLight ? -0.1 : -0.05, 0.55 + cell.lift * 0.45), 1); ctx.globalAlpha = 1; hit(cell, [mouth]);
       }
       // bloky odzadu dopředu
       const eye = camera.eye, far = (cell: Cell) => Math.hypot((cell.x0 + cell.x1) / 2 - eye[0], (cell.z0 + cell.z1) / 2 - eye[2]);
@@ -204,7 +239,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
         anchor = cell.skin ? { skin: cell.skin, cell } : null; wear(cell, y); ctx.save();
         // Než rohy zhranatí, drží se blok v zaobleném obrysu.
         if (solid < 1) { roundedPath(ctx, flat(x0, z0, x1, z1, y).map(p => P(p[0], p[1], p[2])), (cell.skin?.radius ?? 0) * (1 - solid)); ctx.clip(); }
-        ctx.globalAlpha = solid;
+        ctx.globalAlpha = solid * Math.min(1, cell.level / 0.08);
         const front = face([[x0, low, z1], [x1, low, z1], [x1, 0, z1], [x0, 0, z1]], between([0, low, z1], [0, 0, z1], shade(green, -0.24 + glow), shade(green, isLight ? -0.42 : -0.62)));
         const right = face([[x1, low, z1], [x1, low, z0], [x1, 0, z0], [x1, 0, z1]], shade(green, -0.5 + glow)), left = face([[x0, low, z0], [x0, low, z1], [x0, 0, z1], [x0, 0, z0]], shade(green, -0.12 + glow));
         face([[x1, low, z0], [x0, low, z0], [x0, 0, z0], [x1, 0, z0]], shade(green, -0.5));
@@ -221,9 +256,9 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
     const loop = (now: number) => {
       const dt = then ? Math.min(40, now - then) : 16, want = latest.current.open ? 1 : 0;
       if (want !== wanted) { wanted = want; measure(); }
-      raf = 0; then = now;
+      raf = 0; then = now; clock += dt;
       s.open = still ? want : want ? Math.min(1, s.open + dt / OPEN_MS) : Math.max(0, s.open - dt / CLOSE_MS);
-      // Dny vyrostou, až se deska začne naklánět; při listování měsíci jen znovu vyrostou.
+      // Dny vyrostou, až se deska začne naklánět; při listování se jen přelijí do nových výšek.
       if (s.open > 0.3 || still) s.grow = still ? 1 : Math.min(1, s.grow + dt / GROW_MS);
       if (!want && s.open <= 0) { latest.current.onClosed(); return; }
       let busy = draw() || s.open < 1 || s.grow < 1;
@@ -233,7 +268,7 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
       if (busy) wake(); else then = 0;
     };
     const wake = () => { if (!raf) raf = requestAnimationFrame(loop); };
-    wakeRef.current = wake; measureRef.current = measure;
+    wakeRef.current = wake;
     const resize = () => { w = host.clientWidth; h = host.clientHeight; const dpr = Math.min(window.devicePixelRatio || 1, 2); canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); measure(); draw(); if (sheet) sheet.style.visibility = 'hidden'; wake(); };
     resize();
     // Kolečko přibližuje, jen když posun začal nad deskou; projíždění stránky se tu nezasekne.
@@ -250,9 +285,8 @@ export default function CalendarLandscape({ weeks, light, month, open, flat, onC
     const observer = new ResizeObserver(resize); observer.observe(host);
     return () => { cancelAnimationFrame(raf); observer.disconnect(); if (sheet) sheet.style.visibility = ''; window.removeEventListener('wheel', trace, { capture: true }); host.removeEventListener('wheel', wheel); wakeRef.current = () => {}; };
   }, [flat]);
-  useEffect(() => { wakeRef.current(); }, [weeks, light, open]);
   const shown = useRef(month);
-  useEffect(() => { if (shown.current === month) return; shown.current = month; state.current.grow = 0; measureRef.current(); wakeRef.current(); }, [month]);
+  useEffect(() => { state.current.dir = Math.sign(month - shown.current); shown.current = month; wakeRef.current(); }, [weeks, light, open, month]);
 
   const at = (event: ReactPointerEvent) => {
     const box = hostRef.current!.getBoundingClientRect(), scale = box.width / (hostRef.current!.clientWidth || 1) || 1, x = (event.clientX - box.left) / scale, y = (event.clientY - box.top) / scale;

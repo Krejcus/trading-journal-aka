@@ -10,6 +10,7 @@ import { ExchangeRates } from '../services/currencyService';
 import ImageZoomModal from './ImageZoomModal';
 import CalendarLandscape, { type LandscapeWeek } from './CalendarLandscape';
 import CountUpText from './CountUpText';
+import RollText from './RollText';
 import { useWidgets3d } from '../services/widgets3dLook';
 import {
    ChevronLeft,
@@ -375,10 +376,11 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
 
    const DAY_LABELS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'Týden'];
 
-   // Směr posunu při listování měsíci (jen pro animaci příjezdu dnů).
+   // Směr posunu při listování měsíci a dny předchozího měsíce, které při něm odjedou (jen pro animaci).
    const monthKey = year * 12 + month;
-   const [nav, setNav] = useState({ key: monthKey, dir: 0 });
-   if (nav.key !== monthKey) setNav({ key: monthKey, dir: monthKey > nav.key ? 1 : -1 });
+   const [nav, setNav] = useState<{ key: number; dir: number; rows: GridCell[][]; max: number; leaving: { rows: GridCell[][]; max: number } | null }>({ key: monthKey, dir: 0, rows: gridRows, max: maxDayPnL, leaving: null });
+   if (nav.key !== monthKey) setNav({ key: monthKey, dir: monthKey > nav.key ? 1 : -1, rows: gridRows, max: maxDayPnL, leaving: { rows: nav.rows, max: nav.max } });
+   else if (nav.rows !== gridRows) setNav({ ...nav, rows: gridRows, max: maxDayPnL });
 
    // „Krajina měsíce“: stejná čísla jako plochý kalendář, zisk jako blok a ztráta jako jáma. Se skrytými výsledky se nenabízí.
    const [landscape, setLandscape] = useState(false);
@@ -425,6 +427,16 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
       };
    }), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick, onWeekClick]);
    const showLandscape = landscapeMounted && !resultsHidden;
+   const rowsClass = `cal-rows ${floating ? `cal-float ${theme === 'light' ? 'cal-float--light' : ''}` : ''} ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`;
+   const renderRows = (rows: GridCell[][], max: number) => rows.map((row, rIdx) => (
+      <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
+         {row.map((cell, cIdx) => (
+            <CalendarCell key={cIdx} floating={floating} cell={cell} theme={theme} maxPnL={max} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
+         ))}
+      </div>
+   ));
+   const monthLabel = floating ? <span key={monthKey} className={`inline-block ${nav.dir > 0 ? 'cal-name--next' : nav.dir < 0 ? 'cal-name--prev' : ''}`}>{monthName}</span> : monthName;
+   const monthAmount = String(formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined));
 
    return (
       <div className="rounded-lg border overflow-visible transition-all flex flex-col h-full bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-[var(--shadow-card)]">
@@ -434,13 +446,13 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             <div className="flex items-center justify-between">
                <div className="flex items-center gap-2 select-none">
                   <button onClick={onPrev} disabled={!canPrev} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all active:scale-90 ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={16} /></button>
-                  <span className={`text-base font-extrabold capitalize tracking-tight text-[var(--text-primary)]`}>{monthName}</span>
+                  <span className={`text-base font-extrabold capitalize tracking-tight text-[var(--text-primary)]`}>{monthLabel}</span>
                   <button onClick={onNext} disabled={!canNext} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all active:scale-90 ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={16} /></button>
                </div>
                <div className="flex flex-col items-end">
                   <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Měsíční P&amp;L</span>
                   <span className={`text-lg font-mono font-bold tracking-tight leading-tight ${totalMonthColorMetric === null || !Number.isFinite(totalMonthColorMetric) ? 'text-slate-400' : monthIsPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
-                     {formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined)}
+                     {floating ? <CountUpText key={pnlFormat} text={monthAmount} duration={650} /> : monthAmount}
                   </span>
                </div>
             </div>
@@ -455,7 +467,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                </h3>
                <div className="flex items-center gap-3 select-none ml-0.5">
                   <AtButton aria-label="Předchozí měsíc" onClick={onPrev} disabled={!canPrev} className={`p-1.5 rounded-lg transition-all ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={18} /></AtButton>
-                  <div className="min-w-[130px]"><h3 className={`text-xl font-extrabold capitalize leading-none tracking-tight text-[var(--text-primary)]`}>{monthName}</h3></div>
+                  <div className="min-w-[130px]"><h3 className={`text-xl font-extrabold capitalize leading-none tracking-tight text-[var(--text-primary)]`}>{monthLabel}</h3></div>
                   <AtButton aria-label="Další měsíc" onClick={onNext} disabled={!canNext} className={`p-1.5 rounded-lg transition-all ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={18} /></AtButton>
                   {!resultsHidden && glassUi && (
                      <Switch size="sm" theme={theme !== 'light' ? 'dark' : 'light'} label="3D" checked={landscape} onChange={setLandscape} />
@@ -469,7 +481,7 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             <div className="flex flex-col items-end gap-1 px-5 py-3 rounded-lg border bg-[var(--bg-page)] border-[var(--border-subtle)]">
                <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Měsíční P&amp;L</span>
                <span className={`text-2xl font-mono font-bold tracking-tight ${totalMonthColorMetric === null || !Number.isFinite(totalMonthColorMetric) ? 'text-slate-400' : monthIsPositive ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  <CountUpText text={String(formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined))} />
+                  <CountUpText key={floating ? pnlFormat : undefined} text={monthAmount} />
                </span>
             </div>
          </div>
@@ -484,14 +496,14 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             ))}
          </div>
 
-         <div key={monthKey} ref={floatRef} onPointerMove={floating ? tiltCalendar : undefined} onPointerLeave={floating ? settleCalendar : undefined} className={`cal-rows ${floating ? `cal-float ${theme === 'light' ? 'cal-float--light' : ''}` : ''} ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`}>
-            {gridRows.map((row, rIdx) => (
-               <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
-                  {row.map((cell, cIdx) => (
-                     <CalendarCell key={cIdx} floating={floating} cell={cell} theme={theme} maxPnL={maxDayPnL} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
-                  ))}
-               </div>
-            ))}
+         <div className={`relative flex-1 min-h-0 flex flex-col ${floating ? 'overflow-x-clip' : ''}`}>
+         {floating && nav.leaving && !landscapeMounted && (
+            <div key={`leave-${monthKey}`} aria-hidden="true" onAnimationEnd={event => { if (event.target === event.currentTarget) setNav(now => ({ ...now, leaving: null })); }}
+               className={`${rowsClass} cal-leave absolute inset-0`}>{renderRows(nav.leaving.rows, nav.leaving.max)}</div>
+         )}
+         <div key={monthKey} ref={floatRef} onPointerMove={floating ? tiltCalendar : undefined} onPointerLeave={floating ? settleCalendar : undefined} className={rowsClass}>
+            {renderRows(gridRows, maxDayPnL)}
+         </div>
          </div>
          </div>
          {showLandscape && <CalendarLandscape weeks={landscapeWeeks} light={theme === 'light'} month={monthKey} open={landscape} flat={flatRef} onClosed={() => setLandscapeMounted(false)} />}
@@ -543,7 +555,7 @@ const CalendarCell: React.FC<{ floating?: boolean; cell: GridCell; theme: 'dark'
          <div onClick={() => onWeekClick(week)} className={`cal-cell rounded-lg flex flex-col items-center justify-center p-2 border transition-colors cursor-pointer relative overflow-hidden group text-[var(--text-secondary)] ${summaryTone}`}>
             <span className="text-[10px] font-semibold opacity-70 mb-0.5">T{weekIndex}</span>
             <span className={`font-semibold font-mono text-[11px] md:text-sm leading-tight ${summaryPnlColor}`}>
-               {formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
+               {floating ? <RollText text={formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)} /> : formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
             </span>
          </div>
       );
@@ -604,9 +616,9 @@ const CalendarCell: React.FC<{ floating?: boolean; cell: GridCell; theme: 'dark'
          </div>
          {/* PNL centered — compact k-format on mobile */}
          <div className="flex-1 flex items-center justify-center py-0.5">
-            {pnlCompact && (
+            {(floating || pnlCompact) && (
                <span className={`font-bold text-[11px] md:text-sm tracking-tight leading-none text-center tabular-nums ${textColor}`}>
-                  {pnlCompact}
+                  {floating ? <RollText text={pnlCompact ?? ''} /> : pnlCompact}
                </span>
             )}
          </div>
