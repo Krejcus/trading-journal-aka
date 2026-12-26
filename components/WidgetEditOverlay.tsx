@@ -19,7 +19,7 @@ const WidgetEditOverlay: React.FC<WidgetEditOverlayProps> = ({
   return (
     <>
       {/* Floating toolbar - top right */}
-      <div className="absolute top-2 right-2 z-[60] flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all pointer-events-none group-hover:pointer-events-auto">
+      <div className="dbe-tools dbe-no-drag absolute top-2 right-2 z-[60] flex items-center gap-1 opacity-0 group-hover/edit:opacity-100 transition-all pointer-events-none group-hover/edit:pointer-events-auto">
         <div className="flex items-center gap-0.5 bg-slate-900/95 dark:bg-slate-800/95 backdrop-blur-xl rounded-full px-1.5 py-1 shadow-2xl border border-white/10">
           {id === 'equity' && onToggleDisciplinedCurve && (
             <button
@@ -40,6 +40,7 @@ const WidgetEditOverlay: React.FC<WidgetEditOverlayProps> = ({
             onMouseDown={(e) => e.stopPropagation()}
             className="w-6 h-6 flex items-center justify-center rounded-full text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-all"
             title="Odstranit"
+            aria-label={`Odstranit ${label ?? 'widget'}`}
           >
             <Trash2 size={12} />
           </button>
@@ -47,12 +48,12 @@ const WidgetEditOverlay: React.FC<WidgetEditOverlayProps> = ({
       </div>
 
       {/* Label badge */}
-      <div className="absolute -top-2.5 left-3 z-50 bg-indigo-500/90 text-white text-[11px] font-semibold px-2.5 py-0.5 rounded-full opacity-0 group-hover:opacity-100 transition-opacity shadow-lg pointer-events-none">
+      <div className="absolute -top-2.5 left-3 z-50 bg-slate-900 text-white text-[11px] font-semibold px-2.5 py-0.5 rounded-full opacity-0 group-hover/edit:opacity-100 transition-opacity shadow-lg pointer-events-none">
         {label}
       </div>
 
       {/* Edit ring */}
-      <div className="absolute inset-0 rounded-lg ring-1 ring-indigo-500/20 group-hover:ring-2 group-hover:ring-indigo-500/40 transition-all pointer-events-none z-20" />
+      <div className="absolute inset-0 rounded-lg ring-1 ring-blue-500/20 group-hover/edit:ring-2 group-hover/edit:ring-blue-500/40 transition-all pointer-events-none z-20" />
     </>
   );
 };

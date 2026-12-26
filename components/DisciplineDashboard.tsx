@@ -2,6 +2,10 @@
 import React, { useMemo } from 'react';
 import { DailyPrep, DailyReview, Trade, IronRule } from '../types';
 import { Flame, Target, Info } from 'lucide-react';
+import { shortDate } from '../lib/kpiSeries';
+import { useWidgets3d } from '../services/widgets3dLook';
+import { SpatialGraph } from './KpiArt';
+import { SpatialPanel, SpatialRows } from './SpatialWidgets';
 
 interface DisciplineDashboardProps {
   theme: 'dark' | 'light' | 'oled';
@@ -145,6 +149,31 @@ const DisciplineDashboard: React.FC<DisciplineDashboardProps> = ({ theme, preps,
       default: return theme !== 'light' ? 'bg-[var(--border-subtle)]' : 'bg-slate-200';
     }
   };
+
+  const spatial = useWidgets3d();
+  if (spatial) {
+    const tones = { full: ['win', 'příprava i review'], partial: ['warn', 'jen část'], 'trades-only': ['loss', 'obchod bez přípravy'], none: ['muted', 'nic nevyplněno'] } as const;
+    const ruleRows = Object.entries(stats.ruleStreaks), full = stats.heatmapData.filter(day => day.status === 'full').length;
+    return (
+      <SpatialPanel title="Rituály" aside={<span className="text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">v řadě <span className="text-[13px] font-bold text-[var(--text-primary)]">{stats.currentStreak}</span></span>}>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 @2xl:flex-row @2xl:gap-8">
+          <div className="flex shrink-0 flex-col @2xl:flex-1">
+            <p className="text-2xl font-bold leading-none tracking-tight tabular-nums lg:text-[28px]">{stats.disciplineScore} %</p>
+            <SpatialGraph className="mt-3 min-h-[76px] flex-1" format={String} summary={`${full} z ${stats.heatmapData.length} dnů s přípravou i review`}
+              shape={{ kind: 'cells', cell: 30, cells: stats.heatmapData.map(day => ({ tone: tones[day.status][0], hint: `${shortDate(day.date)} ${tones[day.status][1]}` })) }}
+              foot={`${full} z ${stats.heatmapData.length} dnů s přípravou i review`} />
+          </div>
+          {ruleRows.length === 0
+            ? <p className="flex flex-1 items-center justify-center text-center text-[11px] text-[var(--text-secondary)]">Pravidla přidáš v Nastavení.</p>
+            : <SpatialRows className="overflow-y-auto overflow-x-hidden" rows={ruleRows.map(([id, rule]) => ({
+              // Pravidla z AI Coache mají na začátku značku a checklist má položky na dalších řádcích.
+              key: id, label: rule.label.split('\n')[0].replace(/^(📋|⏱)\s*(\[[^\]]*\]\s*)?/u, ''), value: `${rule.streak} ${rule.streak === 1 ? 'den' : rule.streak > 1 && rule.streak < 5 ? 'dny' : 'dní'}`,
+              beams: [{ from: 0, to: Math.min(1, rule.streak / 30), tone: rule.type === 'ritual' ? 'win' as const : 'even' as const }], groove: true,
+            }))} />}
+        </div>
+      </SpatialPanel>
+    );
+  }
 
   return (
     <div className={`p-5 rounded-[32px] border transition-all flex flex-col h-full overflow-hidden bg-[var(--bg-card)] border-[var(--border-subtle)] backdrop-blur-xl`}>

@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { arrangeDuringDrag, firstFreeSpot, packMidLayout, phoneLayoutFromRows, phoneRows } from '../lib/dashboardLayoutEdit';
+import { readFileSync } from 'node:fs';
+import { arrangeDuringDrag, firstFreeSpot, packMidLayout, phoneLayoutFromRows, phoneRows, pairPhoneRows } from '../lib/dashboardLayoutEdit';
+import { WIDGET_CONSTRAINTS, WIDGET_CONSTRAINTS_XXL } from '../lib/dashboardConstraints';
+import { edgeSpeed } from '../lib/dragEdgeScroll';
 import type { DashboardWidgetConfig } from '../types';
 
 const kpi = (i: string, x: number, y = 0) => ({ i, x, y, w: 2, h: 2, minW: 2, minH: 2 });
@@ -54,5 +57,36 @@ describe('úpravy dashboardu', () => {
     expect(rows).toEqual([{ id: 'equity', half: false }, { id: 'pnl', half: false }]);
     // Široké rozložení se tím nemění.
     expect(lg[0]).toMatchObject({ id: 'pnl', x: 0, y: 0 });
+  });
+});
+
+describe('pořadí při tažení a na telefonu', () => {
+  const item = (i: string, x: number, y: number, w: number, h: number) => ({ i, x, y, w, h });
+  const start = [item('kpi', 0, 0, 2, 2), item('kpi2', 2, 0, 2, 2), item('kalendar', 0, 2, 6, 6)];
+  const at = (layout: ReadonlyArray<{ i: string; y: number }>, id: string) => layout.find(entry => entry.i === id)!.y;
+
+  it('nad horní polovinou velkého widgetu se zařadí před něj, nad dolní za něj', () => {
+    const above = arrangeDuringDrag(start, item('kpi2', 2, 3, 2, 2), 12).layout;
+    expect(at(above, 'kpi2')).toBeLessThan(at(above, 'kalendar'));
+    const below = arrangeDuringDrag(start, item('kpi2', 2, 6, 2, 2), 12).layout;
+    expect(at(below, 'kpi2')).toBeGreaterThan(at(below, 'kalendar'));
+  });
+
+  it('půlky srovná do dvojic a nic neztratí', () => {
+    const rows = [{ id: 'a', half: true }, { id: 'velky', half: false }, { id: 'b', half: true }, { id: 'c', half: true }];
+    expect(pairPhoneRows(rows).map(row => row.id)).toEqual(['a', 'b', 'velky', 'c']);
+    expect(pairPhoneRows(pairPhoneRows(rows))).toEqual(pairPhoneRows(rows));
+  });
+
+  it('stránka se posouvá jen u okraje', () => {
+    expect(edgeSpeed(400, 0, 800)).toBe(0);
+    expect(edgeSpeed(795, 0, 800)).toBeGreaterThan(0);
+    expect(edgeSpeed(5, 0, 800)).toBeLessThan(0);
+  });
+
+  it('každý nabízený widget má limity, jinak by po načtení zmizel', () => {
+    const ids = [...readFileSync('components/Dashboard.tsx', 'utf8').split('const MASTER_WIDGET_LIST')[1].split('\n];')[0].matchAll(/\{ id: '([^']+)'/g)].map(match => match[1]);
+    expect(ids.length).toBeGreaterThan(20);
+    expect(ids.filter(id => !(id in WIDGET_CONSTRAINTS) || !(id in WIDGET_CONSTRAINTS_XXL))).toEqual([]);
   });
 });

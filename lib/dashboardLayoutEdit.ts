@@ -32,11 +32,15 @@ export function arrangeDuringDrag(start: Layout, moving: LayoutItem, cols: numbe
         : item.i === target.i ? { ...item, x: origin.x, y: origin.y } : { ...item }),
     };
   }
+  // Nad horní polovinou většího widgetu se tažený zařadí před něj, nad dolní za něj.
+  // Bez toho odskočil pod velký widget, často až mimo obrazovku, a vypadalo to, že se nic neděje.
+  const under = start.find(item => item.i !== moving.i && item.h > moving.h && cx >= item.x && cx < item.x + item.w && cy >= item.y && cy < item.y + item.h);
+  const y = under ? (cy <= under.y + under.h / 2 ? under.y : under.y + under.h) : moving.y;
   const clone = cloneLayout(start).filter(item => item.i !== moving.i);
   // Výchozí bod = původní místo (nový widget „zespodu“): moveElement nic
   // neodtlačí, když položka už na cílové pozici stojí.
   clone.push({ ...moving, x: origin?.x ?? 0, y: origin?.y ?? 9999 });
-  const moved = moveElement(clone, getLayoutItem(clone, moving.i)!, moving.x, moving.y, true, false, 'vertical', cols, false);
+  const moved = moveElement(clone, getLayoutItem(clone, moving.i)!, moving.x, y, true, false, 'vertical', cols, false);
   return { swapWith: null, layout: verticalCompactor.compact(moved, cols) };
 }
 
@@ -88,6 +92,13 @@ export function phoneRows(
     .filter(widget => widget.visible !== false)
     .sort((a, b) => a.y - b.y || a.x - b.x)
     .map(widget => ({ id: widget.id, half: canHalf(widget.id) && (widget.mobileHalf ?? defaultHalf(widget.id)) }));
+}
+
+/** Dvojice půlek k sobě: další půlka se přisune za tu, která ještě nemá souseda. Tak se skládá i plocha telefonu. */
+export function pairPhoneRows(rows: ReadonlyArray<PhoneRow>): PhoneRow[] {
+  const halves = rows.filter(row => row.half), partner = new Map<string, PhoneRow>(), taken = new Set<string>();
+  for (let i = 0; i + 1 < halves.length; i += 2) { partner.set(halves[i].id, halves[i + 1]); taken.add(halves[i + 1].id); }
+  return rows.flatMap(row => taken.has(row.id) ? [] : partner.has(row.id) ? [row, partner.get(row.id)!] : [row]);
 }
 
 /** Uloží pořadí a šířky z telefonu jako `phone` rozložení (y = pořadí). */

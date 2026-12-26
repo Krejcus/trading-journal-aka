@@ -124,6 +124,53 @@ ne úkoly.
 - Starší Astra ho neumí, proto ho volat jen při `mentorStatus().aside`. Na Macu je potřeba nová Astra.
 - První skutečná session s Claudem proběhla dnes ráno, odpovědi chodily za 2 až 9 s. Agent někdy přidá pomlčku na vlastní řádek i za odpověď, `agentSay` ji teď zahodí.
 
+### 2026-12-25 — 3D widgety na dashboardu za vypínačem (Claude)
+
+- Filip vybral kalendář „Vznášení“. U equity zkusil přes dvacet 3D a efektových podob a žádná neprošla; 25. 12.
+  rozhodl vrátit normální křivku, jen s prémiovější linkou. 3D křivku znovu nenavrhovat, stín ani záři kolem linky nechce.
+- Křivka teď: tenká hladká linka, zelená nad výchozí hodnotou, červená pod ní, jemná výplň jen mezi ní a výchozí
+  hodnotou. Při změně období se přelije z předchozího tvaru, to se mu líbí. Prochází každým obchodem (`slopes`).
+- Tlačítko „3D“ v kalendáři (`components/CalendarLandscape.tsx`) je přepsané: deska zepředu, zisk je
+  blok, ztráta jáma, částky na ploše, týdenní součty. Platí i bez vypínače.
+- Přepnutí na 3D a zpět plynule přesune dny z plochého kalendáře; změří se jejich skutečné místo a body se
+  mezi oběma pohledy prolínají. První snímek plátna kopíruje i vzhled plochých dnů (rohy, barvy, stín, písmo;
+  `lib/calendarSkin.ts`) a ten se do 3D promění, jinak přepnutí problikne.
+- Tažením myší se deska natočí a tak zůstane, i po novém otevření (`readView`/`saveView`), kolečko
+  desku přiblíží. Kolečko platí, jen když posun začal nad deskou, aby se na ní nezasekla stránka.
+- Nastavení → Vzhled → 3D widgety, výchozí vypnuto, uloženo na zařízení
+  (`services/widgets3dLook.ts`). Data, tooltip, kliknutí i osa jsou stejné jako dnes.
+- Křivka je 2D plátno (`components/EquityDepthChart.tsx`), ne WebGL ani three.js. V klidu se nekreslí.
+- Kalendář je jen CSS (`.cal-float` v `index.css`). Pozor: zapadlé dny leží za rovinou řádku,
+  bez `pointer-events: none` na řádku na ně nešlo kliknout.
+- Filip nechce pohled z boku ani vyhlazenou křivku po týdnech; každý obchod má zůstat vidět.
+- Náhled s vymyšlenými daty: `mockups/widgets-3d-app`. Plynulost na M2 a iPhonu zatím neměřena.
+- Večer: Filip chtěl náhled čtyř celoobrazovkových 3D světů z equity (Horská dráha, Závod
+  s duchem, Město, Pohoří), které by se otevíraly tlačítkem 3D u normální křivky. Samostatná
+  ukázka mimo repo (složka projektu `mockups-3d/equity-3d`, potřebuje `three`), vymyšlené obchody. Filip žádný nechtěl,
+  další 3D equity jen podle předlohy, kterou sám pošle.
+- KPI karty mají se zapnutými 3D widgety vlastní prostorové grafy (`components/KpiArt.tsx`, data
+  `lib/kpiSeries.ts`): sloupce P&L po dnech/týdnech/měsících, oblouk Trade win a Execution, trámy
+  Profit Factor, kostky dnů, propad v čase a dva bloky průměrného zisku a ztráty. Velká čísla
+  počítá dál původní kód, najetí nebo klepnutí vysvětlí díl grafu v řádku pod ním.
+- 26. 12.: stejný styl mají i všechny ostatní widgety (série, disciplína, challenge, DD prostor, hodiny, dny,
+  výhry a prohry, sessions, měsíce, rituály, Dnes hlídat, co by kdyby, leak a widgety backtestu). Společný základ
+  je `components/spatialKit.ts`, velké tvary `components/SpatialWidgets.tsx`. Větev je vždy uvnitř původního
+  widgetu, takže čísla počítá původní kód a bez vypínače se nic nemění. Rozkliknutí hodiny a dne zůstalo.
+  „Součet“ v měsíční výkonnosti v původním widgetu nic nedělá, v prostorovém sčítá od začátku roku.
+  V Aktuální sérii jsou rekordy kostky s číslem; po najetí nebo klepnutí se zvětší a popíšou (`SpatialTip`).
+  Hodiny, dny, výhry a prohry a sessions mají tlustší tvary (`thick`) a tooltip u každého dílu.
+- 26. 12.: animace kalendáře (jen se zapnutými 3D widgety). Při listování jede starý a nový měsíc jako jeden pás
+  (`.cal-leave` = odjíždějící měsíc, jen na dobu animace), částky dojedou na novou hodnotu jako KPI (`CalendarAmount`), barva a výška dne se
+  přelévá přes `@property --cal-a/--cal-b/--cal-z`. 3D deska při změně dat i měsíce přelije bloky ze starých hodnot
+  do nových místo růstu od nuly (`Change` v `CalendarLandscape`). Stíny dnů teď platí i ve stylu Aurora.
+- **Úpravy dashboardu (26. 12., platí i s vypnutým vzhledem 3D):** uložený widget menší než dnešní
+  minimum se v úpravách roztahoval přes souseda, minimum se proto bere nejvýš jako jeho velikost.
+  Šířkový režim se počítá přímo ze šířky (`getBreakpointFromWidth`); v okně od 1920 px se dřív úpravy
+  ukládaly do rozložení pro notebook. ⌘Z vrací i posun a změnu velikosti. „Dnes hlídat“ po načtení
+  mizel, chyběl v `lib/dashboardConstraints.ts` (hlídá test). Modrý rámeček ukazuje skutečné místo dopadu,
+  nad horní polovinou velkého widgetu se tažený zařadí před něj, u okraje se stránka posouvá
+  (`lib/dragEdgeScroll.ts`). Telefon: seznam drží stejné dvojice jako plocha (`pairPhoneRows`).
+
 ### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
 - V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.
 - `services/mentorVault.ts` skládá obsah, `mentorVaultFolder.ts` zapisuje jen změněné soubory a nic nemaže. Pod značkou `%% AlphaTrade … %%` jsou Filipovy vlastní poznámky, ty se nepřepisují. Zásah do horní části se přesune pod ni.

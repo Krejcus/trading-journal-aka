@@ -8,8 +8,10 @@ import { formatPnL, formatTradePnL, calculateTotalRR, formatRMultiple } from '..
 import { tradeRMultiple } from '../utils/tradeRisk';
 import { ExchangeRates } from '../services/currencyService';
 import ImageZoomModal from './ImageZoomModal';
-import CalendarLandscape, { type LandscapeDay } from './CalendarLandscape';
+import CalendarLandscape, { type LandscapeWeek } from './CalendarLandscape';
 import CountUpText from './CountUpText';
+import CalendarAmount from './CalendarAmount';
+import { useWidgets3d } from '../services/widgets3dLook';
 import {
    ChevronLeft,
    ChevronRight,
@@ -374,29 +376,70 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
 
    const DAY_LABELS = ['Po', 'Út', 'St', 'Čt', 'Pá', 'Týden'];
 
-   // Směr posunu při listování měsíci (jen pro animaci příjezdu dnů).
+   // Směr posunu při listování měsíci a dny předchozího měsíce, které při něm odjedou (jen pro animaci).
    const monthKey = year * 12 + month;
-   const [nav, setNav] = useState({ key: monthKey, dir: 0 });
-   if (nav.key !== monthKey) setNav({ key: monthKey, dir: monthKey > nav.key ? 1 : -1 });
+   const [nav, setNav] = useState<{ key: number; dir: number; rows: GridCell[][]; max: number; leaving: { rows: GridCell[][]; max: number } | null }>({ key: monthKey, dir: 0, rows: gridRows, max: maxDayPnL, leaving: null });
+   if (nav.key !== monthKey) setNav({ key: monthKey, dir: monthKey > nav.key ? 1 : -1, rows: gridRows, max: maxDayPnL, leaving: { rows: nav.rows, max: nav.max } });
+   else if (nav.rows !== gridRows) setNav({ ...nav, rows: gridRows, max: maxDayPnL });
 
-   // „Krajina měsíce“: stejná čísla jako plochý kalendář, jen jako sloupce. Se skrytými výsledky se nenabízí.
+   // „Krajina měsíce“: stejná čísla jako plochý kalendář, zisk jako blok a ztráta jako jáma. Se skrytými výsledky se nenabízí.
    const [landscape, setLandscape] = useState(false);
+   // Deska zůstane připojená, dokud se dny nevrátí do plochého kalendáře.
+   const [landscapeMounted, setLandscapeMounted] = useState(false);
+   if (landscape && !landscapeMounted) setLandscapeMounted(true);
+   const flatRef = useRef<HTMLDivElement>(null);
    const glassUi = useGlassActive();
-   const landscapeWeeks = useMemo<Array<Array<LandscapeDay | null>>>(() => gridRows.map(row => row.filter(cell => cell.type !== 'summary').map(cell => {
-      if (cell.type === 'empty' || !cell.data) return null;
-      const day = cell.data;
-      const ghost = cell.type === 'ghost';
-      const metric = pnlFormat === 'rr' ? calculateTotalRR(day.trades.filter(t => t.executionStatus !== 'Missed')) : day.pnl;
-      const drawable = !ghost && day.hasTrades && metric !== null && Number.isFinite(metric) && Number.isFinite(day.pnl);
+   // Vznášející se dny (Nastavení → Vzhled → 3D widgety). Jen vzhled, data i kliknutí jsou stejné.
+   const floating = useWidgets3d();
+   const floatRef = useRef<HTMLDivElement>(null);
+   const tiltCalendar = (event: React.PointerEvent) => {
+      const el = floatRef.current;
+      if (!el || event.pointerType !== 'mouse') return;
+      const box = el.parentElement!.getBoundingClientRect();
+      el.style.setProperty('--cal-ry', `${(((event.clientX - box.left) / box.width - 0.5) * 5).toFixed(2)}deg`);
+      el.style.setProperty('--cal-rx', `${(-((event.clientY - box.top) / box.height - 0.5) * 6).toFixed(2)}deg`);
+   };
+   const settleCalendar = () => { floatRef.current?.style.removeProperty('--cal-ry'); floatRef.current?.style.removeProperty('--cal-rx'); };
+   const landscapeWeeks = useMemo<LandscapeWeek[]>(() => gridRows.map(row => {
+      const summary = row.find(cell => cell.type === 'summary')!.summaryData!;
+      const weekTrades = summary.days.flatMap(day => day.trades.filter(t => t.executionStatus !== 'Missed'));
       return {
-         key: `${ghost ? 'g' : 'd'}-${day.dateObj.getTime()}`,
-         dayNum: day.dayNum,
-         dim: ghost,
-         bar: drawable ? { positive: (metric as number) >= 0, size: Math.max(0.15, Math.min(1, Math.abs(day.pnl) / maxDayPnL)), title: `${day.dateObj.toLocaleDateString('cs-CZ', { day: 'numeric', month: 'long' })}: ${formatPnLCompact(day.pnl, pnlFormat as PnLDisplayMode, day.trades, initialBalance)}` } : null,
-         onOpen: () => onDayClick(day),
+         label: `T${summary.weekIndex}`,
+         amount: formatPnLCompact(summary.pnl, pnlFormat as PnLDisplayMode, weekTrades, initialBalance),
+         value: compactValue(summary.pnl, pnlFormat as PnLDisplayMode, weekTrades, initialBalance),
+         format: compactText(pnlFormat as PnLDisplayMode),
+         tone: Math.sign((pnlFormat === 'rr' ? calculateTotalRR(weekTrades) : summary.pnl) || 0),
+         onOpen: () => onWeekClick(summary),
+         days: row.filter(cell => cell.type !== 'summary').map(cell => {
+            if (cell.type === 'empty' || !cell.data) return null;
+            const day = cell.data;
+            const dim = cell.type === 'ghost';
+            const realTrades = day.trades.filter(t => t.executionStatus !== 'Missed');
+            const metric = pnlFormat === 'rr' ? calculateTotalRR(realTrades) : day.pnl;
+            const drawable = !dim && day.hasTrades && metric !== null && Number.isFinite(metric) && Number.isFinite(day.pnl);
+            return {
+               key: `${dim ? 'g' : 'd'}-${day.dateObj.getTime()}`,
+               dayNum: day.dayNum,
+               dim,
+               amount: !dim && day.hasTrades ? formatPnLCompact(day.pnl, pnlFormat as PnLDisplayMode, realTrades, initialBalance) : null,
+               value: !dim && day.hasTrades ? compactValue(day.pnl, pnlFormat as PnLDisplayMode, realTrades, initialBalance) : null,
+               level: drawable ? Math.sign(metric as number) * Math.max(0.08, Math.min(1, Math.abs(day.pnl) / maxDayPnL)) : 0,
+               onOpen: () => onDayClick(day),
+            };
+         }),
       };
-   })), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick]);
-   const showLandscape = landscape && !resultsHidden;
+   }), [gridRows, pnlFormat, maxDayPnL, initialBalance, onDayClick, onWeekClick]);
+   const showLandscape = landscapeMounted && !resultsHidden;
+   const rowsClass = `cal-rows ${floating ? `cal-float ${theme === 'light' ? 'cal-float--light' : ''}` : ''} ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`;
+   const renderRows = (rows: GridCell[][], max: number, leaving = false) => rows.map((row, rIdx) => (
+      <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
+         {row.map((cell, cIdx) => (
+            <CalendarCell key={cIdx} floating={floating} leaving={leaving} cell={cell} theme={theme} maxPnL={max} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
+         ))}
+      </div>
+   ));
+   const monthLabel = floating ? <span key={monthKey} className={`inline-block ${nav.dir > 0 ? 'cal-name--next' : nav.dir < 0 ? 'cal-name--prev' : ''}`}>{monthName}</span> : monthName;
+   const monthAmount = String(formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined));
 
    return (
       <div className="rounded-lg border overflow-visible transition-all flex flex-col h-full bg-[var(--bg-card)] border-[var(--border-subtle)] shadow-[var(--shadow-card)]">
@@ -406,13 +449,13 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             <div className="flex items-center justify-between">
                <div className="flex items-center gap-2 select-none">
                   <button onClick={onPrev} disabled={!canPrev} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all active:scale-90 ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={16} /></button>
-                  <span className={`text-base font-extrabold capitalize tracking-tight text-[var(--text-primary)]`}>{monthName}</span>
+                  <span className={`text-base font-extrabold capitalize tracking-tight text-[var(--text-primary)]`}>{monthLabel}</span>
                   <button onClick={onNext} disabled={!canNext} className={`w-8 h-8 flex items-center justify-center rounded-lg transition-all active:scale-90 ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={16} /></button>
                </div>
                <div className="flex flex-col items-end">
                   <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Měsíční P&amp;L</span>
                   <span className={`text-lg font-mono font-bold tracking-tight leading-tight ${totalMonthColorMetric === null || !Number.isFinite(totalMonthColorMetric) ? 'text-slate-400' : monthIsPositive ? 'text-emerald-400' : 'text-rose-400'}`}>
-                     {formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined)}
+                     {floating ? <CountUpText key={pnlFormat} text={monthAmount} duration={650} /> : monthAmount}
                   </span>
                </div>
             </div>
@@ -427,26 +470,27 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
                </h3>
                <div className="flex items-center gap-3 select-none ml-0.5">
                   <AtButton aria-label="Předchozí měsíc" onClick={onPrev} disabled={!canPrev} className={`p-1.5 rounded-lg transition-all ${!canPrev ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronLeft size={18} /></AtButton>
-                  <div className="min-w-[130px]"><h3 className={`text-xl font-extrabold capitalize leading-none tracking-tight text-[var(--text-primary)]`}>{monthName}</h3></div>
+                  <div className="min-w-[130px]"><h3 className={`text-xl font-extrabold capitalize leading-none tracking-tight text-[var(--text-primary)]`}>{monthLabel}</h3></div>
                   <AtButton aria-label="Další měsíc" onClick={onNext} disabled={!canNext} className={`p-1.5 rounded-lg transition-all ${!canNext ? 'opacity-20 pointer-events-none' : 'bg-[var(--bg-page)] hover:text-[var(--text-primary)] text-[var(--text-secondary)] border border-[var(--border-subtle)]'}`}><ChevronRight size={18} /></AtButton>
                   {!resultsHidden && glassUi && (
                      <Switch size="sm" theme={theme !== 'light' ? 'dark' : 'light'} label="3D" checked={landscape} onChange={setLandscape} />
                   )}
                   {!resultsHidden && !glassUi && (
-                     <button type="button" onClick={() => setLandscape(value => !value)} aria-pressed={landscape} title="Krajina měsíce: dny jako sloupce podle výsledku, tažením se otáčí"
-                        className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${landscape ? 'bg-blue-500 border-blue-500 text-white' : 'bg-[var(--bg-page)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>3D</button>
+                     <button type="button" onClick={() => setLandscape(value => !value)} aria-pressed={landscape} title="Měsíc ve 3D: zisk vystupuje, ztráta je zapuštěná, tažením se nakloní"
+                        className={`h-[30px] px-2.5 rounded-lg border text-[11px] font-bold transition-colors ${landscape ? 'bg-[var(--bg-card)] border-[var(--text-secondary)] text-[var(--text-primary)]' : 'bg-[var(--bg-page)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'}`}>3D</button>
                   )}
                </div>
             </div>
             <div className="flex flex-col items-end gap-1 px-5 py-3 rounded-lg border bg-[var(--bg-page)] border-[var(--border-subtle)]">
                <span className="text-[11px] font-semibold text-[var(--text-secondary)]">Měsíční P&amp;L</span>
                <span className={`text-2xl font-mono font-bold tracking-tight ${totalMonthColorMetric === null || !Number.isFinite(totalMonthColorMetric) ? 'text-slate-400' : monthIsPositive ? 'text-emerald-500' : 'text-rose-500'}`}>
-                  <CountUpText text={String(formatVal(totalMonthPnl, pnlFormat as PnLDisplayMode, initialBalance, pnlFormat === 'rr' ? calculateTotalRR(trades.filter(t => t.executionStatus !== 'Missed')) : undefined))} />
+                  <CountUpText key={floating ? pnlFormat : undefined} text={monthAmount} />
                </span>
             </div>
          </div>
 
-         {showLandscape ? <CalendarLandscape key={monthKey} weeks={landscapeWeeks} /> : (<>
+         <div className="relative flex-1 min-h-0 flex flex-col">
+         <div ref={flatRef} className="flex-1 min-h-0 flex flex-col">
          <div className="grid grid-cols-6 gap-1.5 md:gap-2 px-3 md:px-4 pt-3 md:pt-4 pb-0">
             {DAY_LABELS.map((label, idx) => (
                <div key={label} className={`py-1 text-center text-[11px] md:text-xs font-semibold ${idx === 5 ? 'text-[var(--text-primary)]' : 'text-[var(--text-secondary)]'}`}>
@@ -455,41 +499,51 @@ const SingleMonthView: React.FC<SingleMonthViewProps & { currency: any, rates: a
             ))}
          </div>
 
-         <div key={monthKey} className={`cal-rows ${nav.dir > 0 ? 'cal-rows--next' : nav.dir < 0 ? 'cal-rows--prev' : ''} px-3 md:px-4 pb-3 md:pb-4 pt-2 flex-1 min-h-0 flex flex-col gap-1.5 md:gap-2`}>
-            {gridRows.map((row, rIdx) => (
-               <div key={rIdx} style={{ ['--cal-r' as string]: rIdx }} className="grid grid-cols-6 gap-1.5 md:gap-2 flex-1 min-h-0">
-                  {row.map((cell, cIdx) => (
-                     <CalendarCell key={cIdx} cell={cell} theme={theme} maxPnL={maxDayPnL} onDayClick={onDayClick} onWeekClick={onWeekClick} pnlFormat={pnlFormat as PnLDisplayMode} accounts={accounts} initialBalance={initialBalance} currency={currency} rates={rates} />
-                  ))}
-               </div>
-            ))}
+         <div className={`relative flex-1 min-h-0 flex flex-col ${floating ? 'overflow-x-clip' : ''}`}>
+         {floating && nav.leaving && !landscapeMounted && (
+            <div key={`leave-${monthKey}`} aria-hidden="true" onAnimationEnd={event => { if (event.target === event.currentTarget) setNav(now => ({ ...now, leaving: null })); }}
+               className={`${rowsClass} cal-leave absolute inset-0`}>{renderRows(nav.leaving.rows, nav.leaving.max, true)}</div>
+         )}
+         <div key={monthKey} ref={floatRef} onPointerMove={floating ? tiltCalendar : undefined} onPointerLeave={floating ? settleCalendar : undefined} className={rowsClass}>
+            {renderRows(gridRows, maxDayPnL)}
          </div>
-         </>)}
+         </div>
+         </div>
+         {showLandscape && <CalendarLandscape weeks={landscapeWeeks} light={theme === 'light'} month={monthKey} open={landscape} flat={flatRef} onClosed={() => setLandscapeMounted(false)} />}
+         </div>
       </div>
    );
 };
 
 const tradeWord = (count: number) => count === 1 ? 'obchod' : count >= 2 && count <= 4 ? 'obchody' : 'obchodů';
 
-const formatPnLCompact = (val: number, mode: PnLDisplayMode, trades?: Trade[], initialBalance?: number): string => {
-   if (mode === 'rr') {
-      const rr = trades ? calculateTotalRR(trades) : null;
-      if (rr === null) return '—';
-      return `${rr >= 0 ? '+' : ''}${formatRMultiple(rr, 1)}R`;
-   }
-   if (!Number.isFinite(val)) return '—';
-   if (mode === 'percent') {
-      const pct = initialBalance && initialBalance > 0 ? (val / initialBalance) * 100 : 0;
-      return `${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%`;
-   }
-   const abs = Math.abs(val);
-   const sign = val >= 0 ? '+' : '-';
-   if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(0)}k`;
-   if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
-   return `${sign}$${abs.toFixed(0)}`;
+/** Hodnota dne nebo týdne ve zvolené jednotce; null = nedá se určit. */
+const compactValue = (val: number, mode: PnLDisplayMode, trades?: Trade[], initialBalance?: number): number | null => {
+   if (mode === 'rr') return trades ? calculateTotalRR(trades) : null;
+   if (!Number.isFinite(val)) return null;
+   if (mode === 'percent') return initialBalance && initialBalance > 0 ? (val / initialBalance) * 100 : 0;
+   return val;
 };
 
-const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
+const COMPACT_TEXT = {
+   rr: (value: number) => `${value >= 0 ? '+' : ''}${formatRMultiple(value, 1)}R`,
+   percent: (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`,
+   usd: (value: number) => {
+      const abs = Math.abs(value);
+      const sign = value >= 0 ? '+' : '-';
+      if (abs >= 10000) return `${sign}$${(abs / 1000).toFixed(0)}k`;
+      if (abs >= 1000) return `${sign}$${(abs / 1000).toFixed(1)}k`;
+      return `${sign}$${abs.toFixed(0)}`;
+   },
+};
+const compactText = (mode: PnLDisplayMode) => mode === 'rr' ? COMPACT_TEXT.rr : mode === 'percent' ? COMPACT_TEXT.percent : COMPACT_TEXT.usd;
+
+const formatPnLCompact = (val: number, mode: PnLDisplayMode, trades?: Trade[], initialBalance?: number): string => {
+   const value = compactValue(val, mode, trades, initialBalance);
+   return value === null ? '—' : compactText(mode)(value);
+};
+
+const CalendarCell: React.FC<{ floating?: boolean; leaving?: boolean; cell: GridCell; theme: 'dark' | 'light' | 'oled'; maxPnL: number; onDayClick: (day: DayData) => void; onWeekClick: (week: WeekData) => void; pnlFormat?: PnLDisplayMode; accounts: Account[]; initialBalance: number; currency: any, rates: any }> = ({ floating = false, leaving = false, cell, theme, maxPnL, onDayClick, onWeekClick, pnlFormat = 'usd', accounts, initialBalance, currency, rates }) => {
    const formatVal = (val: number, mode: PnLDisplayMode = pnlFormat, bal?: number, rr?: number | null, sign: boolean = true) => {
       return formatPnL(val, mode, bal, rr, sign, currency, rates);
    };
@@ -512,7 +566,7 @@ const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled';
          <div onClick={() => onWeekClick(week)} className={`cal-cell rounded-lg flex flex-col items-center justify-center p-2 border transition-colors cursor-pointer relative overflow-hidden group text-[var(--text-secondary)] ${summaryTone}`}>
             <span className="text-[10px] font-semibold opacity-70 mb-0.5">T{weekIndex}</span>
             <span className={`font-semibold font-mono text-[11px] md:text-sm leading-tight ${summaryPnlColor}`}>
-               {formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
+               {floating ? <CalendarAmount text={formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)} value={compactValue(pnl, pnlFormat, weekTrades, initialBalance)} unit={pnlFormat} format={compactText(pnlFormat)} still={leaving} /> : formatPnLCompact(pnl, pnlFormat, weekTrades, initialBalance)}
             </span>
          </div>
       );
@@ -550,26 +604,32 @@ const CalendarCell: React.FC<{ cell: GridCell; theme: 'dark' | 'light' | 'oled';
    const intensity = day.hasTrades && dayColorMetric !== null && Number.isFinite(dayColorMetric) && Number.isFinite(day.pnl) ? Math.max(0.15, Math.min(1, Math.abs(day.pnl) / maxPnL)) : 0;
    let bgStyle = {};
    let borderClass = 'border-[var(--border-subtle)]';
+   let floatClass = '';
    if (day.hasTrades && dayColorMetric !== null && Number.isFinite(dayColorMetric) && Number.isFinite(day.pnl)) {
       const color = dayIsPositive ? '16, 185, 129' : '244, 63, 94';
       // Tón roste s velikostí výsledku, ale nikdy není plný — buňka zůstává sklem
       // a číslo se čte v barvě výsledku (P&L vždy zelená/červená).
       bgStyle = { backgroundColor: `rgba(${color}, ${(0.08 + 0.32 * intensity).toFixed(3)})` };
       borderClass = dayIsPositive ? 'border-emerald-500/30' : 'border-rose-500/30';
+      if (floating && dayColorMetric !== 0) {
+         // Zisk vystupuje, ztráta ustupuje; výška podle velikosti výsledku. Barvy drží CSS.
+         floatClass = dayIsPositive ? 'cal-up' : 'cal-down';
+         bgStyle = { ['--cal-z' as string]: `${((dayIsPositive ? 1 : -1) * (6 + 16 * intensity)).toFixed(1)}px` };
+      }
    }
    const pnlCompact = day.hasTrades ? formatPnLCompact(day.pnl, pnlFormat, day.trades, initialBalance) : null;
    const textColor = dayColorMetric === null || !Number.isFinite(dayColorMetric) ? 'text-slate-400' : dayIsPositive ? (theme === 'light' ? 'text-emerald-700' : 'text-emerald-300') : (theme === 'light' ? 'text-rose-700' : 'text-rose-300');
    return (
-      <div onClick={() => onDayClick(day)} className={`cal-cell cal-lift rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border relative overflow-hidden transition-all active:scale-95 md:hover:ring-2 md:hover:ring-slate-500/20 ${borderClass} bg-[var(--bg-page)]`} style={bgStyle}>
+      <div onClick={() => onDayClick(day)} className={`cal-cell cal-lift ${floatClass} rounded-lg p-1 md:p-3 flex flex-col cursor-pointer border relative overflow-hidden transition-all active:scale-95 md:hover:ring-2 md:hover:ring-slate-500/20 ${borderClass} bg-[var(--bg-page)]`} style={bgStyle}>
          {/* Day number */}
          <div className="flex justify-end">
             <span className={`font-mono text-[9px] md:text-xs font-semibold leading-none ${!day.hasTrades ? (theme !== 'light' ? 'text-slate-600' : 'text-slate-400') : 'text-[var(--text-secondary)]'}`}>{day.dayNum}</span>
          </div>
          {/* PNL centered — compact k-format on mobile */}
          <div className="flex-1 flex items-center justify-center py-0.5">
-            {pnlCompact && (
+            {(floating || pnlCompact) && (
                <span className={`font-bold text-[11px] md:text-sm tracking-tight leading-none text-center tabular-nums ${textColor}`}>
-                  {pnlCompact}
+                  {floating ? <CalendarAmount text={pnlCompact ?? ''} value={day.hasTrades ? compactValue(day.pnl, pnlFormat, day.trades, initialBalance) : null} unit={pnlFormat} format={compactText(pnlFormat)} still={leaving} /> : pnlCompact}
                </span>
             )}
          </div>
