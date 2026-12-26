@@ -1,4 +1,5 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ease, PAINT, poly, useMotion, useSize, type Point, type Tone } from './spatialKit';
 
 /** Velké widgety v prostorovém stylu (Nastavení → Vzhled → 3D widgety). Jen kreslí, čísla dostávají spočítaná. */
@@ -127,6 +128,37 @@ export const SpatialRing: React.FC<{ value: number; share: number; tone: Tone }>
     <span className="absolute inset-0 flex items-center justify-center pt-1 text-xl font-bold tabular-nums">{value}</span>
   </div>;
 };
+
+/** Díl, který se po najetí, klepnutí nebo zaostření zvětší a nad sebou ukáže, co znamená. */
+export const SpatialTip: React.FC<{ text: string; children: React.ReactNode }> = ({ text, children }) => {
+  const [open, setOpen] = useState(false), part = useRef<HTMLButtonElement>(null), tip = useRef<HTMLDivElement>(null), timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  useLayoutEffect(() => {
+    if (!open || !part.current || !tip.current) return;
+    const near = part.current.getBoundingClientRect(), el = tip.current, wide = el.offsetWidth, high = el.offsetHeight, above = near.top - high - 10;
+    el.style.left = `${Math.max(8, Math.min(near.left + near.width / 2 - wide / 2, window.innerWidth - wide - 8))}px`; el.style.top = `${above > 8 ? above : near.bottom + 10}px`;
+    // Popisek je připnutý k obrazovce, při posunu stránky by zůstal viset.
+    const close = () => setOpen(false); window.addEventListener('scroll', close, { capture: true, passive: true }); return () => window.removeEventListener('scroll', close, { capture: true });
+  }, [open]);
+  const enter = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') setOpen(true); };
+  const leave = (event: React.PointerEvent) => { if (event.pointerType === 'mouse') setOpen(false); };
+  const tap = () => { window.clearTimeout(timer.current); setOpen(true); if (window.matchMedia?.('(hover: none)').matches) timer.current = window.setTimeout(() => setOpen(false), 2500); };
+  return <>
+    <button ref={part} type="button" aria-label={text} onPointerEnter={enter} onPointerLeave={leave} onClick={tap} onBlur={() => setOpen(false)}
+      onFocus={event => { if (event.currentTarget.matches(':focus-visible')) setOpen(true); }} className={`relative block shrink-0 cursor-help transition-transform duration-200 ease-out ${open ? 'z-10 scale-[1.18]' : ''}`}>{children}</button>
+    {open && createPortal(<div ref={tip} role="tooltip" className="pointer-events-none fixed z-[9999] max-w-[calc(100vw-16px)] rounded-md bg-[#232d42] px-2.5 py-1.5 text-[12px] font-semibold text-white shadow-lg">{text}</div>, document.body)}
+  </>;
+};
+
+/** Malá kostka s číslem. */
+export const SpatialChip: React.FC<{ value: number; tone: 'win' | 'loss' }> = ({ value, tone }) => (
+  <span className="relative block h-6 w-7">
+    <svg width={28} height={24} className="absolute inset-0" aria-hidden="true">
+      <polygon points="0,4 3,0 25,0 28,4" fill={PAINT[tone][2]} /><rect y={4} width={28} height={20} fill={tone === 'win' ? '#0b7f59' : PAINT.loss[1]} />
+    </svg>
+    <span className="absolute inset-x-0 bottom-0 flex h-5 items-center justify-center text-[12px] font-bold tabular-nums text-white">{value}</span>
+  </span>
+);
 
 /** Zaškrtávací kostka: prázdná je důlek, hotová vystoupí. */
 export const SpatialTick: React.FC<{ done: boolean }> = ({ done }) => (

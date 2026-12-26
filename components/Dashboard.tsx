@@ -18,7 +18,7 @@ import DashboardCalendar from './DashboardCalendar';
 import KpiArt, { type KpiShape } from './KpiArt';
 import { dayTotals, dipsOf, drawdownDips, periodColumns, rHistogram, shortDate } from '../lib/kpiSeries';
 import { useWidgets3d } from '../services/widgets3dLook';
-import { aroundZero, SpatialBars, SpatialBeam, SpatialPanel, SpatialRing, SpatialRows, SpatialSwitch, toneText, type Row } from './SpatialWidgets';
+import { aroundZero, SpatialBars, SpatialBeam, SpatialChip, SpatialPanel, SpatialRing, SpatialRows, SpatialSwitch, SpatialTip, toneText, type Row } from './SpatialWidgets';
 import CountUpText, { MotionReadyContext } from './CountUpText';
 import { useTilt } from '../lib/useTilt';
 import DisciplineDashboard from './DisciplineDashboard';
@@ -384,24 +384,28 @@ const StreakWidget: React.FC<{ stats: TradeStats, theme: 'dark' | 'light' | 'ole
 
   const spatial = useWidgets3d();
   if (spatial) {
-    const part = (label: string, value: number, best: number, worst: number) => {
-      const most = value < 0 ? worst : best;
+    const part = (label: string, value: number, best: number, worst: number, unit: string) => {
+      const most = value < 0 ? worst : best, kind = value < 0 ? 'ztrátových' : 'ziskových';
       return (
-        <div className="flex min-w-0 items-center gap-3">
-          <SpatialRing value={Math.abs(value)} share={most ? Math.abs(value) / most : 0} tone={value > 0 ? 'win' : value < 0 ? 'loss' : 'muted'} />
-          <div className="min-w-0 text-[11px] font-semibold leading-[1.45] tabular-nums">
-            <p className="text-[var(--text-primary)]">{label}</p>
-            <p className="whitespace-nowrap text-emerald-500">nejlépe {best}</p>
-            <p className="whitespace-nowrap text-rose-500">nejhůř {worst}</p>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <SpatialTip text={value ? `Teď ${kind} ${unit} v řadě: ${Math.abs(value)}` : 'Teď žádná série'}>
+            <SpatialRing value={Math.abs(value)} share={most ? Math.abs(value) / most : 0} tone={value > 0 ? 'win' : value < 0 ? 'loss' : 'muted'} />
+          </SpatialTip>
+          <div className="min-w-0">
+            <p className="mb-1.5 text-[11px] font-semibold leading-none text-[var(--text-primary)]">{label}</p>
+            <div className="flex gap-1.5">
+              <SpatialTip text={`Nejlepší série: ${best} ziskových ${unit} v řadě`}><SpatialChip value={best} tone="win" /></SpatialTip>
+              <SpatialTip text={`Nejhorší série: ${worst} ztrátových ${unit} v řadě`}><SpatialChip value={worst} tone="loss" /></SpatialTip>
+            </div>
           </div>
         </div>
       );
     };
     return (
       <KpiShell label="Aktuální série" info="Aktuální série ziskových/ztrátových dnů a obchodů. Kroužek ukazuje, jak blízko je série rekordu." theme={theme}>
-        <div className="grid w-full flex-1 grid-cols-2 content-center justify-items-center gap-3">
-          {part('Dny', dayStreak, stats.maxWinningDayStreak, stats.maxLosingDayStreak)}
-          {part('Obchody', tradeStreak, stats.maxConsecutiveWins, stats.maxConsecutiveLosses)}
+        <div className="grid w-full flex-1 grid-cols-2 content-center justify-items-center gap-2">
+          {part('Dny', dayStreak, stats.maxWinningDayStreak, stats.maxLosingDayStreak, 'dnů')}
+          {part('Obchody', tradeStreak, stats.maxConsecutiveWins, stats.maxConsecutiveLosses, 'obchodů')}
         </div>
       </KpiShell>
     );

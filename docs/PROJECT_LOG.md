@@ -115,6 +115,7 @@ ne úkoly.
   je `components/spatialKit.ts`, velké tvary `components/SpatialWidgets.tsx`. Větev je vždy uvnitř původního
   widgetu, takže čísla počítá původní kód a bez vypínače se nic nemění. Rozkliknutí hodiny a dne zůstalo.
   „Součet“ v měsíční výkonnosti v původním widgetu nic nedělá, v prostorovém sčítá od začátku roku.
+  V Aktuální sérii jsou rekordy kostky s číslem; po najetí nebo klepnutí se zvětší a popíšou (`SpatialTip`).
 
 ### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
 - V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.
