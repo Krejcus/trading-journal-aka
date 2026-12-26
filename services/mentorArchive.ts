@@ -21,7 +21,7 @@ export interface ArchivedResult { positionId: string; pnl: number; riskAmount?: 
 /** Stejný obsah má stejnou verzi, i když databáze přerovnala klíče. */
 const canonical = (value: unknown): string => (Array.isArray(value) ? `[${value.map(canonical).join(',')}]`
   : value && typeof value === 'object' ? `{${Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(',')}}` : JSON.stringify(value) ?? 'null');
-const hash = (text: string): string => {
+export const hash = (text: string): string => {
   let a = 0xdeadbeef, b = 0x41c6ce57;
   for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
   return `${(a >>> 0).toString(36)}${(b >>> 0).toString(36)}`;
@@ -67,6 +67,8 @@ export const archiveKey = (row: Pick<ArchiveRow, 'id' | 'rev'>) => `${row.id}|${
 export function archiveSources(rows: readonly ArchivedRow[]): (MemorySource & { mentor: MentorRecord[]; closedTrades: ArchivedResult[] })[] {
   const runs = new Map<string, { name: string; talk: Map<string, MentorLine>; records: Map<string, MentorRecord>; results: Map<string, ArchivedResult> }>();
   for (const row of [...rows].sort((a, b) => a.seq - b.seq)) {
+    // Shrnutí napsal mentor sám. Nesmí se vydávat za to, co řekl Filip.
+    if (row.kind === 'digest') continue;
     const run = runs.get(row.run_id) ?? { name: '', talk: new Map(), records: new Map(), results: new Map() };
     runs.set(row.run_id, run);
     run.name = row.run_name || run.name;
