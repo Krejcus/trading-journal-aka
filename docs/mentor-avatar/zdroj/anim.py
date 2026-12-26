@@ -11,7 +11,19 @@ CLIPS={'calm':(996,1046,None,0,(24,)),'talk':(256,342,None,0,()),'think':(413,45
 def ss(a,b,x): t=np.clip((x-a)/(b-a),0,1); return float(t*t*(3-2*t))
 def back(t): t=min(1,max(0,t)); c=1.5; return 1+(c+1)*(t-1)**3+c*(t-1)**2
 def count(n): a,b,h,k,_=CLIPS[n]; return b-a+1+k
+# Pohledy za kurzorem: sloupce zleva doprava, řádky shora dolů. Mrknutí je jen u každého druhého směru.
+GX,GY=13,7
+def gaze(p,x,y):
+    p.yaw=.50*x; p.pitch=-.27*y; p.roll=.05*x*y; p.dx=.05*x; p.dy=.03*y; p.look=(.62*x,.55*y); up=.030*max(0,y)-.012*max(0,-y)
+    p.bLi+=up; p.bRi+=up; p.bLo+=up; p.bRo+=up; return p
 def pose(n,f,Pose):
+    if n in('look','blink'):
+        p=pose('calm',5,Pose); w,h,q=(GX,GY,f) if n=='look' else ((GX+1)//2,(GY+1)//2,f//2); p.blL=p.blR=0. if n=='look' else (.55 if f%2==0 else 1.)
+        return gaze(p,q%w/(w-1)*2-1,1-q//w/(h-1)*2)
+    if n=='draw':
+        p=pose('calm',5,Pose); e=back(f/12) if f<12 else 1.; k=ss(0,12,f); s=max(0,f-12)/30; w=2*math.pi*s
+        x=.070*math.sin(w*1.15); y=.050*math.sin(w*2.3+.6); gaze(p,-.62*k+.10*x/.070*k,-.45*k); p.look=(-.50*k+1.2*x*k,-.62*k); p.roll+=.05*k+.015*math.sin(w*.6)
+        p.hand='draw'; p.hs=1.30; p.hx=-.29+x; p.hy=-.74-(1-e)*1.35+y; p.hz=.78; p.hr=(0,.05,.10+.10*math.sin(w*1.15+.8)); p.blL=p.blR=[0,.45,1,1,.55,.2,0][f-40] if 40<=f<47 else 0.; return p
     a,b0,hand,lead,blinks=CLIPS[n]; i=min(b0,a+max(0,f-lead)) if lead else a+f; p=Pose(); d={k:T[k][i]-Z[k] for k in T}; b=B[i]; turn=ss(.35,.55,abs(d['yaw']))
     li,lo,ri,ro=b[1],b[0],b[4],b[5]; li,lo=li+(ri-li)*turn,lo+(ro-lo)*turn
     p.bLi,p.bRi=[float(np.clip(.255+(v-.273)*.95,.120,.345)) for v in (li,ri)]; p.bLo,p.bRo=[float(np.clip(.235+(v-.270)*.80,.130,.315)) for v in (lo,ro)]

@@ -2,7 +2,7 @@ import type { MentorStep } from './mentorJournal';
 import type { MentorTopic } from './mentorTalk';
 
 /** Co mentor právě dělá. Podle toho má výraz a ruku. */
-export type MentorPose = 'calm' | 'talk' | 'think' | 'point' | 'remind' | 'warn' | 'doubt' | 'praise' | 'comfort';
+export type MentorPose = 'calm' | 'talk' | 'think' | 'point' | 'remind' | 'warn' | 'doubt' | 'praise' | 'comfort' | 'draw';
 
 const WARN = new Set<MentorTopic>(['revenge', 'sl-none']);
 const DOUBT = new Set<MentorTopic>(['against', 'bias', 'no-setup', 'early', 'sl', 'record', 'tp-none', 'tp-far', 'tp-early']);

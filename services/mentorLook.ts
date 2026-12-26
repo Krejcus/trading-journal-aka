@@ -16,7 +16,7 @@ const listeners = new Set<() => void>();
 const read = (key: string, fallback: boolean): boolean => {
   try { const saved = window.localStorage.getItem(key); return saved === null ? fallback : saved === '1'; } catch { return fallback; }
 };
-const state = { enabled: typeof window !== 'undefined' && read(KEY, false), pause: typeof window === 'undefined' || read(PAUSE_KEY, true), arrow: typeof window !== 'undefined' && read(ARROW_KEY, false), edge: null as number | null, call: null as MentorCall | null, spot: null as CallSpot | null };
+const state = { enabled: typeof window !== 'undefined' && read(KEY, false), pause: typeof window === 'undefined' || read(PAUSE_KEY, true), arrow: typeof window !== 'undefined' && read(ARROW_KEY, false), edge: null as number | null, call: null as MentorCall | null, spot: null as CallSpot | null, drawing: false };
 const notify = () => listeners.forEach(listener => listener());
 
 if (typeof window !== 'undefined') {
@@ -46,5 +46,8 @@ export const setCallSpot = (next: CallSpot | null): void => {
   if (old === next || (old && next && (Object.keys(next) as (keyof CallSpot)[]).every(key => old[key] === next[key]))) return;
   state.spot = next; notify();
 };
+/** Kreslíš zrovna do grafu? Mentor si pak vezme tužku taky. */
+export const setMentorDrawing = (next: boolean): void => { if (state.drawing === next) return; state.drawing = next; notify(); };
+export const useMentorDrawing = (): boolean => useSyncExternalStore(subscribe, () => state.drawing, () => false);
 export const readCallSpot = (): CallSpot | null => state.spot;
 export const useCallSpot = (): CallSpot | null => useSyncExternalStore(subscribe, () => state.spot, () => null);

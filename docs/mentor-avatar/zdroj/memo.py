@@ -124,17 +124,24 @@ def hand(kind):
         sp=1. if kind=='wave' else .35; palm=smin(el(P,(0,-.05,0),(.155,.165,.070)),cap(P,(0,-.14,0),(0,-.24,-.01),.095,.085),.08)
         for i,(x,l) in enumerate(((-.112,.215),(-.038,.255),(.040,.240),(.112,.185))): a=(x/.112)*.36*sp; f.append(cap(P,(x*.95,.04,.0),(x+math.sin(a)*l,.05+math.cos(a)*l,.012),.050,.045))
         th=smin(cap(P,(-.09,-.12,.03),(-.195,-.02,.04),.056,.050),cap(P,(-.195,-.02,.04),(-.225,.065,.035),.050,.041),.03)
-    elif kind in('thumb','point','think'):
+    elif kind in('thumb','point','think','draw'):
         palm=smin(el(P,(.03,-.02,-.035),(.150,.150,.085)),cap(P,(.09,-.04,-.03),(.21,-.07,-.04),.100,.088),.08)
         for i in range(4):
             y=.085-.072*i
-            if i==0 and kind!='thumb': f.append(smin(cap(P,(.05,y,.03),(-.12,y+.01,.045),.050,.046),cap(P,(-.12,y+.01,.045),(-.275,y+.012,.035),.046,.038),.02))
+            if i==0 and kind=='draw': f.append(smin(cap(P,(.05,y,.03),(-.10,y+.045,.060),.050,.047),cap(P,(-.10,y+.045,.060),(-.225,y-.035,.075),.047,.040),.02))
+            elif i==0 and kind!='thumb': f.append(smin(cap(P,(.05,y,.03),(-.12,y+.01,.045),.050,.046),cap(P,(-.12,y+.01,.045),(-.275,y+.012,.035),.046,.038),.02))
             else: f.append(smin(cap(P,(.07,y,.02),(-.095+.012*i,y,.040),.046,.044),cap(P,(-.095+.012*i,y,.045),(-.02,y-.004,.085),.044,.038),.02))
         th=smin(cap(P,(.07,.05,.03),(.02,.17,.045),.058,.052),cap(P,(.02,.17,.045),(.0,.285,.03),.052,.042),.03) if kind=='thumb' else smin(cap(P,(.08,.02,.05),(.0,.055,.115),.055,.048),cap(P,(.0,.055,.115),(-.085,.025,.120),.048,.038),.03)
     d=palm
     q=f[0]
     for g in f[1:]: q=smin(q,g,.010)
-    d=smin(smin(d,q,.022 if kind in('wave','stop') else .030),th,.030); o=put(n,d,lo,h,4); o.data.materials.append(bpy.data.materials.get('kuzeruka') or skinmat(False)); return o
+    d=smin(smin(d,q,.022 if kind in('wave','stop') else .030),th,.030); o=put(n,d,lo,h,4); o.data.materials.append(bpy.data.materials.get('kuzeruka') or skinmat(False))
+    if kind=='draw':  # tužka mezi palcem a ukazovákem: dřevo, hrot, guma
+        a,b=Vector((-.40,-.13,.115)),Vector((.30,.31,.150)); u=(b-a).normalized()
+        def part(m,t0,t1,r0,r1,col,v=6):
+            bpy.ops.mesh.primitive_cone_add(vertices=v,radius1=r0,radius2=r1,depth=t1-t0); q=bpy.context.object; q.name='ruka-draw-'+m; c=a+u*((t0+t1)/2); q.location=(c.x,-c.z,c.y); w=Vector((u.x,-u.z,u.y)); q.rotation_euler=w.to_track_quat('Z','Y').to_euler(); q.data.materials.append(mat('tuzka-'+m,lin(col),rough=.35)); q.parent=o
+        part('tuha',0,.045,.002,.013,'2b2d36',24); part('drevo',.045,.135,.013,.036,'f0c999',24); part('barva',.135,.70,.038,.038,'ffb020'); part('kov',.70,.745,.040,.040,'c9ced8',24); part('guma',.745,.82,.038,.034,'ff7f8f',24)
+    return o
 def studio(p,size,samples,path,view=2.24,cx=0.,cy=.14):
     sc=bpy.context.scene; D=bpy.data.objects; first='hlava' not in D
     for n in ('hlava','drzak'):
@@ -145,7 +152,7 @@ def studio(p,size,samples,path,view=2.24,cx=0.,cy=.14):
     root.rotation_euler=(p.pitch,p.roll,p.yaw); root.location=(p.dx,0,p.dy)
     for o in D:
         if o.name.startswith('ruka'): o.hide_render=True
-    if p.hand: o=hand(p.hand); o.hide_render=False; o.location=(p.hx,-p.hz,p.hy); o.rotation_euler=Euler((p.hr[0],p.hr[2],p.hr[1]),'XYZ'); o.scale=(p.hs,)*3
+    if p.hand: o=hand(p.hand); o.hide_render=False; [setattr(q,'hide_render',False) for q in o.children]; o.location=(p.hx,-p.hz,p.hy); o.rotation_euler=Euler((p.hr[0],p.hr[2],p.hr[1]),'XYZ'); o.scale=(p.hs,)*3
     if first:
         def area(loc,size,power,col=(1,1,1)):
             l=bpy.data.lights.new('l','AREA'); l.size=size; l.energy=power; l.color=col; o=bpy.data.objects.new('l',l); o.location=loc; o.rotation_euler=(Vector((0,0,.05))-Vector(loc)).to_track_quat('-Z','Y').to_euler(); bpy.context.collection.objects.link(o)

@@ -86,11 +86,15 @@ ne úkoly.
 
 - Pokus s Codexem Filip nechal být. Mentor je nově vlastní 3D kluk z Blenderu
   s rukama; vzhled s krátkými vlasy Filip schválil a nechce ho v kolečku.
-- `components/MentorFace.tsx` přehrává listy snímků z `assets/mentor/` (3,1 MB,
+- `components/MentorFace.tsx` přehrává listy snímků z `assets/mentor/` (4,5 MB,
   stahují se až s mentorem, service worker je předem nestahuje). Shader je smazaný.
 - Zdroj modelu a postup vykreslení: `docs/mentor-avatar/README.md`.
 - Zprávy v chatu jsou bubliny jako ve Zprávách v iPhonu: ocásek, vyskočení,
   tři tečky při přemýšlení, samotní smajlíci velcí bez bubliny.
+- V klidu se dívá za kurzorem (mřížka 13 × 7 pohledů s mrkáním), při kreslení do
+  grafu drží tužku. Při zavřeném chatu je menší.
+- Kresby mentora se překreslují ve stejném snímku jako svíčky (`paneViews` +
+  `flushSync` v `MentorInk.tsx`), dřív byly při posouvání opožděné.
 - Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
 
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)

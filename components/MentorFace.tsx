@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { MentorPose } from '../services/mentorPose';
-import { CLIPS, FRAME, PER_ROW, mentorPlayer, type MentorFrame, type MentorPicture } from '../services/mentorPlayer';
+import { CLIPS, FRAME, PER_ROW, gazeTo, mentorPlayer, type MentorClip, type MentorFrame, type MentorPicture } from '../services/mentorPlayer';
 import { MentorMark } from './MentorInk';
 import calm from '../assets/mentor/calm.webp';
 import talk from '../assets/mentor/talk.webp';
@@ -11,11 +11,16 @@ import warn from '../assets/mentor/warn.webp';
 import doubt from '../assets/mentor/doubt.webp';
 import praise from '../assets/mentor/praise.webp';
 import comfort from '../assets/mentor/comfort.webp';
+import draw from '../assets/mentor/draw.webp';
+import look from '../assets/mentor/look.webp';
+import blink from '../assets/mentor/blink.webp';
 
-const FILES: Record<MentorPose, string> = { calm, talk, think, point, remind, warn, doubt, praise, comfort };
-const sheets = new Map<MentorPose, Promise<HTMLImageElement>>(), ready = new Map<MentorPose, HTMLImageElement>();
+const FILES: Record<MentorClip, string> = { calm, look, blink, talk, think, point, remind, warn, doubt, praise, comfort, draw };
+/** Jak dlouho po posledním pohybu myši se mentor ještě dívá za kurzorem. */
+const WATCH_MS = 6_000;
+const sheets = new Map<MentorClip, Promise<HTMLImageElement>>(), ready = new Map<MentorClip, HTMLImageElement>();
 /** List snímků se stáhne jednou a zůstane pro celou stránku. Po chybě se příště zkusí znovu. */
-function sheet(pose: MentorPose) {
+function sheet(pose: MentorClip) {
   let job = sheets.get(pose);
   if (!job) {
     const image = new Image();
@@ -27,7 +32,8 @@ function sheet(pose: MentorPose) {
   return job;
 }
 
-/** Postavička mentora stojí přímo na grafu. Nejdřív se stáhne klid, ostatní situace hned po něm; než jsou, zůstane v klidu. */
+/** Postavička mentora stojí přímo na grafu. Nejdřív se stáhne klid, ostatní situace hned po něm; než jsou, zůstane v klidu.
+    V klidu se dívá za kurzorem. */
 export function MentorFace({ size, pose }: { size: number; pose: MentorPose }) {
   const canvas = useRef<HTMLCanvasElement>(null), now = useRef(pose), wake = useRef<() => void>(() => {});
   const [plain, setPlain] = useState(false);
@@ -36,8 +42,8 @@ export function MentorFace({ size, pose }: { size: number; pose: MentorPose }) {
     const box = canvas.current, ink = box?.getContext('2d');
     if (!box || !ink) return;
     const still = matchMedia('(prefers-reduced-motion: reduce)').matches, player = mentorPlayer(), unit = box.width / FRAME;
-    let frame = 0, last = 0, seen = true, gone = false, drawn = '';
-    const put = ({ pose: name, index }: MentorFrame, alpha: number, dx = 0, dy = 0) => {
+    let frame = 0, last = 0, seen = true, gone = false, drawn = '', mouse: { x: number; y: number; at: number } | null = null;
+    const put = ({ pose: name, index, shift }: MentorFrame, alpha: number, dx = shift?.[0] ?? 0, dy = shift?.[1] ?? 0) => {
       const image = ready.get(name);
       if (!image) return;
       // Okraj snímku se vynechá, jinak by prosvítal soused v listu.
@@ -47,7 +53,7 @@ export function MentorFace({ size, pose }: { size: number; pose: MentorPose }) {
       ink.globalAlpha = 1;
     };
     const paint = ({ from, fade, ...to }: MentorPicture) => {
-      const key = `${to.pose}${to.index}${from ? fade : ''}`;
+      const key = `${to.pose}${to.index}${to.shift ?? ''}${from ? fade : ''}`;
       if (key === drawn) return;
       drawn = key; ink.imageSmoothingQuality = 'high'; ink.clearRect(0, 0, box.width, box.height);
       if (!from) { put(to, 1); return; }
@@ -55,24 +61,32 @@ export function MentorFace({ size, pose }: { size: number; pose: MentorPose }) {
       put(from, 1, dx * move, dy * move); put(to, Math.min(1, fade * 1.6), dx * (move - 1), dy * (move - 1));
     };
     const target = () => (ready.has(now.current) ? now.current : 'calm');
+    const follow = (event: PointerEvent) => { if (event.pointerType === 'mouse') mouse = { x: event.clientX, y: event.clientY, at: performance.now() }; };
     const draw = (stamp: number) => {
       frame = 0;
       if (gone || !seen) return;
       if (still) { const name = target(); paint({ pose: name, index: CLIPS[name].still, from: null, fade: 1 }); return; }
       const step = last ? Math.min(0.1, (stamp - last) / 1000) : 0;
-      last = stamp; player.go(target()); paint(player.step(step));
+      last = stamp;
+      const name = target(), watching = name === 'calm' && mouse && stamp - mouse.at < WATCH_MS && ready.has('look') && ready.has('blink');
+      if (watching) {
+        const spot = box.getBoundingClientRect();
+        player.look(gazeTo(mouse!.x - spot.left - spot.width / 2, mouse!.y - spot.top - spot.height * 0.42));
+      }
+      player.go(watching ? 'look' : name); paint(player.step(step));
       frame = requestAnimationFrame(draw);
     };
     const run = () => { if (!frame && !gone && ready.has('calm')) { last = 0; frame = requestAnimationFrame(draw); } };
     const watch = new IntersectionObserver(([entry]) => { seen = entry.isIntersecting; if (seen) run(); });
     watch.observe(box);
     wake.current = run;
+    if (!still) window.addEventListener('pointermove', follow, { passive: true, capture: true });
     sheet('calm').then(() => {
       if (gone) return;
       setPlain(false); run();
-      for (const name of Object.keys(FILES) as MentorPose[]) sheet(name).then(run, () => {});
+      for (const name of Object.keys(FILES) as MentorClip[]) sheet(name).then(run, () => {});
     }, () => { if (!gone) setPlain(true); });
-    return () => { gone = true; wake.current = () => {}; cancelAnimationFrame(frame); watch.disconnect(); };
+    return () => { gone = true; wake.current = () => {}; window.removeEventListener('pointermove', follow, { capture: true }); cancelAnimationFrame(frame); watch.disconnect(); };
   }, [size]);
   // S omezeným pohybem se nekreslí průběžně, jen při změně situace.
   useEffect(() => wake.current(), [pose]);

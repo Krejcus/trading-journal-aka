@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
 import { ArrowUp, ChevronDown, RotateCcw, X } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
@@ -6,7 +7,7 @@ import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
-import { setCallSpot, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
+import { setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
 import { toEmoji } from '../services/smileys';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
 import './mentor.css';
@@ -126,9 +127,9 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
 
   useLayoutEffect(() => {
     const chart = api.controller.getChart(), series = api.controller.getSeries() as ISeriesApi<'Candlestick'>;
-    let task = 0, gone = false;
-    const measure = () => {
-      task = 0;
+    let task = 0, gone = false, seen = '';
+    const measure = (now = false) => {
+      window.cancelAnimationFrame(task); task = 0;
       if (gone || !box.current) return;
       try {
         const bounds = chart.chartElement().getBoundingClientRect(), host = box.current.getBoundingClientRect();
@@ -137,13 +138,19 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
         const W = Math.round(chart.timeScale().width()), H = Math.round(chart.panes()[0]?.getHeight() ?? bounds.height);
         const key = [a?.x.toFixed(1), chart.timeScale().options().barSpacing.toFixed(3), price, low, api.controller.getBars().length].join('|');
         const next = { W, H, x: Math.round(bounds.left - host.left), y: Math.round(bounds.top - host.top), key };
-        setView(old => (old.W === W && old.H === H && old.x === next.x && old.y === next.y && old.key === key ? old : next));
+        const known = `${W}|${H}|${next.x}|${next.y}|${key}`;
+        if (known === seen) return;
+        seen = known;
+        if (now) flushSync(() => setView(next)); else setView(next);
       } catch { /* panel se právě přestavuje */ }
     };
-    const schedule = () => { if (!gone && !task) task = window.requestAnimationFrame(measure); };
+    const schedule = () => { if (!gone && !task) task = window.requestAnimationFrame(() => measure(true)); };
+    // Graf si o vykreslení řekne ve chvíli, kdy sám kreslí svíčky. Kresby se posunou ve stejném snímku, takže se neopožďují.
+    const views = [{ renderer: () => ({ draw: () => measure(true) }) }];
     const listener: ISeriesPrimitive<Time> = {
       attached: ({ requestUpdate }) => { rescale.current = requestUpdate; },
       updateAllViews: schedule,
+      paneViews: () => views,
       // Scénář a vzdálený TP musí být v obraze. Platí jen při automatickém měřítku.
       autoscaleInfo: () => {
         const wide = latest.current.marks.filter(m => m.kind === 'ghost' || m.kind === 'gap' || (m.kind === 'line' && m.id.startsWith('ai')));
@@ -164,6 +171,15 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       try { series.detachPrimitive(listener); } catch { /* panel už neexistuje */ }
     };
   }, [api, frame]);
+
+  useEffect(() => {
+    const engine = api.drawing?.engine;
+    if (!engine) return;
+    const sync = () => setMentorDrawing(!!engine.getActiveTool());
+    sync();
+    const stop = engine.onChange(sync);
+    return () => { stop(); setMentorDrawing(false); };
+  }, [api]);
 
   const { W, H } = view;
   const compact = W < 620;
@@ -238,7 +254,7 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
 
   // Prohlídka: kroky přibývají jeden po druhém a tužka mentora jde s nimi.
   const count = Math.max(0, ...marks.map(m => m.step ?? 0));
-  const [at, setAt] = useState(99);
+  const [at, setAt] = useState(99), pen = useRef<P | null>(null);
   useEffect(() => {
     if (!count || still) { setAt(99); return; }
     setAt(1);
@@ -258,10 +274,10 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
         <div className="absolute overflow-hidden" style={{ left: view.x, top: view.y, width: W, height: H }}>
           {drawing && <svg className="absolute inset-0 h-full w-full" aria-hidden>{drawing.nodes}</svg>}
           {drawing?.pen && (
-            <motion.div className="absolute left-0 top-0" initial={false} animate={{ x: drawing.pen.x, y: drawing.pen.y }} transition={still ? { duration: 0 } : { type: 'spring', stiffness: 130, damping: 20, mass: 0.8 }}>
+            <Pen key={`${shown?.key}|${at}`} at={drawing.pen} last={pen} still={!!still}>
               <svg width="22" height="24" viewBox="0 0 22 24" className="block"><path d="M2 1.5l4.6 19 4-6.8 7.9-.9z" fill="var(--ink)" stroke="var(--ink-edge)" strokeWidth="1.6" strokeLinejoin="round" /></svg>
               {at <= count && <div className="ink-name">Astra</div>}
-            </motion.div>
+            </Pen>
           )}
           <AnimatePresence>
             {note && W > 0 && <NoteCard key={note.id} note={note} mentor={mentor} compact={compact} height={H} left={compact ? 0 : left} top={top} />}
@@ -276,6 +292,14 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       </div>
     </>
   );
+}
+/** Tužka mentora drží na svém místě v grafu. Plynule přejíždí jen ke kresbě dalšího kroku, ne při posouvání grafu. */
+function Pen({ at, last, still, children }: { at: P; last: React.RefObject<P | null>; still: boolean; children: React.ReactNode }) {
+  const [from] = useState(() => (still || !last.current ? null : { x: last.current.x - at.x, y: last.current.y - at.y }));
+  useLayoutEffect(() => { last.current = at; });
+  return <div className="absolute left-0 top-0" style={{ transform: `translate(${f(at.x)}px, ${f(at.y)}px)` }}>
+    <motion.div initial={from ?? false} animate={{ x: 0, y: 0 }} transition={{ type: 'spring', stiffness: 130, damping: 20, mass: 0.8 }}>{children}</motion.div>
+  </div>;
 }
 const NONE: InkMark[] = [];
 

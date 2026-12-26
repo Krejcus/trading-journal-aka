@@ -1,13 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { CLIPS, mentorPlayer } from '../services/mentorPlayer';
+import { CLIPS, gazeTo, mentorPlayer } from '../services/mentorPlayer';
 import type { MentorPose } from '../services/mentorPose';
 
-const POSES = Object.keys(CLIPS) as MentorPose[];
+const POSES = (Object.keys(CLIPS) as (MentorPose | 'look' | 'blink')[]).filter(name => name !== 'look' && name !== 'blink');
 const run = (player: ReturnType<typeof mentorPlayer>, seconds: number) => Array.from({ length: Math.round(seconds * 60) }, () => player.step(1 / 60));
 
 describe('pohyb postavičky mentora', () => {
   it('každá situace má polohu obličeje ke každému snímku a smyčku uvnitř listu', () => {
-    expect(POSES).toHaveLength(9);
+    expect(POSES).toHaveLength(10);
     for (const pose of POSES) {
       const { n, at, lead, loop, still } = CLIPS[pose];
       expect(at).toHaveLength(n);
@@ -34,5 +34,19 @@ describe('pohyb postavičky mentora', () => {
     const after = run(player, 2);
     expect(after.every(p => p.pose === 'warn')).toBe(true);
     expect(after.at(-1)!.index).toBeGreaterThanOrEqual(CLIPS.warn.loop);
+  });
+  it('dívá se tam, kde je kurzor', () => {
+    const player = mentorPlayer('calm', () => 0.5); player.go('look'); player.look(gazeTo(-2000, -2000));
+    run(player, 1); expect(player.step(1 / 60)).toMatchObject({ pose: 'look', index: 0 });
+    player.look(gazeTo(2000, 2000));
+    run(player, 1); expect(player.step(1 / 60)).toMatchObject({ pose: 'look', index: CLIPS.look.n - 1 });
+    player.look(gazeTo(0, 0));
+    run(player, 0.6); expect(player.step(1 / 60).index).toBe((CLIPS.look.n - 1) / 2);
+  });
+  it('při sledování kurzoru občas mrkne a hlava přitom neposkočí', () => {
+    const player = mentorPlayer('calm', () => 0.5); player.go('look'); player.look({ x: -0.5, y: 0.4 });
+    const seen = run(player, 9), blinks = seen.filter(p => p.pose === 'blink');
+    expect(blinks.length).toBeGreaterThan(5); expect(blinks.length).toBeLessThan(40);
+    for (const p of blinks) expect(Math.max(...p.shift!.map(Math.abs))).toBeLessThan(12);
   });
 });
