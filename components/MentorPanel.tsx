@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUp, BookOpen, ChevronDown, EyeOff, Laptop, Settings2, Trash2 } from 'lucide-react';
+import { ArrowUp, BookOpen, ChevronDown, EyeOff, Laptop, Settings2, Trash2, X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import { TREND_BREAKS, mentorSteps, trendReady } from '../services/mentorFacts';
 import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR, nextBand } from '../services/mentorTalk';
@@ -7,6 +7,7 @@ import type { MentorStep } from '../services/mentorJournal';
 import { setMentorArrow, setMentorPause, setNewMentor, useMentorArrow, useMentorPause } from '../services/mentorLook';
 import { GUESS_AFTER, OPPOSE_AFTER, type MentorResult } from '../services/mentorTraining';
 import type { PlanOffer } from '../services/mentorPlan';
+import { NoteMessage, openQuestion } from './MentorNote';
 import { MentorPrep } from './MentorPrep';
 import { MAX_MESSAGE, MAX_RULE, type RuleProposal } from '../services/mentorChat';
 import { MIN_ENTRIES, checkText, ruleFit, type MeasuredEntry, type RuleCheck } from '../services/mentorLearning';
@@ -51,7 +52,15 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
   const trend = trendReady(facts?.trend) ? facts!.trend! : null;
   const goal = trend && nextBand(facts!, trend.side, trend.gap ? trend.side === 'long' ? trend.gap.top : trend.gap.bottom : facts!.price);
   const asking = mentor.linked && (!preparing || talking), busy = !!mentor.thinking && mentor.thinking !== 'market';
-  const send = () => { mentor.say(toEmoji(draft)); setDraft(''); };
+  // Otevřená otázka ke vstupu nebo levelu: napsaná zpráva je odpověď na ni, dokud ji Filip nezavře křížkem.
+  const [skipped, setSkipped] = useState('');
+  const answering = !memory && mentor.note && mentor.note.id !== skipped && openQuestion(mentor, mentor.note) ? mentor.note : null;
+  const send = () => {
+    const text = toEmoji(draft);
+    if (!text.trim()) return;
+    if (answering) mentor.reply(answering, text); else mentor.say(text);
+    setDraft('');
+  };
   return (
     <section className="mentor-ink mentor-panel" data-dark={dark || undefined} aria-label="Mentor" onKeyDown={event => event.stopPropagation()}>
       <header>
@@ -104,7 +113,7 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
               <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
           ))}
           <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptal znovu. Zůstane to i po smazání backtestu.</p></div>
-          {!answers.length && <p>Zatím nic. Odpověz mi na kartu u vstupu nebo u levelu.</p>}
+          {!answers.length && <p>Zatím nic. Odpověz mi, když se zeptám na vstup nebo na level.</p>}
           {[...answers].reverse().map(answer => (
             <div key={answer.id} className="mentor-memory">
               <div><b>{MENTOR_TOPICS[answer.topic]}</b><p>{answer.text}</p><small>{[answer.used > 1 && `potvrzeno ${answer.used}×`, answerResults(answer)].filter(Boolean).join(', ')}</small></div>
@@ -137,8 +146,9 @@ export function MentorPanel({ mentor, dark, open }: { mentor: MentorApi; dark: b
           {asking && !spoken && mentor.canReview && <button type="button" disabled={busy} onClick={mentor.reviewWindow}>Projdi obchody</button>}
           {mentor.shown && <button type="button" className="note-icon mentor-hide" aria-label="Skrýt kresby" title="Skrýt kresby" onClick={mentor.closeNote}><EyeOff className="size-4" /></button>}
         </div>}
+        {answering && <div className="mentor-re"><span>Odpověď: {answering.title}</span><button type="button" className="note-icon" aria-label="Neodpovídat, psát o něčem jiném" title="Psát o něčem jiném" onClick={() => setSkipped(answering.id)}><X className="size-3.5" /></button></div>}
         <div className="note-input">
-          <textarea data-say value={draft} onChange={event => setDraft(atEnd(event.target) ? typingEmoji(event.target.value) : event.target.value)} rows={1} maxLength={MAX_MESSAGE} aria-label="Zpráva mentorovi" placeholder={talking && spoken ? 'Odpověz mi nebo mě oprav' : mentor.linked ? 'Napiš mi, co vidíš a proč' : 'Co teď vidíš? Zapíšu to k téhle chvíli'}
+          <textarea data-say value={draft} onChange={event => setDraft(atEnd(event.target) ? typingEmoji(event.target.value) : event.target.value)} rows={1} maxLength={MAX_MESSAGE} aria-label="Zpráva mentorovi" placeholder={answering ? 'Vysvětli mi to po svém' : talking && spoken ? 'Odpověz mi nebo mě oprav' : mentor.linked ? 'Napiš mi, co vidíš a proč' : 'Co teď vidíš? Zapíšu to k téhle chvíli'}
             onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(); } }} />
           <button type="button" onClick={send} disabled={!draft.trim()} aria-label={mentor.linked ? 'Odeslat' : 'Zapsat'}><ArrowUp className="size-4" /></button>
         </div>
@@ -226,7 +236,7 @@ function Step({ step, mentor, time, typing }: { step: MentorStep; mentor: Mentor
   const row = (tag: string, body: React.ReactNode) => <div className="mentor-step" data-new={pop}>{tag ? <div className="mentor-row"><span>{tag}</span><time>{time}</time></div> : <time className="say-time">{time}</time>}{body}</div>;
   switch (step.kind) {
     case 'market': return row(step.tag, <><p>{step.text}</p>{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}</>);
-    case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <><p><b>{step.note.title}.</b> {step.note.question}</p>{step.note.seen !== undefined && <p className="mentor-dim">Úsek jsi už viděl, do výsledků ho nepočítám.</p>}{step.note.seen === undefined && step.note.played && <p className="mentor-dim">Den už znáš z „{step.note.played}“, nepočítám ho.</p>}<button type="button" className="ink-link" onClick={() => mentor.showNote(step.note)}>Ukázat v grafu</button></>);
+    case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <NoteMessage mentor={mentor} note={step.note} />);
     case 'astra': if (typing) return row(step.review ? 'Rozbor session' : '', <TypedText className="mentor-say" text={toEmoji(step.text)} {...typing} />);
       return row(step.review ? 'Rozbor session' : '', <><p className="mentor-say">{toEmoji(step.text)}</p>{step.held && <p className="mentor-dim">{step.held}</p>}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
     case 'reply': case 'said': { const text = toEmoji(step.text); return <p className={onlyEmoji(text) ? 'ink-me ink-big' : 'ink-me'} data-new={pop}>{text}</p>; }

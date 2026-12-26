@@ -1,7 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowUp, ChevronDown, RotateCcw, X } from 'lucide-react';
 import type { ChartViewApi } from '@getcandlekit/charts/react';
 import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
@@ -9,12 +8,11 @@ import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '..
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
 import { onChartHome } from '../services/chartContextMenu';
 import { setCallSpot, setMentorDrawing, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
-import { toEmoji } from '../services/smileys';
-import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
+import { mentorR, type InkMark } from '../services/mentorTalk';
 import './mentor.css';
 
 /**
- * Kresby mentora v grafu a karta u vstupu. Všechno, co kreslí mentor, má jednu barvu a rovné tahy,
+ * Kresby mentora v grafu. Co k nim říká, je v rozhovoru a v bublině u něj. Všechno, co kreslí mentor, má jednu barvu a rovné tahy,
  * aby se nepletlo s daty, indikátory ani s Filipovými kresbami. Je to samostatná vrstva nad grafem:
  * nezapisuje do kreseb, snímků ani do historie.
  */
@@ -77,7 +75,6 @@ function Word({ x, y, anchor = 'start', children, delay = 0, dim = false }: { x:
   return <motion.text x={x} y={y} textAnchor={anchor} className="ink-word" initial={{ opacity: 0 }} animate={{ opacity: dim ? 0.25 : 1 }} transition={{ duration: 0.25, delay: dim ? 0 : delay }}>{children}</motion.text>;
 }
 
-const CARD_W = 344;
 /** Zpráva u svíčky: šířka a výška, se kterou se pro ni hledá místo. */
 export const CALL_W = 300;
 const CALL_H = 104;
@@ -198,11 +195,14 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     if (edge === null) return;
     const chart = api.controller.getChart(), scale = chart.timeScale();
     const lastX = () => scale.timeToCoordinate(((api.controller.getBars().at(-1)?.ts ?? 0) / 1000) as Time);
+    // Vlevo od rozhovoru má být poslední svíčka i nakreslený scénář za ní.
+    const ghosts = marks.find(m => m.ghosts), start = ghosts && projector(api, frame)(ghosts.from, ghosts.top);
+    const drawnTo = start ? start.x + (ghosts.ghosts!.length + 4) * scale.options().barSpacing : 0;
     // O kolik svíček graf uhnul: `extra` je část, o kterou byl posunutý už předtím, `stop` zastaví pohyb a řekne zbytek.
     let extra = 0, stop = () => 0, task = 0;
     const x = lastX();
-    if (covered.current && x !== null && x <= scale.width() && x > scale.width() - covered.current) {
-      stop = glide(scale, (x - scale.width() + covered.current) / scale.options().barSpacing, !!still);
+    if (covered.current && x !== null && x <= scale.width() && Math.max(x, drawnTo) > scale.width() - covered.current) {
+      stop = glide(scale, (Math.max(x, Math.min(drawnTo, scale.width())) - scale.width() + covered.current) / scale.options().barSpacing, !!still);
     }
     // Reset grafu i tlačítko na poslední svíčku ji nechají vedle rozhovoru, ne pod ním.
     const home = () => {
@@ -228,15 +228,15 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při otevření a zavření rozhovoru
   }, [api, edge === null]);
-  // Nový příběh: když některá kresba není vidět nebo by ji zakryla karta, graf se na ni posune.
+  // Nový příběh: když některá kresba není vidět, graf se na ni posune.
   useEffect(() => {
     if (!shown || !shown.marks.length || !wide) return;
     const chart = api.controller.getChart(), bars = api.controller.getBars(), scale = chart.timeScale(), width = scale.width() - covered.current;
-    const project = projector(api, frame), card = shown.note && width > 620 ? left + CARD_W + 30 : 0;
+    const project = projector(api, frame);
     const seen = shown.marks.filter(m => m.kind !== 'line').flatMap(m => [project(m.from, m.top), project(m.to, m.bottom)]);
     const spacing = scale.options().barSpacing, ghosts = shown.marks.find(m => m.ghosts), ghost0 = ghosts && project(ghosts.from, ghosts.top);
     const fits = !ghosts || (!!ghost0 && ghost0.x + (ghosts.ghosts!.length + 3) * spacing < width - 20);
-    if (fits && seen.every(p => p && p.x > card && p.x < width - 20)) { refresh.current(); return; }
+    if (fits && seen.every(p => p && p.x > 0 && p.x < width - 20)) { refresh.current(); return; }
     const lastTime = (bars.at(-1)?.ts ?? 0) / 1000, step = timeframeMinutes(frame) * 60;
     const index = (time: number) => {
       const bucket = timeframeBucketStart(time, frame);
@@ -245,9 +245,8 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
       return found < 0 ? bars.length - 1 : found;
     };
     const after = ghosts ? index(ghosts.from) + ghosts.ghosts!.length + 5 : 0;
-    const from = index(shown.from), to = Math.max(index(shown.to), from + 24, after), share = Math.min(0.55, card / width);
-    const span = (to - from) / (1 - share);
-    scale.setVisibleLogicalRange({ from: to - span, to: to + (span * covered.current) / width });
+    const from = index(shown.from), to = Math.max(index(shown.to), from + 24, after);
+    scale.setVisibleLogicalRange({ from, to: to + ((to - from) * covered.current) / width });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při novém příběhu, ne při každém pohybu grafu
   }, [api, frame, shown?.key, wide]);
   // Měřítko cen se samo přepočítá jen při pohybu grafu, nová kresba o něj musí požádat.
@@ -303,9 +302,6 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
             </Pen>
           )}
           <AnimatePresence>
-            {note && W > 0 && <NoteCard key={note.id} note={note} mentor={mentor} compact={compact} height={H} left={compact ? 0 : left} top={top} />}
-          </AnimatePresence>
-          <AnimatePresence>
             {mentor.why && !note && (
               <motion.div key={mentor.why} className="ink-why" initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 6 }} role="status">Zastavil jsem to: {mentor.why}</motion.div>
             )}
@@ -333,9 +329,8 @@ interface Scene {
 function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact, frame, still, arrow: arrowOnly }: Scene) {
   const { note, shown: story, focus } = mentor;
   const dimOf = (m: InkMark) => focus !== null && m.step !== undefined && m.step !== focus;
-  // Popisky hledají volné místo: skórují se překryvy se svíčkami, štítky příkazů, kartou i mezi sebou.
-  const CH = Math.min(H * 0.8, 500);
-  const taken: Box[] = note && !compact ? [{ x: 0, y: top + 90, w: left + CARD_W + 18, h: CH }] : note ? [{ x: 0, y: 40, w: W, h: 215 }] : [];
+  // Popisky hledají volné místo: skórují se překryvy se svíčkami, štítky příkazů i mezi sebou.
+  const taken: Box[] = [];
   const since = Math.min(...marks.map(m => m.from)), bars = api.controller.getBars();
   for (let i = bars.length - 1, k = 0; i >= 0 && k < 90 && bars[i].ts / 1000 >= since - 60; i -= 1, k += 1) {
     const high = project(bars[i].ts / 1000, bars[i].high), low = project(bars[i].ts / 1000, bars[i].low);
@@ -368,8 +363,8 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
     { x: c.x, y: c.y + ry + 44, anchor: 'middle' }, { x: c.x, y: c.y - ry - 34, anchor: 'middle' },
   ];
 
-  // Málo místa: do grafu jen čísla kroků, slova jsou v kartě.
-  const tight = compact || (!!note && W - left - CARD_W < 520);
+  // Málo místa: do grafu jen čísla kroků, slova jsou v rozhovoru.
+  const tight = compact;
   const shown = marks.filter(m => (m.step ?? 0) <= at).map(m => (tight && m.label && /^\d /.test(m.label) ? { ...m, label: m.label[0] } : tight && m.id === 'stop' ? { ...m, label: 'SL' } : tight && m.kind === 'gap' ? { ...m, label: undefined } : m));
   const chart = api.controller.getChart(), painted = marks.some(m => m.kind === 'line' || m.kind === 'zone' || m.kind === 'break') ? paintedShapes(chart) : [];
   const barStep = timeframeMinutes(frame) * 60;
@@ -416,7 +411,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
         // Pořadí kroku a význam graf nepopisuje, samotné jméno čáry ano.
         const labelled = 'labelled' in own && own.labelled, word = m.label && (!labelled || /^\d /.test(m.label)) ? (own.kind === 'break' && own.labelled && /^\d /.test(m.label) ? m.label[0] : m.label) : null;
         const price = own.kind === 'curve' ? curveAt(own.points, m.to) ?? m.top : own.kind === 'zone' ? m.top : own.price;
-        const p0 = project(own.kind === 'break' ? (m.from + m.to) / 2 : m.to, price) ?? b, at0 = Math.min(W - 12, Math.max(note && !compact ? left + CARD_W + 40 : left + 60, p0.x));
+        const p0 = project(own.kind === 'break' ? (m.from + m.to) / 2 : m.to, price) ?? b, at0 = Math.min(W - 12, Math.max(left + 60, p0.x));
         const p = word ? spot(word, [...(own.kind === 'break' ? [{ x: p0.x, y: p0.y + 19, anchor: 'middle' as const }] : []), { x: at0, y: p0.y - 9, anchor: 'middle' }, { x: at0, y: p0.y + 21, anchor: 'middle' }, { x: at0 - 60, y: p0.y - 9, anchor: 'end' }, { x: at0 - 60, y: p0.y + 21, anchor: 'end' }, { x: at0, y: p0.y - 32, anchor: 'middle' }]) : null;
         drawn.push(<g key={key}><Glow d={path} color={own.color} w={own.width} dim={dim} box={own.kind === 'zone'} />{word && p && <Word {...p} delay={0.35} dim={dim}>{word}</Word>}</g>);
         if (m.step === Math.min(at, count) || !m.step) pen = { x: at0 + 4, y: p0.y + 5 };
@@ -441,7 +436,7 @@ function draw({ project, api, mentor, marks, at, count, W, H, left, top, compact
           </g>);
         if (m.step === Math.min(at, count) || !m.step) pen = { x: x + w, y: y + hh };
       } else if (m.kind === 'line') {
-        const x1 = Math.max(note && !compact ? left + CARD_W + 26 : left + 8, Math.min(a.x, b.x)), x2 = Math.min(W - 12, Math.max(a.x, b.x, planned));
+        const x1 = Math.max(left + 8, Math.min(a.x, b.x)), x2 = Math.min(W - 12, Math.max(a.x, b.x, planned));
         if (x2 - x1 < 20) continue;
         const p = m.label ? spot(m.label, [{ x: x1 + 2, y: a.y - 8, anchor: 'start' }, { x: x1 + 2, y: a.y + 20, anchor: 'start' }, { x: x2 - 2, y: a.y + 20, anchor: 'end' }, { x: x2 - 2, y: a.y - 8, anchor: 'end' }, { x: x2 - 2, y: a.y + 42, anchor: 'end' }, { x: x1 - 8, y: a.y + 5, anchor: 'end' }]) : null;
         drawn.push(<g key={key}><Stroke d={line({ x: x1, y: a.y }, { x: x2, y: a.y })} dim={dim} w={1.8} />{p && <Word {...p} delay={0.3} dim={dim}>{m.label!}</Word>}</g>);
@@ -536,98 +531,5 @@ export function MentorMark({ size = 32 }: { size?: number }) {
       <path d="M22.5 5.2C15.5 1.8 6 5 3.9 12.6 1.7 20.8 8 28.6 16.2 28.4c8-.2 13.4-7 12.2-14.2C27.6 9.4 24.3 6 20 4.7" stroke="var(--ink)" strokeWidth="2.4" strokeLinecap="round" />
       <path d="M10 16.800l4.3 4.500c2-5.2 4.7-8.8 8.7-12" stroke="var(--ink)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
-  );
-}
-
-/** Karta u vstupu nebo u levelu: co je splněné a jedna otázka, na kterou jde odpovědět rovnou. */
-function NoteCard({ note, mentor, compact, height, left, top }: { note: MentorNote; mentor: MentorApi; compact: boolean; height: number; left: number; top: number }) {
-  const H = height - top;
-  const [draft, setDraft] = useState('');
-  const [open, setOpen] = useState<boolean | null>(null);
-  // Když pustíš replay dál, karta se sama složí na jeden řádek, ať nepřekáží.
-  const moved = (mentor.cursor ?? note.time) - note.time >= 120;
-  const short = H < 580;
-  const min = !(open ?? !(moved || compact));
-  const reply = mentor.replyTo(note.id);
-  // Když mluví model, je jeho poslední slovo důležitější než připravená otázka.
-  const heard = mentor.steps.findLast(step => step.kind === 'astra' && step.note === note.id), said = heard?.kind === 'astra' ? heard.text : null;
-  const again = !!note.recalled && !mentor.asking.has(note.id);
-  const { question, quick } = again || !note.fresh ? note : note.fresh;
-  const send = (text: string) => { if (text.trim()) { mentor.reply(note, toEmoji(text)); setDraft(''); } };
-  return (
-    <motion.section aria-label={note.title} className={`note ${compact ? 'note-compact' : ''} pointer-events-auto`}
-      style={{ width: compact ? undefined : CARD_W, left: compact ? undefined : left + 12, top: top + (compact || short ? 44 : 76), maxHeight: compact ? H * 0.62 : H - (short ? 70 : 100) }}
-      initial={{ opacity: 0, x: -14 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -10 }} transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-      onPointerDown={event => event.stopPropagation()} onClick={event => event.stopPropagation()} onWheel={event => event.stopPropagation()}
-      onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') mentor.closeNote(); }}>
-      <header>
-        <button type="button" className="note-title" aria-expanded={!min} onClick={() => setOpen(min)}>
-          <h3>{note.title}</h3><ChevronDown className={`size-4 shrink-0 transition-transform ${min ? '' : 'rotate-180'}`} />
-        </button>
-        {!!note.marks.length && <button type="button" className="note-icon" title="Přehrát znovu" aria-label="Přehrát vysvětlení znovu" onClick={() => mentor.showNote(note)}><RotateCcw className="size-[15px]" /></button>}
-        <button type="button" className="note-icon" title="Zavřít" aria-label="Zavřít" onClick={mentor.closeNote}><X className="size-4" /></button>
-      </header>
-      {!min && (
-        <div className="note-body">
-          <p>{note.lead}</p>
-          {note.seen !== undefined && <p className="note-seen">Přetočil jsi. Tenhle úsek už znáš do {mentor.clock(note.seen)}, obchod do výsledků nepočítám.</p>}
-          {note.seen === undefined && note.played && <p className="note-seen">Tenhle den už znáš z „{note.played}“, obchod do výsledků nepočítám.</p>}
-          {note.steps && (
-            <ol onMouseLeave={() => mentor.setFocus(null)}>
-              {note.steps.map(step => (
-                <li key={step.label} className={step.ok ? 'ok' : 'miss'} onMouseEnter={() => mentor.setFocus(step.step ?? null)}>
-                  <span className="tick">{step.ok && <svg viewBox="0 0 14 14"><path d="M2 7.500l3.3 3.500C6.7 7.3 8.8 4.5 12 2.5" /></svg>}</span>
-                  <span>{step.label}</span><time>{step.at ?? (step.ok ? '' : 'chybí')}</time>
-                </li>
-              ))}
-            </ol>
-          )}
-          {note.ladder?.stop !== undefined && <Ladder {...note.ladder} stop={note.ladder.stop} />}
-        </div>
-      )}
-      {(!min || !moved) && (
-        <footer>
-          <p className="note-q">{said ?? question}</p>
-          {mentor.thinking && mentor.thinking !== 'market' && <p className="note-answer" role="status">Koukám na graf…</p>}
-          {reply !== undefined ? <>
-            <p className="note-me">{reply}</p>
-            {!mentor.linked && <p className="note-answer">{note.orderId ? 'Zapsáno k obchodu i do paměti. Budu počítat, jak ti s tímhle důvodem obchody vychází.' : 'Zapsáno. Příště u levelu ti to připomenu.'}</p>}
-            {mentor.linked && <p className="note-answer">Pokračuj v rozhovoru vpravo.</p>}
-          </> : <>
-            {!said && quick.length > 0 && <div className="note-quick">{quick.map(text => <button type="button" key={text} onClick={() => send(text)}>{text}</button>)}</div>}
-            {!again && <div className="note-input">
-              <textarea aria-label="Tvoje odpověď" value={draft} onChange={event => setDraft(event.target.value)} rows={1} placeholder="Nebo mi to vysvětli po svém"
-                onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); send(draft); } }} />
-              <button type="button" onClick={() => send(draft)} disabled={!draft.trim()} aria-label="Odeslat"><ArrowUp className="size-4" /></button>
-            </div>}
-          </>}
-        </footer>
-      )}
-    </motion.section>
-  );
-}
-
-/** Pravítko obchodu: SL, vstup, nejbližší úroveň a TP v násobcích rizika. */
-function Ladder({ entry, stop, target, near }: NonNullable<MentorNote['ladder']> & { stop: number }) {
-  const risk = Math.abs(entry - stop) || 1, dir = entry > stop ? 1 : -1;
-  const R = (price: number) => ((price - entry) * dir) / risk;
-  const goal = target === undefined ? null : R(target), close = near ? R(near.price) : null;
-  // Úroveň mnohem dál než TP by pravítko zmáčkla, proto se kreslí jen do dvojnásobku TP.
-  const nearby = close !== null && close > 0 && close <= Math.max(goal ?? 0, 1.5) * 2 ? close : null;
-  const max = Math.max(goal ?? 0, nearby ?? 0, 0.5);
-  // Při vzdáleném TP by riziko bylo tenká čárka a popisky by splynuly, proto má vždy aspoň 18 % šířky.
-  const zero = Math.max(18, 100 / (max + 1));
-  const pos = (r: number) => (r < 0 ? (r + 1) * zero : zero + (r / max) * (100 - zero));
-  return (
-    <div className="ladder" role="img" aria-label={`SL ${mentorPrice(stop)}, vstup ${mentorPrice(entry)}${near ? `, ${near.name} ${mentorPrice(near.price)}` : ''}${target !== undefined ? `, TP ${mentorPrice(target)}` : ''}`}>
-      <div className="ladder-top"><span style={{ left: 0 }}>SL</span><span style={{ left: `${pos(0)}%` }} className="mid">vstup</span>{goal !== null && <span style={{ right: `${100 - pos(goal)}%` }}>TP {mentorR(goal)}</span>}</div>
-      <div className="ladder-bar">
-        <b className="loss" style={{ left: 0, width: `${pos(0)}%` }} />
-        {goal !== null && goal > 0 && <b className="gain" style={{ left: `${pos(0)}%`, width: `${pos(goal) - pos(0)}%` }} />}
-        <u style={{ left: `${pos(0)}%` }} />
-        {nearby !== null && <em style={{ left: `${pos(nearby)}%` }} />}
-      </div>
-      {near && nearby !== null && <div className="ladder-near"><span style={pos(nearby) > 60 ? { right: `${100 - pos(nearby)}%`, transform: pos(nearby) > 85 ? undefined : 'translateX(min(40px, 50%))' } : { left: `${pos(nearby)}%`, transform: 'translateX(-50%)' }}>{near.name} {mentorR(nearby)}</span></div>}
-    </div>
   );
 }

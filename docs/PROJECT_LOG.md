@@ -97,6 +97,11 @@ ne úkoly.
   `flushSync` v `MentorInk.tsx`), dřív byly při posouvání opožděné.
 - Okno chatu i bubliny jsou neprůhledné. Reset grafu a tlačítko na poslední svíčku
   ji nechají vedle otevřeného chatu (`onChartHome` v `services/chartContextMenu.ts`).
+- Plovoucí karta u vstupu a levelu („Asie high je blízko“) je pryč z grafu. Otázka
+  s odpověďmi je v bublině u mentora, rozbor vstupu v chatu (`MentorNote.tsx`).
+  Napsaná zpráva je odpověď na otevřenou otázku, dokud ji křížek u pole nezruší.
+- Kresby mentora ležely nad chatem a prosvítaly přes něj. Pořadí vrstev: čáry
+  příkazů 115, kresby 131, chat 140, okna přes obrazovku od 400, lišty grafu 650.
 - Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
 
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)

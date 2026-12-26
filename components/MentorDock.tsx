@@ -4,16 +4,18 @@ import { X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import type { MentorStep } from '../services/mentorJournal';
 import { setChatEdge, readCallSpot, setMentorCall, useCallSpot, type CallSpot, useMentorDrawing } from '../services/mentorLook';
+import { RECALL_OTHER } from '../services/mentorTalk';
 import { poseOf, type MentorPose } from '../services/mentorPose';
 import { toEmoji } from '../services/smileys';
 import { CALL_W } from './MentorInk';
 import { MentorFace } from './MentorFace';
 import { MentorPanel } from './MentorPanel';
+import { QuickReplies } from './MentorNote';
 import { TypedText } from './TypedText';
 
-/** Co z deníku je připomínka. Karta u vstupu už v grafu svítí, u ní se mentor jen ozve. */
+/** Co z deníku je připomínka. */
 const callText = (step: MentorStep): string | null =>
-  step.kind === 'astra' || step.kind === 'market' ? toEmoji(step.text) : step.kind === 'review' ? step.next : step.kind === 'note' ? '' : null;
+  step.kind === 'astra' || step.kind === 'market' ? toEmoji(step.text) : step.kind === 'review' ? step.next : step.kind === 'note' ? `${step.note.title}. ${step.note.question}` : null;
 /** Bublina zůstane tak dlouho, aby šla v klidu přečíst. */
 const readMs = (text: string) => Math.min(20_000, 6_000 + text.length * 60);
 
@@ -59,9 +61,11 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   useEffect(() => () => setMentorCall(null), []);
   const spot = useCallSpot(), place = bubble?.pinned && spot?.id === bubble.id ? spot : null;
   useEffect(() => { if (open) { setBubble(null); setTyping(false); } }, [open]);
+  // Otázka má v bublině i připravené odpovědi, na ně se nemusí rozhovor otevírat.
+  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null;
   useEffect(() => {
     if (!bubble) return;
-    const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text));
+    const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text) + (question ? 15_000 : 0));
     return () => window.clearTimeout(timer);
   }, [bubble]);
 
@@ -72,6 +76,9 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
     const tell = () => setChatEdge(Math.round(host.getBoundingClientRect().left - parseFloat(getComputedStyle(box).right) - box.offsetWidth));
     const watch = new ResizeObserver(tell);
     watch.observe(document.documentElement);
+    // Boční panel zužuje jen graf, ne okno.
+    const chartArea = box.closest('.mentor-dock-host')?.previousElementSibling;
+    if (chartArea) watch.observe(chartArea);
     tell();
     const settled = window.setTimeout(tell, 400);
     return () => { watch.disconnect(); window.clearTimeout(settled); setChatEdge(null); };
@@ -111,7 +118,8 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
         {used && <MentorPanel mentor={mentor} dark={dark} open={open} />}
       </div>
       <AnimatePresence>
-        {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}>
+        {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}
+          replies={question && <QuickReplies mentor={mentor} note={question} onSent={text => { if (text === RECALL_OTHER) onOpen(true); else setBubble(null); }} />}>
           <TypedText reserve text={bubble.text} shown={shown} onDone={() => setTyping(false)} />
         </Call>}
       </AnimatePresence>
@@ -124,7 +132,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
 }
 
 /** Zpráva při zavřeném rozhovoru: kapka vedle mentora, nebo štítek přímo u místa v grafu. */
-function Call({ spot, onOpen, onClose, children }: { spot: CallSpot | null; onOpen: () => void; onClose: () => void; children: React.ReactNode }) {
+function Call({ spot, onOpen, onClose, replies, children }: { spot: CallSpot | null; onOpen: () => void; onClose: () => void; replies?: React.ReactNode; children: React.ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ w: number; h: number; x: number; y: number; H: number } | null>(null);
   const [pouring, setPouring] = useState(!spot);
@@ -135,6 +143,7 @@ function Call({ spot, onOpen, onClose, children }: { spot: CallSpot | null; onOp
   const inside = <>
     <button type="button" className="mentor-bubble-text" onClick={onOpen}>{children}</button>
     <button type="button" className="note-icon" aria-label="Zavřít zprávu" title="Zavřít" onClick={onClose}><X className="size-3.5" /></button>
+    {replies}
   </>;
   const leave = { opacity: 0, scale: 0.92, transition: { duration: 0.16 } };
   if (!spot) return <motion.div className="mentor-drop" exit={leave} role="status">

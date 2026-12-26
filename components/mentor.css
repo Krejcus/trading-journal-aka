@@ -9,33 +9,22 @@
 .mentor-veil-box[data-dark] .ink-veil { background: linear-gradient(90deg, rgba(8,9,12,.74) calc(100% - 90px), transparent); }
 .ink-name { position: absolute; left: 18px; top: 17px; padding: 3px 9px; border-radius: 4px 11px 11px; font: 600 13px/18px Inter, system-ui, sans-serif; white-space: nowrap; color: var(--ink-on); background: var(--ink); }
 .ink-why.ink-seen { color: var(--card-ink); background: var(--card); box-shadow: inset 0 0 0 1px var(--ink); }
-.note-seen { margin-top: 8px; font-weight: 600; color: var(--ink) !important; }
 .ink-why { position: absolute; left: 50%; bottom: 96px; translate: -50% 0; max-width: calc(100% - 24px); padding: 5px 13px; border-radius: 999px; font: 600 13px/19px Inter, system-ui, sans-serif; color: var(--ink-on); background: var(--ink); }
 
-.note { position: absolute; left: 12px; top: 96px; display: flex; flex-direction: column; color: var(--card-ink); background: var(--card); border-radius: 18px; box-shadow: 0 24px 60px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.07); font: 400 14px/1.45 Inter, system-ui, sans-serif; overflow: hidden; }
-.mentor-ink:not([data-dark]) .note { box-shadow: 0 20px 50px rgba(15,23,42,.2), 0 0 0 1px rgba(15,23,42,.06); }
-.note header { display: flex; align-items: center; gap: 2px; padding: 12px 10px 0 16px; flex: none; }
-.note header:last-child { padding-bottom: 12px; }
-.note-title { flex: 1; display: flex; align-items: center; gap: 6px; text-align: left; min-width: 0; }
-.note-title svg { opacity: .55; }
-.note h3 { font-size: 20px; line-height: 1.15; font-weight: 700; letter-spacing: -.015em; }
 .note-icon { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 999px; color: var(--card-dim); flex: none; }
 .note-icon:hover { background: var(--card-line); color: var(--card-ink); }
-.note-body { padding: 6px 16px 14px; overflow-y: auto; min-height: 0; }
-.note-body > p { color: var(--card-dim); }
-.note ol { margin: 12px -8px 0; }
-.note li { display: flex; align-items: center; gap: 10px; padding: 3px 8px; border-radius: 9px; }
-.note li:hover { background: var(--card-line); }
-.note li time { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--card-dim); font-size: 13px; }
-.note li.miss { color: var(--card-dim); }
+.note-detail ol { margin: 8px -6px 0; }
+.note-detail li { display: flex; align-items: center; gap: 9px; padding: 3px 6px; border-radius: 9px; }
+.note-detail li:hover { background: var(--card-line); }
+.note-detail li time { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--card-dim); font-size: 13px; }
+.note-detail li.miss { color: var(--card-dim); }
+.note-links { display: flex; flex-wrap: wrap; gap: 4px 14px; } .note-links .ink-link { display: inline-flex; align-items: center; gap: 3px; }
 .tick { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 .tick svg { width: 16px; fill: none; stroke: var(--ink); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 .miss .tick::before { content: ''; width: 12px; height: 12px; border-radius: 50%; border: 1.5px dashed var(--card-dim); }
-.note footer { flex: none; padding: 12px 16px 14px; border-top: 1px solid var(--card-line); }
-.note-compact header + footer, .note header + footer { border-top: 0; padding-top: 6px; }
-.note-q { font-weight: 600; font-size: 15px; line-height: 1.38; }
+.note-q { margin-top: 8px; font-weight: 600; }
 .note-quick { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-@media (max-width: 700px), (max-height: 760px) { .note-quick { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; } .note-quick button { flex: none; } }
+@media (max-width: 700px), (max-height: 760px) { .mentor-look { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; } .mentor-look button { flex: none; } }
 .note-quick button, .ink-chip { padding: 5px 12px; border-radius: 999px; font: 500 13px/18px Inter, system-ui, sans-serif; color: inherit; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent); transition: background .15s; }
 .note-quick button:hover, .ink-chip:hover { background: var(--ink-wash); }
 .note-input { display: flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 4px 4px 12px; border-radius: 13px; background: var(--card-fill); }
@@ -44,9 +33,8 @@
 .note-input textarea::placeholder { color: var(--card-dim); }
 .note-input button { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px; color: var(--ink-on); background: var(--ink); }
 .note-input button:disabled { background: transparent; color: var(--card-dim); }
-.note-me, .ink-me { width: fit-content; margin: 8px 0 0 auto; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--ink-wash); }
+.ink-me { width: fit-content; margin: 8px 0 0 auto; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--ink-wash); }
 .mentor-log .ink-me { align-self: flex-end; max-width: 88%; margin: 0; overflow-wrap: anywhere; }
-.note-answer { margin-top: 10px; }
 
 /* Pravítko obchodu. */
 .ladder { margin-top: 14px; font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
@@ -73,10 +61,9 @@
 @media (max-width: 700px) { .note-input textarea { font-size: 16px; } }
 
 
-.note-compact { left: 8px; right: 8px; }
 .mentor-ink-box, .mentor-veil-box { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
 .mentor-veil-box { z-index: 5; }
-.mentor-ink-box { z-index: 640; }
+.mentor-ink-box { z-index: 131; }
 
 .mentor-panel { display: flex; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; padding: 0 !important; color: var(--card-ink) !important; background: var(--card) !important; font: 400 14px/1.45 Inter, system-ui, sans-serif; }
 .mentor-panel > header { display: flex; align-items: center; gap: 2px; padding: 6px 8px 2px 16px; }
@@ -126,7 +113,8 @@
 
 /* ── Astra na grafu ─────────────────────────────────────────────────────
    Postavička vpravo dole vedle cenové osy, bez rámečku. Rozhovor se od ní rozbalí a ona zůstane v jeho rohu jako zavírání. */
-.mentor-dock-host { position: relative; z-index: 29; flex: none; width: 0; pointer-events: none; }
+/* Pořadí: čáry příkazů (115), kresby mentora, rozhovor, lišty grafu (650), ale okna přes celou obrazovku (od 400) vždycky nad rozhovorem. */
+.mentor-dock-host { position: relative; z-index: 140; flex: none; width: 0; pointer-events: none; }
 .mentor-dock { --orb: 55px; --spring: linear(0, .009, .035 2.1%, .141 4.4%, .723 12.9%, .938 16.7%, 1.017, 1.067 21.2%, 1.089 24.4%, 1.077 28.1%, 1.012 38.6%, .995 44.4%, .997 62%, 1); position: absolute; inset: 0; }
 .mentor-orb { position: absolute; right: 86px; bottom: 84px; width: var(--orb); height: var(--orb); border-radius: 28px; pointer-events: auto; transition: scale .5s var(--spring), translate .5s var(--spring); }
 /* Snímek má kolem hlavy místo na ruce, proto je větší než tlačítko. Hlava je uprostřed tlačítka. */
@@ -165,6 +153,9 @@
 .mentor-at .mentor-bubble-text { flex: 1; }
 .mentor-bubble-text { min-width: 0; min-height: 20px; text-align: left; white-space: pre-wrap; }
 .mentor-bubble-text p { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 5; }
+.mentor-bubble:has(.note-quick) { flex-wrap: wrap; } .mentor-bubble:has(.note-quick) .mentor-bubble-text { flex: 1; }
+.mentor-bubble .note-quick { flex-basis: 100%; margin: 9px 0 3px; padding: 0 8px 0 0; }
+.mentor-re { display: flex; align-items: center; gap: 4px; margin: 8px 50px -4px 0; padding-left: 13px; color: var(--card-dim); font-size: 13px; } .mentor-re span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mentor-re .note-icon { width: 24px; height: 24px; }
 .mentor-bubble .note-icon { width: 24px; height: 24px; margin-top: -2px; }
 .mentor-hop { animation: mentor-hop .95s cubic-bezier(.3, 0, .4, 1); transform-origin: 50% 100%; }
 @keyframes mentor-pour { 0% { right: 91px; bottom: 89px; width: 46px; height: 46px; border-radius: 50%; } 32% { right: 130px; bottom: 92px; width: 64px; height: 58px; border-radius: 50%; } }
