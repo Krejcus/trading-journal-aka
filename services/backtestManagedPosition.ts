@@ -75,7 +75,9 @@ export const managedPositionBoxes = (
   return (runtime.managedPositionPlans ?? []).flatMap((plan): BacktestManagedPositionBox[] => {
   const order = runtime.orders.find(candidate => candidate.id === plan.orderId);
   if (!order) return [];
-  const entryFill = runtime.fills.find(fill => fill.orderId === order.id && !order.reduceOnly);
+  // Otáčející příkaz má plnění za každý zavřený vstup; kresba patří tomu, které otevřelo nový.
+  const orderFills = order.reduceOnly ? [] : runtime.fills.filter(fill => fill.orderId === order.id);
+  const entryFill = orderFills.find(fill => fill.positionId) ?? orderFills[0];
   const cancelled = order.status === 'cancelled' || order.status === 'rejected';
   // A cancelled/rejected setup that never entered the market disappears.
   if (!entryFill && cancelled) return [];

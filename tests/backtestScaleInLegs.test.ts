@@ -3,11 +3,12 @@ import {
   createBacktestOrder, createBacktestRuntime, enqueueBacktestOrder, executeBacktestMarketOrder,
   processBacktestCandle, processBacktestCandles, updatePositionBracket, type NewBacktestOrder,
 } from '../services/backtestEngine';
-import { DEFAULT_BACKTEST_CONFIG, type BacktestOrder, type BacktestRuntimeState } from '../services/backtestTypes';
+import { DEFAULT_BACKTEST_CONFIG, type BacktestManagedPositionPlan, type BacktestOrder, type BacktestRuntimeState } from '../services/backtestTypes';
 import type { MarketCandle } from '../services/marketData';
 import { positionChartLines } from '../services/backtestOrderLines';
 import { backtestPositionSummary } from '../lib/backtestChartTrading';
 import { buildBacktestPositionEvidence } from '../services/backtestRobustness';
+import { managedPositionBoxes } from '../services/backtestManagedPosition';
 import { tradeManagementStats } from '../services/backtestOrderJournal';
 
 const TIME = Date.UTC(2026, 0, 6, 9) / 1_000;
@@ -72,12 +73,17 @@ describe('přikoupení je samostatný vstup', () => {
     expect(oldest.closedTrades.map(trade => [trade.positionId, trade.quantity, trade.grossPnl])).toEqual([[first, 2, 20], [second, 1, 6]]);
     expect(oldest.positions.map(position => [position.positionId, position.quantity])).toEqual([[second, 2]]);
     expect(oldest.fills.filter(fill => fill.closedPositionId).map(fill => fill.quantity)).toEqual([2, 1]);
+    // První vstup zavřel celý, druhý jen z části, i když to byl jediný příkaz.
+    expect(oldest.closedTrades.map(trade => tradeManagementStats(oldest.orderEvents ?? [], trade).partialExits)).toEqual([0, 1]);
   });
 
   it('opačný příkaz zavře všechny vstupy a zbytkem otočí', () => {
     let runtime = market(createBacktestRuntime(50_000), { quantity: 2 }, bar(0, 100, 100, 100, 100));
     runtime = market(runtime, { quantity: 1 }, bar(1, 102, 102, 102, 102));
     runtime = market(runtime, { side: 'sell', quantity: 5 }, bar(2, 103, 103, 103, 103));
+    const reversal = runtime.orders.at(-1)!;
+    const plan = { id: 'box', orderId: reversal.id, instrument: 'MNQ', tool: 'short-position', startTime: 0, initialEndTime: 0, entryPrice: 103, targetPrice: 99, stopPrice: 105, style: {} } as unknown as BacktestManagedPositionPlan;
+    expect(managedPositionBoxes({ ...runtime, managedPositionPlans: [plan] })).toEqual([expect.objectContaining({ state: 'active', startTime: TIME + 120 })]);
     expect(runtime.closedTrades.map(trade => trade.quantity)).toEqual([2, 1]);
     expect(runtime.positions).toHaveLength(1);
     expect(runtime.positions[0]).toMatchObject({ side: 'short', quantity: 2, averagePrice: 103 });
