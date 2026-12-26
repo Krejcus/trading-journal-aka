@@ -1,4 +1,4 @@
-import { breakEvenStop, leaderManageBasis, type LiveChartPositionSummary } from './liveChartPosition';
+import { BE_THROUGH_CLOSE_TICKS, breakEvenStop, leaderManageBasis, type LiveChartPositionSummary } from './liveChartPosition';
 import { liveLineMoveBlockReason } from './liveChartOrderLines';
 import { liveUnverifiedActionBlock } from './liveChartRiskPolicy';
 import type { TicketBracketUnits } from './liveOrderTicket';
@@ -306,7 +306,8 @@ export function planBreakEven(
   // Neověřená pozice: BE varianta jen jako utažení SL, jinak zašedlé s důvodem.
   const policy = liveUnverifiedActionBlock(summary, { kind: 'move-stop', newPrice: price });
   if (policy) return blocked(policy, price);
-  const reason = liveLineMoveBlockReason(summary, 'stopLoss', price);
+  // BE varianty zavřou za trhem jen do BE_THROUGH_CLOSE_TICKS (tažení SL smí dál, 15. 12.).
+  const reason = liveLineMoveBlockReason(summary, 'stopLoss', price, { throughTicks: BE_THROUGH_CLOSE_TICKS });
   if (reason) return blocked(reason, price);
   return { ok: true, intent: intentFor(summary, 'stopLoss', variant.kind, summary.stop, price, `SL na ${label} ${priceText(price)}`) };
 }

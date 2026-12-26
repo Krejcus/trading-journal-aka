@@ -165,13 +165,13 @@ describe('posun zadaným číslem — předkontroly jako worker (U10)', () => {
     expect(tp).toMatchObject({ ok: true, intent: { action: 'move-target', expectPrice: 25_020, newPrice: 25_030 } });
   });
 
-  it('SL až k trhu i nejvýš 8 ticků za něj (= zavřít), dál ne (long i short, 12. 12. 2026)', () => {
+  it('SL až k trhu i nejvýš 20 ticků za něj (= zavřít), dál ne (long i short, 15. 12. 2026)', () => {
     expect(planManageMove(long(), 'stopLoss', 25_008)).toMatchObject({ ok: true, intent: { direction: 'tighten' } });
     expect(planManageMove(long(), 'stopLoss', 25_009.75)).toMatchObject({ ok: true });
-    expect(planManageMove(long(), 'stopLoss', 25_012)).toMatchObject({ ok: true }); // 8 ticků za trhem → služba odmítne, appka zavře
-    expect(planManageMove(long(), 'stopLoss', 25_012.25)).toMatchObject({ ok: false, reason: expect.stringMatching(/za trhem/), price: 25_012.25 });
-    expect(planManageMove(short(), 'stopLoss', 24_988)).toMatchObject({ ok: true });
-    expect(planManageMove(short(), 'stopLoss', 24_987.75)).toMatchObject({ ok: false, reason: expect.stringMatching(/za trhem/) });
+    expect(planManageMove(long(), 'stopLoss', 25_015)).toMatchObject({ ok: true }); // 20 ticků za trhem → služba odmítne, appka zavře
+    expect(planManageMove(long(), 'stopLoss', 25_015.25)).toMatchObject({ ok: false, reason: expect.stringMatching(/za trhem/), price: 25_015.25 });
+    expect(planManageMove(short(), 'stopLoss', 24_985)).toMatchObject({ ok: true });
+    expect(planManageMove(short(), 'stopLoss', 24_984.75)).toMatchObject({ ok: false, reason: expect.stringMatching(/za trhem/) });
   });
 
   it('utažení bez ceny trhu blokované; uvolnění projde (rozhodne worker)', () => {
