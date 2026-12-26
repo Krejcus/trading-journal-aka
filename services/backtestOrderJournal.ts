@@ -68,9 +68,11 @@ export const tradeJournalEvents = (
   events: readonly BacktestOrderEvent[],
   trade: Pick<BacktestClosedTrade, 'instrument' | 'entryTime' | 'exitTime' | 'positionId' | 'exitOrderId'>,
 ): BacktestOrderEvent[] => {
-  const exitIndex = trade.exitOrderId
-    ? events.findIndex(event => event.kind === 'filled' && event.orderId === trade.exitOrderId)
-    : -1;
+  // Jeden příkaz může zavřít víc vstupů, každý má vlastní událost. Starší záznam pozici nenese.
+  const exits = (event: BacktestOrderEvent) => event.kind === 'filled' && event.orderId === trade.exitOrderId;
+  const ownExit = trade.exitOrderId && trade.positionId
+    ? events.findIndex(event => exits(event) && event.closedPositionId === trade.positionId) : -1;
+  const exitIndex = ownExit >= 0 || !trade.exitOrderId ? ownExit : events.findIndex(exits);
   const sameInstrument = (exitIndex >= 0 ? events.slice(0, exitIndex + 1) : events)
     .filter(event => event.instrument === trade.instrument);
   const entryOrderIds = new Set(
