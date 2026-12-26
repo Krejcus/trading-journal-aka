@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest';
+import { CLIPS, mentorPlayer } from '../services/mentorPlayer';
+import type { MentorPose } from '../services/mentorPose';
+
+const POSES = Object.keys(CLIPS) as MentorPose[];
+const run = (player: ReturnType<typeof mentorPlayer>, seconds: number) => Array.from({ length: Math.round(seconds * 60) }, () => player.step(1 / 60));
+
+describe('pohyb postavičky mentora', () => {
+  it('každá situace má polohu obličeje ke každému snímku a smyčku uvnitř listu', () => {
+    expect(POSES).toHaveLength(9);
+    for (const pose of POSES) {
+      const { n, at, lead, loop, still } = CLIPS[pose];
+      expect(at).toHaveLength(n);
+      expect(loop).toBeGreaterThanOrEqual(lead); expect(loop).toBeLessThan(n - 1); expect(still).toBeLessThan(n);
+    }
+  });
+  it('ruka přijede jednou a pak zůstane', () => {
+    const player = mentorPlayer(); player.go('warn');
+    const seen = run(player, 12).map(p => p.index);
+    expect(seen[0]).toBeLessThan(3);
+    const up = seen.findIndex(i => i >= CLIPS.warn.loop);
+    expect(Math.min(...seen.slice(up))).toBeGreaterThanOrEqual(CLIPS.warn.loop);
+    expect(Math.max(...seen)).toBe(CLIPS.warn.n - 1);
+  });
+  it('před další situací ruka nejdřív odjede', () => {
+    const player = mentorPlayer(); player.go('warn'); run(player, 2); player.go('praise');
+    const after = run(player, 1), change = after.findIndex(p => p.pose === 'praise');
+    expect(change).toBeGreaterThan(3);
+    expect(after[change].from).toEqual({ pose: 'warn', index: 0 });
+    expect(after[change].index).toBeLessThan(3);
+  });
+  it('návrat k téže situaci během odchodu ruku zase zvedne', () => {
+    const player = mentorPlayer(); player.go('warn'); run(player, 2); player.go('calm'); player.step(0.05); player.go('warn');
+    const after = run(player, 2);
+    expect(after.every(p => p.pose === 'warn')).toBe(true);
+    expect(after.at(-1)!.index).toBeGreaterThanOrEqual(CLIPS.warn.loop);
+  });
+});

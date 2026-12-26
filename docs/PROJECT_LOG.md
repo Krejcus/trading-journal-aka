@@ -82,12 +82,13 @@ ne úkoly.
 
 ## Deník
 
-### 2026-12-26 — Claude · Avatar mentora předán Codexu
+### 2026-12-26 — Claude · Nová postavička mentora (náhled, ne na live)
 
-- Filip chce mentora jako kluka ve stylu Memoji. Tři pokusy odmítl (shader,
-  výstřih z nahrávky, vlastní hlava z Blenderu) a chce to zkusit s Codexem.
-- Zadání, zdroje a změřené pohyby: `docs/mentor-avatar/ZADANI_CODEX.md`.
-  Claude na avatarovi do té doby nepokračuje.
+- Pokus s Codexem Filip nechal být. Mentor je nově vlastní 3D kluk z Blenderu
+  s rukama; vzhled s krátkými vlasy Filip schválil a nechce ho v kolečku.
+- `components/MentorFace.tsx` přehrává listy snímků z `assets/mentor/` (3,1 MB,
+  stahují se až s mentorem, service worker je předem nestahuje). Shader je smazaný.
+- Zdroj modelu a postup vykreslení: `docs/mentor-avatar/README.md`.
 - Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
 
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)

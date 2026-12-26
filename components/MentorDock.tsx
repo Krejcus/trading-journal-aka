@@ -109,8 +109,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
         </Call>}
       </AnimatePresence>
       <button ref={orb} type="button" className="mentor-orb" aria-expanded={open} aria-label={open ? 'Zavřít rozhovor s Astrou' : unread ? `Otevřít rozhovor s Astrou, nové zprávy: ${unread}` : 'Otevřít rozhovor s Astrou'} title={open ? 'Zavřít' : 'Astra'} onClick={() => (open ? close() : onOpen(true))}>
-        {wave > 0 && !open && <span key={wave} className="mentor-rings"><i /><i /><i /></span>}
-        <span key={`hop${open ? 0 : wave}`} className={wave > 0 && !open ? 'mentor-hop' : undefined}><MentorFace size={88} dark={dark} pose={pose} talking={talking} /></span>
+        <span key={`hop${open ? 0 : wave}`} className={wave > 0 && !open ? 'mentor-hop' : undefined}><MentorFace size={136} pose={pose} /></span>
         {unread > 0 && <b className="mentor-unread">{unread > 9 ? '9+' : unread}</b>}
       </button>
     </div>
@@ -137,7 +136,7 @@ function Call({ spot, onOpen, onClose, children }: { spot: CallSpot | null; onOp
     <svg width="0" height="0" className="absolute" aria-hidden><filter id="mentor-goo" colorInterpolationFilters="sRGB"><feGaussianBlur stdDeviation="8" /><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 22 -9" /></filter></svg>
   </motion.div>;
   // Souřadnice jsou z obrazovky, rozhovor má vlastní počátek v pravém horním rohu grafu.
-  const from = size ? { x: -120, y: size.H - 114 } : null, to = size ? { x: spot.x - size.x, y: spot.y - size.y } : null;
+  const from = size ? { x: -144, y: size.H - 144 } : null, to = size ? { x: spot.x - size.x, y: spot.y - size.y } : null;
   const stem = size ? Math.abs(spot.edge - spot.y) : 0;
   return <motion.div className="mentor-drop" exit={leave} role="status">
     {from && to && <span className="mentor-spark" aria-hidden style={{ offsetPath: `path('M${from.x} ${from.y}C${from.x - 30} ${from.y - 130} ${to.x + 60} ${to.y + 60} ${to.x} ${to.y}')` }} />}
