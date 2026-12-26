@@ -370,7 +370,7 @@ export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[
   return withRecall({
     id: `scenario:${level.key}:${facts.windowStart}`, time: now, price: zero, side, topic: 'scenario',
     title: `${upper(level.name)} je blízko`,
-    lead: `Zbývá ${mentorPoints(distance)}. Nakreslila jsem, co bych potřebovala vidět, než vstoupíš do ${long ? 'longu' : 'shortu'}. Není to předpověď.`,
+    lead: `Zbývá ${mentorPoints(distance)}. Nakreslil jsem, co bych potřeboval vidět, než vstoupíš do ${long ? 'longu' : 'shortu'}. Není to předpověď.`,
     question: 'Čekáš na totéž, nebo bys vstoupil jinak?', quick: ['Přesně na tohle čekám', 'Vstoupím už po close zpět'], asks: true,
     from: now - 16 * 60, to: now + 20 * 60,
     marks: [
@@ -428,7 +428,7 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
 
 /** Karta po obchodu: výsledek, jestli byl podle plánu, a jedna věc na příště. */
 export function reviewText(note: Pick<MentorNote, 'plan' | 'topic'> | undefined, r: number | null): { plan: boolean | null; next: string } {
-  if (!note) return { plan: null, next: 'U vstupu jsem nebyla, takže nevím, jestli byl podle plánu.' };
+  if (!note) return { plan: null, next: 'U vstupu jsem nebyl, takže nevím, jestli byl podle plánu.' };
   if (note.plan) return { plan: true, next: r !== null && r < 0 ? 'Ztráta podle plánu je v pořádku. Příště stejně.' : 'Příště stejně.' };
   const next: Partial<Record<MentorTopic, string>> = {
     revenge: 'Po ztrátě si dej aspoň tři minuty pauzu.', against: 'Nejdřív počkej, jestli obrat od levelu selže.', 'no-setup': 'Počkej, až cena sebere level.',

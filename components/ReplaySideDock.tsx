@@ -10,7 +10,9 @@ import { formatUsd } from './LiveOrderTicket';
 
 export type ReplaySideTab = 'astra' | 'trade' | 'session' | 'trades' | 'plan';
 
-export function ReplaySideDock({ tab, onTab, onClose, trades, planned, children, host }: {
+export function ReplaySideDock({ astra, tab, onTab, onClose, trades, planned, children, host }: {
+  /** Nový mentor má rozhovor v kapce na grafu, záložku nepotřebuje. */
+  astra: boolean;
   tab: ReplaySideTab | null;
   onTab: (tab: ReplaySideTab) => void;
   onClose: () => void;
@@ -34,9 +36,9 @@ export function ReplaySideDock({ tab, onTab, onClose, trades, planned, children,
     <div className="replay-side" data-leaving={leaving ? '' : undefined} data-open={tab ? '' : undefined} data-tab={tab ?? undefined} inert={!tab}>
       <div className="replay-side-body">
         {tab && <div className="replay-side-head" onClickCapture={blurAfterClick}>
-          <GlassTabs aria-label="Panel" size="sm" highlightClassName="bg-white dark:bg-[#3b4157]" value={tab} onValueChange={onTab} className="min-w-0 flex-1 [&>*]:flex-1"
+          <GlassTabs aria-label="Panel" size="sm" highlightClassName="bg-white dark:bg-[#34373d]" value={tab} onValueChange={onTab} className="min-w-0 flex-1 [&>*]:flex-1"
             options={[
-              { value: 'astra', label: 'Astra' },
+              ...(astra ? [{ value: 'astra' as const, label: 'Astra' }] : []),
               { value: 'trade', label: 'Obchod' },
               { value: 'session', label: 'Session' },
               { value: 'trades', label: <>Obchody{trades > 0 && <span className="ml-1 opacity-60">{trades}</span>}</> },

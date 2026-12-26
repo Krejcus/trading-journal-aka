@@ -82,6 +82,37 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Nová postavička mentora (náhled, ne na live)
+
+- Pokus s Codexem Filip nechal být. Mentor je nově vlastní 3D kluk z Blenderu
+  s rukama; vzhled s krátkými vlasy Filip schválil a nechce ho v kolečku.
+- `components/MentorFace.tsx` přehrává listy snímků z `assets/mentor/` (4,6 MB,
+  stahují se až s mentorem, service worker je předem nestahuje). Shader je smazaný.
+- Zdroj modelu a postup vykreslení: `docs/mentor-avatar/README.md`.
+- Zprávy v chatu jsou bubliny jako ve Zprávách v iPhonu: ocásek, vyskočení,
+  tři tečky při přemýšlení, samotní smajlíci velcí bez bubliny.
+- V klidu se dívá za kurzorem (25 × 13 pohledů, sousední se prolínají, s mrkáním), při kreslení do
+  grafu drží tužku. Při zavřeném chatu je menší.
+- Kresby mentora se překreslují ve stejném snímku jako svíčky (`paneViews` +
+  `flushSync` v `MentorInk.tsx`), dřív byly při posouvání opožděné.
+- Okno chatu i bubliny jsou neprůhledné. Reset grafu a tlačítko na poslední svíčku
+  ji nechají vedle otevřeného chatu (`onChartHome` v `services/chartContextMenu.ts`).
+- Plovoucí karta u vstupu a levelu („Asie high je blízko“) je pryč z grafu. Otázka
+  s odpověďmi je v bublině u mentora, rozbor vstupu v chatu (`MentorNote.tsx`).
+  Napsaná zpráva je odpověď na otevřenou otázku, dokud ji křížek u pole nezruší.
+- Kresby mentora ležely nad chatem a prosvítaly přes něj. Pořadí vrstev: čáry
+  příkazů 115, kresby 131, chat 140, okna přes obrazovku od 400, lišty grafu 650.
+- Nahrávka ani obrázky Memoji do gitu nepatří (veřejný repozitář, Apple).
+
+### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)
+- Filip ladí panel v náhledu. Tmavý panel je v barvě ostatních karet, přepínače jsou pod ikonou nastavení, odpověď se dopisuje po písmenech (`TypedText`) a samostatné smajlíky se mění na emoji (`services/smileys.ts`).
+- Filip vybral 3D a chtěl víc místa pro graf: Astra je kapka vpravo dole na grafu (`MentorDock`, `AstraOrb` = malý vlastní shader) a rozhovor se z ní rozbalí jako úzké okno 320 px. Záložka Astra v pravém panelu s novým mentorem není, objednávka a rozhovor můžou být otevřené spolu. Vzhledy Klid a Sklo jsou smazané.
+- Na začátku okna se rozhovor sám neotevře. Zavřená kapka při nové zprávě poskočí, rozsvítí kruhy a ukáže bublinu; počet nepřečtených zůstane, dokud se rozhovor neotevře.
+- Podoba připomínky (Filipův výběr 1 a 10 z deseti): běžná zpráva se z Astry odlije jako kapka. Zpráva s kresbou (`story`) letí jako jiskra k místu v grafu a ukáže se u něj; místo a volnou plochu hledá `MentorInk` (`useMentorCall`, `setCallSpot`), bez volna zůstane kapka. Podobu samotné Astry teprve vybírá.
+- Když by otevřený rozhovor zakryl poslední svíčky, graf uhne doleva a po zavření se vrátí (`useChatEdge` → `MentorInk`).
+- Okno nemá `backdrop-filter` ani `live` sklo, nad přehrávaným grafem to stálo snímky.
+- Náhled: `/tests/qa/mentor.html?ai=1&agent=1&trained=1&at=9:40&talk=1`.
+
 ### 2026-12-26 — Claude · Shrnutí dne od mentora
 - 10 minut po poslední zprávě mentor na Macu shrne den replaye: co se řešilo, co si Filip odnesl, co zůstalo otevřené. Běží přes `askAside`, vedle rozhovoru. Přibude-li k dni rozhovor, napíše se nová verze a stará v archivu zůstane.
 - `services/mentorDigest.ts`: každý bod musí ukázat na čísla řádků přepisu, bod bez skutečného zdroje kód zahodí. Uloženo v `mentor_archive` jako `digest`, v Obsidianu nahoře v souboru dne s odkazy na zprávy.

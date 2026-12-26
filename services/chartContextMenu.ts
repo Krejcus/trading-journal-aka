@@ -23,6 +23,20 @@ export const countChartIndicators = (
   libraryIndicators: readonly string[],
 ): number => customIndicators.filter(Boolean).length + new Set(libraryIndicators).size;
 
+type Chart = ReturnType<ChartViewApi['controller']['getChart']>;
+/** Kdo leží přes kraj grafu (rozhovor s mentorem), dostane vědět o návratu na poslední svíčku a graf vedle sebe srovná. */
+const homes = new WeakMap<Chart, (kind: 'reset' | 'latest') => boolean>();
+export const onChartHome = (chart: Chart, place: (kind: 'reset' | 'latest') => boolean): (() => void) => {
+  homes.set(chart, place);
+  return () => { if (homes.get(chart) === place) homes.delete(chart); };
+};
+
+/** Plynule na poslední svíčku. */
+export const showLatestCandle = (api: ChartViewApi | null | undefined): void => {
+  const chart = api?.controller.getChart();
+  if (chart && !homes.get(chart)?.('latest')) chart.timeScale().scrollToRealTime();
+};
+
 export const resetChartView = (api: ChartViewApi | null | undefined): boolean => {
   if (!api) return false;
   const chart = api.controller.getChart();
@@ -31,6 +45,7 @@ export const resetChartView = (api: ChartViewApi | null | undefined): boolean =>
     try { chart.priceScale(scaleId).setAutoScale(true); } catch { /* osa není v grafu */ }
   });
   chart.timeScale().resetTimeScale();
+  homes.get(chart)?.('reset');
   return true;
 };
 

@@ -4,7 +4,9 @@ import {
   countManualChartDrawings,
   isResetChartViewShortcut,
   removeManualChartDrawings,
+  onChartHome,
   resetChartView,
+  showLatestCandle,
 } from '../services/chartContextMenu';
 
 describe('chart context menu actions', () => {
@@ -46,6 +48,20 @@ describe('chart context menu actions', () => {
     expect(priceScale).toHaveBeenCalledWith('right');
     expect(setAutoScale).toHaveBeenCalledWith(true);
     expect(resetTimeScale).toHaveBeenCalledOnce();
+  });
+
+  it('lets an open chat place the last candle beside itself, and only while it is open', () => {
+    const scrollToRealTime = vi.fn(), resetTimeScale = vi.fn();
+    const chart = { priceScale: () => ({ setAutoScale: vi.fn() }), timeScale: () => ({ resetTimeScale, scrollToRealTime }) };
+    const api = { controller: { getChart: () => chart } } as never;
+    const place = vi.fn(() => true), forget = onChartHome(chart as never, place);
+    resetChartView(api); showLatestCandle(api);
+    expect(place.mock.calls).toEqual([['reset'], ['latest']]);
+    expect(resetTimeScale).toHaveBeenCalledOnce();
+    expect(scrollToRealTime).not.toHaveBeenCalled();
+    forget(); showLatestCandle(api);
+    expect(scrollToRealTime).toHaveBeenCalledOnce();
+    expect(place).toHaveBeenCalledTimes(2);
   });
 
   it('matches TradingView reset shortcut without conflicting modifiers', () => {
