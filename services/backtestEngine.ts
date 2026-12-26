@@ -22,6 +22,19 @@ import {
 const POINT_VALUE: Record<BacktestInstrument, number> = { MNQ: 2, NQ: 20 };
 const TICK_SIZE: Record<BacktestInstrument, number> = { MNQ: 0.25, NQ: 0.25 };
 
+/**
+ * Každý vstup je samostatná pozice s vlastním SL, TP a výsledkem. Na jednom
+ * instrumentu jich může být víc naráz, ale vždy na stejné straně: příkaz proti
+ * nim je zavírá od nejstaršího vstupu.
+ */
+export const instrumentPositions = (positions: readonly BacktestPosition[], instrument: BacktestInstrument) =>
+  positions.filter(position => position.instrument === instrument);
+const instrumentQuantity = (positions: readonly BacktestPosition[], instrument: BacktestInstrument) =>
+  instrumentPositions(positions, instrument).reduce((sum, position) => sum + position.quantity, 0);
+/** Starší session nemusí mít `positionId`; tam na instrumentu stála vždy jediná pozice. */
+export const backtestPositionKey = (position: Pick<BacktestPosition, 'positionId' | 'instrument'>) =>
+  position.positionId ?? position.instrument;
+
 const roundPrice = (price: number, instrument: BacktestInstrument) =>
   Math.round(price / TICK_SIZE[instrument]) * TICK_SIZE[instrument];
 
@@ -115,6 +128,7 @@ export interface NewBacktestOrder {
   stopLoss?: number;
   takeProfit?: number;
   reduceOnly?: boolean;
+  closePositionId?: string;
   now: number;
 }
 
@@ -136,6 +150,7 @@ export const createBacktestOrder = (input: NewBacktestOrder): BacktestOrder => {
     stopLoss: Number.isFinite(input.stopLoss) ? roundPrice(Number(input.stopLoss), input.instrument) : undefined,
     takeProfit: Number.isFinite(input.takeProfit) ? roundPrice(Number(input.takeProfit), input.instrument) : undefined,
     reduceOnly: input.reduceOnly,
+    ...(input.closePositionId ? { closePositionId: input.closePositionId } : {}),
     createdAt: input.now,
     updatedAt: input.now,
   };
@@ -243,27 +258,32 @@ const applyFill = (
   reason: BacktestFill['reason'],
   /** Svíčka trefila stopku i target — výsledek z minutových dat nerozhodneme. */
   outcomeAmbiguous = false,
+  /** Vstup, který plnění zavírá. Bez něj plnění otevírá nový. */
+  existing?: BacktestPosition,
 ): ApplyFillResult => {
   const quantity = order.remainingQuantity;
   const commission = config.commissionPerSide[order.instrument] * quantity;
-  const existing = runtime.positions.find(position => position.instrument === order.instrument);
   const current = existing ? withPrices(existing, [price]) : undefined;
   const direction = order.side === 'buy' ? 'long' : 'short';
-  const positions = runtime.positions.filter(position => position.instrument !== order.instrument);
+  const positions = runtime.positions.filter(position => position !== existing);
   let realizedPnl = 0;
   const closedTrades: BacktestClosedTrade[] = [];
 
   if (!current) {
-    if (!order.reduceOnly) positions.push({
+    // Vstup bez vlastního SL/TP převezme úroveň posledního vstupu, ať přikoupení nezůstane nekryté.
+    const previous = instrumentPositions(runtime.positions, order.instrument).at(-1);
+    const stopLoss = order.stopLoss ?? previous?.stopLoss;
+    const takeProfit = order.takeProfit ?? previous?.takeProfit;
+    positions.push({
       positionId: order.id,
       instrument: order.instrument,
       side: direction,
       quantity,
       averagePrice: price,
-      stopLoss: order.stopLoss,
-      takeProfit: order.takeProfit,
-      initialStopLoss: order.stopLoss,
-      initialTakeProfit: order.takeProfit,
+      stopLoss,
+      takeProfit,
+      initialStopLoss: stopLoss,
+      initialTakeProfit: takeProfit,
       maxUnrealizedProfit: 0,
       maxUnrealizedLoss: 0,
       maxFavorablePrice: price,
@@ -272,16 +292,6 @@ const applyFill = (
       entryFillIds: [],
       entryCommission: commission,
     });
-  } else if (current.side === direction) {
-    if (!order.reduceOnly) positions.push({
-      ...current,
-      quantity: current.quantity + quantity,
-      averagePrice: ((current.averagePrice * current.quantity) + (price * quantity)) / (current.quantity + quantity),
-      stopLoss: order.stopLoss ?? current.stopLoss,
-      takeProfit: order.takeProfit ?? current.takeProfit,
-      entryCommission: (current.entryCommission || 0) + commission,
-    });
-    else positions.push(current);
   } else {
     const closingQuantity = Math.min(current.quantity, quantity);
     const points = current.side === 'long' ? price - current.averagePrice : current.averagePrice - price;
@@ -321,7 +331,8 @@ const applyFill = (
       maeAmount: (current.maxUnrealizedLoss ?? 0) * closingQuantity / current.quantity,
     });
     if (current.quantity > closingQuantity) {
-      positions.push({ ...current, quantity: current.quantity - closingQuantity,
+      // Zbytek zůstává na svém místě v pořadí vstupů.
+      positions.splice(runtime.positions.indexOf(existing as BacktestPosition), 0, { ...current, quantity: current.quantity - closingQuantity,
         maxUnrealizedProfit: (current.maxUnrealizedProfit ?? 0) * (1 - closingQuantity / current.quantity),
         maxUnrealizedLoss: (current.maxUnrealizedLoss ?? 0) * (1 - closingQuantity / current.quantity),
         entryCommission: (current.entryCommission || 0) - allocatedEntryCommission });
@@ -360,12 +371,12 @@ const applyFill = (
     filledAt: time,
     reason,
   };
-  const opened = positions.find(position => position.instrument === order.instrument && position.side === direction);
-  if (opened && !order.reduceOnly) {
+  const opened = positions.find(position => position.positionId === order.id);
+  if (opened) {
     opened.entryFillIds = [...opened.entryFillIds, fill.id];
     fill.positionId = opened.positionId;
   }
-  if (current && current.side !== direction) fill.closedPositionId = current.positionId;
+  if (current) fill.closedPositionId = current.positionId;
   return { positions, fill, closedTrades };
 };
 
@@ -380,7 +391,7 @@ const markToMarket = (runtime: BacktestRuntimeState, instrument: BacktestInstrum
 
 const bracketOrder = (runId: string, position: BacktestPosition, side: BacktestOrderSide, now: number): BacktestOrder => ({
   id: crypto.randomUUID(), runId, instrument: position.instrument, side, type: 'market', status: 'pending',
-  quantity: position.quantity, remainingQuantity: position.quantity, reduceOnly: true, createdAt: now, updatedAt: now,
+  quantity: position.quantity, remainingQuantity: position.quantity, reduceOnly: true, closePositionId: backtestPositionKey(position), createdAt: now, updatedAt: now,
 });
 
 /** Fill accounting has one owner; reductions cannot create phantom fills/fees. */
@@ -393,34 +404,49 @@ const settleOrder = (
   reason: BacktestFill['reason'],
   outcomeAmbiguous = false,
 ): BacktestRuntimeState => {
-  const current = runtime.positions.find(position => position.instrument === order.instrument);
   const direction = order.side === 'buy' ? 'long' : 'short';
-  const quantity = order.reduceOnly
-    ? current && current.side !== direction ? Math.min(order.remainingQuantity, current.quantity) : 0
-    : order.remainingQuantity;
-  if (quantity <= 0) return cancelBacktestOrder(runtime, order.id, time);
-  const result = applyFill(runtime, { ...order, remainingQuantity: quantity }, price, time, config, reason, outcomeAmbiguous);
+  // Bez určeného vstupu se zavírá od nejstaršího.
+  const opposite = instrumentPositions(runtime.positions, order.instrument).filter(position => position.side !== direction
+    && (!order.closePositionId || backtestPositionKey(position) === order.closePositionId));
+  const closable = opposite.reduce((sum, position) => sum + position.quantity, 0);
+  let remaining = order.reduceOnly ? Math.min(order.remainingQuantity, closable) : order.remainingQuantity;
+  if (remaining <= 0) return cancelBacktestOrder(runtime, order.id, time);
   const filledOrder: BacktestOrder = { ...order, status: 'filled', remainingQuantity: 0, filledAt: time, updatedAt: time };
-  const next = {
+  let next: BacktestRuntimeState = {
     ...runtime,
     orders: runtime.orders.some(item => item.id === order.id)
       ? runtime.orders.map(item => item.id === order.id ? filledOrder : item)
       : [...runtime.orders, filledOrder],
-    positions: result.positions,
-    fills: [...runtime.fills, result.fill],
-    closedTrades: [...runtime.closedTrades, ...result.closedTrades],
-    realizedPnl: runtime.realizedPnl + result.fill.realizedPnl - result.fill.commission,
-    commissions: runtime.commissions + result.fill.commission,
-    balance: runtime.balance + result.fill.realizedPnl - result.fill.commission,
   };
-  return appendOrderEvent(next, order.runId, {
-    orderId: order.id, kind: 'filled', instrument: order.instrument, marketTime: time,
-    side: order.side, quantity: result.fill.quantity, price,
-    closedQuantity: result.closedTrades.reduce((sum, trade) => sum + trade.quantity, 0),
-    positionQuantityAfter: result.positions.find(position => position.instrument === order.instrument)?.quantity ?? 0,
-    positionId: result.fill.positionId,
-    closedPositionId: result.fill.closedPositionId,
+  // Každý zavíraný vstup má vlastní plnění; zbytek otáčejícího příkazu nese to poslední.
+  const legs: Array<BacktestPosition | undefined> = opposite.length ? opposite : [undefined];
+  legs.forEach((leg, index) => {
+    if (remaining <= 0) return;
+    const quantity = leg && index < legs.length - 1 ? Math.min(leg.quantity, remaining) : remaining;
+    remaining -= quantity;
+    const result = applyFill(next, { ...order, remainingQuantity: quantity }, price, time, config, reason, outcomeAmbiguous, leg);
+    next = {
+      ...next,
+      positions: result.positions,
+      fills: [...next.fills, result.fill],
+      closedTrades: [...next.closedTrades, ...result.closedTrades],
+      realizedPnl: next.realizedPnl + result.fill.realizedPnl - result.fill.commission,
+      commissions: next.commissions + result.fill.commission,
+      balance: next.balance + result.fill.realizedPnl - result.fill.commission,
+    };
+    // Kolik zůstalo z téhož vstupu, ne z celého instrumentu: podle toho se pozná částečný výstup.
+    const touched = result.fill.positionId ?? result.fill.closedPositionId;
+    next = appendOrderEvent(next, order.runId, {
+      orderId: order.id, kind: 'filled', instrument: order.instrument, marketTime: time,
+      side: order.side, quantity: result.fill.quantity, price,
+      closedQuantity: result.closedTrades.reduce((sum, trade) => sum + trade.quantity, 0),
+      positionQuantityAfter: touched === undefined ? instrumentQuantity(next.positions, order.instrument)
+        : next.positions.find(position => position.positionId === touched)?.quantity ?? 0,
+      positionId: result.fill.positionId,
+      closedPositionId: result.fill.closedPositionId,
+    });
   });
+  return next;
 };
 
 /**
@@ -453,7 +479,7 @@ interface EntryWithinCandle {
 
 const replacePosition = (runtime: BacktestRuntimeState, position: BacktestPosition): BacktestRuntimeState => ({
   ...runtime,
-  positions: runtime.positions.map(item => item.instrument === position.instrument ? position : item),
+  positions: runtime.positions.map(item => backtestPositionKey(item) === backtestPositionKey(position) ? position : item),
 });
 
 const withPrices = (position: BacktestPosition, prices: readonly number[]): BacktestPosition => {
@@ -484,10 +510,9 @@ const processPositionCandle = (
   instrument: BacktestInstrument,
   candle: MarketCandle,
   config: BacktestRunConfig,
+  current: BacktestPosition,
   entry?: EntryWithinCandle,
 ): BacktestRuntimeState => {
-  const current = runtime.positions.find(position => position.instrument === instrument);
-  if (!current) return runtime;
   const long = current.side === 'long';
   const intrabarEntry = entry && !entry.atOpen;
   const startPrice = entry?.price ?? candle.open;
@@ -543,80 +568,130 @@ const processPositionCandle = (
   return replacePosition(runtime, position);
 };
 
+/** Kde na svíčce vstup začíná a jestli vznikl až uvnitř ní. */
+interface LegCandle { cursor: number; entry?: EntryWithinCandle }
+
 /**
- * Before a protective level can be reached from the open, every resting
- * trigger strictly between them must be crossed. Resolve those predecessors
- * in price order (including reductions/reversals), instead of closing the old
- * size first and incorrectly opening the scale-in afterward. Opposite-side
- * chronology remains unknown and is explicitly labelled, never simulated.
+ * Projde jednu svíčku všemi otevřenými vstupy instrumentu.
+ *
+ * Každý vstup má vlastní SL/TP a řeší se samostatně. Společné jsou jen čekající
+ * příkazy, které cena musela protnout dřív, než došla k nejbližší ochranné
+ * úrovni: přikoupení založí další vstup, příkaz proti pozici zavírá vstupy od
+ * nejstaršího. Pořadí mezi opačnými stranami svíčky z OHLC neznáme, proto se
+ * jen označí a nikdy nevymýšlí.
  */
-const processProtectivePredecessors = (
+const processLegs = (
   runtime: BacktestRuntimeState,
+  runId: string,
   candle: MarketCandle,
   instrument: BacktestInstrument,
   config: BacktestRunConfig,
-  initialEntry?: EntryWithinCandle,
-): { runtime: BacktestRuntimeState; entry?: EntryWithinCandle } => {
+  /** Vstupy, které svíčkou teprve projdou; ostatní už ji mají za sebou. */
+  open: Map<string, LegCandle>,
+): BacktestRuntimeState => {
   let next = runtime;
-  let cursorPrice = initialEntry?.price ?? candle.open;
-  let lastEntry = initialEntry;
   const processed = new Set<string>();
-  while (true) {
-    const position = next.positions.find(item => item.instrument === instrument);
-    if (!position) return { runtime: next, entry: lastEntry };
+  let cursorPrice = open.values().next().value?.cursor ?? candle.open;
+
+  const levels = (position: BacktestPosition) => {
     const long = position.side === 'long';
-    const stopTouched = position.stopLoss !== undefined && (long ? candle.low <= position.stopLoss : candle.high >= position.stopLoss);
-    const targetTouched = position.takeProfit !== undefined && (long ? candle.high >= position.takeProfit : candle.low <= position.takeProfit);
-    const stopAtCursor = position.stopLoss !== undefined && (long ? cursorPrice <= position.stopLoss : cursorPrice >= position.stopLoss);
-    const targetAtCursor = position.takeProfit !== undefined && (long ? cursorPrice >= position.takeProfit : cursorPrice <= position.takeProfit);
-    if (stopAtCursor || targetAtCursor) return { runtime: next, entry: lastEntry };
-    const protectiveExit = stopTouched || targetTouched ? Number(stopTouched ? position.stopLoss : position.takeProfit) : null;
-    const candidates = next.orders.flatMap(order => {
+    const { stopLoss: stop, takeProfit: target } = position;
+    const stopTouched = stop !== undefined && (long ? candle.low <= stop : candle.high >= stop);
+    const targetTouched = target !== undefined && (long ? candle.high >= target : candle.low <= target);
+    const from = open.get(backtestPositionKey(position))?.cursor ?? candle.open;
+    const atStart = (stop !== undefined && (long ? from <= stop : from >= stop))
+      || (target !== undefined && (long ? from >= target : from <= target));
+    return { long, stop, target, stopTouched, targetTouched, atStart, exit: stopTouched ? stop : targetTouched ? target : undefined };
+  };
+  type Candidate = { order: BacktestOrder; price: number };
+  const uncertain = (position: BacktestPosition, against: readonly Candidate[], fallback: number) => {
+    const { long, stop, stopTouched, targetTouched, exit } = levels(position);
+    const leg = open.get(backtestPositionKey(position));
+    const entryStop = leg?.entry && !leg.entry.atOpen && leg.entry.type === 'stop' && stopTouched
+      && (long ? candle.close > Number(stop) : candle.close < Number(stop));
+    const reached = exit ?? fallback;
+    return Boolean(entryStop) || (stopTouched && targetTouched)
+      || against.some(item => (exit !== undefined && item.price === exit) || (item.price - cursorPrice) * (reached - cursorPrice) < 0);
+  };
+  const finish = (position: BacktestPosition, against: readonly Candidate[], fallback: number) => {
+    const key = backtestPositionKey(position);
+    const leg = open.get(key);
+    const current = !levels(position).atStart && uncertain(position, against, fallback) ? { ...position, outcomeAmbiguous: true } : position;
+    open.delete(key);
+    next = processPositionCandle(replacePosition(next, current), runId, instrument, candle, config, current, leg?.entry);
+  };
+
+  while (true) {
+    const legs = instrumentPositions(next.positions, instrument).filter(position => open.has(backtestPositionKey(position)));
+    if (!legs.length) return next;
+    const immediate = legs.find(position => levels(position).atStart);
+    if (immediate) { finish(immediate, [], cursorPrice); continue; }
+
+    const nearest = (items: Array<{ position: BacktestPosition; price: number | undefined }>) => items
+      .filter((item): item is { position: BacktestPosition; price: number } => item.price !== undefined)
+      .sort((left, right) => Math.abs(left.price - cursorPrice) - Math.abs(right.price - cursorPrice))[0];
+    const protective = nearest(legs.map(position => ({ position, price: levels(position).stopTouched ? position.stopLoss : undefined })))
+      ?? nearest(legs.map(position => ({ position, price: levels(position).targetTouched ? position.takeProfit : undefined })));
+    const candidates: Candidate[] = next.orders.flatMap(order => {
       if (order.instrument !== instrument || order.status !== 'pending' || order.type === 'market'
         || order.updatedAt >= candle.time || processed.has(order.id)) return [];
       const price = triggerPrice(order, candle);
       return price === null ? [] : [{ order, price }];
     });
-    const eligible = candidates.filter(candidate => protectiveExit === null || (candidate.price !== protectiveExit
-      && candidate.price >= Math.min(cursorPrice, protectiveExit) && candidate.price <= Math.max(cursorPrice, protectiveExit)))
-      .sort((left, right) => Math.abs(left.price - cursorPrice) - Math.abs(right.price - cursorPrice));
-    const candidate = eligible[0];
-    const exit = protectiveExit ?? candidate?.price ?? cursorPrice;
-    const uncertainEntryStop = lastEntry && !lastEntry.atOpen && lastEntry.type === 'stop' && stopTouched
-      && (long ? candle.close > Number(position.stopLoss) : candle.close < Number(position.stopLoss));
-    const uncertainChronology = Boolean(uncertainEntryStop) || (stopTouched && targetTouched) || candidates.some(item => (protectiveExit !== null && item.price === exit)
-      || (item.price - cursorPrice) * (exit - cursorPrice) < 0);
-    if (!candidate) return {
-      runtime: uncertainChronology ? replacePosition(next, { ...position, outcomeAmbiguous: true }) : next,
-      entry: lastEntry,
-    };
+    const direction = legs[0].side === 'long' ? 'buy' : 'sell';
+    // Přikoupení výsledek dřívějšího vstupu nemění, příkaz proti pozici ano.
+    const against = candidates.filter(item => item.order.side !== direction);
+    const candidate = candidates.filter(item => !protective || (item.price !== protective.price
+      && item.price >= Math.min(cursorPrice, protective.price) && item.price <= Math.max(cursorPrice, protective.price)))
+      .sort((left, right) => Math.abs(left.price - cursorPrice) - Math.abs(right.price - cursorPrice))[0];
+    if (!candidate) {
+      if (protective) { const reached = protective.price; finish(protective.position, against, reached); cursorPrice = reached; }
+      else finish(legs[0], against, cursorPrice);
+      continue;
+    }
     const { order, price: requested } = candidate;
     processed.add(order.id);
     const slipped = slippagePrice(requested, order.side, instrument, config);
     const price = order.type === 'limit'
       ? order.side === 'buy' ? Math.min(slipped, Number(order.limitPrice)) : Math.max(slipped, Number(order.limitPrice))
       : slipped;
-    let exposed = withPrices(position, [cursorPrice, price]);
-    const possibleLow = Math.max(candle.low, long ? position.stopLoss ?? -Infinity : position.takeProfit ?? -Infinity,
-      requested < cursorPrice ? requested : -Infinity);
-    const possibleHigh = Math.min(candle.high, long ? position.takeProfit ?? Infinity : position.stopLoss ?? Infinity,
-      requested > cursorPrice ? requested : Infinity);
-    if (requested !== cursorPrice) exposed = addExcursionUncertainty(exposed, possibleLow, possibleHigh);
-    if (uncertainChronology) {
-      exposed = { ...exposed, outcomeAmbiguous: true };
-    }
-    next = settleOrder(replacePosition(next, exposed), order, price, candle.time, config, order.reduceOnly ? 'manual' : 'order');
-    let after = next.positions.find(item => item.instrument === instrument);
-    if (after && exposed.outcomeAmbiguous) {
-      after = { ...after, outcomeAmbiguous: true };
-      next = replacePosition(next, after);
-    }
-    if (after) lastEntry = {
-      type: (after.side === 'long' ? requested < candle.open : requested > candle.open) ? 'limit' : 'stop',
+    const entryOn = (side: BacktestPosition['side']): EntryWithinCandle => ({
+      type: (side === 'long' ? requested < candle.open : requested > candle.open) ? 'limit' : 'stop',
       price, atOpen: requested === candle.open,
-    };
-    if (after && after.side !== position.side) {
-      return { runtime: next, entry: lastEntry };
+    });
+    if (order.side === direction) {
+      // Protisměrný příkaz na druhé straně svíčky mohl přijít první a přikoupení by pak bylo něco jiného.
+      const conflicted = against.some(item => (item.price - cursorPrice) * (requested - cursorPrice) < 0);
+      next = settleOrder(next, order, price, candle.time, config, order.reduceOnly ? 'manual' : 'order', conflicted);
+      const added = next.positions.find(position => position.positionId === order.id);
+      if (added) {
+        open.set(order.id, { cursor: price, entry: entryOn(added.side) });
+        if (conflicted) next = replacePosition(next, { ...added, outcomeAmbiguous: true });
+      }
+      cursorPrice = requested;
+      continue;
+    }
+    for (const position of legs) {
+      const { long, stop, target } = levels(position);
+      const from = open.get(backtestPositionKey(position))?.cursor ?? candle.open;
+      let exposed = withPrices(position, [from, price]);
+      const possibleLow = Math.max(candle.low, long ? stop ?? -Infinity : target ?? -Infinity, requested < from ? requested : -Infinity);
+      const possibleHigh = Math.min(candle.high, long ? target ?? Infinity : stop ?? Infinity, requested > from ? requested : Infinity);
+      if (requested !== from) exposed = addExcursionUncertainty(exposed, possibleLow, possibleHigh);
+      if (uncertain(position, against, requested)) exposed = { ...exposed, outcomeAmbiguous: true };
+      next = replacePosition(next, exposed);
+    }
+    const conditional = instrumentPositions(next.positions, instrument).some(position => position.outcomeAmbiguous);
+    next = settleOrder(next, order, price, candle.time, config, order.reduceOnly ? 'manual' : 'order');
+    for (const position of legs) {
+      const kept = next.positions.find(item => backtestPositionKey(item) === backtestPositionKey(position));
+      if (kept) open.set(backtestPositionKey(kept), { cursor: requested, entry: entryOn(kept.side) });
+      else open.delete(backtestPositionKey(position));
+    }
+    const reversed = next.positions.find(position => position.positionId === order.id);
+    if (reversed) {
+      open.set(order.id, { cursor: price, entry: entryOn(reversed.side) });
+      if (conditional) next = replacePosition(next, { ...reversed, outcomeAmbiguous: true });
     }
     cursorPrice = requested;
   }
@@ -637,15 +712,17 @@ export const processBacktestCandle = (
     && candle.time >= backtestSessionCutoffSeconds(item.createdAt, flatTimeZone, flatByMinute))) {
     next = cancelBacktestOrder(next, order.id, candle.time);
   }
-  const position = next.positions.find(item => item.instrument === instrument);
-  if (position && candle.time >= backtestSessionCutoffSeconds(position.openedAt, flatTimeZone, flatByMinute)) {
-    const side: BacktestOrderSide = position.side === 'long' ? 'sell' : 'buy';
-    next = settleOrder(next, bracketOrder(runId, position, side, candle.time),
-      slippagePrice(candle.open, side, instrument, config), candle.time, config, 'session-close');
-  } else if (position && candle.time > position.openedAt) {
-    const predecessors = processProtectivePredecessors(next, candle, instrument, config);
-    next = processPositionCandle(predecessors.runtime, runId, instrument, candle, config, predecessors.entry);
+  const open = new Map<string, LegCandle>();
+  for (const position of instrumentPositions(next.positions, instrument)) {
+    if (candle.time >= backtestSessionCutoffSeconds(position.openedAt, flatTimeZone, flatByMinute)) {
+      const side: BacktestOrderSide = position.side === 'long' ? 'sell' : 'buy';
+      next = settleOrder(next, bracketOrder(runId, position, side, candle.time),
+        slippagePrice(candle.open, side, instrument, config), candle.time, config, 'session-close');
+    } else if (candle.time > position.openedAt) {
+      open.set(backtestPositionKey(position), { cursor: candle.open });
+    }
   }
+  next = processLegs(next, runId, candle, instrument, config, open);
 
   const pending = next.orders.filter(item => item.status === 'pending' && item.instrument === instrument)
     .map(order => ({ order, price: triggerPrice(order, candle) }));
@@ -678,25 +755,26 @@ export const processBacktestCandle = (
     const price = order.type === 'limit'
       ? order.side === 'buy' ? Math.min(slipped, Number(order.limitPrice)) : Math.max(slipped, Number(order.limitPrice))
       : slipped;
-    const before = next.positions.find(item => item.instrument === instrument);
     const priorIntrabarFill = next.fills.length > runtime.fills.length;
     next = settleOrder(next, order, price, candle.time, config, order.reduceOnly ? 'manual' : order.type === 'market' ? 'entry' : 'order', competingDirections);
-    let after = next.positions.find(item => item.instrument === instrument);
-    if (order.type !== 'market' && (priorIntrabarFill || competingDirections) && after) {
+    if (order.type === 'market') continue;
+    const opened = next.positions.find(item => item.positionId === order.id);
+    if (priorIntrabarFill || competingDirections) {
       // This trigger may precede another fill already selected for the bar;
       // never present the retained conservative ordering as an exact outcome.
-      after = { ...after, outcomeAmbiguous: true };
-      next = replacePosition(next, after);
+      for (const affected of opened ? [opened] : instrumentPositions(next.positions, instrument)) {
+        next = replacePosition(next, { ...affected, outcomeAmbiguous: true });
+      }
     }
     // New or reversed positions can own part of this candle; market entries
     // happen at its close and therefore cannot consume any of its earlier OHLC.
-    if (order.type !== 'market' && after && (!before || before.side !== after.side)) {
+    if (opened) {
       const level = Number(order.type === 'limit' ? order.limitPrice : order.stopPrice);
       const atOpen = order.type === 'limit'
         ? order.side === 'buy' ? candle.open <= level : candle.open >= level
         : order.side === 'buy' ? candle.open >= level : candle.open <= level;
-      const predecessors = processProtectivePredecessors(next, candle, instrument, config, { type: order.type, price, atOpen });
-      next = processPositionCandle(predecessors.runtime, runId, instrument, candle, config, predecessors.entry);
+      next = processLegs(next, runId, candle, instrument, config,
+        new Map([[order.id, { cursor: price, entry: { type: order.type, price, atOpen } }]]));
     }
   }
   return markToMarket(next, instrument, candle.close);
@@ -859,15 +937,18 @@ export const updatePositionBracket = (
   takeProfit?: number,
   marketTime?: number,
   recordedAt?: number,
+  /** Klíč vstupu (`backtestPositionKey`). Bez něj se mění nejstarší otevřený vstup. */
+  positionKey?: string,
 ): BacktestRuntimeState => {
-  const target = runtime.positions.find(position => position.instrument === instrument);
+  const target = runtime.positions.find(position => position.instrument === instrument
+    && (positionKey === undefined || backtestPositionKey(position) === positionKey));
   const normalized = (value: number | undefined, previous: number | undefined) => value === undefined
     ? undefined : Number.isFinite(value) && value > 0 ? roundPrice(value, instrument) : previous;
   stopLoss = normalized(stopLoss, target?.stopLoss);
   takeProfit = normalized(takeProfit, target?.takeProfit);
   let next: BacktestRuntimeState = {
     ...runtime,
-    positions: runtime.positions.map(position => position.instrument === instrument
+    positions: runtime.positions.map(position => position === target
       ? { ...position, stopLoss, takeProfit }
       : position),
   };

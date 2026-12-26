@@ -53,6 +53,8 @@ export interface BacktestOrder {
   stopLoss?: number;
   takeProfit?: number;
   reduceOnly?: boolean;
+  /** Zavírá jen tenhle vstup; bez něj se zavírá od nejstaršího. */
+  closePositionId?: string;
   createdAt: number;
   updatedAt: number;
   filledAt?: number;
@@ -79,7 +81,7 @@ export interface BacktestFill {
 export interface BacktestPosition {
   /** Historical quantity-aware cash path was absent when this position resumed. */
   cashExcursionLegacy?: boolean;
-  /** Stable for the entire flat-to-flat position, including scale-ins. */
+  /** Id vstupního příkazu. Od 27. 12. 2026 je každé přikoupení vlastní pozice; starší session je mají sloučené. */
   positionId?: string;
   instrument: BacktestInstrument;
   side: 'long' | 'short';

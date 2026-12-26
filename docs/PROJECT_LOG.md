@@ -82,6 +82,13 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-26 — Claude · Přikoupení v replayi je samostatný vstup
+- Dřív engine držel na instrumentu jednu pozici a SL/TP přikoupení přepsal ty první. 6. 1. 2026 tak SL na 44 kontraktech zavřel i prvních 16.
+- `services/backtestEngine.ts`: `runtime.positions` může mít na jednom instrumentu víc vstupů, vždy na stejné straně. Každý má `positionId` = id svého příkazu, vlastní SL, TP, riziko a uzavřený obchod. Hledat pozici jen podle instrumentu je proto chyba, klíč je `backtestPositionKey`.
+- Přikoupení bez vlastního SL nebo TP převezme úroveň posledního vstupu. Příkaz proti pozici zavírá od nejstaršího vstupu, každému s vlastním plněním; `closePositionId` zavře jen jeden (SL/TP, × v grafu).
+- Příkaz tak může mít víc plnění a graf čáry pro každý vstup zvlášť. Karta pozice ukazuje součet.
+- Staré uložené obchody a rozjeté sloučené pozice se nepřepočítávají. Kopírka a LIVE beze změny.
+
 ### 2026-12-26 — Claude · Nová postavička mentora (náhled, ne na live)
 
 - Pokus s Codexem Filip nechal být. Mentor je nově vlastní 3D kluk z Blenderu

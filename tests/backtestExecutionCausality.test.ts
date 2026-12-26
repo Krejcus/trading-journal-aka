@@ -95,21 +95,23 @@ describe('resting orders that must precede an existing bracket', () => {
     runtime = enqueueBacktestOrder(runtime, order({ type: 'limit', limitPrice: second, stopLoss: 98 }));
     runtime = step(runtime, bar(1, 100, 100, 97, 97));
     expect(runtime.positions).toHaveLength(0);
-    expect(runtime.closedTrades).toHaveLength(1);
-    expect(runtime.closedTrades[0]).toMatchObject({ quantity: 2, entryPrice: 99.25, exitPrice: 98, grossPnl: -5 });
-    expect(runtime.closedTrades[0].outcomeAmbiguous).toBeUndefined();
+    expect(runtime.closedTrades.map(trade => [trade.quantity, trade.entryPrice, trade.exitPrice, trade.grossPnl])).toEqual([
+      [1, 99.5, 98, -3], [1, 99, 98, -2],
+    ]);
+    expect(runtime.closedTrades.every(trade => !trade.outcomeAmbiguous)).toBe(true);
   });
 
   it.each([
     { side: 'buy', stopLoss: 98, input: { side: 'buy', type: 'limit', limitPrice: 99 }, candle: bar(1, 100, 100, 97, 97), price: 98 },
     { side: 'sell', stopLoss: 102, input: { side: 'sell', type: 'limit', limitPrice: 101 }, candle: bar(1, 100, 103, 100, 103), price: 102 },
-  ] as const)('fills a $side scale-in before stopping the combined quantity', ({ side, stopLoss, input, candle, price }) => {
+  ] as const)('fills a $side scale-in before the stop and gives an entry without its own SL the previous one', ({ side, stopLoss, input, candle, price }) => {
     const original = market(createBacktestRuntime(10_000), { side, stopLoss });
     const runtime = step(enqueueBacktestOrder(original, order(input)), candle);
     expect(runtime.positions).toHaveLength(0);
-    expect(runtime.closedTrades).toHaveLength(1);
-    expect(runtime.closedTrades[0]).toMatchObject({ quantity: 2, exitPrice: price, grossPnl: -6, reason: 'stop-loss' });
-    expect(runtime.closedTrades[0].outcomeAmbiguous).toBeUndefined();
+    expect(runtime.closedTrades.map(trade => [trade.quantity, trade.exitPrice, trade.grossPnl, trade.reason])).toEqual([
+      [1, price, -4, 'stop-loss'], [1, price, -2, 'stop-loss'],
+    ]);
+    expect(runtime.closedTrades.every(trade => !trade.outcomeAmbiguous)).toBe(true);
     expect(runtime.commissions).toBeCloseTo(1.48);
   });
 
@@ -140,10 +142,11 @@ describe('resting orders that must precede an existing bracket', () => {
     expect(runtime.balance).toBeCloseTo(10_000.52);
   });
 
-  it('labels competing triggers on opposite sides instead of claiming an exact order', () => {
+  it('labels an add on the opposite side of the bar, while the certain stop of the first entry stays exact', () => {
     const original = market(createBacktestRuntime(10_000), { stopLoss: 98 });
     const runtime = step(enqueueBacktestOrder(original, order({ type: 'stop', stopPrice: 101 })), bar(1, 100, 102, 97, 99));
-    expect(runtime.closedTrades[0].outcomeAmbiguous).toBe(true);
+    expect(runtime.closedTrades[0]).toMatchObject({ entryPrice: 100, exitPrice: 98 });
+    expect(runtime.closedTrades[0].outcomeAmbiguous).toBeUndefined();
     expect(runtime.positions[0].outcomeAmbiguous).toBe(true);
   });
 
@@ -250,23 +253,21 @@ describe('bounded excursions and target limit pricing', () => {
 });
 
 describe('position lifecycle and management', () => {
-  it('keeps all scale-in boxes alive through partial exits and freezes both on final exit', () => {
+  it('keeps each scale-in box alive until its own entry is closed, oldest first', () => {
     let runtime = market(createBacktestRuntime(10_000), { quantity: 2 });
     runtime = market(runtime, { quantity: 1 }, bar(1, 101, 101, 101, 101));
     runtime.managedPositionPlans = runtime.orders.map(item => ({
       id: `plan-${item.id}`, orderId: item.id, instrument: 'MNQ', tool: 'LongPosition', startTime: item.createdAt,
       entryPrice: 100, targetPrice: 104, stopPrice: 98, style: { color: '#888888', width: 1, dashed: false, fill: null },
     }));
-    expect(runtime.positions[0].entryFillIds).toHaveLength(2);
-    const positionId = runtime.positions[0].positionId;
-    expect(positionId).toBe(runtime.orders[0].id);
-    expect(runtime.fills.map(fill => fill.positionId)).toEqual([positionId, positionId]);
+    const [first, second] = runtime.orders.map(item => item.id);
+    expect(runtime.positions.map(position => [position.positionId, position.quantity, position.averagePrice])).toEqual([[first, 2, 100], [second, 1, 101]]);
     runtime = market(runtime, { side: 'sell', quantity: 1, reduceOnly: true }, bar(2, 102, 102, 102, 102));
     expect(managedPositionBoxes(runtime).map(box => box.state)).toEqual(['active', 'active']);
     runtime = market(runtime, { side: 'sell', quantity: 2, reduceOnly: true }, bar(3, 103, 103, 103, 103));
-    expect(runtime.closedTrades.map(trade => trade.positionId)).toEqual([positionId, positionId]);
+    expect(runtime.closedTrades.map(trade => [trade.positionId, trade.quantity])).toEqual([[first, 1], [first, 1], [second, 1]]);
     expect(new Set(runtime.closedTrades.map(trade => trade.exitOrderId)).size).toBe(2);
-    expect(new Set(runtime.closedTrades.map(trade => trade.id)).size).toBe(2);
+    expect(new Set(runtime.closedTrades.map(trade => trade.id)).size).toBe(3);
     expect(managedPositionBoxes(runtime).map(box => [box.state, box.terminalTime])).toEqual([
       ['closed', TIME + 180], ['closed', TIME + 180],
     ]);
@@ -279,7 +280,8 @@ describe('position lifecycle and management', () => {
       ['closed', TIME + 180], ['closed', TIME + 180],
     ]);
     const reopened = market(runtime, { quantity: 1 }, bar(4, 104, 104, 104, 104));
-    expect(reopened.positions[0].positionId).not.toBe(positionId);
+    expect(reopened.positions).toHaveLength(1);
+    expect([first, second]).not.toContain(reopened.positions[0].positionId);
     expect(managedPositionBoxes(reopened).every(box => box.state === 'closed')).toBe(true);
   });
 

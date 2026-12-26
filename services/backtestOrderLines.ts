@@ -3,7 +3,7 @@ import type {
   BacktestOrder,
   BacktestPosition,
 } from './backtestTypes';
-import { backtestPointValue } from './backtestEngine';
+import { backtestPointValue, backtestPositionKey } from './backtestEngine';
 
 export type BacktestChartOrderLineKind = 'entry' | 'stopLoss' | 'takeProfit';
 
@@ -148,6 +148,7 @@ export const positionChartLines = (
   currentPrice?: number,
   showInlineBracketControls = true,
 ): BacktestChartOrderLine[] => {
+  const owner = backtestPositionKey(position);
   const livePnl = Number.isFinite(currentPrice)
     ? projectedBacktestPnl(position.instrument, position.side, position.quantity, position.averagePrice, Number(currentPrice))
     : undefined;
@@ -158,7 +159,7 @@ export const positionChartLines = (
       ].filter(Boolean) as Array<'stopLoss' | 'takeProfit'>)
     : [];
   const lines: BacktestChartOrderLine[] = [{
-    id: `${position.instrument}:position:entry`, ownerId: position.instrument, ownerType: 'position', kind: 'entry',
+    id: `${owner}:position:entry`, ownerId: owner, ownerType: 'position', kind: 'entry',
     price: position.averagePrice, color: positionEntryColor(livePnl),
     label: `${position.side.toUpperCase()} ${position.quantity}  ${price(position.averagePrice)}${livePnl === undefined ? '' : `  P&L ${money(livePnl)}`}`,
     draggable: false, cancellable: true, cancelAction: 'close-position', filledLabel: true,
@@ -170,7 +171,7 @@ export const positionChartLines = (
   if (Number.isFinite(position.stopLoss)) {
     const value = Number(position.stopLoss);
     lines.push({
-      id: `${position.instrument}:position:stopLoss`, ownerId: position.instrument, ownerType: 'position', kind: 'stopLoss',
+      id: `${owner}:position:stopLoss`, ownerId: owner, ownerType: 'position', kind: 'stopLoss',
       price: value, color: '#ef4444', label: bracketLineLabel('stopLoss', position.instrument, position.side, position.quantity, position.averagePrice, value),
       labelAt: next => bracketLineLabel('stopLoss', position.instrument, position.side, position.quantity, position.averagePrice, next),
       draggable: true, cancellable: true, cancelAction: 'remove-bracket',
@@ -179,7 +180,7 @@ export const positionChartLines = (
   if (Number.isFinite(position.takeProfit)) {
     const value = Number(position.takeProfit);
     lines.push({
-      id: `${position.instrument}:position:takeProfit`, ownerId: position.instrument, ownerType: 'position', kind: 'takeProfit',
+      id: `${owner}:position:takeProfit`, ownerId: owner, ownerType: 'position', kind: 'takeProfit',
       price: value, color: '#0f9f8f', label: bracketLineLabel('takeProfit', position.instrument, position.side, position.quantity, position.averagePrice, value),
       labelAt: next => bracketLineLabel('takeProfit', position.instrument, position.side, position.quantity, position.averagePrice, next),
       draggable: true, cancellable: true, cancelAction: 'remove-bracket',
