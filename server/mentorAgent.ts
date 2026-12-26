@@ -10,6 +10,8 @@ import { saveAgentData, saveMemories, SHOW_TOOLS, type AgentData } from './mento
  */
 /** `intro` jsou pravidla a dosavadní rozhovor. Pošle se, jen když proces začíná od nuly. */
 export interface AgentAsk { session: string; system: string; intro: string; message: string; image?: string; model?: string }
+/** Jednorázový úkol mimo rozhovor, třeba shrnutí dne. Bez nástrojů a bez paměti. */
+export interface AgentAside { system: string; message: string; model?: string }
 export interface AgentDeps {
   dir: string; claude: string;
   /** Příkaz, kterým Claude Code pustí nástroje. */
@@ -40,8 +42,8 @@ interface Turn { push: (frame: object) => void; end: (error?: string) => void; w
 interface Live { key: string; child: ChildProcess; turn: Turn | null; idle: Promise<void>; settle: () => void; request: number; turns: number }
 
 export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDeps) {
-  let live: Live | null = null;
-  let queue: Promise<unknown> = Promise.resolve();
+  let live: Live | null = null, side: Live | null = null;
+  let queue: Promise<unknown> = Promise.resolve(), asides: Promise<unknown> = Promise.resolve();
   const latest = new Map<string, Kept>();
   /** Data čekají na dotaz své karty. Kdyby se zapsala hned, přepsala by je agentovi uprostřed výpočtu pro jinou kartu. */
   const own = (session: string) => {
@@ -63,18 +65,19 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
   const stop = (target: Live | null = live, reason = 'claude_failed') => {
     if (!target) return;
     if (live === target) live = null;
+    if (side === target) side = null;
     target.turn?.end(reason); target.turn = null; target.settle();
     target.child.kill();
   };
 
-  function open(key: string, { system, model }: AgentAsk): Live {
+  function open(key: string, { system, model }: AgentAside, able = true): Live {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     const names = ['spocitej', 'uloz_nastroj', 'hledej_v_pameti', ...SHOW_TOOLS].map(name => `mcp__mentor__${name}`);
     const child = start(claude, [
       '-p', '--model', AGENT_MODELS.find(known => known === model) ?? DEFAULT_MODEL, '--effort', 'low',
       '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--no-session-persistence',
-      '--setting-sources', '', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: { mentor: { type: 'stdio', command: tools.command, args: [...tools.args, dir] } } }),
-      '--tools', '', '--allowedTools', names.join(','), '--permission-mode', 'dontAsk', '--system-prompt', system,
+      '--setting-sources', '', '--strict-mcp-config', '--mcp-config', JSON.stringify({ mcpServers: able ? { mentor: { type: 'stdio', command: tools.command, args: [...tools.args, dir] } } : {} }),
+      '--tools', '', ...(able ? ['--allowedTools', names.join(',')] : []), '--permission-mode', 'dontAsk', '--system-prompt', system,
     ], { cwd: dir, env: environment() });
     const next: Live = { key, child, turn: null, idle: Promise.resolve(), settle: () => {}, request: 0, turns: 0 };
     let pending = '';
@@ -113,53 +116,75 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
     }
   }
 
-  /** Jeden dotaz po druhém. Nový dotaz ten předchozí přeruší a počká, až agent zmlkne. */
-  function ask(question: AgentAsk, signal: AbortSignal): Response {
+  /** Odpověď jako proud řádků. `run` dotaz pustí, `interrupt` ho zastaví po zrušení nebo po vypršení času. */
+  function respond(signal: AbortSignal, interrupt: (turn: Turn) => void, run: (turn: Turn, ended: () => boolean) => void): Response {
     const encoder = new TextEncoder();
     let mine: Turn | undefined;
-    const kept = latest.get(question.session), data = kept?.data, memories = [...kept?.memories.values() ?? []];
-    const interrupt = () => {
-      const target = live;
-      if (!target || !mine || target.turn !== mine) { mine?.end('claude_failed'); return; }
-      mine.end('claude_failed');
-      target.child.stdin!.write(`${JSON.stringify({ type: 'control_request', request_id: `stop-${target.request += 1}`, request: { subtype: 'interrupt' } })}\n`);
-      const idle = target.idle, timer = setTimeout(() => stop(target), SETTLE_MS);
-      void idle.then(() => clearTimeout(timer));
-    };
+    const halt = () => { if (mine) interrupt(mine); };
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         let ended = false;
-        const timer = setTimeout(interrupt, TURN_MS);
+        const timer = setTimeout(halt, TURN_MS);
         mine = {
           wrote: false,
           push: frame => { if (!ended) controller.enqueue(encoder.encode(`${JSON.stringify(frame)}\n`)); },
           end: error => {
             if (ended) return;
             controller.enqueue(encoder.encode(`${JSON.stringify(error ? { error } : { done: true })}\n`));
-            ended = true; clearTimeout(timer); signal.removeEventListener('abort', interrupt); controller.close();
+            ended = true; clearTimeout(timer); signal.removeEventListener('abort', halt); controller.close();
           },
         };
-        const turn = mine;
-        signal.addEventListener('abort', interrupt, { once: true });
-        queue = queue.then(async () => {
-          await live?.idle;
-          if (ended) return;
-          saveAgentData(dir, data); saveMemories(dir, memories);
-          const key = `${question.session}\n${question.model ?? ''}\n${question.system}`;
-          if (live?.key !== key || live.turns >= MAX_TURNS) { stop(); live = open(key, question); }
-          const target = live, fresh = target.turns === 0;
-          target.turns += 1;
-          target.idle = new Promise(done => { target.settle = done; });
-          target.turn = turn;
-          const image = /^data:(image\/jpeg);base64,(.+)$/.exec(question.image ?? '');
-          target.child.stdin!.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: [
-            ...(image ? [{ type: 'image', source: { type: 'base64', media_type: image[1], data: image[2] } }] : []), { type: 'text', text: fresh ? `${question.intro}\n\n${question.message}` : question.message },
-          ] } })}\n`);
-        }).catch(() => turn.end('claude_failed'));
+        signal.addEventListener('abort', halt, { once: true });
+        run(mine, () => ended);
       },
-      cancel: interrupt,
+      cancel: halt,
     });
     return new Response(body, { headers: { 'Content-Type': 'application/x-ndjson; charset=utf-8' } });
+  }
+  function say(target: Live, turn: Turn, content: object[]) {
+    target.turns += 1;
+    target.idle = new Promise(done => { target.settle = done; });
+    target.turn = turn;
+    target.child.stdin!.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`);
+  }
+
+  /** Jeden dotaz po druhém. Nový dotaz ten předchozí přeruší a počká, až agent zmlkne. */
+  function ask(question: AgentAsk, signal: AbortSignal): Response {
+    const kept = latest.get(question.session), data = kept?.data, memories = [...kept?.memories.values() ?? []];
+    return respond(signal, turn => {
+      const target = live;
+      turn.end('claude_failed');
+      if (target?.turn !== turn) return;
+      target.child.stdin!.write(`${JSON.stringify({ type: 'control_request', request_id: `stop-${target.request += 1}`, request: { subtype: 'interrupt' } })}\n`);
+      const idle = target.idle, timer = setTimeout(() => stop(target), SETTLE_MS);
+      void idle.then(() => clearTimeout(timer));
+    }, (turn, ended) => {
+      queue = queue.then(async () => {
+        await live?.idle;
+        if (ended()) return;
+        saveAgentData(dir, data); saveMemories(dir, memories);
+        const key = `${question.session}\n${question.model ?? ''}\n${question.system}`;
+        if (live?.key !== key || live.turns >= MAX_TURNS) { stop(); live = open(key, question); }
+        const image = /^data:(image\/jpeg);base64,(.+)$/.exec(question.image ?? '');
+        say(live, turn, [
+          ...(image ? [{ type: 'image', source: { type: 'base64', media_type: image[1], data: image[2] } }] : []),
+          { type: 'text', text: live.turns === 0 ? `${question.intro}\n\n${question.message}` : question.message },
+        ]);
+      }).catch(() => turn.end('claude_failed'));
+    });
+  }
+
+  /** Vlastní proces na jeden úkol, takže nečeká na rozhovor a rozhovor nečeká na něj. Úkoly jdou po jednom. */
+  function aside(task: AgentAside, signal: AbortSignal): Response {
+    return respond(signal, turn => { if (side?.turn === turn) stop(side); else turn.end('claude_failed'); }, (turn, ended) => {
+      asides = asides.then(async () => {
+        if (ended()) return;
+        const target = side = open('', task, false);
+        say(target, turn, [{ type: 'text', text: task.message }]);
+        await target.idle;
+        stop(target);
+      }).catch(() => turn.end('claude_failed'));
+    });
   }
 
   /** Jen jestli je kdo přihlášený. Vypršené přihlášení se pozná až z odpovědi na dotaz. */
@@ -169,6 +194,6 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
       catch { done({ installed: (error as NodeJS.ErrnoException | null)?.code !== 'ENOENT', signedIn: false }); }
     });
   });
-  return { ask, keep, remember, status, stop: () => stop() };
+  return { ask, aside, keep, remember, status, stop: () => { stop(); stop(side); } };
 }
 export type MentorAgent = ReturnType<typeof createMentorAgent>;
