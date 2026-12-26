@@ -6,7 +6,7 @@ import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
-import { useMentorArrow } from '../services/mentorLook';
+import { useChatEdge, useMentorArrow } from '../services/mentorLook';
 import { toEmoji } from '../services/smileys';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
 import './mentor.css';
@@ -90,6 +90,23 @@ const projector = (api: ChartViewApi, frame: MarketTimeframe): Project => {
   };
 };
 
+/** Plynule posune graf o daný počet svíček. Vrací zastavení, které řekne, o kolik už se posunul. */
+const glide = (scale: ReturnType<ReturnType<ChartViewApi['controller']['getChart']>['timeScale']>, bars: number, still: boolean) => {
+  let frame = 0, done = 0, first = 0;
+  const step = (now: number) => {
+    first ||= now;
+    const part = still ? 1 : Math.min(1, (now - first) / 450), next = bars * (1 - (1 - part) ** 3);
+    try {
+      const range = scale.getVisibleLogicalRange();
+      if (range) scale.setVisibleLogicalRange({ from: range.from + next - done, to: range.to + next - done });
+    } catch { return; /* panel už neexistuje */ }
+    done = next;
+    if (part < 1) frame = window.requestAnimationFrame(step);
+  };
+  frame = window.requestAnimationFrame(step);
+  return () => { window.cancelAnimationFrame(frame); return done; };
+};
+
 /** `left`, `top`: kolik px z okraje grafu zakrývají plovoucí lišty (karta se posune, kresby ne). */
 export function MentorInk({ api, frame, mentor, dark, left, top }: {
   api: ChartViewApi; frame: MarketTimeframe; mentor: MentorApi; dark: boolean; left: number; top: number;
@@ -148,10 +165,31 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   const { W, H } = view;
   const compact = W < 620;
   const wide = W > 0;
+  // Rozhovor leží přes pravý kraj grafu. Když by zakryl poslední svíčky, graf plynule uhne a po zavření se vrátí.
+  const edge = useChatEdge();
+  const covered = useRef(0);
+  useLayoutEffect(() => {
+    const right = edge === null || !box.current ? 0 : box.current.getBoundingClientRect().left + view.x + W - edge;
+    covered.current = right > 0 && right < W * 0.7 ? right + 16 : 0;
+  }, [edge, W, view.x]);
+  useEffect(() => {
+    if (edge === null || !covered.current) return;
+    const scale = api.controller.getChart().timeScale(), last = (api.controller.getBars().at(-1)?.ts ?? 0) / 1000;
+    const x = scale.timeToCoordinate(last as Time), spacing = scale.options().barSpacing;
+    if (x === null || x > scale.width() || x <= scale.width() - covered.current) return;
+    const bars = (x - scale.width() + covered.current) / spacing;
+    const stop = glide(scale, bars, !!still);
+    return () => {
+      const moved = stop(), end = scale.timeToCoordinate(((api.controller.getBars().at(-1)?.ts ?? 0) / 1000) as Time);
+      // Když si graf mezitím odsunul do historie, zůstane, kde je.
+      if (end !== null && end <= scale.width()) glide(scale, -moved, !!still);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při otevření a zavření rozhovoru
+  }, [api, edge === null]);
   // Nový příběh: když některá kresba není vidět nebo by ji zakryla karta, graf se na ni posune.
   useEffect(() => {
     if (!shown || !shown.marks.length || !wide) return;
-    const chart = api.controller.getChart(), bars = api.controller.getBars(), scale = chart.timeScale(), width = scale.width();
+    const chart = api.controller.getChart(), bars = api.controller.getBars(), scale = chart.timeScale(), width = scale.width() - covered.current;
     const project = projector(api, frame), card = shown.note && width > 620 ? left + CARD_W + 30 : 0;
     const seen = shown.marks.filter(m => m.kind !== 'line').flatMap(m => [project(m.from, m.top), project(m.to, m.bottom)]);
     const spacing = scale.options().barSpacing, ghosts = shown.marks.find(m => m.ghosts), ghost0 = ghosts && project(ghosts.from, ghosts.top);
@@ -166,7 +204,8 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
     };
     const after = ghosts ? index(ghosts.from) + ghosts.ghosts!.length + 5 : 0;
     const from = index(shown.from), to = Math.max(index(shown.to), from + 24, after), share = Math.min(0.55, card / width);
-    scale.setVisibleLogicalRange({ from: from - ((to - from) * share) / (1 - share), to });
+    const span = (to - from) / (1 - share);
+    scale.setVisibleLogicalRange({ from: to - span, to: to + (span * covered.current) / width });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- jen při novém příběhu, ne při každém pohybu grafu
   }, [api, frame, shown?.key, wide]);
   // Měřítko cen se samo přepočítá jen při pohybu grafu, nová kresba o něj musí požádat.

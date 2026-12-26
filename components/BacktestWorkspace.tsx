@@ -204,7 +204,7 @@ interface Props {
   };
 }
 
-const MentorPanel = React.lazy(() => import('./MentorPanel').then(module => ({ default: module.MentorPanel })));
+const MentorDock = React.lazy(() => import('./MentorDock').then(module => ({ default: module.MentorDock })));
 
 const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRun) => void }> = ({
   run: initialRun,
@@ -1350,10 +1350,14 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   const glassReady = useReplayFolds(), fullLook = useReplayFullLook(), wideLook = useReplayWideRow();
   const docked = glassReady && fullLook && wideLook && !scratch;
   const [sideHost, setSideHost] = useState<HTMLDivElement | null>(null);
-  const sideOpen: Record<ReplaySideTab, boolean> = { astra: mentorOpen, trades: notesUi.journal, plan: notesUi.plan, session: sessionInfoOpen, trade: ticketOpen };
+  // Nový mentor (přepínač v menu Workspace): vlastní vrstva v grafu a kapka s rozhovorem místo původní Astry a její záložky.
+  const newMentor = useNewMentor() && docked;
+  newMentorRef.current = newMentor;
+  const [mentorHost, setMentorHost] = useState<HTMLDivElement | null>(null);
+  const sideOpen: Record<ReplaySideTab, boolean> = { astra: mentorOpen && !newMentor, trades: notesUi.journal, plan: notesUi.plan, session: sessionInfoOpen, trade: ticketOpen };
   const sideTab = docked ? (Object.keys(sideOpen) as ReplaySideTab[]).find(tab => sideOpen[tab]) ?? null : null;
   const showSide = useCallback((tab: ReplaySideTab | null) => {
-    setMentorOpen(tab === 'astra');
+    if (!newMentorRef.current || tab === 'astra') setMentorOpen(tab === 'astra');
     patchNotesUi({ journal: tab === 'trades', plan: tab === 'plan' });
     setSessionInfoOpen(tab === 'session');
     setTicketOpenState(tab === 'trade'); // záložky nepřepisují uloženou volbu objednávky
@@ -1367,12 +1371,9 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     const open = (Object.keys(sideOpen) as ReplaySideTab[]).filter(tab => sideOpen[tab]);
     if (open.length > 1) showSide(open.find(tab => !before[tab]) ?? open[0]);
   });
-  // Nový mentor (přepínač v menu Workspace): vlastní vrstva v grafu a panel místo původní Astry.
-  const newMentor = useNewMentor() && docked;
-  newMentorRef.current = newMentor;
   const pauseReplay = useRef<(() => void) | null>(null);
-  const openMentorPrep = useCallback(() => showSide('astra'), [showSide]);
-  const mentor = useMentor({ enabled: newMentor, chart: mentorChart, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: openMentorPrep });
+  const [mentorPrompt, setMentorPrompt] = useState<{ id: string; text: string } | null>(null);
+  const mentor = useMentor({ enabled: newMentor, chart: mentorChart, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: setMentorPrompt });
   mentorStep.current = newMentor ? mentor.onStep : null;
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
   const astra = useReplayAstraDesk({run,bars:mentorBars,owner:getBacktestRunOwnerId(initialRun),study:baseStudy,enabled:!scratch && !newMentor,dark:isDark,chart:mentorChart,
@@ -1515,13 +1516,14 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
       />
     ),
     // Zavřený panel zůstává připojený (bez šířky, inert) kvůli plynulé animaci — jako LIVE.
-    renderTradingDock: () => docked ? (
-      <ReplaySideDock tab={sideTab} onTab={showSide} onClose={() => showSide(null)} host={setSideHost}
+    renderTradingDock: () => docked ? (<>
+      {newMentor && <div ref={setMentorHost} className="mentor-dock-host" data-snapshot-hide="" />}
+      <ReplaySideDock astra={!newMentor} tab={sideTab} onTab={showSide} onClose={() => showSide(null)} host={setSideHost}
         trades={run.runtimeState.closedTrades.length} planned={sessionPlanned}>
         {sideTab === 'trade' && ticketPanel(true)}
         {sideTab === 'session' && <ReplaySessionCard closed={run.runtimeState.closedTrades} balance={run.runtimeState.balance}>{sessionInfo}</ReplaySessionCard>}
       </ReplaySideDock>
-    ) : (
+    </>) : (
       <div className={`live-chart-ticket-dock ${ticketOpen ? 'is-open' : ''}`} inert={!ticketOpen} aria-hidden={!ticketOpen || undefined}>
         <ReplayFold place="order" open={ticketOpen}>
         <aside data-bt-ticket="" className="live-chart-ticket h-full w-[304px]">
@@ -1641,7 +1643,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         embedded={Boolean(scratch)}
       />
       {newMentor ? null : astra.surface}
-      {newMentor && mentorOpen && sideHost && createPortal(<React.Suspense fallback={null}><MentorPanel mentor={mentor} dark={isDark} /></React.Suspense>, sideHost)}
+      {newMentor && mentorHost && createPortal(<React.Suspense fallback={null}><MentorDock mentor={mentor} dark={isDark} open={mentorOpen} onOpen={setMentorOpen} prompt={mentorPrompt} /></React.Suspense>, mentorHost)}
       {!scratch && !newMentor && <ReplayMentor dock={docked ? sideHost : undefined} orderDockOpen={docked ? sideTab !== null : ticketOpen} priorStats={priorStats} onPlan={addNote} key={JSON.stringify([run.id,run.accountId,getBacktestRunOwnerId(initialRun)])}
         study={study}
         readCurrent={readMentorRun} interrupt={interruptMentor}

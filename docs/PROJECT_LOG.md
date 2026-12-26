@@ -84,9 +84,11 @@ ne úkoly.
 
 ### 2026-12-26 — Claude · Vzhled rozhovoru s mentorem (rozpracováno, ne na live)
 - Filip ladí panel v náhledu. Tmavý panel je v barvě ostatních karet, přepínače jsou pod ikonou nastavení, odpověď se dopisuje po písmenech (`TypedText`) a samostatné smajlíky se mění na emoji (`services/smileys.ts`).
-- Tři vzhledy rozhovoru (`useChatLook`): Klid (výchozí), Sklo a 3D (`AstraOrb`, vlastní malý shader bez knihovny). Filip zatím nevybral, zbylé dva se potom smažou.
-- Sklo se překresluje jen při pohybu rozhovoru. Trvalé `live` nad grafem dřív sekalo.
-- Náhled: `/tests/qa/mentor.html?ai=1&agent=1&trained=1&at=9:40&talk=1&looks=prostor`.
+- Filip vybral 3D a chtěl víc místa pro graf: Astra je kapka vpravo dole na grafu (`MentorDock`, `AstraOrb` = malý vlastní shader) a rozhovor se z ní rozbalí jako úzké okno 320 px. Záložka Astra v pravém panelu s novým mentorem není, objednávka a rozhovor můžou být otevřené spolu. Vzhledy Klid a Sklo jsou smazané.
+- Na začátku okna se rozhovor sám neotevře. Zavřená kapka při nové zprávě poskočí, rozsvítí kruhy a ukáže bublinu; počet nepřečtených zůstane, dokud se rozhovor neotevře.
+- Když by otevřený rozhovor zakryl poslední svíčky, graf uhne doleva a po zavření se vrátí (`useChatEdge` → `MentorInk`).
+- Okno nemá `backdrop-filter` ani `live` sklo, nad přehrávaným grafem to stálo snímky.
+- Náhled: `/tests/qa/mentor.html?ai=1&agent=1&trained=1&at=9:40&talk=1`.
 
 ### 2026-12-26 — Claude · Shrnutí dne od mentora
 - 10 minut po poslední zprávě mentor na Macu shrne den replaye: co se řešilo, co si Filip odnesl, co zůstalo otevřené. Běží přes `askAside`, vedle rozhovoru. Přibude-li k dni rozhovor, napíše se nová verze a stará v archivu zůstane.
