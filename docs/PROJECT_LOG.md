@@ -86,6 +86,7 @@ ne úkoly.
 - Filip ladí panel v náhledu. Tmavý panel je v barvě ostatních karet, přepínače jsou pod ikonou nastavení, odpověď se dopisuje po písmenech (`TypedText`) a samostatné smajlíky se mění na emoji (`services/smileys.ts`).
 - Filip vybral 3D a chtěl víc místa pro graf: Astra je kapka vpravo dole na grafu (`MentorDock`, `AstraOrb` = malý vlastní shader) a rozhovor se z ní rozbalí jako úzké okno 320 px. Záložka Astra v pravém panelu s novým mentorem není, objednávka a rozhovor můžou být otevřené spolu. Vzhledy Klid a Sklo jsou smazané.
 - Na začátku okna se rozhovor sám neotevře. Zavřená kapka při nové zprávě poskočí, rozsvítí kruhy a ukáže bublinu; počet nepřečtených zůstane, dokud se rozhovor neotevře.
+- Podoba připomínky (Filipův výběr 1 a 10 z deseti): běžná zpráva se z Astry odlije jako kapka. Zpráva s kresbou (`story`) letí jako jiskra k místu v grafu a ukáže se u něj; místo a volnou plochu hledá `MentorInk` (`useMentorCall`, `setCallSpot`), bez volna zůstane kapka. Podobu samotné Astry teprve vybírá.
 - Když by otevřený rozhovor zakryl poslední svíčky, graf uhne doleva a po zavření se vrátí (`useChatEdge` → `MentorInk`).
 - Okno nemá `backdrop-filter` ani `live` sklo, nad přehrávaným grafem to stálo snímky.
 - Náhled: `/tests/qa/mentor.html?ai=1&agent=1&trained=1&at=9:40&talk=1`.

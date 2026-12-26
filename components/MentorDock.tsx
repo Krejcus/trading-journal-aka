@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import type { MentorStep } from '../services/mentorJournal';
-import { setChatEdge } from '../services/mentorLook';
+import { setChatEdge, readCallSpot, setMentorCall, useCallSpot, type CallSpot } from '../services/mentorLook';
 import { toEmoji } from '../services/smileys';
 import { AstraOrb } from './AstraOrb';
+import { CALL_W } from './MentorInk';
 import { MentorPanel } from './MentorPanel';
 import { TypedText } from './TypedText';
 
@@ -16,7 +18,8 @@ const readMs = (text: string) => Math.min(20_000, 6_000 + text.length * 60);
 
 /**
  * Astra jako kapka vpravo dole v grafu. Klik z ní rozbalí rozhovor, graf jinak zůstává přes celou šířku.
- * Zavřená se při připomínce rozvlní a zpráva vyskočí jako bublina.
+ * Zavřená se při připomínce rozvlní. Zpráva se z ní odlije jako další kapka, a když mluví o místě
+ * v grafu, vyletí k němu jiskra a zpráva se ukáže tam.
  */
 export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   mentor: MentorApi; dark: boolean; open: boolean; onOpen: (open: boolean) => void;
@@ -34,15 +37,26 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
   if (open) readTo.current = Date.now();
   const unread = open ? 0 : calls.length;
   const newest = open ? undefined : calls.reduce<MentorStep | undefined>((best, step) => (!best || step.at >= best.at ? step : best), undefined);
-  const [bubble, setBubble] = useState<{ id: string; text: string } | null>(null);
+  const [bubble, setBubble] = useState<{ id: string; text: string; /** Patří k místu v grafu. Když z něj místo odjede, zpráva zmizí a zůstane nepřečtená. */ pinned: boolean } | null>(null);
   const [wave, setWave] = useState(0);
   const shown = useRef('');
   const call = useCallback((id: string, text: string) => {
     shown.current = '';
-    setBubble(text ? { id, text } : null); setTyping(!!text); setWave(count => count + 1);
+    setBubble(text ? { id, text, pinned: readCallSpot()?.id === id } : null); setTyping(!!text); setWave(count => count + 1);
   }, []);
-  useEffect(() => { if (newest) call(newest.id, callText(newest) ?? ''); }, [newest?.id, call]);
-  useEffect(() => { if (prompt && !open) call(prompt.id, prompt.text); }, [prompt?.id, call]);
+  useEffect(() => {
+    if (!newest) return;
+    const text = callText(newest) ?? '', marks = 'story' in newest ? newest.story?.marks : undefined;
+    if (!text || !marks?.length) { setMentorCall(null); call(newest.id, text); return; }
+    // Graf napřed najde místo, teprve potom se ví, kde se zpráva ukáže.
+    setMentorCall({ id: newest.id, marks });
+    const timer = window.setTimeout(() => call(newest.id, text), 120);
+    return () => window.clearTimeout(timer);
+  }, [newest?.id, call]);
+  useEffect(() => { if (prompt && !open) { setMentorCall(null); call(prompt.id, prompt.text); } }, [prompt?.id, call]);
+  useEffect(() => { if (!bubble) setMentorCall(null); }, [bubble]);
+  useEffect(() => () => setMentorCall(null), []);
+  const spot = useCallSpot(), place = bubble?.pinned && spot?.id === bubble.id ? spot : null;
   useEffect(() => { if (open) { setBubble(null); setTyping(false); } }, [open]);
   useEffect(() => {
     if (!bubble) return;
@@ -71,10 +85,11 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
       <div ref={chat} className="mentor-window" inert={!open} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); close(); } }}>
         {used && <MentorPanel mentor={mentor} dark={dark} open={open} />}
       </div>
-      {bubble && !open && <div key={bubble.id} className="mentor-bubble" role="status">
-        <button type="button" className="mentor-bubble-text" onClick={() => onOpen(true)}><TypedText text={bubble.text} shown={shown} onDone={() => setTyping(false)} /></button>
-        <button type="button" className="note-icon" aria-label="Zavřít zprávu" title="Zavřít" onClick={() => { setBubble(null); setTyping(false); }}><X className="size-3.5" /></button>
-      </div>}
+      <AnimatePresence>
+        {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}>
+          <TypedText reserve text={bubble.text} shown={shown} onDone={() => setTyping(false)} />
+        </Call>}
+      </AnimatePresence>
       <button ref={orb} type="button" className="mentor-orb" aria-expanded={open} aria-label={open ? 'Zavřít rozhovor s Astrou' : unread ? `Otevřít rozhovor s Astrou, nové zprávy: ${unread}` : 'Otevřít rozhovor s Astrou'} title={open ? 'Zavřít' : 'Astra'} onClick={() => (open ? close() : onOpen(true))}>
         {wave > 0 && !open && <span key={wave} className="mentor-rings"><i /><i /><i /></span>}
         <span key={`hop${open ? 0 : wave}`} className={wave > 0 && !open ? 'mentor-hop' : undefined}><AstraOrb size={56} dark={dark} mood={mood} /></span>
@@ -82,4 +97,32 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt }: {
       </button>
     </div>
   );
+}
+
+/** Zpráva zavřené Astry: kapka vedle ní, nebo štítek přímo u místa v grafu. */
+function Call({ spot, onOpen, onClose, children }: { spot: CallSpot | null; onOpen: () => void; onClose: () => void; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<{ w: number; h: number; x: number; y: number; H: number } | null>(null);
+  const [pouring, setPouring] = useState(!spot);
+  useLayoutEffect(() => {
+    const at = box.current!, dock = at.closest('.mentor-dock')!.getBoundingClientRect();
+    setSize({ w: at.offsetWidth, h: at.offsetHeight, x: dock.left, y: dock.top, H: dock.height });
+  }, [spot]);
+  const inside = <>
+    <button type="button" className="mentor-bubble-text" onClick={onOpen}>{children}</button>
+    <button type="button" className="note-icon" aria-label="Zavřít zprávu" title="Zavřít" onClick={onClose}><X className="size-3.5" /></button>
+  </>;
+  const leave = { opacity: 0, scale: 0.92, transition: { duration: 0.16 } };
+  if (!spot) return <motion.div className="mentor-drop" exit={leave} role="status">
+    {pouring && size && <div className="mentor-goo" aria-hidden style={{ '--w': `${size.w}px`, '--h': `${size.h}px` } as React.CSSProperties} onAnimationEnd={event => { if (event.animationName === 'mentor-pour') setPouring(false); }}><i /><i /><i /></div>}
+    <div ref={box} className="mentor-bubble" data-pouring={pouring || undefined}>{inside}</div>
+    <svg width="0" height="0" className="absolute" aria-hidden><filter id="mentor-goo" colorInterpolationFilters="sRGB"><feGaussianBlur stdDeviation="8" /><feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 22 -9" /></filter></svg>
+  </motion.div>;
+  // Souřadnice jsou z obrazovky, rozhovor má vlastní počátek v pravém horním rohu grafu.
+  const from = size ? { x: -114, y: size.H - 106 } : null, to = size ? { x: spot.x - size.x, y: spot.y - size.y } : null;
+  const stem = size ? Math.abs(spot.edge - spot.y) : 0;
+  return <motion.div className="mentor-drop" exit={leave} role="status">
+    {from && to && <span className="mentor-spark" aria-hidden style={{ offsetPath: `path('M${from.x} ${from.y}C${from.x - 30} ${from.y - 130} ${to.x + 60} ${to.y + 60} ${to.x} ${to.y}')` }} />}
+    <div ref={box} className="mentor-bubble mentor-at" data-up={spot.up || undefined} style={{ width: CALL_W, visibility: size ? undefined : 'hidden', left: spot.left - (size?.x ?? 0), [spot.up ? 'bottom' : 'top']: spot.up ? (size?.H ?? 0) - spot.edge + (size?.y ?? 0) : spot.edge - (size?.y ?? 0), '--stem': `${stem}px`, '--stem-x': `${Math.max(16, Math.min(CALL_W - 16, spot.x - spot.left))}px` } as React.CSSProperties}>{inside}</div>
+  </motion.div>;
 }

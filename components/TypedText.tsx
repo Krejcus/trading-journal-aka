@@ -11,7 +11,7 @@ const whole = (text: string, end: number) => (/[\uD800-\uDBFF]/.test(text[end - 
  * Text, který se objevuje písmeno po písmeni. `shown` drží, kam už se došlo: odpověď se nejdřív píše
  * průběžně a pak se přesune do deníku, a tam musí plynule pokračovat.
  */
-export function TypedText({ text, shown, className, onGrow, onDone }: { text: string; shown: React.RefObject<string>; className?: string; onGrow?: () => void; onDone?: () => void }) {
+export function TypedText({ text, shown, className, reserve, onGrow, onDone }: { text: string; shown: React.RefObject<string>; className?: string; /** Místo pro celý text drží od začátku, okolí se při psaní nehýbe. */ reserve?: boolean; onGrow?: () => void; onDone?: () => void }) {
   const [end, setEnd] = useState(() => shared(shown.current, text));
   const at = useRef(end), calls = useRef({ onGrow, onDone });
   calls.current = { onGrow, onDone };
@@ -31,5 +31,5 @@ export function TypedText({ text, shown, className, onGrow, onDone }: { text: st
     return () => cancelAnimationFrame(frame);
   }, [text, shown]);
   useLayoutEffect(() => calls.current.onGrow?.(), [end]);
-  return <p className={className} aria-busy={end < text.length || undefined}>{text.slice(0, end)}</p>;
+  return <p className={className} aria-busy={end < text.length || undefined}>{text.slice(0, end)}{reserve && end < text.length && <span className="invisible" aria-hidden>{text.slice(end)}</span>}</p>;
 }

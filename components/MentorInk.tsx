@@ -6,7 +6,7 @@ import type { ISeriesApi, ISeriesPrimitive, Time } from 'lightweight-charts';
 import type { MentorApi } from '../hooks/useMentor';
 import { timeframeBucketStart, timeframeMinutes, type MarketTimeframe } from '../services/marketDataCalculations';
 import { curveAt, matchPainted, paintedShapes, type PaintedShape } from '../services/chartPaintedShapes';
-import { useChatEdge, useMentorArrow } from '../services/mentorLook';
+import { setCallSpot, useChatEdge, useMentorArrow, useMentorCall } from '../services/mentorLook';
 import { toEmoji } from '../services/smileys';
 import { mentorPrice, mentorR, type InkMark, type MentorNote } from '../services/mentorTalk';
 import './mentor.css';
@@ -76,6 +76,9 @@ function Word({ x, y, anchor = 'start', children, delay = 0, dim = false }: { x:
 }
 
 const CARD_W = 344;
+/** Zpráva u svíčky: šířka a výška, se kterou se pro ni hledá místo. */
+export const CALL_W = 300;
+const CALL_H = 104;
 type Project = (time: number, price: number) => P | null;
 
 /** Poloha času a ceny v panelu. Budoucí časy (scénář) se počítají od poslední svíčky podle šířky baru. */
@@ -210,6 +213,28 @@ export function MentorInk({ api, frame, mentor, dark, left, top }: {
   }, [api, frame, shown?.key, wide]);
   // Měřítko cen se samo přepočítá jen při pohybu grafu, nová kresba o něj musí požádat.
   useEffect(() => { rescale.current(); refresh.current(); }, [marks, note]);
+
+  // Připomínka zavřené Astry: najde v grafu místo, o kterém mluví, a volnou plochu vedle svíček.
+  const call = useMentorCall();
+  useLayoutEffect(() => {
+    if (!call || !W || !box.current) { setCallSpot(null); return; }
+    const project = projector(api, frame), bars = api.controller.getBars(), last = (bars.at(-1)?.ts ?? 0) / 1000;
+    const mark = call.marks.findLast(m => m.kind === 'zone') ?? call.marks.findLast(m => m.kind === 'candle' || m.kind === 'break') ?? call.marks.findLast(m => m.kind === 'line');
+    const a = mark && project(Math.min(mark.to, last), mark.top), b = mark && project(Math.min(mark.to, last), mark.bottom);
+    if (!a || !b || a.x < left + 20 || a.x > W || Math.min(a.y, b.y) < top + 20 || Math.max(a.y, b.y) > H - 20) { setCallSpot(null); return; }
+    const at = Math.max(left + 12, Math.min(W - CALL_W - 8, a.x - CALL_W * 0.7));
+    let high = Math.min(a.y, b.y), low = Math.max(a.y, b.y);
+    for (let i = bars.length - 1; i >= 0; i -= 1) {
+      const up = project(bars[i].ts / 1000, bars[i].high), down = project(bars[i].ts / 1000, bars[i].low);
+      if (!up || !down || up.x < at - 8) break;
+      if (up.x <= at + CALL_W + 8) { high = Math.min(high, up.y); low = Math.max(low, down.y); }
+    }
+    // Dole nechává volno kapce a přehrávači, nahoře plovoucí liště. Mezera je pro popisky kresby.
+    const under = low + 40 + CALL_H < H - 70, over = high - 40 - CALL_H > top + 34;
+    const host = box.current.getBoundingClientRect(), x0 = host.left + view.x, y0 = host.top + view.y;
+    setCallSpot(under || over ? { id: call.id, x: Math.round(x0 + a.x), y: Math.round(y0 + (under ? Math.max(a.y, b.y) : Math.min(a.y, b.y))), left: Math.round(x0 + at), edge: Math.round(y0 + (under ? low + 40 : high - 40)), up: !under } : null);
+  }, [api, call, frame, H, W, left, top, view]);
+  useEffect(() => () => setCallSpot(null), []);
 
   // Prohlídka: kroky přibývají jeden po druhém a tužka mentora jde s nimi.
   const count = Math.max(0, ...marks.map(m => m.step ?? 0));
