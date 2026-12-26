@@ -11,6 +11,8 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Target, ChevronRight, Shield, FlaskConical, FileText, Clock, Check } from 'lucide-react';
 import type { IronRule } from '../types';
+import { useWidgets3d } from '../services/widgets3dLook';
+import { SpatialBeam, SpatialPanel, SpatialTick } from './SpatialWidgets';
 
 /**
  * Persistence pro denní odškrtávání checklistů.
@@ -214,6 +216,7 @@ const SimpleRuleRow: React.FC<{ rule: ParsedRule; isDark: boolean }> = ({ rule, 
 
 const DailyFocusWidget: React.FC<Props> = ({ ironRules, theme, onManage }) => {
     const isDark = theme !== 'light';
+    const spatial = useWidgets3d();
 
     // Daily checklist progress — keyed by today's date.
     // Load při mountu, save při každé změně. Reset každý den automaticky (date-keyed klíč).
@@ -256,6 +259,41 @@ const DailyFocusWidget: React.FC<Props> = ({ ironRules, theme, onManage }) => {
     // Rozdělit na checklisty (každý je expandable) a one-liner pravidla
     const checklists = activeRules.filter(r => r.type === 'checklist');
     const simpleRules = activeRules.filter(r => r.type !== 'checklist');
+
+    if (spatial) {
+        return (
+            <SpatialPanel title="Dnes hlídat" aside={onManage && <button type="button" onClick={onManage} className="h-8 rounded-md px-2 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:h-7">Spravovat</button>}>
+                <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overflow-x-hidden">
+                    {checklists.map(rule => {
+                        const items = rule.items ?? [], done = items.filter((_, i) => progress[`${rule.id}:${i}`]).length;
+                        return (
+                            <section key={String(rule.id)}>
+                                <p className="mb-1.5 flex items-baseline justify-between gap-3 text-[12px] font-semibold text-[var(--text-primary)]"><span className="truncate">{rule.title}</span><span className="shrink-0 tabular-nums text-[var(--text-secondary)]">{done} z {items.length}</span></p>
+                                <SpatialBeam groove beams={[{ from: 0, to: items.length ? done / items.length : 0, tone: 'win' }]} />
+                                <div className="mt-2">
+                                    {items.map((item, i) => {
+                                        const checked = !!progress[`${rule.id}:${i}`];
+                                        return (
+                                            <button key={i} type="button" role="checkbox" aria-checked={checked} onClick={() => toggleItem(rule.id, i)} className="flex min-h-10 w-full items-center gap-3 text-left text-[12px] font-medium lg:min-h-8">
+                                                <SpatialTick done={checked} /><span className={checked ? 'text-[var(--text-muted)] line-through' : 'text-[var(--text-primary)]'}>{item}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                            </section>
+                        );
+                    })}
+                    <ul>
+                        {simpleRules.map(rule => (
+                            <li key={String(rule.id)} className="flex items-baseline justify-between gap-3 border-t border-[var(--border-subtle)] py-2.5 text-[12px] font-semibold text-[var(--text-primary)]">
+                                <span>{rule.title}</span>{rule.type === 'experiment' && <span className="shrink-0 text-[11px] font-medium text-[var(--text-secondary)]">zkouška{rule.duration ? `, ${rule.duration}` : ''}</span>}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            </SpatialPanel>
+        );
+    }
 
     return (
         <div className={`h-full rounded-3xl border flex flex-col overflow-hidden bg-[var(--bg-card)] border-[var(--border-subtle)]`}>

@@ -104,7 +104,7 @@ export default function AppearanceSettings({ appearance, onChange, theme, onThem
         </div>
 
         <div className={row}>
-          <span className={label}>3D widgety<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">KPI, equity a kalendář · jen toto zařízení</small></span>
+          <span className={label}>3D widgety<small className="block mt-0.5 text-[11px] font-medium text-[var(--text-secondary)]">všechny grafy na dashboardu · jen toto zařízení</small></span>
           {glassActive ? (
             <span className="ml-auto"><Switch label={widgets3d ? 'Zapnuto' : 'Vypnuto'} labelSide="left" theme={dark ? 'dark' : 'light'} checked={widgets3d} onChange={setWidgets3d} /></span>
           ) : (

@@ -110,6 +110,11 @@ ne úkoly.
   `lib/kpiSeries.ts`): sloupce P&L po dnech/týdnech/měsících, oblouk Trade win a Execution, trámy
   Profit Factor, kostky dnů, propad v čase a dva bloky průměrného zisku a ztráty. Velká čísla
   počítá dál původní kód, najetí nebo klepnutí vysvětlí díl grafu v řádku pod ním.
+- 26. 12.: stejný styl mají i všechny ostatní widgety (série, disciplína, challenge, DD prostor, hodiny, dny,
+  výhry a prohry, sessions, měsíce, rituály, Dnes hlídat, co by kdyby, leak a widgety backtestu). Společný základ
+  je `components/spatialKit.ts`, velké tvary `components/SpatialWidgets.tsx`. Větev je vždy uvnitř původního
+  widgetu, takže čísla počítá původní kód a bez vypínače se nic nemění. Rozkliknutí hodiny a dne zůstalo.
+  „Součet“ v měsíční výkonnosti v původním widgetu nic nedělá, v prostorovém sčítá od začátku roku.
 
 ### 2026-12-25 — Claude · Poznámky mentora pro Obsidian
 - V panelu mentora (Paměť → Poznámky pro Obsidian) Filip jednou vybere složku a appka do ní píše Markdown z archivu: soubor na každý den replaye, Pravidla, Vysvětlení, Přehled. Jde to jen v Chromu nebo Edgi na počítači (`showDirectoryPicker`), bez programu na Macu a bez dalšího přihlášení.

@@ -40,3 +40,14 @@ export const drawdownDips = (points: Dip[], limit = 56): Dip[] => {
 };
 /** Propad počítaný z jednotlivých výsledků (režim R). */
 export const dipsOf = (rows: DatedValue[]): Dip[] => { let sum = 0, top = 0; return rows.map(({ date, value }) => { sum += value; top = Math.max(top, sum); return { date, depth: top - sum }; }); };
+
+/** Kolik obchodů skončilo v kterém pásmu násobku risku. */
+export const rHistogram = (results: number[]): { label: string; value: number; tone: 'win' | 'loss' | 'even'; hint: string }[] => {
+  const bins = [
+    { label: 'horší než −1R', tone: 'loss', test: (r: number) => r < -1.05 }, { label: 'kolem −1R', tone: 'loss', test: (r: number) => r >= -1.05 && r <= -0.95 },
+    { label: '−1 až 0R', tone: 'loss', test: (r: number) => r > -0.95 && r < -0.05 }, { label: 'na nule', tone: 'even', test: (r: number) => Math.abs(r) <= 0.05 },
+    { label: '0 až 1R', tone: 'win', test: (r: number) => r > 0.05 && r < 1 }, { label: '1 až 2R', tone: 'win', test: (r: number) => r >= 1 && r < 2 },
+    { label: '2 až 3R', tone: 'win', test: (r: number) => r >= 2 && r < 3 }, { label: '3R a víc', tone: 'win', test: (r: number) => r >= 3 },
+  ] as const;
+  return bins.map(({ label, tone, test }) => { const value = results.filter(test).length; return { label, value, tone, hint: `${label}: ${value}×` }; });
+};

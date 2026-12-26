@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dayTotals, dipsOf, drawdownDips, periodColumns } from '../lib/kpiSeries';
+import { dayTotals, dipsOf, drawdownDips, periodColumns, rHistogram } from '../lib/kpiSeries';
 
 const rows = (from: string, count: number, step: number) => Array.from({ length: count }, (_, i) => ({ date: new Date(Date.parse(`${from}T00:00:00Z`) + i * step * 86_400_000).toISOString(), value: i % 3 ? 10 : -5 }));
 const total = (list: { value: number }[]) => list.reduce((sum, item) => sum + item.value, 0);
@@ -21,5 +21,14 @@ describe('data pro malé grafy v KPI', () => {
   it('nejhlubší propad přežije zhuštění', () => {
     const dips = dipsOf(rows('2026-01-01', 500, 1).map((r, i) => ({ ...r, value: i === 333 ? -900 : r.value })));
     expect(drawdownDips(dips)).toHaveLength(56); expect(Math.max(...drawdownDips(dips).map(d => d.depth))).toBe(Math.max(...dips.map(d => d.depth)));
+  });
+});
+
+describe('rHistogram', () => {
+  it('zařadí každý obchod právě jednou', () => {
+    const results = [-2, -1.05, -1, -0.95, -0.5, -0.05, 0, 0.05, 0.4, 1, 1.99, 2, 2.99, 3, 8];
+    const bins = rHistogram(results);
+    expect(bins.reduce((sum, bin) => sum + bin.value, 0)).toBe(results.length);
+    expect(bins.map(bin => bin.value)).toEqual([1, 3, 1, 3, 1, 2, 2, 2]);
   });
 });
