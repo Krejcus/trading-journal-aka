@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion, Reorder, useDragControls } from 'framer-motion';
 import { GripVertical, Minus, Plus } from 'lucide-react';
-import type { PhoneRow } from '../lib/dashboardLayoutEdit';
+import { pairPhoneRows, type PhoneRow } from '../lib/dashboardLayoutEdit';
 
 /*
  * Úpravy dashboardu na telefonu: widgety jako seznam, pořadí tažením za úchyt
@@ -18,12 +18,15 @@ export interface PhoneWidgetMeta {
   canHalf: boolean;
 }
 
-const Row = ({ row, meta, fresh, onToggle, onRemove }: {
+const Row = ({ row, meta, fresh, pair, onToggle, onRemove, onDrop }: {
   row: PhoneRow;
   meta: PhoneWidgetMeta;
   fresh: boolean;
+  /** Půlka vlevo nebo vpravo ve dvojici; na ploše stojí vedle sebe. */
+  pair?: 'left' | 'right';
   onToggle: (half: boolean) => void;
   onRemove: () => void;
+  onDrop: () => void;
 }) => {
   const controls = useDragControls();
   return (
@@ -31,7 +34,8 @@ const Row = ({ row, meta, fresh, onToggle, onRemove }: {
       value={row}
       dragListener={false}
       dragControls={controls}
-      className={`dbe-ph-row${fresh ? ' dbe-ph-fresh' : ''}`}
+      onDragEnd={onDrop}
+      className={`dbe-ph-row${fresh ? ' dbe-ph-fresh' : ''}${pair ? ` dbe-ph-${pair}` : ''}`}
       initial={{ opacity: 0, scale: 0.95 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, x: -48, transition: { duration: 0.2 } }}
@@ -58,7 +62,10 @@ export default function DashboardPhoneEditor({ rows: initial, catalog, onSave, o
   onSave: (rows: PhoneRow[]) => void;
   onCancel: () => void;
 }) {
-  const [rows, setRows] = useState<PhoneRow[]>(initial);
+  const [rows, setRows] = useState<PhoneRow[]>(() => pairPhoneRows(initial));
+  // Seznam drží stejné pořadí jako plocha: půlky ve dvojici jsou vždy hned za sebou.
+  const halves = rows.filter(row => row.half).map(row => row.id);
+  const pairOf = (row: PhoneRow) => { const at = halves.indexOf(row.id); return at < 0 || (at % 2 === 0 && at === halves.length - 1) ? undefined : at % 2 ? 'right' as const : 'left' as const; };
   const [sheet, setSheet] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
   const byId = new Map(catalog.map(meta => [meta.id, meta]));
@@ -82,7 +89,7 @@ export default function DashboardPhoneEditor({ rows: initial, catalog, onSave, o
         <button type="button" className="dbe-ph-link dbe-ph-done" onClick={() => onSave(rows)}>Hotovo</button>
       </div>
       <div className="dbe-ph-scroll native-page-scroll-content">
-        <p className="dbe-ph-tip">Táhni za úchyt pro pořadí · ½ / ▭ mění šířku</p>
+        <p className="dbe-ph-tip">Táhni za úchyt pro pořadí. Spojené řádky stojí na ploše vedle sebe.</p>
         <Reorder.Group axis="y" values={rows} onReorder={setRows} className="dbe-ph-list">
           <AnimatePresence initial={false}>
             {rows.map(row => {
@@ -94,8 +101,10 @@ export default function DashboardPhoneEditor({ rows: initial, catalog, onSave, o
                   row={row}
                   meta={meta}
                   fresh={fresh === row.id}
-                  onToggle={half => setRows(current => current.map(item => item.id === row.id ? { ...item, half } : item))}
-                  onRemove={() => setRows(current => current.filter(item => item.id !== row.id))}
+                  onToggle={half => setRows(current => pairPhoneRows(current.map(item => item.id === row.id ? { ...item, half } : item)))}
+                  onRemove={() => setRows(current => pairPhoneRows(current.filter(item => item.id !== row.id)))}
+                  pair={pairOf(row)}
+                  onDrop={() => setRows(pairPhoneRows)}
                 />
               );
             })}
@@ -123,7 +132,7 @@ export default function DashboardPhoneEditor({ rows: initial, catalog, onSave, o
                     animate={{ opacity: 1, y: 0, transition: { delay: 0.03 * index } }}
                     whileTap={{ scale: 0.97 }}
                     onClick={() => {
-                      setRows(current => [{ id: meta.id, half: meta.canHalf }, ...current]);
+                      setRows(current => pairPhoneRows([{ id: meta.id, half: meta.canHalf }, ...current]));
                       setFresh(meta.id);
                       setSheet(false);
                     }}

@@ -4579,23 +4579,10 @@ html.aurora .theme-card {
   .cal-lift:hover { transform: translateY(-3px) scale(1.03); box-shadow: var(--shadow-card); z-index: 2; }
 }
 /* Kalendář ve 3D („krajina měsíce“): dny jako sloupce podle výsledku. */
-.cal-land { position: relative; flex: 1; min-height: 0; perspective: 1300px; perspective-origin: 50% 30%; padding: 34px 10px 56px; touch-action: none; cursor: grab; user-select: none; }
-.cal-land:active { cursor: grabbing; }
-.cal-land__plane { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; height: 100%; transform-style: preserve-3d; animation: cal-land-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
-@keyframes cal-land-in { from { transform: rotateX(0deg) rotateZ(0deg) scale(1); } }
-.cal-land__cell { position: relative; border-radius: 6px; border: 1px solid var(--border-subtle); background: var(--bg-page); transform-style: preserve-3d; }
-.cal-land__bar { position: absolute; inset: 4px; transform-style: preserve-3d; cursor: pointer; }
-.cal-land__bar i { position: absolute; background: var(--bar-color); font-style: normal; }
-@keyframes cal-bar-grow { from { --bar-h: 0px; } }
+.cal-land { position: absolute; inset: 0; touch-action: pan-y; cursor: grab; user-select: none; }
 @property --bar-h { syntax: '<length>'; inherits: true; initial-value: 0px; }
-.cal-land__bar { animation: cal-bar-grow 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) backwards; animation-delay: calc(0.25s + var(--bar-i, 0) * 18ms); }
-.cal-land__top { inset: 0; transform: translateZ(var(--bar-h)); filter: brightness(1.12); border-radius: 3px; display: grid; place-items: center; font: 700 10px/1 ui-monospace, monospace; color: rgba(255, 255, 255, 0.9); }
-.cal-land__s { left: 0; right: 0; bottom: 0; height: var(--bar-h); transform-origin: bottom; transform: rotateX(-90deg); filter: brightness(0.8); }
-.cal-land__n { left: 0; right: 0; top: 0; height: var(--bar-h); transform-origin: top; transform: rotateX(90deg); filter: brightness(0.6); }
-.cal-land__e { top: 0; bottom: 0; right: 0; width: var(--bar-h); transform-origin: right; transform: rotateY(90deg); filter: brightness(0.68); }
-.cal-land__w { top: 0; bottom: 0; left: 0; width: var(--bar-h); transform-origin: left; transform: rotateY(-90deg); filter: brightness(0.9); }
 @media (prefers-reduced-motion: reduce) {
-  .dash-motion-ready .kpi-sweep, .dash-motion-ready .mc-reveal, .equity-reveal--on, .equity-end--on, .equity-end--on .equity-end__pulse, .cal-rows > div > *, .cal-land__plane, .cal-land__bar { animation: none; }
+  .dash-motion-ready .kpi-sweep, .dash-motion-ready .mc-reveal, .equity-reveal--on, .equity-end--on, .equity-end--on .equity-end__pulse, .cal-rows > div > * { animation: none; }
   .tilt-card, .cal-lift { transition: none; }
 }
 
@@ -4884,13 +4871,13 @@ html:not(.light-theme) .aps-ok-text { color: #34d399; }
 .dbe-grid .react-grid-item.react-grid-placeholder { transition: transform 0.16s cubic-bezier(0.32, 0.72, 0, 1), width 0.16s, height 0.16s; }
 
 .dbe-shell { border-radius: 8px; transition: box-shadow 0.25s, transform 0.25s cubic-bezier(0.32, 0.72, 0, 1); }
-.dbe-editing .react-grid-item { cursor: grab; }
+.dbe-editing .react-grid-item { cursor: grab; will-change: transform; }
 .dbe-editing .react-grid-item.react-draggable-dragging { cursor: grabbing; }
 .dbe-editing .dbe-shell { box-shadow: 0 0 0 1.5px color-mix(in srgb, #2563eb 22%, transparent); }
 .dbe-editing .react-grid-item:hover .dbe-shell { box-shadow: 0 0 0 2px color-mix(in srgb, #2563eb 50%, transparent); }
 .dbe-grid .react-grid-item.react-draggable-dragging .dbe-shell { transform: scale(1.02); box-shadow: 0 0 0 2px #2563eb, 0 24px 50px -18px rgba(15, 23, 42, 0.45); }
 .dbe-grid .react-grid-item.resizing .dbe-shell { box-shadow: 0 0 0 2px #2563eb, 0 18px 40px -18px rgba(15, 23, 42, 0.35); }
-.dbe-swap .dbe-shell { box-shadow: 0 0 0 2px #10b981, 0 0 0 6px rgba(16, 185, 129, 0.15) !important; }
+.dbe-grid [data-swap] .dbe-shell { box-shadow: 0 0 0 2px #10b981, 0 0 0 6px rgba(16, 185, 129, 0.15) !important; }
 
 /* úchyt v rohu: v úpravách vidět vždy */
 .dbe-editing .react-grid-item > .react-resizable-handle { opacity: 0.55; width: 22px; height: 22px; z-index: 40; transition: opacity 0.2s; }
@@ -4900,6 +4887,18 @@ html:not(.light-theme) .aps-ok-text { color: #34d399; }
   border-right: 2px solid #2563eb !important; border-bottom: 2px solid #2563eb !important; border-radius: 0 0 3px 0;
 }
 
+/* Karty jsou v Auroře průsvitné; tažený widget dostane plný podklad, aby pod ním neprosvítaly ostatní. */
+.dbe-grid .react-grid-item:is(.react-draggable-dragging, .resizing) .dbe-shell { background: var(--modal-bg, var(--bg-card)); }
+/* Bez myši není najetí: nástroje widgetu jsou vidět pořád a mají velikost pro prst. */
+@media (hover: none) {
+  .dbe-tools { opacity: 1 !important; pointer-events: auto !important; }
+  .dbe-tools { top: 4px !important; right: 4px !important; padding: 0 !important; }
+  .dbe-tools button { position: relative; width: 26px; height: 26px; padding: 0; display: grid; place-items: center; }
+  /* Větší plocha pro prst, aniž by tlačítko zakrylo číslo na kartě. */
+  .dbe-tools button::after { content: ''; position: absolute; inset: -8px -2px; }
+  .dbe-tools button:only-child::after { inset: -8px; }
+  .dbe-editing .react-grid-item > .react-resizable-handle { width: 40px; height: 40px; opacity: 1; }
+}
 .dbe-size {
   position: absolute; right: 30px; bottom: 8px; z-index: 45; padding: 3px 8px; border-radius: 6px;
   background: #0f172a; color: #fff; font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
@@ -4940,6 +4939,8 @@ html:not(.light-theme) .aps-ok-text { color: #34d399; }
   animation: dbe-toast 0.3s cubic-bezier(0.32, 0.72, 0, 1) both;
 }
 .dbe-toast button { height: 26px; padding: 0 10px; border-radius: 6px; background: rgba(255, 255, 255, 0.14); color: #fff; font-weight: 700; }
+/* Dole je knihovna widgetů, hláška by ji zakrývala. */
+.dbe-lib ~ .dbe-toast { bottom: auto; top: calc(env(safe-area-inset-top, 0px) + 72px); }
 @keyframes dbe-toast { from { opacity: 0; transform: translate(-50%, 10px); } to { opacity: 1; transform: translate(-50%, 0); } }
 
 /* knihovna widgetů */
@@ -5024,21 +5025,26 @@ html:not(.light-theme) .dbe-ph { background: #070b16; }
 .dbe-ph-scroll { flex: 1; overflow-y: auto; padding: 4px 14px calc(env(safe-area-inset-bottom, 0px) + 96px); }
 .dbe-ph-tip { margin: 4px 2px 10px; text-align: center; font-size: 12px; color: var(--text-muted); }
 .dbe-ph-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
-.dbe-ph-row { position: relative; display: grid; grid-template-columns: 24px 32px minmax(0, 1fr) auto 30px; align-items: center; gap: 10px; padding: 10px 8px; border-radius: 14px;
+.dbe-ph-row { position: relative; display: grid; grid-template-columns: 24px 32px minmax(0, 1fr) auto 40px; align-items: center; gap: 8px; padding: 6px 4px 6px 10px; border-radius: 14px;
   background: var(--bg-input, #fff); border: 1px solid var(--border-subtle); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05); color: var(--text-primary); }
 html:not(.light-theme) .dbe-ph-row, html:not(.light-theme) .dbe-ph-sheet-item { background: rgba(255, 255, 255, 0.05); }
 .dbe-ph-fresh { animation: dbe-glow 1.4s ease both; }
-.dbe-ph-minus { width: 22px; height: 22px; border-radius: 99px; background: #e11d48; color: #fff; display: grid; place-items: center; }
+.dbe-ph-minus { position: relative; width: 22px; height: 22px; border-radius: 99px; background: #e11d48; color: #fff; display: grid; place-items: center; }
 .dbe-ph-ico { width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; background: color-mix(in srgb, #2563eb 10%, transparent); color: #2563eb; }
 .dbe-ph-txt { min-width: 0; text-align: left; }
 .dbe-ph-txt b { display: block; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dbe-ph-txt small { display: block; font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dbe-ph-size { display: inline-flex; padding: 2px; border-radius: 8px; background: color-mix(in srgb, var(--text-primary) 5%, transparent); }
-.dbe-ph-size button { width: 28px; height: 24px; border-radius: 6px; color: var(--text-secondary); font-size: 13px; font-weight: 700; transition: background 0.18s, color 0.18s; }
+.dbe-ph-size button { width: 34px; height: 36px; border-radius: 6px; color: var(--text-secondary); font-size: 13px; font-weight: 700; transition: background 0.18s, color 0.18s; }
 .dbe-ph-size button.on { background: var(--bg-input, #fff); color: var(--text-primary); box-shadow: 0 1px 2px rgba(15, 23, 42, 0.16); }
 html:not(.light-theme) .dbe-ph-size button.on { background: rgba(255, 255, 255, 0.14); }
+/* Větší plocha pro prst, vzhled zůstává. */
+.dbe-ph-minus::after { content: ''; position: absolute; inset: -11px; }
+/* Dvojice půlek je v seznamu spojená, na ploše stojí vedle sebe. */
+.dbe-ph-left { border-bottom-left-radius: 4px; border-bottom-right-radius: 4px; }
+.dbe-ph-right { margin-top: -7px; border-top-left-radius: 4px; border-top-right-radius: 4px; }
 .dbe-ph-full { font-size: 11px; color: var(--text-muted); }
-.dbe-ph-handle { width: 30px; height: 34px; display: grid; place-items: center; color: var(--text-muted); cursor: grab; touch-action: none; }
+.dbe-ph-handle { width: 40px; height: 48px; display: grid; place-items: center; color: var(--text-muted); cursor: grab; touch-action: none; }
 .dbe-ph-add { width: 100%; margin-top: 12px; height: 46px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 6px;
   border: 1.5px dashed color-mix(in srgb, #2563eb 45%, transparent); background: color-mix(in srgb, #2563eb 6%, transparent); color: #2563eb; font-size: 14px; font-weight: 700; }
 .dbe-ph-add:disabled { opacity: 0.45; }
@@ -5738,3 +5744,54 @@ header.at-bar { background: rgba(10, 32, 41, 0.82); border-color: rgba(165, 243,
 .at-dock { transition: transform 0.42s cubic-bezier(0.2, 0.9, 0.25, 1); }
 .at-dock[data-hidden] { transform: translateY(calc(100% + env(safe-area-inset-bottom, 0px) + 2rem)); transition-duration: 0.3s; transition-timing-function: cubic-bezier(0.4, 0, 0.8, 0.4); }
 @media (prefers-reduced-motion: reduce) { .at-dock { transition: none; } }
+
+/* 3D widgety (Nastavení → Vzhled): dny kalendáře se vznášejí. Pohled zepředu, náklon jen za myší. */
+.cal-float { transform-style: preserve-3d; transform: perspective(1300px) rotateX(var(--cal-rx, 7deg)) rotateY(var(--cal-ry, 0deg)) scale(0.97); transition: transform 0.35s ease-out; }
+.cal-float > div { transform-style: preserve-3d; }
+.cal-float > div > * { transform: translateZ(calc(var(--cal-z, 0px) + var(--cal-rise, 0px))); }
+/* Zapadlé dny leží za rovinou řádku; bez tohohle by klik zachytil prázdný řádek před nimi. */
+.cal-float, .cal-float > div { pointer-events: none; }
+.cal-float > div > * { pointer-events: auto; }
+/* Barva, výška i stín dne jsou animovatelné hodnoty, takže se den při změně dat plynule přelije ze zisku do ztráty. */
+@property --cal-z { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --cal-rise { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --cal-a { syntax: '<color>'; inherits: false; initial-value: transparent; }
+@property --cal-b { syntax: '<color>'; inherits: false; initial-value: transparent; }
+.cal-rows.cal-float .cal-lift {
+  --cal-wait: calc((var(--cal-r, 0) + var(--cal-c, 0)) * 26ms);
+  background-image: linear-gradient(150deg, var(--cal-a), var(--cal-b));
+  box-shadow: 0 0 0 transparent, inset 0 0 0 transparent, inset 0 1px 0 transparent;
+  transition: --cal-a 0.55s ease var(--cal-wait), --cal-b 0.55s ease var(--cal-wait), --cal-z 0.6s cubic-bezier(0.3, 1.4, 0.5, 1) var(--cal-wait), box-shadow 0.55s ease var(--cal-wait), border-color 0.55s ease var(--cal-wait), background-color 0.3s, --cal-rise 0.2s cubic-bezier(0.3, 1.5, 0.5, 1), scale 0.15s;
+}
+@media (hover: hover) and (pointer: fine) { .cal-float .cal-lift:hover { --cal-rise: 10px; } }
+.cal-rows.cal-float .cal-up { --cal-a: #13986e; --cal-b: #0a5f47; border-color: #2cc795; box-shadow: 0 22px 34px rgba(0, 0, 0, 0.5), inset 0 0 0 transparent, inset 0 1px 0 rgba(255, 255, 255, 0.28); }
+.cal-rows.cal-float .cal-down { --cal-a: #54172a; --cal-b: #7c1f38; border-color: rgba(244, 63, 94, 0.4); box-shadow: 0 0 0 transparent, inset 0 8px 18px rgba(0, 0, 0, 0.45), inset 0 1px 0 transparent; }
+.cal-float .cal-cell span { transition: color 0.45s; }
+.cal-float .cal-up span { color: #d1fae5; } .cal-float .cal-down span { color: #ffe4e6; }
+.cal-rows.cal-float--light .cal-up { --cal-a: #b9efdb; --cal-b: #7fd9b9; border-color: #4fc39b; box-shadow: 0 18px 26px rgba(15, 23, 42, 0.2), inset 0 0 0 transparent, inset 0 1px 0 #fff; }
+.cal-rows.cal-float--light .cal-down { --cal-a: #f0b3bf; --cal-b: #f8ccd4; box-shadow: 0 0 0 transparent, inset 0 6px 14px rgba(120, 10, 40, 0.22), inset 0 1px 0 transparent; }
+.cal-float--light .cal-up span { color: #053b2b; } .cal-float--light .cal-down span { color: #5c0a1e; }
+/* Listování: starý a nový měsíc jedou za sebou jako jeden pás, přední sloupce vyrazí o chlup dřív. Nikdy se nepřekryjí. */
+.cal-rows--next { --cal-dir: 1; } .cal-rows--prev { --cal-dir: -1; }
+.cal-float { --cal-page: calc(600% + 2.25rem); }
+@media (min-width: 768px) { .cal-float { --cal-page: calc(600% + 3rem); } }
+.cal-float:is(.cal-rows--next, .cal-rows--prev) > div > * { --cal-turn: var(--cal-c, 0); animation: cal-enter 0.6s cubic-bezier(0.6, 0, 0.15, 1) backwards; animation-delay: calc((var(--cal-turn) + 6) * 13ms); }
+.cal-float.cal-rows--prev > div > * { --cal-turn: calc(5 - var(--cal-c, 0)); }
+.cal-float.cal-leave { pointer-events: none; animation: cal-hold 0.7s linear; }
+.cal-float.cal-leave > div > * { pointer-events: none; animation-name: cal-exit; animation-fill-mode: both; animation-delay: calc(var(--cal-turn) * 13ms); }
+@keyframes cal-hold { to { visibility: visible; } }
+@keyframes cal-enter { from { transform: translateX(calc(var(--cal-dir) * var(--cal-page))); } }
+@keyframes cal-exit { to { transform: translateX(calc(var(--cal-dir) * -1 * var(--cal-page))); } }
+.cal-name--next, .cal-name--prev { animation: cal-name 0.42s cubic-bezier(0.16, 0.9, 0.25, 1); }
+.cal-name--next { --cal-dir: 1; } .cal-name--prev { --cal-dir: -1; }
+@keyframes cal-name { from { opacity: 0; transform: translateX(calc(var(--cal-dir) * 22px)); } }
+@media (prefers-reduced-motion: reduce) {
+  .cal-float, .cal-rows.cal-float .cal-lift, .cal-float .cal-cell span { transition: none; }
+  .cal-float.cal-rows > div > *, .cal-name--next, .cal-name--prev { animation: none; }
+  .cal-float.cal-leave { visibility: hidden; animation-duration: 1ms; }
+}
+
+/* Ztrátový den v KPI je zapuštěná kostka. Na bílé by průsvitná červená s tmavou hranou vypadala jako znaménko minus. */
+.kpi-pit { opacity: 0.5; }
+.light-theme .kpi-pit { fill: #ee5a76; opacity: 1; }
+.light-theme .kpi-pit-edge { fill: #d23a58; }
