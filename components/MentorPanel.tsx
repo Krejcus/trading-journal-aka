@@ -63,6 +63,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
       </div>}
       {preparing && !talking ? <MentorPrep key={session!.start} mentor={mentor} draft={draftPlan} onDone={() => { setEditing(null); setDraftPlan(undefined); }} /> : memory ? (
         <div className="mentor-log">
+          <Vault vault={mentor.vault} />
           <div><h4>Jak ti to vychází</h4>
             <p className="mentor-dim">{history.preps.length < GUESS_AFTER
               ? `Mám ${history.preps.length} z ${GUESS_AFTER} příprav. Potom začnu tipovat, na co bys koukal.`
@@ -79,8 +80,7 @@ export function MentorPanel({ mentor, dark }: { mentor: MentorApi; dark: boolean
             <div key={rule.id} className="mentor-memory"><div><p>{rule.text}</p>{rule.check ? <RuleFitLine check={rule.check} entries={history.entries} /> : <small>Hlídá ho jen model, v číslech ho nemám.</small>}{rule.example && <small>Příklad: {rule.example.at}{rule.example.drawings.length > 0 && `, tvoje kresby: ${rule.example.drawings.length}`}</small>}</div>
               <button type="button" className="note-icon" aria-label={`Zapomenout pravidlo: ${rule.text}`} title="Zapomenout" onClick={() => mentor.forget(rule.id)}><Trash2 className="size-3.5" /></button></div>
           ))}
-          <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Ukládá se to spolu s backtestem.</p></div>
-          <Vault vault={mentor.vault} />
+          <div><h4>Co jsi mi vysvětlil</h4><p className="mentor-dim">Příště se na to odkážu, místo abych se ptala znovu. Zůstane to i po smazání backtestu.</p></div>
           {!answers.length && <p>Zatím nic. Odpověz mi na kartu u vstupu nebo u levelu.</p>}
           {[...answers].reverse().map(answer => (
             <div key={answer.id} className="mentor-memory">
