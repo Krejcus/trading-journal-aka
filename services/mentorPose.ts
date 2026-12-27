@@ -14,6 +14,7 @@ export function poseOf(step: MentorStep): MentorPose | null {
     const { topic } = step.note;
     return topic === 'scenario' ? 'point' : WARN.has(topic) ? 'warn' : DOUBT.has(topic) ? 'doubt' : topic === 'valid' ? 'praise' : 'talk';
   }
+  if (step.kind === 'astra' && step.verdict) return step.verdict === 'skip' ? 'warn' : 'praise';
   if (step.kind === 'astra' || step.kind === 'market') return step.story?.marks?.length ? 'point' : step.kind === 'market' ? 'remind' : 'talk';
   return null;
 }

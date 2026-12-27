@@ -5,7 +5,7 @@ import { mentorPrice, mentorR, type MentorNote } from '../services/mentorTalk';
 
 /** Na co se mentor u téhle chvíle ještě ptá. Po odpovědi null, po slově modelu už bez připravených odpovědí. */
 export function openQuestion(mentor: MentorApi, note: MentorNote): { question: string; quick: string[] } | null {
-  if (mentor.note?.id !== note.id || mentor.replyTo(note.id) !== undefined) return null;
+  if (mentor.note?.id !== note.id || mentor.verdictOf(note) || mentor.replyTo(note.id) !== undefined) return null;
   const { question, quick } = note.recalled && !mentor.asking.has(note.id) || !note.fresh ? note : note.fresh;
   return { question, quick: mentor.steps.some(step => step.kind === 'astra' && step.note === note.id) ? [] : quick };
 }
@@ -19,11 +19,12 @@ export function QuickReplies({ mentor, note, onSent }: { mentor: MentorApi; note
 
 /** Vstup nebo blízký level v rozhovoru: co mentor vidí, na co se ptá, a na rozkliknutí rozbor krok po kroku. */
 export function NoteMessage({ mentor, note }: { mentor: MentorApi; note: MentorNote }) {
-  const current = mentor.note?.id === note.id, asked = openQuestion(mentor, note);
+  const current = mentor.note?.id === note.id, asked = openQuestion(mentor, note), verdict = mentor.verdictOf(note);
   const [open, setOpen] = useState<boolean | null>(null);
-  const detail = !!note.steps || note.ladder?.stop !== undefined, shown = detail && (open ?? current);
+  const detail = !!note.steps || note.ladder?.stop !== undefined, shown = detail && (open ?? (current && !verdict));
   return <>
-    <p><b>{note.title}.</b> {note.lead}</p>
+    {verdict ? <p><b>{note.side === 'long' ? 'Long' : 'Short'} {mentorPrice(note.price)}</b>{note.ladder?.stop !== undefined && `, SL\u00a0${mentorPrice(note.ladder.stop)}`}{note.ladder?.target !== undefined && `, TP\u00a0${mentorPrice(note.ladder.target)}`}</p>
+      : <p><b>{note.title}.</b> {note.lead}</p>}
     {note.seen !== undefined ? <p className="mentor-dim">Přetočil jsi. Úsek znáš do {mentor.clock(note.seen)}, do výsledků ho nepočítám.</p>
       : note.played && <p className="mentor-dim">Den už znáš z „{note.played}“, nepočítám ho.</p>}
     {shown && <div className="note-detail">
@@ -35,7 +36,7 @@ export function NoteMessage({ mentor, note }: { mentor: MentorApi; note: MentorN
       ))}</ol>}
       {note.ladder?.stop !== undefined && <Ladder {...note.ladder} stop={note.ladder.stop} />}
     </div>}
-    <p className="note-q">{asked?.question ?? note.question}</p>
+    {!verdict && <p className="note-q">{asked?.question ?? note.question}</p>}
     <QuickReplies mentor={mentor} note={note} />
     {!mentor.linked && mentor.replyTo(note.id) !== undefined && <p className="mentor-dim">{note.orderId ? 'Zapsáno k obchodu i do paměti.' : 'Zapsáno. Příště u levelu ti to připomenu.'}</p>}
     <div className="note-links">

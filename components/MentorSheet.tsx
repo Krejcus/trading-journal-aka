@@ -103,7 +103,7 @@ export function MentorSheet({ open, onOpen, orb, drag, children }: {
   useEffect(() => {
     const view = window.visualViewport;
     if (!view) return;
-    const fit = () => { const keys = window.innerHeight - view.height - view.offsetTop; box.current?.style.setProperty('--keys', `${open && keys > 80 ? Math.round(keys) : 0}px`); };
+    const fit = () => { const under = window.innerHeight - (box.current?.closest('.mentor-dock-host')?.getBoundingClientRect().bottom ?? window.innerHeight), keys = window.innerHeight - view.height - view.offsetTop - under; box.current?.style.setProperty('--keys', `${open && keys > 80 ? Math.round(keys) : 0}px`); };
     fit();
     view.addEventListener('resize', fit); view.addEventListener('scroll', fit);
     return () => { view.removeEventListener('resize', fit); view.removeEventListener('scroll', fit); };

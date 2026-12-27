@@ -22,6 +22,11 @@ export async function askAgent(_owner: string | null, question: { message: strin
     const price = state.price, up = !/short/i.test(question.message), dir = up ? 1 : -1;
     return { text: 'Připravil jsem limit na hranu FVG, SL za swing a TP na deviaci 🎯 Zadat ho musíš ty.', tools: [{ name: 'nakresli', input: { order: { side: up ? 'long' : 'short', entry: price - dir * 6, stop: price - dir * 15, target: price + dir * 14 } } }] };
   }
+  if (/zadal vstup/.test(question.message)) {
+    const say = query.has('beru') ? 'Beru. Nejvíc mi vadí VWAP v cestě, je už po 1,2R 👀' : 'Neberu. TP nestojí na žádném levelu a do první deviace je to jen 0,6R 👀';
+    for (let end = 3; end < say.length; end += 3) { show({ text: say.slice(0, end), tools: [] }); await wait(30); }
+    return { text: say, tools: [] };
+  }
   let text = '';
   const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
   await wait(900);

@@ -53,9 +53,12 @@
 [data-replay-full] :is(.replay-drawing-lens, .replay-favorites, .replay-transport)::after { box-shadow: none !important; }
 
 /* Horní lišta plave nad grafem, graf začíná až u horní hrany okna. */
+[data-replay-full] { --rf-safe-top: 0px; }
+/* V iPhonu má okno nahoře odsazení na hodiny. Plovoucí lišta ho sama nedodrží, musí ho znát. */
+[data-replay-full]:is(html.native-shell *) { --rf-safe-top: calc(env(safe-area-inset-top, 0px) + .5rem); }
 [data-replay-full] > .replay-top {
   position: absolute;
-  top: 6px;
+  top: calc(6px + var(--rf-safe-top));
   left: 8px;
   right: 8px;
   height: 38px;

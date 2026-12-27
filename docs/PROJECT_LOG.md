@@ -82,6 +82,23 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-27 — Mentor: jasné beru / neberu a jeden názor (Claude)
+
+- Podnět: rozbor prvního týdne v replayi. Mentor většinu ztrát předem
+  odsouhlasil, vestavěný hlídač mu protiřečil a odpovědi se prodlužovaly.
+- `services/mentorVerdict.ts`: odpověď na vstup začíná „Beru.“ / „Neberu.“
+  a hlavním důvodem proti. Slovo je v textu, ne v novém nástroji, takže stačí
+  dosavadní Astra na Macu a verdikt zůstane i v archivu rozhovoru.
+- Verdikt se uloží jako záznam `verdict` hned, před výsledkem. Skóre počítá
+  i známé dny (mentor budoucnost nezná); do 0,3R je „kolem nuly“ a do pravdy
+  se nepočítá. Skóre dostává i model, aby poznal, že moc přikyvuje.
+- Jeden názor: s připojeným mentorem hlásí kód jen fakta (`fact` u událostí),
+  karta vstupu mlčí a box u pozice říká „Sedí na tvůj model“ místo „Dobrý
+  obchod“. Když model neodpoví, karta od kódu se vrátí. Bez Macu beze změny.
+- „Setup je kompletní“ se nehlásí, když cena mezitím utekla zpátky za level.
+- `scripts/mentor-agent/verdicts.ts` měří přísnost na uložených vstupech.
+  Skutečné obchody do repozitáře nepatří, skript je čte ze souboru.
+
 ### 27. 12. 2026 (noc) — Mentor na telefonu (Claude)
 
 - Nový mentor jde i pod 1024 px (dřív tam zůstávala původní Astra). Rozhovor leží dole, jde za prstem (úchyt, hlava, tah v rozhovoru od horního kraje)
@@ -91,6 +108,7 @@ ne úkoly.
 - Box u pozice je na telefonu v rozhovoru, v Objednávce a v bublině je jeho věta. Objednávka a rozhovor se vzájemně zavírají.
 - Opravy podle kontroly kódu: miniatura starého obchodu neukazuje svíčky za kurzorem, hladina má `since` (od kdy platí), prohlídka skončí při posunu kurzoru,
   pozice nad jiným trhem se neposuzuje, nabídka příkazu nevyprší kvůli ještě neukázané části minuty, Esc zavře rozhovor i z psacího pole.
+- iPhone appka: okno replaye má nahoře odsazení na hodiny, ale plovoucí lišta nového vzhledu ho ignorovala a zajela pod ně. Teď ho drží `--rf-safe-top`. „Nový mentor“ je v menu i ve starém vzhledu a zapne si nový vzhled sám.
 - Volba „Nový mentor“ platí pro každé zařízení zvlášť. Na telefonu se zapíná v menu Workspace (šipka v horní liště, ikona složky).
 - Ověřeno v emulaci iPhonu 13 (dotyk, tmavý, světlý, omezený pohyb). Na skutečném iPhonu a s jeho klávesnicí zatím ne.
 

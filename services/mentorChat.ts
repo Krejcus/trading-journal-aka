@@ -1,3 +1,4 @@
+import { VERDICT_TASK, readVerdict, scoreData, type Verdict, type VerdictScores } from './mentorVerdict';
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
 import type { MentorStep } from './mentorJournal';
 import type { GhostBar, InkMark, InkStory, MentorClock } from './mentorTalk';
@@ -13,7 +14,7 @@ import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredE
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
 export type ChatTrigger = 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review';
-export interface ChatReply { say: string | null; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
+export interface ChatReply { say: string | null; verdict?: Verdict; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
 export interface RuleProposal { text: string; replaces?: string; check?: RuleCheck }
 
 /** Kolik textu se vejde do jedné zprávy: přenos dovolí 3 000 znaků i s pokyny. */
@@ -24,9 +25,9 @@ const MAX_CONTEXT = 46_000;
 const EXAMPLES = 12;
 
 const GUIDE = [
-  'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, o sobě jako muž, nejvýš 4 krátké věty, bez Markdownu, klidně s 1 až 3 emoji v say. První věta je tvůj názor nebo odpověď. Neopakuj, co jsem řekl nebo co na grafu vidím, a neodškrtávej podmínky, které sedí. Řekni to jedno, co rozhoduje. Když to jde doložit z mine, dej číslo i počet vstupů a malý vzorek přiznej.',
+  'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, o sobě jako muž, nejvýš 2 krátké věty, víc jen na vysvětlení, bez Markdownu, klidně s 1 až 3 emoji v say. První věta je tvůj názor nebo odpověď. Neopakuj, co jsem řekl nebo co na grafu vidím, a neodškrtávej podmínky, které sedí. Řekni to jedno, co rozhoduje. Když to jde doložit z mine, dej číslo i počet vstupů a malý vzorek přiznej.',
   'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
-  '„Deviace“ jsou pásma VWAP v bands. Zeptej se, jen když bez odpovědi nejde dál, většina zpráv otázkou nekončí. Když se mnou nesouhlasíš, řekni proč, podle dat.',
+  '„Deviace“ jsou pásma VWAP v bands. Zeptej se, jen když bez odpovědi nejde dál. Když se mnou nesouhlasíš, řekni proč, podle dat.',
   'Odpověz jen JSON a say piš jako první: {"say": text, "draw": [], "rule": null, "replaces": null}.',
   'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. Když mluvíš o levelu nebo pásmu z facts, dej line na jeho cenu a do label přesně jeho jméno: appka rozsvítí čáru, která v grafu už je. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
   'Když tě žádám o ukázku, nakresli svíčky do sim podle pole simulace. Vstup připrav podle pole prikaz, hlídání podle pole hlidani.',
@@ -34,8 +35,8 @@ const GUIDE = [
 ].join(' ');
 const TASK: Record<ChatTrigger, string> = {
   message: 'Moje zpráva: ',
-  entry: 'Právě jsem zadal vstup, je v orders. Když sedí na moje pravidla, řekni to jednou větou a přidej, co ho nejspíš zkazí. Událost: ',
-  market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Událost: ',
+  entry: 'Právě jsem zadal vstup, je v orders. Řiď se polem verdikt v datech. Událost: ',
+  market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Řiď se polem verdikt. Událost: ',
   plan: 'Řiď se polem task v datech. Moje zpráva: ',
   review: 'Řiď se polem task v datech.',
   view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
@@ -114,6 +115,7 @@ export interface ChatInput {
   drawings?: readonly unknown[]; frame?: string; hunts?: readonly MentorHunt[];
   plans?: readonly DrawnPlan[]; before?: readonly Pick<MentorPrep, 'day' | 'session' | 'bias' | 'watch' | 'plans'>[]; trigger?: ChatTrigger;
   /** Všechny změřené vstupy a návrhy, které Filip odmítl. */
+  verdicts?: VerdictScores;
   entries?: readonly MeasuredEntry[]; refused?: readonly string[]; review?: WindowReview;
 }
 
@@ -146,7 +148,7 @@ export function chatData(input: ChatInput, minutes: number, rules: number) {
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   return {
     task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : undefined,
-    mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
+    verdikt: VERDICT_TASK, verdikty: input.verdicts && scoreData(input.verdicts), mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
     mine: input.trigger === 'message' || input.trigger === 'entry' ? mineOf(input.entries) : undefined,
     prikaz: ORDER_TASK, hlidani: HUNT_TASK, hlidam: input.hunts?.length ? input.hunts.map(h => [h.place ?? 'deviace', h.side, `do ${clock(h.until)}`]) : undefined, simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
@@ -250,8 +252,10 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
   const fit = check && ruleFit(check, input.entries ?? []), alone = input.trigger === 'review';
   const problem = fit ? whyNot(fit) : 'na tvých vstupech ho neumím změřit';
   const held = alone && rule && problem ? `Napadlo mě pravidlo „${rule}“, ale ${problem}. Zatím ho nenavrhuju.` : undefined;
+  const said = text(data.say, 1_500), verdict = said ? readVerdict(said).verdict : undefined;
   return {
-    say: text(data.say, 1_500),
+    say: said,
+    ...(verdict ? { verdict } : {}),
     ...(plan ? { plan } : {}),
     ...(order ? { order } : {}),
     ...(hunt ? { hunt } : {}),

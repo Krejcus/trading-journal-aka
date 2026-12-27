@@ -1508,8 +1508,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     onWorkspaceChange: handleWorkspaceChange,
     registerWorkspaceCheckpoint,
     maxRevealedTime: run.runtimeState.maxRevealedTime,
-    // I na telefonu: z menu Workspace se tím zapíná nový mentor.
-    mentor: glassReady && fullLook && !scratch ? { open: mentorOpen, toggle: () => setMentorOpen(!mentorOpen) } : undefined,
+    // I na telefonu a ve starém vzhledu: z menu Workspace se tím zapíná nový mentor.
+    mentor: glassReady && !scratch ? { open: mentorOpen, toggle: () => setMentorOpen(!mentorOpen) } : undefined,
     pauseReplayForDialog: picking || (mentorOpen && !newMentor) || evidenceOpen || (sessionInfoOpen && !docked) || rewindRequest !== null
       || notesUi.plan || notesUi.skip || (notesUi.entry !== null && (notesUi.entry.late || notesPrefs.pauseOnEntry)),
     onSaveWorkspace: async () => ({ localSaved: await flush({ cloud: true }), cloudSaved: !personalCopy && !cloudDirtyRef.current && !conflictRef.current }),
@@ -1580,7 +1580,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
         <LiveTradeToasts events={undefined} copierArmed={false} isDark={isDark} extra={toasts} placement={{ left: 68, bottom: 84 }} />
       </>
     ),
-  }), [mentor, newMentor, docked, glassReady, fullLook, sideTab, showSide, sessionPlanned, saving, localSaveError, cloudSaveError, cloudConflict, restoring, journalQueueError, analyticsQueueError, analyticsSyncState, journalSyncState, shotError, chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
+  }), [mentor, newMentor, docked, glassReady, sideTab, showSide, sessionPlanned, saving, localSaveError, cloudSaveError, cloudConflict, restoring, journalQueueError, analyticsQueueError, analyticsSyncState, journalSyncState, shotError, chartFills, chartTrades, astra.layer, study.ink, study.onSettled, picking, mentorOpen, scratch?.replayStopAt, addPositionBracketLine, candleStore, ensureReplayData, candlesByRoot, cancelOrder, cancelOrderLine, changeOrderLine, chartOrderQuantity, closePosition, draft, executeQuickOrder, flush, handleReplayChange, handleWorkspaceChange, historyCandlesByRoot, historyLoadingKeys, instrument, isDark, lineNotice, markCandle?.time, revealedJournalTrades, tagSuggestions, loadOlderHistory, managedBoxes, onTradeReviewSave, orderLineAction, orderLines, positionSummary, quote, recalculateTrade, registerWorkspaceCheckpoint, setTicketOpen, startDraft, submitTicket, ticketOpen, toasts, units, onTradesDiscarded, requestRewind, evidenceOpen, sessionInfoOpen, rewindRequest, updateRun, run.config.instruments, run.config.timezone, run.endAt, run.executionSymbol, run.id, run.name, run.runtimeState, run.startAt, run.workspaceState, notesUi, notesPrefs.pauseOnEntry, patchNotesUi]);
 
   const syntheticTrade = useMemo<Trade>(() => ({
     id: `backtest-${run.id}`,

@@ -247,7 +247,9 @@
 
 /* ── Telefon: rozhovor leží dole, jde za prstem a sbalí se do hlavy jako kapka skla ── */
 .mentor-dock-host[data-sheet] { position: absolute; inset: 0; z-index: 655; width: auto; overflow: clip; }
-.mentor-dock[data-sheet] .mentor-orb { right: 12px; bottom: calc(50px + env(safe-area-inset-bottom, 0px)); touch-action: none; transition: none; }
+/* V iPhonu je okno odsazené nad spodní lištu appky, další odsazení by mentora zvedalo zbytečně. */
+html.native-shell .mentor-dock-host { --dock-safe: 0px; }
+.mentor-dock[data-sheet] .mentor-orb { right: 12px; bottom: calc(50px + var(--dock-safe, env(safe-area-inset-bottom, 0px))); touch-action: none; transition: none; }
 .mentor-dock[data-sheet][data-open] .mentor-orb { scale: none; }
 .sheet-glass { position: absolute; inset: 0; width: 100%; height: 100%; visibility: hidden; pointer-events: none; }
 .mentor-sheet { position: absolute; right: 0; bottom: var(--keys, 0px); display: flex; flex-direction: column; width: 100%; height: max(46%, 280px); max-height: calc(100% - var(--keys, 0px) - 52px); overflow: hidden; border-radius: 22px 22px 0 0; visibility: hidden; pointer-events: auto; background: color-mix(in srgb, var(--card) var(--solid, 100%), transparent); }
@@ -256,10 +258,14 @@
 .sheet-grip { flex: none; height: 26px; margin-bottom: -4px; touch-action: none; cursor: grab; opacity: var(--ink-in, 1); }
 .sheet-grip::before { content: ''; display: block; width: 38px; height: 5px; margin: auto; border-radius: 9px; background: var(--card-dim); opacity: .55; }
 .mentor-sheet .mentor-panel > header { padding-top: 0; }
-.mentor-sheet .mentor-panel > footer { padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px)); }
+.mentor-sheet .mentor-panel > footer { padding-bottom: calc(12px + var(--dock-safe, env(safe-area-inset-bottom, 0px))); }
 .mentor-sheet .mentor-panel > footer .note-input, .mentor-sheet .mentor-re { margin-right: 70px; }
-.mentor-dock[data-sheet] .mentor-bubble:not(.mentor-at) { right: 12px; bottom: calc(152px + env(safe-area-inset-bottom, 0px)); max-width: min(288px, calc(100vw - 92px)); animation: mentor-land .5s var(--spring) both; }
+.mentor-dock[data-sheet] .mentor-bubble:not(.mentor-at) { right: 12px; bottom: calc(152px + var(--dock-safe, env(safe-area-inset-bottom, 0px))); max-width: min(288px, calc(100vw - 92px)); animation: mentor-land .5s var(--spring) both; }
 .mentor-dock[data-sheet] .mentor-drop { transition: opacity .15s; } .mentor-dock[data-moving] .mentor-drop { opacity: 0; pointer-events: none; }
 .ticket-check { flex: none; padding: 9px 14px 11px; text-align: left; font: 400 13px/18px Inter, system-ui, sans-serif; color: var(--card-ink); background: var(--card); border-top: 1px solid var(--card-line); }
 @media (prefers-reduced-motion: reduce) { .mentor-dock[data-sheet] .mentor-bubble { animation: none !important; } }
 .mentor-check.in-chat { width: 100%; padding: 10px 13px 12px; background: var(--say); box-shadow: none; }
+
+/* Verdikt mentora ke vstupu. */
+.mentor-call { display: block; margin-bottom: 2px; font-size: 16px; line-height: 22px; color: var(--good); }
+.mentor-call[data-call='skip'] { color: var(--bad); }

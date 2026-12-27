@@ -44,7 +44,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt, sheet = false, 
 
   // Nepřečtené: co přibylo, zatímco byl rozhovor zavřený.
   const readTo = useRef(Date.now()), born = useRef(Date.now());
-  const calls = mentor.steps.filter(step => step.at > readTo.current && callText(step) !== null);
+  const calls = mentor.steps.filter(step => step.at > readTo.current && callText(step) !== null && !(step.kind === 'note' && mentor.verdictOf(step.note)));
   if (open) readTo.current = Date.now();
   const unread = open ? 0 : calls.length;
   const newest = open ? undefined : calls.reduce<MentorStep | undefined>((best, step) => (!best || step.at >= best.at ? step : best), undefined);
@@ -70,7 +70,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt, sheet = false, 
   const spot = useCallSpot(), place = bubble?.pinned && spot?.id === bubble.id ? spot : null;
   useEffect(() => { if (open) { setBubble(null); setTyping(false); } }, [open]);
   // Otázka má v bublině i připravené odpovědi, na ně se nemusí rozhovor otevírat.
-  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null, order = asked && 'order' in asked ? asked.order : undefined;
+  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null, order = asked && 'order' in asked && !mentor.refused(asked.id) ? asked.order : undefined;
   useEffect(() => {
     if (!bubble) return;
     const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text) + (question || order ? 15_000 : 0));

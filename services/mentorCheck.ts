@@ -137,6 +137,11 @@ export function checkEntryIdea(input: CheckInput): EntryCheck {
 }
 
 export const VERDICT = { good: 'Dobrý obchod', weak: 'Slabší obchod', bad: 'Špatný obchod' } as const;
+/** S připojeným mentorem box jen měří. Jestli obchod vzít, říká on, aby vedle sebe nestály dva názory. */
+export const FIT = { good: 'Sedí na tvůj model', weak: 'Sedí jen napůl', bad: 'Nesedí na tvůj model' } as const;
+export const checkTitle = (verdict: EntryCheck['verdict'], linked: boolean): string => (linked ? FIT : VERDICT)[verdict];
 /** Kontrola vstupu jednou větou tam, kde na celý box není místo. */
-export const checkLine = ({ result }: { result: Pick<EntryCheck, 'verdict' | 'advice' | 'alike'> }): string =>
-  `${VERDICT[result.verdict]}${result.alike.n ? `, ${result.alike.won} z ${result.alike.n} v zisku` : ''}. ${result.advice}`;
+export const checkLine = ({ result, linked = false }: { result: Pick<EntryCheck, 'verdict' | 'advice' | 'alike' | 'con'>; linked?: boolean }): string =>
+  `${checkTitle(result.verdict, linked)}${result.alike.n ? `, ${result.alike.won} z ${result.alike.n} v zisku` : ''}. ${checkAdvice(result, linked)}`.trim();
+/** Když vstup sedí, má poslední slovo mentor. Box připomene jen to, co mluví proti. */
+export const checkAdvice = ({ verdict, advice, con }: Pick<EntryCheck, 'verdict' | 'advice' | 'con'>, linked: boolean): string => (!linked || verdict !== 'good' ? advice : con.length ? `Proti: ${con[0]}.` : '');
