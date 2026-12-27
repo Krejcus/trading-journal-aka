@@ -91,6 +91,7 @@ ne úkoly.
 - Box u pozice je na telefonu v rozhovoru, v Objednávce a v bublině je jeho věta. Objednávka a rozhovor se vzájemně zavírají.
 - Opravy podle kontroly kódu: miniatura starého obchodu neukazuje svíčky za kurzorem, hladina má `since` (od kdy platí), prohlídka skončí při posunu kurzoru,
   pozice nad jiným trhem se neposuzuje, nabídka příkazu nevyprší kvůli ještě neukázané části minuty, Esc zavře rozhovor i z psacího pole.
+- iPhone appka: okno replaye má nahoře odsazení na hodiny, ale plovoucí lišta nového vzhledu ho ignorovala a zajela pod ně. Teď ho drží `--rf-safe-top`. „Nový mentor“ je v menu i ve starém vzhledu a zapne si nový vzhled sám.
 - Volba „Nový mentor“ platí pro každé zařízení zvlášť. Na telefonu se zapíná v menu Workspace (šipka v horní liště, ikona složky).
 - Ověřeno v emulaci iPhonu 13 (dotyk, tmavý, světlý, omezený pohyb). Na skutečném iPhonu a s jeho klávesnicí zatím ne.
 

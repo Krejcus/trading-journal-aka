@@ -3864,8 +3864,8 @@ const AlphaTradeChartWorkspace: React.FC<AlphaTradeChartWorkspaceProps> = ({
           onRecover={recoverWorkspace}
           onAdoptJournalStyle={backtestSession ? adoptJournalStyle : undefined}
           fullLook={replayGlass ? fullLookWanted : undefined}
-          newMentor={replayFull && backtestSession?.mentor ? newMentorWanted : undefined}
-          onNewMentorChange={setNewMentor}
+          newMentor={replayGlass && backtestSession?.mentor ? newMentorWanted && fullLookWanted : undefined}
+          onNewMentorChange={on => { setNewMentor(on); if (on) setReplayFullLook(true); }}
           onFullLookChange={setReplayFullLook}
         />
         <span className={topDivider} />
