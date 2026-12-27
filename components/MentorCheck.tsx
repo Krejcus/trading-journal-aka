@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Check, Minus, X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
 import { loadMarketCandles, resolveMarketSymbol, type MarketCandle } from '../services/marketData';
-import { SMALL, VERDICT, seenBars, type PastTrade } from '../services/mentorCheck';
+import { SMALL, checkAdvice, checkTitle, seenBars, type PastTrade } from '../services/mentorCheck';
 import { mentorR } from '../services/mentorTalk';
 import type { BacktestInstrument } from '../services/backtestTypes';
 
@@ -16,18 +16,18 @@ export function MentorCheck({ mentor, style, className = '' }: { mentor: MentorA
   const [large, setLarge] = useState<PastTrade | null>(null);
   const checked = mentor.checked;
   if (!checked) return null;
-  const { result } = checked, { alike } = result;
+  const { result } = checked, { alike } = result, advice = checkAdvice(result, checked.linked);
   return (
     <aside className={`mentor-check ${className}`} style={style} aria-label="Kontrola vstupu" data-verdict={result.verdict} onPointerDown={event => event.stopPropagation()}>
       <div className="mentor-row">
-        <b>{VERDICT[result.verdict]}</b>{result.rr !== null && <span>{mentorR(tenth(result.rr)).replace('+', '')}</span>}
+        <b>{checkTitle(result.verdict, checked.linked)}</b>{result.rr !== null && <span>{mentorR(tenth(result.rr)).replace('+', '')}</span>}
         <button type="button" className="note-icon" aria-label="Zavřít kontrolu vstupu" title="Zavřít" onClick={mentor.closeCheck}><X className="size-3.5" /></button>
       </div>
       {large ? <Mini trade={large} large now={mentor.cursor ?? 0} onClick={() => setLarge(null)} /> : <>
         {alike.n > 0 ? <div className="check-odds"><b>{alike.won} z {alike.n}</b><p>v zisku, průměr <span className={alike.r >= 0 ? 'good' : 'bad'}>{mentorR(tenth(alike.r))}</span><small>Tvoje {alike.what}{alike.n < SMALL && ', malý vzorek'}</small></p></div>
           : <p className="mentor-dim">Na {alike.what} zatím nemám žádný tvůj obchod.</p>}
         <ul>{result.rows.map(row => <li key={row.label} data-ok={row.ok || undefined}>{row.ok ? <Check className="size-3.5" /> : <Minus className="size-3.5" />}{row.label}</li>)}</ul>
-        <p>{result.advice}</p>
+        {advice && <p>{advice}</p>}
         {result.fix && <div className="note-quick"><button type="button" onClick={() => mentor.prepareOrder(result.fix!.order)}>{result.fix.label}</button></div>}
         {alike.examples.length > 0 && <div className="check-minis">{alike.examples.map(trade => <Mini key={trade.id} trade={trade} now={mentor.cursor ?? 0} onClick={() => setLarge(trade)} />)}</div>}
       </>}

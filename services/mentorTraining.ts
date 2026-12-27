@@ -4,6 +4,7 @@ import { newYorkSessionHour } from './sessionCalendar';
 import type { MentorContext, MentorSide, MentorWatch, MentorWindow } from './mentorFacts';
 import type { EntryMeasure, MeasuredEntry, RuleCheck } from './mentorLearning';
 import type { MentorAnswer, MentorTopic } from './mentorTalk';
+import { countVerdict, noScores, type Verdict, type VerdictScores } from './mentorVerdict';
 
 /**
  * Trénink mentora: co Filip na začátku session označil a proč, co z toho bylo a jak mu to vychází.
@@ -26,6 +27,8 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'rule'; text: string; replaces?: string; example?: MentorExample; /** Jak pravidlo pozná kód. Bez něj ho hlídá jen model. */ check?: RuleCheck }
   /** Návrh pravidla, který Filip odmítl. Mentor ho nemá nosit znovu. */
   | { kind: 'refuse'; text: string }
+  /** Co mentor řekl ke vstupu, než se vědělo, jak dopadne. */
+  | { kind: 'verdict'; orderId: string; verdict: Verdict; text: string }
   /** Filipův verdikt, jestli mentorův nakreslený pohled seděl. */
   | { kind: 'view'; ok: boolean }
   /** Rozhovor s mentorem, aby přežil jiný prohlížeč. Jeden záznam, nejvýš `MAX_TALK` posledních zpráv. */
@@ -77,7 +80,7 @@ export const putRecord = (records: readonly MentorRecord[] | undefined, record: 
 /** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil a kolikrát přetočil, platí dál. */
 export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
   records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'refuse' || record.kind === 'view' || record.kind === 'rewind' || record.kind === 'chat'
-    || (record.time <= target && (record.kind !== 'entry' || keptOrderIds.has(record.orderId))));
+    || (record.time <= target && ((record.kind !== 'entry' && record.kind !== 'verdict') || keptOrderIds.has(record.orderId))));
 
 export interface MentorResult { n: number; wins: number; r: number }
 export interface MentorHistory {
@@ -94,17 +97,19 @@ export interface MentorHistory {
   refused: string[];
   rewinds: number;
   views: { n: number; ok: number };
+  /** Jak často měl mentor pravdu. Počítají se i známé dny: mentor budoucnost nezná. */
+  verdicts: VerdictScores;
   /** Uzavřené obchody ze známých úseků. Do výsledků se nepočítají. */
   seenTrades: number;
 }
 
 export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
-  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), entries: [], refused: [], rewinds: 0, views: { n: 0, ok: 0 }, seenTrades: 0 };
+  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), entries: [], refused: [], rewinds: 0, views: { n: 0, ok: 0 }, verdicts: noScores(), seenTrades: 0 };
   const count = (map: Map<string, MentorResult>, key: string, r: number) => {
     const old = map.get(key) ?? { n: 0, wins: 0, r: 0 };
     map.set(key, { n: old.n + 1, wins: old.wins + (r > 0 ? 1 : 0), r: old.r + r });
   };
-  const answers = new Map<string, MentorAnswer>(), entries = new Map<string, MeasuredEntry>();
+  const judged = new Set<string>(), answers = new Map<string, MentorAnswer>(), entries = new Map<string, MeasuredEntry>();
   for (const source of sources) {
     const results = new Map<string, { pnl: number; risk: number }>(), running = new Set(source.positions?.map(position => position.positionId));
     for (const trade of source.closedTrades ?? []) {
@@ -119,7 +124,10 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
       if (record.kind === 'chat') continue;
       // Kopie backtestu nese stejné příkazy, proto podle id.
       if (record.kind === 'entry' && record.measure) entries.set(record.orderId, { id: record.orderId, time: record.time, measure: record.measure, r: record.replayed ? null : resultOf(record.orderId) });
-      if (record.kind === 'refuse') history.refused.push(record.text);
+      if (record.kind === 'verdict') {
+        const r = resultOf(record.orderId);
+        if (r !== null && !judged.has(record.orderId)) { judged.add(record.orderId); countVerdict(history.verdicts, record.verdict, r); }
+      } else if (record.kind === 'refuse') history.refused.push(record.text);
       else if (record.kind === 'forget') history.forgotten.add(record.answer);
       else if (record.kind === 'rule') {
         // Kopie backtestu i archiv nesou stejné pravidlo.

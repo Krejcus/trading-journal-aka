@@ -82,6 +82,23 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-27 — Mentor: jasné beru / neberu a jeden názor (Claude)
+
+- Podnět: rozbor prvního týdne v replayi. Mentor většinu ztrát předem
+  odsouhlasil, vestavěný hlídač mu protiřečil a odpovědi se prodlužovaly.
+- `services/mentorVerdict.ts`: odpověď na vstup začíná „Beru.“ / „Neberu.“
+  a hlavním důvodem proti. Slovo je v textu, ne v novém nástroji, takže stačí
+  dosavadní Astra na Macu a verdikt zůstane i v archivu rozhovoru.
+- Verdikt se uloží jako záznam `verdict` hned, před výsledkem. Skóre počítá
+  i známé dny (mentor budoucnost nezná); do 0,3R je „kolem nuly“ a do pravdy
+  se nepočítá. Skóre dostává i model, aby poznal, že moc přikyvuje.
+- Jeden názor: s připojeným mentorem hlásí kód jen fakta (`fact` u událostí),
+  karta vstupu mlčí a box u pozice říká „Sedí na tvůj model“ místo „Dobrý
+  obchod“. Když model neodpoví, karta od kódu se vrátí. Bez Macu beze změny.
+- „Setup je kompletní“ se nehlásí, když cena mezitím utekla zpátky za level.
+- `scripts/mentor-agent/verdicts.ts` měří přísnost na uložených vstupech.
+  Skutečné obchody do repozitáře nepatří, skript je čte ze souboru.
+
 ### 27. 12. 2026 (noc) — Mentor na telefonu (Claude)
 
 - Nový mentor jde i pod 1024 px (dřív tam zůstávala původní Astra). Rozhovor leží dole, jde za prstem (úchyt, hlava, tah v rozhovoru od horního kraje)

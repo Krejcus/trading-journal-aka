@@ -9,6 +9,7 @@ import type { PlanOffer } from './mentorPlan';
 import type { MentorExample } from './mentorTraining';
 import type { RuleProposal } from './mentorChat';
 import type { MentorScene } from './mentorArchive';
+import type { Verdict } from './mentorVerdict';
 import { sketchLabel } from './replaySketches';
 
 /**
@@ -29,14 +30,14 @@ export type MentorStep = { id: string; time: number; at: number; /** Co bylo na 
   | { kind: 'reply'; note: string; text: string; answer: string }
   | { kind: 'said'; text: string }
   /** Odpověď modelu. `rule` je jen návrh, platí až po potvrzení. `note` = karta, ke které patří. */
-  | { kind: 'astra'; text: string; story?: MentorEvent['story']; order?: OrderOffer; rule?: RuleProposal; note?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
+  | { kind: 'astra'; text: string; story?: MentorEvent['story']; order?: OrderOffer; rule?: RuleProposal; note?: string; /** Beru nebo neberu, stojí i na začátku textu. */ verdict?: Verdict; /** Událost trhu, ke které mluví. */ about?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
   /** `level`: vodorovná hladina, kterou jde vybrat v přípravě. Bez ceny = smazaná. */
   | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }
   | { kind: 'rewind'; from: number }
   /** `to` = kam replay skočil, `fresh` = konec známého úseku po přetočení. */
   | { kind: 'jump'; to?: number }
-  | { kind: 'review'; r: number | null; plan: boolean | null; next: string }
+  | { kind: 'review'; r: number | null; plan: boolean | null; next: string; /** Co mentor ke vstupu řekl předem. */ verdict?: Verdict }
 );
 export interface MentorMemory { answers: MentorAnswer[] }
 

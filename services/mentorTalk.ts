@@ -385,7 +385,7 @@ export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[
   }, answers);
 }
 
-export interface MentorEvent { key: string; tag: string; text: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[]; alike?: string } }
+export interface MentorEvent { key: string; tag: string; text: string; /** Totéž jen jako fakta. Ukáže se, když je připojený mentor, který k tomu řekne svůj názor sám. */ fact?: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[]; alike?: string } }
 
 /** Co se od minulého čtení změnilo. Každá věc se hlásí jednou (`key`). */
 export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bars: readonly MentorBar[], clock: MentorClock): MentorEvent[] {
@@ -400,9 +400,9 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
   for (const setup of facts.setups) {
     const key = mentorSetupKey(setup), old = before?.setups.find(s => mentorSetupKey(s) === key);
     const side = sideName(setup.side), story = () => setupStory(setup, bars, facts.time);
-    const say = (step: string, tag: string, text: string, pause?: string) => events.push({ key: `${step}:${key}`, tag, text, time: facts.time, pause, story: story() });
+    const say = (step: string, tag: string, text: string, pause?: string, fact?: string) => events.push({ key: `${step}:${key}`, tag, text, ...(fact ? { fact } : {}), time: facts.time, pause, story: story() });
     if (setup.broken) {
-      if (old && !old.broken) say('broken', 'Průraz', `Cena drží ${setup.side === 'long' ? 'pod' : 'nad'} ${setup.level.name} už 10 minut. Beru to jako průraz, obrat tam nečekám.`);
+      if (old && !old.broken) say('broken', 'Průraz', `Cena drží ${setup.side === 'long' ? 'pod' : 'nad'} ${setup.level.name} už 10 minut. Beru to jako průraz, obrat tam nečekám.`, undefined, `Cena drží ${setup.side === 'long' ? 'pod' : 'nad'} ${setup.level.name} už 10 minut.`);
       continue;
     }
     if (!old) {
@@ -415,14 +415,17 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
     }
     if (setup.back && !old.back) say('back', 'Close zpět', `Close zpět přes ${setup.level.name} v ${clock(setup.back.time)}. Sebráno ${mentorPoints(setup.extreme.depth)}. ${setup.shift ? 'Struktura už se změnila, hlídám FVG.' : 'Teď struktura a FVG.'}`);
     if (setup.shift && !old.shift) say('shift', 'Změna struktury', `Close přes swing ${mentorPrice(setup.shift.level)} v ${clock(setup.shift.time)}. ${setup.touch ? '' : setup.gap ? 'Chybí návrat do FVG.' : 'Teď hledám FVG.'}`.trim());
-    if (setup.gap && !old.gap) say('gap', 'FVG', `Na ${setup.gap.minutes}m vznikla FVG ${mentorPrice(setup.gap.bottom)} až ${mentorPrice(setup.gap.top)}. Za trh by to teď bylo honění ceny, limit na ${setup.side === 'long' ? 'horní' : 'spodní'} hranu dává smysl.`);
-    if (mentorDone(setup) === 5 && mentorDone(old) < 5) say('done', 'Setup je kompletní', `Všech pět kroků pro ${side} od ${setup.level.name} je splněných. Rozhodnutí je tvoje.`, 'setup je kompletní');
+    if (setup.gap && !old.gap) say('gap', 'FVG', `Na ${setup.gap.minutes}m vznikla FVG ${mentorPrice(setup.gap.bottom)} až ${mentorPrice(setup.gap.top)}. Za trh by to teď bylo honění ceny, limit na ${setup.side === 'long' ? 'horní' : 'spodní'} hranu dává smysl.`, undefined, `Na ${setup.gap.minutes}m vznikla FVG ${mentorPrice(setup.gap.bottom)} až ${mentorPrice(setup.gap.top)}.`);
+    // Když cena mezitím utekla zpátky za level, setup už neplatí, i když se všechny kroky staly.
+    const held = (facts.price - setup.level.price) * (setup.side === 'long' ? 1 : -1) >= -facts.pace;
+    if (held && mentorDone(setup) === 5 && mentorDone(old) < 5) say('done', 'Setup je kompletní', `Všech pět kroků pro ${side} od ${setup.level.name} je splněných. Rozhodnutí je tvoje.`, 'setup je kompletní', `${setup.level.name}: sebráno, close zpět, změna struktury a návrat do FVG.`);
   }
   const { trend } = facts;
   if (trend?.gap && !trend.touch && facts.window && trendReady(trend) && (!trendReady(before?.trend) || before.trend.breaks.at(-1)!.time !== trend.breaks.at(-1)!.time || !before.trend.gap)) {
     const long = trend.side === 'long', edge = long ? trend.gap.top : trend.gap.bottom, target = nextBand(facts, trend.side, edge, Math.max(facts.pace, 2 * (trend.gap.top - trend.gap.bottom)));
     events.push({
       key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po ${trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}`, time: facts.time, story: trendStory(trend, facts.time, trend.gap, target), order: gapOrder(facts, bars, trend.side, trend.gap, target),
+      fact: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom struktury'} ${breakWord(trend.side)} (${breakList(trend, clock)}) a 1m FVG ${mentorPrice(trend.gap.bottom)} až ${mentorPrice(trend.gap.top)}.`,
       text: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom struktury'} ${breakWord(trend.side)} (${breakList(trend, clock)}) a čerstvá 1m FVG. Limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name} ${mentorPrice(target.price)}` : ''}.${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`,
     });
   }
