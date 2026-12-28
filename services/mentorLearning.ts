@@ -34,7 +34,10 @@ export interface Condition { f: Field; op: '=' | '>=' | '<='; v: string | number
 /** `when` = kterých vstupů se pravidlo týká, `must` = co mají splnit, `quiet` = námitka, kterou už hlídač nemá dávat. */
 export interface RuleCheck { when: Condition[]; must: Condition[]; quiet?: Objection }
 /** `r` = výsledek v R. `null` = obchod nevznikl, běží, nebo se do výsledků nepočítá. */
-export interface MeasuredEntry { id: string; time: number; measure: EntryMeasure; r: number | null }
+export interface MeasuredEntry { id: string; time: number; measure: EntryMeasure; r: number | null; /** Kdy obchod skončil. */ exit?: number; /** Výsledek ze dne, který už Filip znal. Do součtů nepatří. */ knownR?: number }
+const MONTH = 30 * 86_400;
+/** Součty smí stát na tom, co už skončilo, a na vzdáleném období. Nejbližší dny by prozradily, co v replayi teprve přijde. */
+export const summable = (entries: readonly MeasuredEntry[], cursor: number): MeasuredEntry[] => entries.filter(entry => (entry.exit ?? entry.time) <= cursor || entry.time > cursor + MONTH);
 
 /** Od kolika vstupů smí mentor sám přijít s pravidlem a jaký podíl na něj musí sedět. */
 export const MIN_ENTRIES = 5;

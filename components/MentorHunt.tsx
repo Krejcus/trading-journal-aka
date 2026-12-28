@@ -29,6 +29,5 @@ export function Weigh({ weigh }: { weigh: NonNullable<MentorEvent['weigh']> }) {
   return <div className="mentor-weigh">
     {weigh.pro.length > 0 && <p><b className="good">Pro</b> {weigh.pro.join(', ')}.</p>}
     <p><b className="bad">Proti</b> {weigh.con.length ? `${weigh.con.join(', ')}.` : 'nic zásadního nevidím.'}</p>
-    {weigh.alike && <p className="mentor-dim">{weigh.alike}</p>}
   </div>;
 }

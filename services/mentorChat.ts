@@ -1,5 +1,6 @@
 import { VERDICT_TASK, readVerdict, scoreData, type Verdict, type VerdictScores } from './mentorVerdict';
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
+import { DAY_TASK, dayData, type MentorDay } from './mentorDay';
 import type { MentorStep } from './mentorJournal';
 import type { GhostBar, InkMark, InkStory, MentorClock } from './mentorTalk';
 import { ORDER_TASK, readOrder, type OrderOffer } from './mentorOrder';
@@ -13,7 +14,7 @@ import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredE
  * volání dělá `replayCloud`. Model dostane výhradně svíčky do `cut` a nic neovládá: smí mluvit,
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
-export type ChatTrigger = 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review';
+export type ChatTrigger = 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review' | 'loss';
 export interface ChatReply { say: string | null; verdict?: Verdict; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
 export interface RuleProposal { text: string; replaces?: string; check?: RuleCheck }
 
@@ -27,7 +28,7 @@ const EXAMPLES = 12;
 const GUIDE = [
   'Jsi můj obchodní parťák u replaye a učíš se vidět trh jako já. Mluv česky, tykej, o sobě jako muž, nejvýš 2 krátké věty, víc jen na vysvětlení, bez Markdownu, klidně s 1 až 3 emoji v say. První věta je tvůj názor nebo odpověď. Neopakuj, co jsem řekl nebo co na grafu vidím, a neodškrtávej podmínky, které sedí. Řekni to jedno, co rozhoduje. Když to jde doložit z mine, dej číslo i počet vstupů a malý vzorek přiznej.',
   'Ceny a časy ber jen z dat. rules jsou moje potvrzená pravidla, řiď se jimi a když je poruším, řekni to. facts spočítal kód a může se plést v tom, co znamenají. Když se liší od mého vysvětlení, platí moje.',
-  '„Deviace“ jsou pásma VWAP v bands. Zeptej se, jen když bez odpovědi nejde dál. Když se mnou nesouhlasíš, řekni proč, podle dat.',
+  '„Deviace“ jsou pásma VWAP v bands. Zeptej se, jen když bez odpovědi nejde dál. Jsi oponent, chybu řekni natvrdo s důvodem („Ne, protože…“).',
   'Odpověz jen JSON a say piš jako první: {"say": text, "draw": [], "rule": null, "replaces": null}.',
   'draw je nejvýš 6 značek k tomu, o čem mluvíš: {"kind":"line|zone|candle|break","from":"HH:MM","to":"HH:MM","top":cena,"bottom":cena,"label":"do 24 znaků"}. Časy jen z m1. break je čára zlomu od swingu ke svíčce, která ho prorazila. Když mluvíš o levelu nebo pásmu z facts, dej line na jeho cenu a do label přesně jeho jméno: appka rozsvítí čáru, která v grafu už je. example u pravidla ukazuje, co jsem k němu tehdy kreslil.',
   'Když tě žádám o ukázku, nakresli svíčky do sim podle pole simulace. Vstup připrav podle pole prikaz, hlídání podle pole hlidani.',
@@ -36,11 +37,18 @@ const GUIDE = [
 const TASK: Record<ChatTrigger, string> = {
   message: 'Moje zpráva: ',
   entry: 'Právě jsem zadal vstup, je v orders. Řiď se polem verdikt v datech. Událost: ',
-  market: 'Neptám se, ty sleduješ trh. Ozvi se, jen když tahle událost podle rules stojí za pozornost, jinak vrať say null. Řiď se polem verdikt. Událost: ',
+  market: 'Neptám se, ty sleduješ trh. Řiď se polem udalost v datech. Událost: ',
+  loss: 'Řiď se polem task v datech. ',
   plan: 'Řiď se polem task v datech. Moje zpráva: ',
   review: 'Řiď se polem task v datech.',
   view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
 };
+/** Mlčení je výchozí. Kreslí se jen vstup, který by mentor sám vzal, ne každá změna struktury. */
+export const MARKET_TASK = [
+  'Bez otevřené pozice v orders se ozvi, jen když bys ten vstup sám vzal za svoje peníze: začni „Beru.“ a jednou větou řekni proč zrovna tenhle, co se tu stalo důležitého. Samotný zlom struktury a FVG nestačí. Pochybuješ nebo bys ho nevzal? Mlč.',
+  'S otevřenou pozicí neříkej Beru ani Neberu. Ozvi se, jen když událost něco mění: „Drž.“, „Ven.“ nebo „Otočit.“ a jedna věta s důvodem. Otočit znamená hned zavřít a vzít opačný směr, řekni obojí. Jinak mlč.',
+].join(' ');
+export const LOSS_TASK = 'Můj obchod právě skončil stopem, výsledek je v den. Nejvýš dvě krátké věty: co bylo na tom vstupu špatně, nebo že byl v pořádku a jen nevyšel. Mluv o setupu, ne o pocitech, neomlouvej se. Když jsem ke vstupu nic nenapsal, skonči jednou konkrétní otázkou na to, co jsem v něm viděl.';
 /** Delší zadání jde v podkladech, v otázce by ubralo místo Filipově zprávě. */
 export const PLAN_TASK = [
   'Začíná moje okno a připravujeme se na něj spolu. plans jsou šipky, které jsem nakreslil do budoucna: jak čekám, že se cena pohne. Víc cest jsou většinou varianty podle toho, kam cena půjde dřív. structure u bodu je moje čárka: zlom tohohle swingu je změna struktury, na kterou čekám.',
@@ -110,12 +118,13 @@ const talk = (steps: readonly MentorStep[], clock: MentorClock) => steps.flatMap
 
 export interface ChatInput {
   symbol: string; bars: readonly MentorBar[]; facts: MentorFacts; steps: readonly MentorStep[]; rules: readonly MentorRule[]; clock: MentorClock;
-  orders: readonly { side: MentorSide; entry: number; stop?: number; target?: number; state: string }[];
+  orders: readonly { side: MentorSide; entry: number; stop?: number; target?: number; state: string; /** O kolik bodů je pozice teď v zisku. */ ted?: number }[];
   prep?: { bias: string; watch: { name: string; price: number; why: string; tags: string[] }[] } | null;
   drawings?: readonly unknown[]; frame?: string; hunts?: readonly MentorHunt[];
   plans?: readonly DrawnPlan[]; before?: readonly Pick<MentorPrep, 'day' | 'session' | 'bias' | 'watch' | 'plans'>[]; trigger?: ChatTrigger;
   /** Všechny změřené vstupy a návrhy, které Filip odmítl. */
   verdicts?: VerdictScores;
+  day?: MentorDay;
   entries?: readonly MeasuredEntry[]; refused?: readonly string[]; review?: WindowReview;
 }
 
@@ -147,7 +156,8 @@ export function chatData(input: ChatInput, minutes: number, rules: number) {
   const { facts, clock } = input;
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   return {
-    task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : undefined,
+    task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : input.trigger === 'loss' ? LOSS_TASK : undefined, udalost: input.trigger === 'market' ? `${MARKET_TASK} Mlčet znamená say null.` : undefined,
+    den: input.day && dayData(input.day, clock, facts.pace), listek: `${DAY_TASK} Po ztrátě rozeber setup, neomlouvej se a nic neber na sebe. S otevřenou pozicí v orders řiď napřed ji, opačný vstup řekni jen i s jejím zavřením.`,
     verdikt: VERDICT_TASK, verdikty: input.verdicts && scoreData(input.verdicts), mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
     mine: input.trigger === 'message' || input.trigger === 'entry' ? mineOf(input.entries) : undefined,

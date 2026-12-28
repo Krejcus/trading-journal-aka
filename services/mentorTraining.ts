@@ -111,11 +111,11 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
   };
   const judged = new Set<string>(), answers = new Map<string, MentorAnswer>(), entries = new Map<string, MeasuredEntry>();
   for (const source of sources) {
-    const results = new Map<string, { pnl: number; risk: number }>(), running = new Set(source.positions?.map(position => position.positionId));
+    const results = new Map<string, { pnl: number; risk: number; exit?: number }>(), running = new Set(source.positions?.map(position => position.positionId));
     for (const trade of source.closedTrades ?? []) {
       if (!trade.positionId) continue;
-      const old = results.get(trade.positionId) ?? { pnl: 0, risk: 0 };
-      results.set(trade.positionId, { pnl: old.pnl + trade.pnl, risk: old.risk + (trade.riskAmount || NaN) });
+      const old: { pnl: number; risk: number; exit?: number } = results.get(trade.positionId) ?? { pnl: 0, risk: 0 };
+      results.set(trade.positionId, { pnl: old.pnl + trade.pnl, risk: old.risk + (trade.riskAmount || NaN), ...(trade.exitTime === undefined ? {} : { exit: Math.max(old.exit ?? 0, trade.exitTime) }) });
     }
     // Pozice nese id příkazu, který ji otevřel.
     const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && !running.has(orderId) && sum.risk > 0 ? sum.pnl / sum.risk : null; };
@@ -123,7 +123,10 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     for (const record of source.mentor ?? []) {
       if (record.kind === 'chat') continue;
       // Kopie backtestu nese stejné příkazy, proto podle id.
-      if (record.kind === 'entry' && record.measure) entries.set(record.orderId, { id: record.orderId, time: record.time, measure: record.measure, r: record.replayed ? null : resultOf(record.orderId) });
+      if (record.kind === 'entry' && record.measure) {
+        const r = resultOf(record.orderId), exit = r === null ? undefined : results.get(record.orderId)!.exit;
+        entries.set(record.orderId, { id: record.orderId, time: record.time, measure: record.measure, r: record.replayed ? null : r, ...(exit === undefined ? {} : { exit }), ...(record.replayed && r !== null ? { knownR: r } : {}) });
+      }
       if (record.kind === 'verdict') {
         const r = resultOf(record.orderId);
         if (r !== null && !judged.has(record.orderId)) { judged.add(record.orderId); countVerdict(history.verdicts, record.verdict, r); }
