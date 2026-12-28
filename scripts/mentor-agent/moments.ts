@@ -19,7 +19,7 @@ const agent = createMentorAgent({ dir, claude: process.env.MENTOR_CLAUDE ?? 'cla
 try {
   for (const [i, line] of lines.filter(line => !line.startsWith('pravidlo:')).entries()) {
     const [name, trigger, state, text = ''] = line.split('|').map(part => part.trim()), start = Date.now();
-    const response = agent.ask({ session: `m${i}`, system: AGENT_SYSTEM, intro: `Začátek: ${JSON.stringify({ rules })}`, message: `Stav: ${JSON.stringify(JSON.parse(state))}\n\n${AGENT_TASK[trigger as AgentTrigger]}${text}` });
+    const response = agent.ask({ session: `m${i}`, system: AGENT_SYSTEM, intro: `Začátek: ${JSON.stringify({ rules })}`, message: `Stav: ${JSON.stringify(JSON.parse(state))}\n\n${AGENT_TASK[trigger as AgentTrigger]}${text}` }, new AbortController().signal);
     let answer = '', error = '', buffer = '';
     for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
       const parts = (buffer + chunk).split('\n');
