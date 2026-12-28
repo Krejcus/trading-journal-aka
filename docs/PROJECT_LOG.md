@@ -82,6 +82,25 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-28 — Mentor oponuje a jinak mlčí (Claude)
+
+- Filip po dvou týdnech: mentor v ničem neoponuje, po ztrátě se omlouvá, skáče
+  do chatu při každém posunu kresby a kreslí opačné vstupy, když je v obchodě.
+- **Lístek dne** (`services/mentorDay.ts`): plán, dnešní obchody s výsledkem,
+  kolikátý pokus ze stejného místa. Skládá se z uložených záznamů, nové úložiště
+  nemá. Jde s každou zprávou modelu.
+- **Tvrdé ne je v kódu, ne v zadání**: potřetí stejným směrem ze stejného místa,
+  po dvou plných stopech za den, nebo proti plánu session. Model takový vstup umí
+  rozumně obhájit, proto o něm nerozhoduje. Příkaz se tím neblokuje.
+- Plán řečený v rozhovoru se zapíše sám. Dřív platil až po klepnutí, a proto
+  týden žádný plán nebyl uložený.
+- Změna struktury se do chatu ani do grafu nedostane, dokud by ten vstup model
+  sám nevzal („Beru.“). V otevřené pozici smí říct jen „Drž.“, „Ven.“ nebo
+  „Otočit.“. Kresba scénáře u každého levelu je pryč.
+- Box u pozice je bez statistik a miniatur: „podobný“ znamenalo jen směr a okno.
+- **Budoucnost:** agent dostával vstupy starší než dva dny za kurzorem. Teď jen
+  to, co je před ním. Výsledky známých dnů vidí (`knownR`), do součtů nejdou.
+
 ### 2026-12-27 — Mentor: jasné beru / neberu a jeden názor (Claude)
 
 - Podnět: rozbor prvního týdne v replayi. Mentor většinu ztrát předem

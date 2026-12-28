@@ -17,6 +17,9 @@ export async function askAgent(_owner: string | null, question: { message: strin
   (window as unknown as { asked: object[] }).asked = [...((window as unknown as { asked?: object[] }).asked ?? []), question];
   const state = JSON.parse(/^Stav: (.*)$/m.exec(question.message)![1]), last = state.m1.at(-1), start = state.m1.at(-12);
   const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+  const wish = /(?:čekám|chci) (long|short)/i.exec(question.message.split('Filip píše: ').at(-1)!)?.[1].toLowerCase();
+  if (wish) return { text: `Beru to tak, že dnes chceš jen ${wish}y. Co ten plán zruší?`, tools: [{ name: 'navrhni_plan', input: { bias: wish, watch: [{ level: 'Asie low', side: wish, why: 'zlom struktury a 1m FVG' }] } }] };
+  if (/Filip se neptá/.test(question.message) && query.has('bere')) return { text: 'Beru. Odraz od VWAP a hned zlom, tohle bych si pustil 👀', tools: [] };
   if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
   if (/připrav/i.test(question.message.split('Filip píše: ')[1] ?? '')) {
     const price = state.price, up = !/short/i.test(question.message), dir = up ? 1 : -1;

@@ -51,6 +51,7 @@ describe('verdikt ke vstupu', () => {
   it('s připojeným mentorem box neříká vlastní názor', () => {
     const result = { verdict: 'good' as const, advice: 'Sedí to na tvůj model, za mě v pořádku.', con: ['15m struktura jde proti'] };
     expect(checkLine({ result, linked: true })).toBe('Sedí na tvůj model. Proti: 15m struktura jde proti.');
+    expect(checkLine({ result: { ...result, no: 'Třetí long ze stejného místa.' }, linked: true })).toBe('Tohle bych nebral. Třetí long ze stejného místa.');
     expect(checkLine({ result })).toBe('Dobrý obchod. Sedí to na tvůj model, za mě v pořádku.');
   });
 });

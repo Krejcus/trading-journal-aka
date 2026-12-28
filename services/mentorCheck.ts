@@ -15,6 +15,8 @@ export interface EntryCheck {
   /** Jedna oprava, která pomůže nejvíc. */
   fix?: { label: string; order: OrderOffer };
   pro: string[]; con: string[];
+  /** Tvrdé ne ze dne: opakování, brzda nebo vstup proti plánu. */
+  no?: string;
 }
 export interface CheckInput extends Omit<EntryInput, 'order'> { probe: Probe; bias?: MentorBias }
 
@@ -84,9 +86,9 @@ export function checkEntryIdea(input: CheckInput): EntryCheck {
 export const VERDICT = { good: 'Dobrý obchod', weak: 'Slabší obchod', bad: 'Špatný obchod' } as const;
 /** S připojeným mentorem box jen měří. Jestli obchod vzít, říká on, aby vedle sebe nestály dva názory. */
 export const FIT = { good: 'Sedí na tvůj model', weak: 'Sedí jen napůl', bad: 'Nesedí na tvůj model' } as const;
-export const checkTitle = (verdict: EntryCheck['verdict'], linked: boolean): string => (linked ? FIT : VERDICT)[verdict];
+export const checkTitle = ({ verdict, no }: Pick<EntryCheck, 'verdict' | 'no'>, linked: boolean): string => (no ? 'Tohle bych nebral' : (linked ? FIT : VERDICT)[verdict]);
 /** Kontrola vstupu jednou větou tam, kde na celý box není místo. */
-export const checkLine = ({ result, linked = false }: { result: Pick<EntryCheck, 'verdict' | 'advice' | 'con'>; linked?: boolean }): string =>
-  `${checkTitle(result.verdict, linked)}. ${checkAdvice(result, linked)}`.trim();
+export const checkLine = ({ result, linked = false }: { result: Pick<EntryCheck, 'verdict' | 'advice' | 'con' | 'no'>; linked?: boolean }): string =>
+  `${checkTitle(result, linked)}. ${checkAdvice(result, linked)}`.trim();
 /** Když vstup sedí, má poslední slovo mentor. Box připomene jen to, co mluví proti. */
-export const checkAdvice = ({ verdict, advice, con }: Pick<EntryCheck, 'verdict' | 'advice' | 'con'>, linked: boolean): string => (!linked || verdict !== 'good' ? advice : con.length ? `Proti: ${con[0]}.` : '');
+export const checkAdvice = ({ verdict, advice, con, no }: Pick<EntryCheck, 'verdict' | 'advice' | 'con' | 'no'>, linked: boolean): string => no ?? (!linked || verdict !== 'good' ? advice : con.length ? `Proti: ${con[0]}.` : '');

@@ -528,7 +528,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const plain = hasMac(owner) && live.current.history.rules.length > 0;
     const state = live.current.run.runtimeState, day = readDay(state, next.time), prepared = prepNow.current;
     const stopped = !!brakeText(day, time), opened = state.positions.length > 0;
-    const quiet = (event: MentorEvent) => !!event.idea && (plain || opened || stopped);
+    // Mezikroky setupu ukazuje řádek nahoře v panelu. V rozhovoru stojí jen sebraný level, hotové hlídání a to, co mentor sám řekne.
+    const quiet = (event: MentorEvent) => (event.idea ? plain || opened || stopped : plain && !event.pause && /^(back|shift|gap):/.test(event.key));
     add(events.map(event => ({ id: `market:${event.key}`, kind: 'market', time: event.time, at: Date.now(), tag: event.tag, text: plain ? event.fact ?? event.text : event.text, story: event.story, order: event.order, weigh: event.weigh, ...(quiet(event) ? { quiet: true } : {}) })));
     const heard = events.filter(event => !quiet(event)), loud = heard.findLast(event => event.pause);
     const telling = loud ?? events.findLast(event => event.idea);
@@ -724,10 +725,13 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const now = last.current;
     if (!probe || !now || cursor === null || closed === ideaKey) return null;
     const loss = closedTrades.findLast(t => t.pnl < 0 && t.exitTime <= cursor), prepared = prepNow.current;
-    return { key: ideaKey, probe, linked, result: checkEntryIdea({ facts: now, bars: live.current.bars, clock, answers: [], rules: history.rules, lossAt: loss?.exitTime, bias: prepared && !prepared.skipped ? prepared.bias : undefined, probe }) };
+    const bias = prepared && !prepared.skipped ? prepared.bias : undefined, no = hardNo(readDay({ mentor: records, closedTrades, positions }, cursor), probe, { pace: now.pace, bias, clock });
+    const result = checkEntryIdea({ facts: now, bars: live.current.bars, clock, answers: [], rules: history.rules, lossAt: loss?.exitTime, bias, probe });
+    // Tvrdé ne řekne box dřív, než Filip vstup zadá.
+    return { key: ideaKey, probe, linked, result: no ? { ...result, verdict: 'bad' as const, no } : result };
     // `facts` hlídá novou svíčku, i když se čte z refu.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [clock, closed, closedTrades, cursor, facts, history, ideaKey, linked, probe?.entry, probe?.stop, probe?.target, probe?.limit]);
+  }, [clock, closed, closedTrades, cursor, facts, history, ideaKey, linked, positions, records, probe?.entry, probe?.stop, probe?.target, probe?.limit]);
 
   const reply = useCallback((note: MentorNote, value: string) => {
     const text = value.trim(), time = live.current.run.runtimeState.replay.cursorTime;
