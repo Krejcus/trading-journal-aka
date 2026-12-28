@@ -342,7 +342,7 @@ function judgeEntry({ facts, bars, order, clock, lossAt, prep, record, watch = [
   };
 }
 
-export interface MentorEvent { key: string; tag: string; /** Směr vstupu, který z události plyne. Dokud ho mentor sám nebere, do rozhovoru ani do grafu nejde. */ idea?: MentorSide; text: string; /** Totéž jen jako fakta. Ukáže se, když je připojený mentor, který k tomu řekne svůj názor sám. */ fact?: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[] } }
+export interface MentorEvent { key: string; tag: string; /** Směr vstupu, který z události plyne. Dokud ho mentor sám nebere, do rozhovoru ani do grafu nejde. */ idea?: MentorSide; text: string; /** Totéž jen jako fakta. Ukáže se, když je připojený mentor, který k tomu řekne svůj názor sám. */ fact?: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[] }; /** Hotové hlídání: vstup, který nabízí, a co z něj zůstane, když ho nabídnout nejde. */ offers?: { side: MentorSide; entry: number; text: string; story: InkStory } }
 
 /** Co se od minulého čtení změnilo. Každá věc se hlásí jednou (`key`). */
 export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bars: readonly MentorBar[], clock: MentorClock): MentorEvent[] {

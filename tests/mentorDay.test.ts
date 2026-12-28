@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { dayData, hardNo, readDay, sameSpot } from '../services/mentorDay';
+import { dayData, hardNo, holdOffer, readDay, sameSpot } from '../services/mentorDay';
 import { inChat, type MentorStep } from '../services/mentorJournal';
 import { summable, type MeasuredEntry } from '../services/mentorLearning';
 import { agentData } from '../services/mentorAgentChat';
-import { mentorClock } from '../services/mentorTalk';
+import { mentorClock, type MentorEvent } from '../services/mentorTalk';
 import { mentorHistory, type MentorSource } from '../services/mentorTraining';
 import { readManage } from '../services/mentorVerdict';
 
@@ -86,5 +86,24 @@ describe('kdy mentor mluví', () => {
     expect(step({ kind: 'order', text: 'Zrušil jsi příkaz.' })).toBe(true);
     expect(step({ kind: 'market', tag: 'a', text: 'b', quiet: true })).toBe(false);
     expect(step({ kind: 'market', tag: 'a', text: 'b' })).toBe(true);
+  });
+});
+
+describe('hotové hlídání', () => {
+  const story = { time: at(11), marks: [] } as unknown as NonNullable<MentorEvent['story']>;
+  const event: MentorEvent = { key: 'h:done', tag: 'Máš tam svůj setup', time: at(11), pause: 'vyšel setup', text: 'Stalo se. Long limit na hraně 100.', order: { side: 'long', entry: 100, stop: 90 }, weigh: { pro: ['a'], con: [] }, offers: { side: 'long', entry: 100, text: 'Stalo se.', story } };
+  const clean = readDay({ closedTrades: [] }, at(11)), stopped = readDay({ closedTrades: [trade('a', at(9), 200, -1), trade('b', at(10), 300, -1)] }, at(11));
+  it('běžně nabídne vstup beze změny', () => expect(holdOffer(event, clean, false, context)).toEqual({ event, refused: false }));
+  it('po dvou plných stopech se ozve, ale vstup nenabídne', () => {
+    const held = holdOffer(event, stopped, false, context);
+    expect(held.refused).toBe(true);
+    expect(held.event).toMatchObject({ pause: 'vyšel setup', story, order: undefined, weigh: undefined });
+    expect(held.event.text).toMatch(/^Stalo se\. Dnes už máš dva plné stopy/);
+  });
+  it('v otevřené pozici vstup nenabídne a co s ní, nechá na mentorovi', () => {
+    const held = holdOffer(event, stopped, true, context);
+    expect(held.refused).toBe(false);
+    expect(held.event.order).toBeUndefined();
+    expect(held.event.text).toContain('Máš otevřenou pozici');
   });
 });

@@ -12,7 +12,7 @@ import {
   OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, mergeTalk, playedDays, prepFor, watchGroup,
   type MentorBias, type MentorLine, type MentorPrep, type MentorRecord, type MentorSource,
 } from '../services/mentorTraining';
-import { FULL_STOP, brakeText, hardNo, readDay } from '../services/mentorDay';
+import { FULL_STOP, brakeText, hardNo, readDay, holdOffer } from '../services/mentorDay';
 import { summable } from '../services/mentorLearning';
 import { readManage } from '../services/mentorVerdict';
 import { bandEvents, drawnPlans, planShape, type DrawnPlan, type PlanOffer } from '../services/mentorPlan';
@@ -466,10 +466,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const side = now.side!, gap = now.gap!, edge = side === 'long' ? gap.top : gap.bottom;
     const target = nextBand(next, side, edge, Math.max(next.pace, 2 * (gap.top - gap.bottom))), order = gapOrder(next, source, side, gap, target);
     const weigh = weighed(next, { side, entry: order?.entry ?? edge, stop: order?.stop, target: order?.target });
+    const happened = `${now.touch!.name} v ${time(now.touch!.time)}, ${now.shift!.type} v ${time(now.shift!.time)} a teď 1m FVG ${mentorPrice(gap.bottom)} až ${mentorPrice(gap.top)}.`;
     return [{
       key: `${hunt.id}:done`, tag: 'Máš tam svůj setup 🔔', time: next.time, pause: 'vyšel setup, který hlídáš', story: huntStory(now, next.time, target), order,
-      text: `${now.touch!.name} v ${time(now.touch!.time)}, ${now.shift!.type} v ${time(now.shift!.time)} a teď 1m FVG ${mentorPrice(gap.bottom)} až ${mentorPrice(gap.top)}. ${order ? `${side === 'long' ? 'Long' : 'Short'} limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name}` : ''}.` : 'Limit už by byl za cenou, tohle bych nehonil.'}`,
-      weigh,
+      text: `${happened} ${order ? `${side === 'long' ? 'Long' : 'Short'} limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name}` : ''}.` : 'Limit už by byl za cenou, tohle bych nehonil.'}`,
+      weigh, offers: { side, entry: order?.entry ?? edge, text: happened, story: huntStory(now, next.time) },
     }];
   }), [show, weighed]);
 
@@ -523,18 +524,20 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const bar = source.findLast(row => row.time <= next.time)!;
     // Nález z hlídání nese i to, co by o stejném zlomu řekl běžný hlídač.
     const hunted = huntEvents(before, next), found = hunted.some(event => event.order);
-    const events = [...marketEvents(before, next, source, time).filter(event => !found || !event.key.startsWith('trend:')), ...bandEvents(before, next, bar, watch.current, key => saved.find(step => step.id === `market:${key}` && step.time < next.time)?.time), ...hunted].filter(event => !seen.has(`market:${event.key}`));
+    const state = live.current.run.runtimeState, day = readDay(state, next.time), prepared = prepNow.current, opened = state.positions.length > 0;
+    const limits = { pace: next.pace, bias: prepared && !prepared.skipped ? prepared.bias : undefined, clock: time };
+    const offered = hunted.map(event => holdOffer(event, day, opened, limits)), refusedHunt = new Set(offered.filter(row => row.refused).map(row => row.event.key));
+    const events = [...marketEvents(before, next, source, time).filter(event => !found || !event.key.startsWith('trend:')), ...bandEvents(before, next, bar, watch.current, key => saved.find(step => step.id === `market:${key}` && step.time < next.time)?.time), ...offered.map(row => row.event)].filter(event => !seen.has(`market:${event.key}`));
     // S připojeným mentorem hlásí kód jen fakta, názor má on. Vstup se ukáže, až když by ho sám vzal.
     const plain = hasMac(owner) && live.current.history.rules.length > 0;
-    const state = live.current.run.runtimeState, day = readDay(state, next.time), prepared = prepNow.current;
-    const stopped = !!brakeText(day, time), opened = state.positions.length > 0;
+    const stopped = !!brakeText(day, time);
     // Mezikroky setupu ukazuje řádek nahoře v panelu. V rozhovoru stojí jen sebraný level, hotové hlídání a to, co mentor sám řekne.
     const quiet = (event: MentorEvent) => (event.idea ? plain || opened || stopped : plain && !event.pause && /^(back|shift|gap):/.test(event.key));
     add(events.map(event => ({ id: `market:${event.key}`, kind: 'market', time: event.time, at: Date.now(), tag: event.tag, text: plain ? event.fact ?? event.text : event.text, story: event.story, order: event.order, weigh: event.weigh, ...(quiet(event) ? { quiet: true } : {}) })));
     const heard = events.filter(event => !quiet(event)), loud = heard.findLast(event => event.pause);
     const telling = loud ?? events.findLast(event => event.idea);
     // Co by odmítl i kód, na to se modelu neptá: po dvou stopech, potřetí ze stejného místa nebo proti plánu.
-    const refusedIdea = telling?.idea && !opened && hardNo(day, { side: telling.idea, entry: telling.order?.entry ?? next.price }, { pace: next.pace, bias: prepared && !prepared.skipped ? prepared.bias : undefined, clock: time });
+    const refusedIdea = telling && (refusedHunt.has(telling.key) || (telling.idea && !opened && hardNo(day, { side: telling.idea, entry: telling.order?.entry ?? next.price }, limits)));
     // Sám se ptá, až když má podle čeho: bez potvrzených pravidel by jen opakoval, co už spočítal kód.
     if (telling && !refusedIdea && live.current.history.rules.length) void ask('market', `${telling.tag}. ${telling.text}`, undefined, undefined, `market:${telling.key}`);
     if (loud) {

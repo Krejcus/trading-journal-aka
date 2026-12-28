@@ -1,6 +1,6 @@
 import { newYorkSessionHour } from './sessionCalendar';
 import type { MentorSide } from './mentorFacts';
-import { mentorPrice, mentorR, type MentorClock } from './mentorTalk';
+import { mentorPrice, mentorR, type MentorClock, type MentorEvent } from './mentorTalk';
 import type { MentorBias, MentorPrep, MentorSource } from './mentorTraining';
 import { VERDICT_WORD, type Verdict } from './mentorVerdict';
 
@@ -60,6 +60,15 @@ export function hardNo(day: MentorDay, order: { side: MentorSide; entry: number 
   if (brake) return `${brake} Další vstup už bych nedal.`;
   if (bias && bias !== 'neutral' && bias !== order.side) return `V plánu máš ${bias}y a tohle je ${order.side}. Jestli se změnilo, co čekáš, napiš mi proč, jinak to nech být.`;
   return null;
+}
+
+/** Hlídání si Filip vyžádal, takže se ozve vždycky. Vstup k němu ale v otevřené pozici ani proti tvrdému ne nenabídne. */
+export function holdOffer(event: MentorEvent, day: MentorDay, opened: boolean, context: Parameters<typeof hardNo>[2]): { event: MentorEvent; refused: boolean } {
+  if (!event.offers) return { event, refused: false };
+  const no = opened ? null : hardNo(day, event.offers, context);
+  if (!opened && !no) return { event, refused: false };
+  const { text, story } = event.offers;
+  return { event: { ...event, text: `${text} ${no ?? 'Máš otevřenou pozici, takže nový vstup nenabízím, napřed vyřeš ji.'}`, story, order: undefined, weigh: undefined }, refused: !!no };
 }
 
 /** Lístek pro model. */
