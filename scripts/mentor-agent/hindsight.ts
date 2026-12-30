@@ -1,5 +1,5 @@
 // Zkouška „Projít zpětně“ a strategie podle vyšších rámců se skutečným agentem nad vymyšleným dnem. Do appky ani do účtu nesahá.
-// npx esbuild scripts/mentor-agent/hindsight.ts --bundle --platform=node --format=esm --outfile=hindsight.mjs, pak: node hindsight.mjs [--podklady | písmena situací, třeba DGI]
+// npx esbuild scripts/mentor-agent/hindsight.ts --bundle --platform=node --format=esm --define:import.meta.env={} --outfile=hindsight.mjs, pak: node hindsight.mjs [--podklady | písmena situací, třeba DGI]
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
