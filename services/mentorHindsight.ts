@@ -1,6 +1,7 @@
 import type { MentorBar, MentorFacts } from './mentorFacts';
 import type { MentorClock } from './mentorTalk';
-import type { HindsightPlace, MentorHindsight } from './mentorTraining';
+import { mentorPoints, mentorR } from './mentorTalk';
+import type { HindsightAfter, HindsightPlace, MentorHindsight, MentorRecord } from './mentorTraining';
 
 /**
  * „Projít zpětně“: po session Filip označí v grafu místo a řekne, jestli by ho vzal a proč.
@@ -40,9 +41,8 @@ export function pickPlace(drawings: readonly DrawingLike[], cursor: number, done
 }
 
 const AHEAD = 3_600;
-export interface Aftermath { /** U pozice se SL a TP. */ result?: 'TP' | 'SL' | 'nevyplnilo se' | 'neskončilo'; r?: number; /** Nejdál pro a proti do hodiny, v bodech. */ best: number; worst: number }
 /** Co se po místě stalo, jen z odkrytých svíček. Když jedna minuta sebere SL i TP, platí SL. */
-export function aftermath(place: HindsightPlace, bars: readonly MentorBar[], cursor: number): Aftermath | null {
+export function aftermath(place: HindsightPlace, bars: readonly MentorBar[], cursor: number): HindsightAfter | null {
   const { side, entry, stop, target, from } = place, sign = side === 'long' ? 1 : -1, seen = bars.filter(bar => bar.time >= from && bar.time <= cursor);
   const start = seen.findIndex(bar => bar.low <= entry && bar.high >= entry), hour = seen.filter(bar => bar.time < from + AHEAD);
   if (!hour.length) return null;
@@ -55,6 +55,24 @@ export function aftermath(place: HindsightPlace, bars: readonly MentorBar[], cur
     if (i > 0 && (side === 'long' ? bar.high >= target : bar.low <= target)) return { ...move, result: 'TP', r: Math.round(Math.abs(target - entry) / Math.abs(entry - stop) * 100) / 100 };
   }
   return { ...move, result: 'neskončilo' };
+}
+
+/** „TP, +2,0 R“, bez SL a TP pohyb do hodiny. */
+export const aftermathText = ({ result, r, best, worst }: HindsightAfter): string => [
+  result && (r === undefined ? result : `${result}, ${mentorR(r)}`), `do hodiny ${mentorPoints(best)} pro a ${mentorPoints(worst)} proti`,
+].filter(Boolean).join(', ');
+
+export interface PlaceRow { item: MentorHindsight; day: string; after: HindsightAfter | null; /** Svíčka místa je v načteném grafu. */ here: boolean }
+/** Přehled názorů, nejnovější první. Co vzniklo dál v trhu, než kde replay je, by prozradilo budoucnost. */
+export function placeRows(list: readonly MentorHindsight[], bars: readonly MentorBar[], cursor: number, day: (time: number) => string): { list: PlaceRow[]; later: number } {
+  const known = list.filter(item => item.time <= cursor), first = bars[0]?.time ?? Infinity, last = bars.at(-1)?.time ?? -Infinity;
+  return {
+    later: list.length - known.length,
+    list: known.sort((a, b) => b.place.from - a.place.from || b.at - a.at).map(item => {
+      const here = item.place.from >= first && item.place.from <= Math.min(last, cursor);
+      return { item, day: day(item.place.from), here, after: item.after ?? (here ? aftermath(item.place, bars, item.time) : null) };
+    }),
+  };
 }
 
 /** Situace před vstupem jednou větou, ať se k názoru dá vrátit i bez svíček. */
@@ -82,3 +100,7 @@ export const HINDSIGHT_TASK = [
 ].join(' ');
 /** K dřívějším názorům v běžném rozhovoru. */
 export const HINDSIGHT_NOTE = 'zpetne jsou místa, která Filip po session označil a už věděl, jak dopadla. Ber je jako to, co hledá, ne jako jeho obchody ani jako důkaz, že to funguje.';
+
+/** Nový backtest ještě žádné záznamy nemá. */
+export const hindsightsOf = (records: readonly MentorRecord[] | null | undefined): MentorHindsight[] =>
+  (records ?? []).filter((record): record is MentorHindsight => record.kind === 'hindsight');

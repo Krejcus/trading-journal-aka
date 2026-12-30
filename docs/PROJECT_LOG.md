@@ -82,6 +82,19 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-30 — Mentor: seznam „Vzal bych / nevzal bych“ a poznámky podle backtestu (Claude)
+
+- V Paměti je seznam označených míst s filtrem. Klepnutí ukáže místo v grafu.
+  Místa za kurzorem se skrývají. Seznam bere jen aktuální backtest.
+- **Obsidian: každý backtest má vlastní složku** (`<název>/Dny`, `Přehled`,
+  `Vysvětlení`, `Vzal bych a nevzal bych`). Klíčem je `run_id`; název složky je
+  první název backtestu, aby přejmenování nezaložilo druhou. `Pravidla` jsou
+  společná. Důvod: Filip jede stejné dny ve více backtestech.
+- Kořenové `Dny/<den>` a `Vysvětlení` jsou už jen rozcestníky. Nic se nemaže,
+  Filipův text pod čarou zůstává.
+- Shrnutí dne vzniká pro dvojici backtest a den. Staré společné platí dál, když
+  sedí jeho otisk, takže se nemusí psát znovu.
+
 ### 2026-12-30 — Mentor: strategie na backtest, „Projít zpětně“ a vyšší rámce (Claude)
 
 - **Strategie patří k backtestu** (`strategy` v `runtimeState.mentor`). Pravidla,

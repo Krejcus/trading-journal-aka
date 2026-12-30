@@ -37,15 +37,26 @@ describe('shrnutí dne', () => {
     const rows = diary(...talk(4), ...talk(4, 1)), job = nextDigest(rows, LATER)!;
     const done = [...rows, ...seqs([digestRow(readDigestReply(job, digestRequest(job).lines, reply)!, job, LATER)], 100)];
     expect(nextDigest(done, LATER)?.day).toBe('2026-01-06');
-    expect(nextDigest(rows, LATER, new Set([`${job.day}:${job.basis}`]))?.day).toBe('2026-01-06');
+    expect(nextDigest(rows, LATER, new Set([`${job.run}:${job.day}:${job.basis}`]))?.day).toBe('2026-01-06');
     const more = [...done, ...seqs(archiveRows({ id: 'r', name: 'Test', steps: [{ id: 'said:x', kind: 'said', time: T + 999, at: AT + 9, text: 'ještě něco' }], records: [], trades: [], positions: [] }), 200)];
     expect(nextDigest(more, LATER)?.day).toBe('2026-01-05');
+  });
+  it('stejný den ve dvou backtestech má dvě shrnutí a staré společné se použije, když sedí', () => {
+    const first = diary(...talk(4)), second = seqs(archiveRows({ id: 'r2', name: 'HTF', steps: talk(4).map(step => ({ ...step, id: `${step.id}b`, text: `htf ${step.text}` })), records: [], trades: [], positions: [] }), 50);
+    const job = nextDigest(first, LATER)!, digest = readDigestReply(job, digestRequest(job).lines, reply)!;
+    const old = seqs([{ ...digestRow(digest, job, LATER), id: `digest:${job.day}`, data: { ...digest, run: undefined } }], 100);
+    const next = nextDigest([...first, ...second, ...old], LATER)!;
+    expect(next.run).toBe('r2');
+    expect(digestRequest(next).message).not.toContain('Filip: zpráva');
+    const files = vaultFiles([...first, ...second, ...old]);
+    expect(files.get('Test/Dny/2026-01-05.md')).toContain('Řešili jste BE.');
+    expect(files.get('HTF/Dny/2026-01-05.md')).not.toContain('Řešili jste BE.');
   });
   it('v Obsidianu je nahoře a odkazuje na zprávy v přepisu', () => {
     const rows = diary(...talk(4)), job = nextDigest(rows, LATER)!;
     const done = [...rows, ...seqs([digestRow(readDigestReply(job, digestRequest(job).lines, reply)!, job, LATER)], 100)];
-    const day = vaultFiles(done).get('Dny/2026-01-05.md')!;
-    expect(day.indexOf('## Shrnutí')).toBeLessThan(day.indexOf('## Test'));
+    const day = vaultFiles(done).get('Test/Dny/2026-01-05.md')!;
+    expect(day.indexOf('## Shrnutí')).toBeLessThan(day.indexOf('## Průběh'));
     expect(day).toContain('- Řešili jste BE. [[#^said-00|10:00]] [[#^astra-01|10:01]]');
     expect(day).toMatch(/\* \^said-00\n/);
     expect(readDigests(done).size).toBe(1);

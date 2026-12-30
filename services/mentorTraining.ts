@@ -38,11 +38,12 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   /** Podle čeho Filip v tomhle backtestu obchoduje. `base` = platí i pravidla backtestů bez vlastní strategie. */
   | { kind: 'strategy'; name: string; text: string; base: boolean }
   /** Zpětný názor na místo v grafu, když už ví, jak to dopadlo. Do obchodů ani statistik nepatří. `text` = proč. `time` je konec odkrytého úseku, ne čas místa. */
-  | { kind: 'hindsight'; place: HindsightPlace; take: boolean; text: string; /** Co bylo na trhu, než se to stalo. */ market: string }
+  | { kind: 'hindsight'; place: HindsightPlace; take: boolean; text: string; /** Co bylo na trhu, než se to stalo. */ market: string; /** Jak to dopadlo, spočítané při uložení. Později už svíčky nemusí být po ruce. */ after?: HindsightAfter }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
 export interface HindsightPlace { tool: string; side: MentorSide; /** Svíčka, na které by vstoupil. */ from: number; entry: number; stop?: number; target?: number }
+export interface HindsightAfter { /** U pozice se SL a TP. */ result?: 'TP' | 'SL' | 'nevyplnilo se' | 'neskončilo'; r?: number; /** Nejdál pro a proti do hodiny, v bodech. */ best: number; worst: number }
 export type MentorHindsight = Extract<MentorRecord, { kind: 'hindsight' }>;
 export type MentorStrategy = Pick<Extract<MentorRecord, { kind: 'strategy' }>, 'name' | 'text' | 'base'>;
 export interface MentorLine { id: string; time: number; at: number; me: boolean; text: string }

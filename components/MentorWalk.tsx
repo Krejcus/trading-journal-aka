@@ -8,14 +8,14 @@ import { MAX_MESSAGE } from '../services/mentorChat';
 const SIDES: [MentorSide, string][] = [['long', 'Long'], ['short', 'Short']];
 
 /** Zpětný průchod: jedno místo z grafu, směr, důvod a verdikt. */
-export function MentorWalk({ mentor, busy }: { mentor: MentorApi; busy: boolean }) {
-  const { spot } = mentor, count = mentor.history.hindsights.length;
+export function MentorWalk({ mentor, busy, onList }: { mentor: MentorApi; busy: boolean; onList: () => void }) {
+  const { spot } = mentor, count = mentor.places.list.length;
   return (
     <div className="mentor-review mentor-walk" role="form" aria-label="Projít zpětně">
       <div className="mentor-row"><b>Procházíme zpětně</b><button type="button" className="ink-link" onClick={mentor.stopWalk}>Hotovo</button></div>
       {spot ? <Place key={spot.id} mentor={mentor} spot={spot} busy={busy} /> : <>
-        <p className="mentor-dim">Označ v grafu místo šipkou nebo boxem. Šipku začni na svíčce, kde bys vstoupil.{count > 0 && ` Uložených názorů: ${count}.`}</p>
-        <div className="note-quick"><button type="button" onClick={mentor.markSpot}>Vzít označenou kresbu</button></div>
+        <p className="mentor-dim">Označ v grafu místo šipkou nebo boxem. Šipku začni na svíčce, kde bys vstoupil.</p>
+        <div className="note-quick"><button type="button" onClick={mentor.markSpot}>Vzít označenou kresbu</button>{count > 0 && <button type="button" onClick={onList}>Uložená místa ({count})</button>}</div>
       </>}
     </div>
   );
@@ -32,6 +32,6 @@ function Place({ mentor, spot, busy }: { mentor: MentorApi; spot: MarkedPlace; b
     <p>{fixed && `${side === 'long' ? 'Long' : 'Short'} `}{mentor.clock(from)}, vstup {mentorPrice(entry)}{stop !== undefined && target !== undefined && <span className="mentor-dim"> SL {mentorPrice(stop)}, TP {mentorPrice(target)}</span>}</p>
     {!fixed && <div className="note-quick" role="group" aria-label="Směr">{SIDES.map(([value, label]) => <button key={value} type="button" className="ink-chip" aria-pressed={side === value} onClick={() => setSide(value)}>{label}</button>)}</div>}
     <textarea className="rule-text" value={why} maxLength={MAX_MESSAGE} rows={2} aria-label="Proč" placeholder="Proč bys to vzal nebo nevzal?" onChange={event => setWhy(event.target.value)} />
-    <div className="note-quick"><button type="button" disabled={busy || !side || !why.trim()} onClick={() => judge(true)}>Vzal bych</button><button type="button" disabled={busy || !side || !why.trim()} onClick={() => judge(false)}>Nevzal bych</button></div>
+    <div className="note-quick"><button type="button" disabled={busy || !side || !why.trim()} aria-pressed={old && old.take} onClick={() => judge(true)}>Vzal bych</button><button type="button" disabled={busy || !side || !why.trim()} aria-pressed={old && !old.take} onClick={() => judge(false)}>Nevzal bych</button></div>
   </>;
 }

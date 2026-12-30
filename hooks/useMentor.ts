@@ -14,7 +14,7 @@ import {
 } from '../services/mentorTraining';
 import { FULL_STOP, brakeText, hardNo, readDay, holdOffer } from '../services/mentorDay';
 import { HTF_DAYS, htfData, htfEdge, readHtf, type MentorHtf } from '../services/mentorHtf';
-import { aftermath, hindsightData, markedPlace, marketThen, pickPlace, placeText, type MarkedPlace } from '../services/mentorHindsight';
+import { aftermath, hindsightData, hindsightsOf, markedPlace, marketThen, pickPlace, placeRows, placeText, type MarkedPlace } from '../services/mentorHindsight';
 import { loadMarketCandles, resolveMarketSymbol } from '../services/marketData';
 import { summable } from '../services/mentorLearning';
 import { readManage } from '../services/mentorVerdict';
@@ -808,7 +808,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const at = head.current.cursor, { bars: source, clock: time } = live.current;
     if (at === null) return;
     const then = readMentorFacts(source, found.place.from - 60, watch.current), text = why.trim().slice(0, MAX_MESSAGE);
-    const record: MentorHindsight = { id: `hindsight:${found.id}`, kind: 'hindsight', time: at, at: Date.now(), place: found.place, take, text, market: then ? marketThen(then) : '' };
+    const record: MentorHindsight = { id: `hindsight:${found.id}`, kind: 'hindsight', time: at, at: Date.now(), place: found.place, take, text, market: then ? marketThen(then) : '', after: aftermath(found.place, source, at) ?? undefined };
     onRecord(record); judged.current = record; setSpot(null);
     const said = `${placeText(found.place, time, mentorPrice)}: ${take ? 'vzal bych' : 'nevzal bych'}. ${text}`;
     add([{ id: `said:${record.at}`, kind: 'said', time: at, at: record.at, text: said }]);
@@ -821,6 +821,17 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     if (walked.current !== cursor && (playing || Math.abs((cursor ?? 0) - (walked.current ?? 0)) > 5 * 60)) stopWalk();
   }, [cursor, playing, stopWalk, walking]);
   useEffect(() => stopWalk, [enabled, run.id, stopWalk]);
+  const dayFormat = useMemo(() => new Intl.DateTimeFormat('cs-CZ', { timeZone: run.config.timezone || 'Europe/Prague', day: 'numeric', month: 'numeric' }), [run.config.timezone]);
+  const placesAt = cursor === null ? null : Math.ceil(cursor / 60) * 60;
+  // Jen z tohohle backtestu. Stejný den může Filip jet i v jiném a míchat se nesmí.
+  const hindsights = useMemo(() => hindsightsOf(records), [records]);
+  const places = useMemo(() => placeRows(hindsights, hindsights.length ? bars : [], placesAt ?? -Infinity, time => dayFormat.format(time * 1000)), [bars.length, dayFormat, hindsights, placesAt]);
+  const showPlace = useCallback((item: MentorHindsight) => {
+    const { from, side } = item.place, bar = live.current.bars.findLast(row => row.time <= from), at = head.current.cursor;
+    if (!bar || at === null || from > at) return;
+    setCard(null);
+    show({ from: from - 20 * 60, to: Math.min(at, from + 40 * 60), marks: [{ id: item.id, kind: 'candle', from: bar.time, to: bar.time, top: bar.high, bottom: bar.low, label: `${item.take ? '✓ Vzal bych' : '✕ Nevzal bych'} ${side}` }] }, at);
+  }, [show]);
   const setStrategy = useCallback((next: MentorStrategy | null) => onRecord({ id: 'strategy', kind: 'strategy', time: head.current.cursor ?? 0, at: Date.now(), name: next?.name.trim() ?? '', text: next?.text.trim() ?? '', base: next?.base ?? true }), [onRecord]);
 
   const looking = useRef(() => {});
@@ -975,7 +986,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
 
   return useMemo(() => ({
     seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, archiveError, vault, cursor, steps: visible, answers, saveError, clock,
-    strategy, strategies, setStrategy, walking, spot, setSpot, startWalk, stopWalk, markSpot, judgeSpot, htfAt,
+    strategy, strategies, setStrategy, walking, spot, setSpot, startWalk, stopWalk, markSpot, judgeSpot, htfAt, places, showPlace,
     planning: start, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, verdictOf, refused, say, forget, hide,
     tour, tourFocus, setTourFocus, playTour: (id: string, value: MentorTour) => playTour(id, value, false),
@@ -994,5 +1005,5 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [strategy, strategies, setStrategy, walking, spot, startWalk, stopWalk, markSpot, judgeSpot, htfAt, tour, tourFocus, playTour, checked, hunts, ideaKey, stopHunt, readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, vault, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, verdictOf, refused, say, forget, hide, openNote, show]);
+  }), [places, showPlace, strategy, strategies, setStrategy, walking, spot, startWalk, stopWalk, markSpot, judgeSpot, htfAt, tour, tourFocus, playTour, checked, hunts, ideaKey, stopHunt, readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, vault, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, verdictOf, refused, say, forget, hide, openNote, show]);
 }

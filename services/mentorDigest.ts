@@ -1,6 +1,6 @@
 import { hash, type ArchiveRow, type ArchivedRow } from './mentorArchive';
 import { UNDONE } from './mentorMemory';
-import { DIARY_LABEL, clockOf, diaryDays, type DiaryItem } from './mentorDiary';
+import { DIARY_LABEL, aliveMemories, clockOf, diaryDays, type DiaryItem } from './mentorDiary';
 
 /**
  * Shrnutí jednoho dne replaye. Píše ho mentor, ale každý bod musí ukázat na zprávy, ze kterých vychází,
@@ -9,8 +9,8 @@ import { DIARY_LABEL, clockOf, diaryDays, type DiaryItem } from './mentorDiary';
 export const DIGEST_PARTS = [['topic', 'Co jste řešili'], ['lesson', 'Co sis odnesl'], ['open', 'Co zůstalo otevřené']] as const;
 type Part = (typeof DIGEST_PARTS)[number][0];
 export interface DigestPoint { part: Part; text: string; from: string[] }
-export interface Digest { day: string; /** Otisk toho, z čeho shrnutí vzniklo. */ basis: string; points: DigestPoint[] }
-export interface DigestJob { day: string; basis: string; items: DiaryItem[] }
+export interface Digest { /** Backtest. Starší shrnutí ho nemají, ta byla za den dohromady. */ run?: string; day: string; /** Otisk toho, z čeho shrnutí vzniklo. */ basis: string; points: DigestPoint[] }
+export interface DigestJob { run: string; day: string; basis: string; items: DiaryItem[] }
 
 /** Dokud se mluví, nemá smysl shrnovat. */
 export const QUIET_MS = 10 * 60_000;
@@ -21,20 +21,29 @@ const MAX_MESSAGE = 180_000;
 /** Celý text schválně ne, změna formulace v appce by přepsala všechna shrnutí. Zrušení obchodu ale ano. */
 const basisOf = (items: readonly DiaryItem[]) => hash(items.map(item => `${item.id}:${item.r ?? ''}${item.text.endsWith(UNDONE) ? ':x' : ''}`).sort().join('|'));
 
-/** Poslední shrnutí každého dne. */
+const keyOf = (run: string | undefined, day: string) => `${run ?? ''}:${day}`;
+/** Shrnutí dne v backtestu. Staré společné platí, jen když vzniklo z přesně stejných zpráv. */
+export const digestOf = (digests: ReadonlyMap<string, Digest>, run: string, day: string, items: readonly DiaryItem[]): Digest | undefined => {
+  const old = digests.get(keyOf(undefined, day));
+  return digests.get(keyOf(run, day)) ?? (old?.basis === basisOf(items) ? old : undefined);
+};
+/** Poslední shrnutí každého dne v každém backtestu. */
 export function readDigests(rows: readonly ArchivedRow[]): Map<string, Digest> {
   const found = new Map<string, Digest>();
-  for (const row of [...rows].sort((a, b) => a.seq - b.seq)) if (row.kind === 'digest' && row.data) found.set((row.data as Digest).day, row.data as Digest);
+  for (const row of [...rows].sort((a, b) => a.seq - b.seq)) if (row.kind === 'digest' && row.data) { const digest = row.data as Digest; found.set(keyOf(digest.run, digest.day), digest); }
   return found;
 }
 /** Nejstarší den, kterému shrnutí chybí nebo od něj přibyl rozhovor. */
 export function nextDigest(rows: readonly ArchivedRow[], now: number, skip: ReadonlySet<string> = new Set()): DigestJob | null {
   const digests = readDigests(rows);
-  for (const [day, items] of [...diaryDays(rows)].sort(([a], [b]) => (a < b ? -1 : 1))) {
+  const runs = [...new Set(rows.filter(row => row.kind !== 'digest').map(row => row.run_id))];
+  const alive = aliveMemories(rows);
+  const all = runs.flatMap(run => [...diaryDays(rows.filter(row => row.run_id === run), alive)].map(([day, items]) => ({ run, day, items })));
+  for (const { run, day, items } of all.sort((a, b) => a.day.localeCompare(b.day))) {
     const talk = items.filter(item => item.kind === 'said' || item.kind === 'mentor');
     if (talk.length < MIN_TALK || !talk.some(item => item.kind === 'said') || now - Math.max(...items.map(item => item.at)) < QUIET_MS) continue;
     const basis = basisOf(items);
-    if (digests.get(day)?.basis !== basis && !skip.has(`${day}:${basis}`)) return { day, basis, items };
+    if (digestOf(digests, run, day, items)?.basis !== basis && !skip.has(`${run}:${day}:${basis}`)) return { run, day, basis, items };
   }
   return null;
 }
@@ -69,10 +78,10 @@ export function readDigestReply(job: DigestJob, lines: readonly DiaryItem[], rep
     const ids = [...new Set(from.flatMap(n => (Number.isInteger(n) && lines[(n as number) - 1] ? [lines[(n as number) - 1].id] : [])))].slice(0, MAX_FROM);
     return ids.length ? [{ part: part as Part, text: text.replace(/\s+/g, ' ').trim().slice(0, MAX_TEXT), from: ids }] : [];
   }).slice(0, MAX_POINTS);
-  return points.length ? { day: job.day, basis: job.basis, points } : null;
+  return points.length ? { run: job.run, day: job.day, basis: job.basis, points } : null;
 }
 /** Nová verze je nový řádek, stará v archivu zůstává. */
 export const digestRow = (digest: Digest, job: DigestJob, now: number): ArchiveRow => ({
-  run_id: 'digest', run_name: '', id: `digest:${digest.day}`, rev: `${digest.basis}-${hash(JSON.stringify(digest.points))}`, kind: 'digest',
+  run_id: 'digest', run_name: '', id: `digest:${job.run}:${digest.day}`, rev: `${digest.basis}-${hash(JSON.stringify(digest.points))}`, kind: 'digest',
   market_at: new Date(job.items.at(-1)!.time * 1000).toISOString(), recorded_at: new Date(now).toISOString(), body: digest.points.map(point => point.text).join('\n'), data: digest,
 });
