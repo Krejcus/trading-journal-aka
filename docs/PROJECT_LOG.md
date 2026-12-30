@@ -82,6 +82,10 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-30 — Claude · Widgety po návratu na dashboard létaly sem a tam
+- `ResponsiveGridLayout` drží kopii rozložení vedle té vnitřní. Když se dashboard vrátil ze skrytí (`React.Activity`) a zároveň se změnilo rozložení, kopie si je donekonečna přehazovaly, dokud člověk widget nechytil.
+- Dashboard teď používá přímo `GridLayout`, šířkový režim i sloupce si počítá sám. `ResponsiveGridLayout` nevracet.
+
 ### 2026-12-30 — Mentor: seznam „Vzal bych / nevzal bych“ a poznámky podle backtestu (Claude)
 
 - V Paměti je seznam označených míst s filtrem. Klepnutí ukáže místo v grafu.
