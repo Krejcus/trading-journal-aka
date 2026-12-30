@@ -20,7 +20,8 @@ import { sketchLabel } from './replaySketches';
  * Ukládá se do tohoto prohlížeče, zvlášť pro uživatele a session, a odsud do archivu v účtu (`mentorArchive`).
  */
 export type MentorStep = { id: string; time: number; at: number; /** Co bylo na trhu, když zpráva vznikla. */ scene?: MentorScene } & (
-  | { kind: 'market'; tag: string; text: string; story?: MentorEvent['story']; order?: OrderOffer; weigh?: MentorEvent['weigh'] }
+  /** `quiet` = mentor to ví, ale do rozhovoru to nepatří. */
+  | { kind: 'market'; quiet?: boolean; tag: string; text: string; story?: MentorEvent['story']; order?: OrderOffer; weigh?: MentorEvent['weigh'] }
   /** Začátek hlídání na větu. Stav karty se počítá ze svíček. */
   | { kind: 'hunt'; hunt: MentorHunt }
   /** Viditelná analýza: věty kroků i to, co se k nim kreslí. */
@@ -62,6 +63,9 @@ const ORDER_TEXT: Partial<Record<BacktestOrderEvent['kind'], string>> = {
   'stop-cleared': 'Zrušil jsi SL', 'position-stop-cleared': 'Zrušil jsi SL', 'target-cleared': 'Zrušil jsi TP', 'position-target-cleared': 'Zrušil jsi TP',
   cancelled: 'Zrušil jsi příkaz',
 };
+
+/** Co patří do rozhovoru. Tahání kreseb, vstupu, SL a TP mentor ví, ale řádek kvůli tomu nepřibude. */
+export const inChat = (step: MentorStep): boolean => step.kind !== 'drawing' && !(step.kind === 'market' && step.quiet) && !(step.kind === 'order' && step.text.startsWith('Posunul'));
 
 /** Úpravy příkazů z journalu enginu. Vstup má vlastní kartu, tady jsou jen změny. */
 export const orderSteps = (events: readonly BacktestOrderEvent[] | undefined): MentorStep[] => (events ?? []).flatMap(event => {

@@ -45,12 +45,13 @@ describe('verdikt ke vstupu', () => {
     expect(reply).toMatchObject({ say: 'Neberu. TP nestojí na levelu.', verdict: 'skip' });
   });
   it('oba modely dostanou stejné zadání a vejde se do přenosu', () => {
-    expect(AGENT_SYSTEM).toContain('Ke vstupu, který Filip zadal, a k události trhu začni odpověď jedním slovem');
+    expect(AGENT_SYSTEM).toContain('Ke vstupu, který Filip zadal, začni odpověď jedním slovem');
     expect(chatQuestion('entry', 'x'.repeat(5_000)).length).toBeLessThanOrEqual(3_000);
   });
   it('s připojeným mentorem box neříká vlastní názor', () => {
-    const result = { verdict: 'good' as const, advice: 'Sedí to na tvůj model, za mě v pořádku.', con: ['15m struktura jde proti'], alike: { n: 0, won: 0, r: 0, what: '', examples: [] } };
+    const result = { verdict: 'good' as const, advice: 'Sedí to na tvůj model, za mě v pořádku.', con: ['15m struktura jde proti'] };
     expect(checkLine({ result, linked: true })).toBe('Sedí na tvůj model. Proti: 15m struktura jde proti.');
+    expect(checkLine({ result: { ...result, no: 'Třetí long ze stejného místa.' }, linked: true })).toBe('Tohle bych nebral. Třetí long ze stejného místa.');
     expect(checkLine({ result })).toBe('Dobrý obchod. Sedí to na tvůj model, za mě v pořádku.');
   });
 });

@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { AnimatePresence, motion } from 'framer-motion';
 import { X } from 'lucide-react';
 import type { MentorApi } from '../hooks/useMentor';
-import type { MentorStep } from '../services/mentorJournal';
+import { inChat, type MentorStep } from '../services/mentorJournal';
 import { setChatEdge, readCallSpot, setMentorCall, useCallSpot, type CallSpot, useMentorDrawing } from '../services/mentorLook';
 import { RECALL_OTHER } from '../services/mentorTalk';
 import { poseOf, type MentorPose } from '../services/mentorPose';
@@ -44,7 +44,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt, sheet = false, 
 
   // Nepřečtené: co přibylo, zatímco byl rozhovor zavřený.
   const readTo = useRef(Date.now()), born = useRef(Date.now());
-  const calls = mentor.steps.filter(step => step.at > readTo.current && callText(step) !== null && !(step.kind === 'note' && mentor.verdictOf(step.note)));
+  const calls = mentor.steps.filter(step => step.at > readTo.current && inChat(step) && callText(step) !== null && !(step.kind === 'note' && mentor.verdictOf(step.note)));
   if (open) readTo.current = Date.now();
   const unread = open ? 0 : calls.length;
   const newest = open ? undefined : calls.reduce<MentorStep | undefined>((best, step) => (!best || step.at >= best.at ? step : best), undefined);

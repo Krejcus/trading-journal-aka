@@ -342,50 +342,7 @@ function judgeEntry({ facts, bars, order, clock, lossAt, prep, record, watch = [
   };
 }
 
-/** Průběh scénáře v jednotkách tempa, `+` = ve směru obchodu: open, close, knot ve směru, knot proti. */
-const scenarioPath = (start: number, level: string, side: MentorSide): [number, number, number, number, string?, boolean?][] => {
-  const over = side === 'long' ? 'nad' : 'pod';
-  return [
-    [start, start * 0.5 + 2, 1.4, 1], [start * 0.5 + 2, 4, 0.8, 1.3],
-    // Odraz před levelem nechá swing na 9,5. Jeho průraz je později změna struktury.
-    [4, 8, 1.5, 1], [8, 3, 0.9, 1.4], [3, -1.5, 1.1, 1.6],
-    [-1.5, -6.5, 1.2, 4.6, `1 sebrat ${level}`, true], [-6.5, -3.4, 1.6, 2.4], [-3.4, 3.2, 1.3, 0.9, `2 close zpět ${over}`, true], [3.2, 1.8, 1.8, 2],
-    // Velká svíčka prorazí swing a nechá mezi sousedními svíčkami FVG 5 až 12.
-    [1.8, 14.2, 1.2, 0.7], [14.2, 17.4, 2.1, 2.2], [17.4, 14.6, 1.7, 1.4], [14.6, 11, 0.9, 1.6, '4 zpět do FVG', true],
-    [11, 13.2, 1.1, 2.6], [13.2, 21, 1.4, 0.7, `teprve teď ${sideName(side)}`],
-  ];
-};
-
-/** Level je blízko: mentor nakreslí, co musí cena udělat, aby byl vstup validní. Kreslí se až za kurzor `now`. */
-export function scenarioNote(facts: MentorFacts, answers: readonly MentorAnswer[], now = facts.time): MentorNote | null {
-  if (!facts.next) return null;
-  const { level, side, distance } = facts.next;
-  const long = side === 'long', dir = long ? 1 : -1, zero = level.price;
-  // Velikost svíček podle tempa trhu, ať scénář není miniatura ani přes půl grafu.
-  const k = Math.max(0.5, facts.pace / 8), at = (units: number) => zero + dir * units * k;
-  const ghosts = scenarioPath(distance / k, level.name, side).map(([o, c, ahead, against, label, tail], i): GhostBar => {
-    const open = at(o), close = at(c);
-    return {
-      slot: i + 1, open, close, label, below: label ? (long ? !!tail : !tail) : undefined,
-      high: Math.max(open, close) + (long ? ahead : against) * k, low: Math.min(open, close) - (long ? against : ahead) * k,
-    };
-  });
-  return withRecall({
-    id: `scenario:${level.key}:${facts.windowStart}`, time: now, price: zero, side, topic: 'scenario',
-    title: `${upper(level.name)} je blízko`,
-    lead: `Zbývá ${mentorPoints(distance)}. Nakreslil jsem, co bych potřeboval vidět, než vstoupíš do ${long ? 'longu' : 'shortu'}. Není to předpověď.`,
-    question: 'Čekáš na totéž, nebo bys vstoupil jinak?', quick: ['Přesně na tohle čekám', 'Vstoupím už po close zpět'], asks: true,
-    from: now - 16 * 60, to: now + 20 * 60,
-    marks: [
-      { id: 'level', kind: 'line', from: now - 14 * 60, to: now + 18 * 60, top: zero, bottom: zero, label: level.name },
-      { id: 'ghost', kind: 'ghost', from: now, to: now + 17 * 60, top: Math.max(...ghosts.map(g => g.high)), bottom: Math.min(...ghosts.map(g => g.low)), ghosts, up: long,
-        ghostBreak: { from: 3, to: 10, price: at(9.5), label: '3 CHoCH' },
-        ghostGap: { slot: 9, top: Math.max(at(5), at(12)), bottom: Math.min(at(5), at(12)) } },
-    ],
-  }, answers);
-}
-
-export interface MentorEvent { key: string; tag: string; text: string; /** Totéž jen jako fakta. Ukáže se, když je připojený mentor, který k tomu řekne svůj názor sám. */ fact?: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[]; alike?: string } }
+export interface MentorEvent { key: string; tag: string; /** Směr vstupu, který z události plyne. Dokud ho mentor sám nebere, do rozhovoru ani do grafu nejde. */ idea?: MentorSide; text: string; /** Totéž jen jako fakta. Ukáže se, když je připojený mentor, který k tomu řekne svůj názor sám. */ fact?: string; time: number; pause?: string; story?: InkStory; /** Příkaz, který jde k téhle chvíli připravit. */ order?: OrderOffer; /** Co mluví pro a co proti. */ weigh?: { pro: string[]; con: string[] }; /** Hotové hlídání: vstup, který nabízí, a co z něj zůstane, když ho nabídnout nejde. */ offers?: { side: MentorSide; entry: number; text: string; story: InkStory } }
 
 /** Co se od minulého čtení změnilo. Každá věc se hlásí jednou (`key`). */
 export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bars: readonly MentorBar[], clock: MentorClock): MentorEvent[] {
@@ -400,7 +357,7 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
   for (const setup of facts.setups) {
     const key = mentorSetupKey(setup), old = before?.setups.find(s => mentorSetupKey(s) === key);
     const side = sideName(setup.side), story = () => setupStory(setup, bars, facts.time);
-    const say = (step: string, tag: string, text: string, pause?: string, fact?: string) => events.push({ key: `${step}:${key}`, tag, text, ...(fact ? { fact } : {}), time: facts.time, pause, story: story() });
+    const say = (step: string, tag: string, text: string, pause?: string, fact?: string) => events.push({ key: `${step}:${key}`, tag, text, ...(fact ? { fact } : {}), time: facts.time, pause, story: story(), ...(step === 'done' ? { idea: setup.side } : {}) });
     if (setup.broken) {
       if (old && !old.broken) say('broken', 'Průraz', `Cena drží ${setup.side === 'long' ? 'pod' : 'nad'} ${setup.level.name} už 10 minut. Beru to jako průraz, obrat tam nečekám.`, undefined, `Cena drží ${setup.side === 'long' ? 'pod' : 'nad'} ${setup.level.name} už 10 minut.`);
       continue;
@@ -424,7 +381,7 @@ export function marketEvents(before: MentorFacts | null, facts: MentorFacts, bar
   if (trend?.gap && !trend.touch && facts.window && trendReady(trend) && (!trendReady(before?.trend) || before.trend.breaks.at(-1)!.time !== trend.breaks.at(-1)!.time || !before.trend.gap)) {
     const long = trend.side === 'long', edge = long ? trend.gap.top : trend.gap.bottom, target = nextBand(facts, trend.side, edge, Math.max(facts.pace, 2 * (trend.gap.top - trend.gap.bottom)));
     events.push({
-      key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po ${trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}`, time: facts.time, story: trendStory(trend, facts.time, trend.gap, target), order: gapOrder(facts, bars, trend.side, trend.gap, target),
+      key: `trend:${trend.side}:${trend.breaks.at(-1)!.time}`, tag: `${long ? 'Long' : 'Short'} po ${trend.breaks.length < TREND_BREAKS ? 'odrazu' : 'trendu'}`, time: facts.time, idea: trend.side, story: trendStory(trend, facts.time, trend.gap, target), order: gapOrder(facts, bars, trend.side, trend.gap, target),
       fact: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom struktury'} ${breakWord(trend.side)} (${breakList(trend, clock)}) a 1m FVG ${mentorPrice(trend.gap.bottom)} až ${mentorPrice(trend.gap.top)}.`,
       text: `${trend.breaks.length > 1 ? `${trend.breaks.length}× zlom` : 'Zlom struktury'} ${breakWord(trend.side)} (${breakList(trend, clock)}) a čerstvá 1m FVG. Limit na hraně ${mentorPrice(edge)}${target ? `, cíl ${target.name} ${mentorPrice(target.price)}` : ''}.${trend.bounce ? ` Odraz: ${trend.bounce.band} v ${clock(trend.bounce.time)}.` : ''}`,
     });

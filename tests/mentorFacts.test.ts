@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { entryGap, swingBehind, mentorDone, readMentorFacts, type MentorBar, type MentorFacts } from '../services/mentorFacts';
-import { entryNote, marketEvents, mentorClock, scenarioNote, type MentorAnswer } from '../services/mentorTalk';
+import { entryNote, marketEvents, mentorClock, type MentorAnswer } from '../services/mentorTalk';
 import { generateDay } from '../mockups/replay-glass/data';
 
 // Vzorový den náhledu má „pražské“ časy zapsané jako UTC; listopad = UTC+1.
@@ -255,10 +255,5 @@ describe('události trhu', () => {
     }
     expect(keys.filter(k => k === 'open')).toHaveLength(1);
     expect(keys.filter(k => k === 'done!').length).toBeGreaterThan(0);
-  });
-  it('scénář se kreslí až za poslední svíčku', () => {
-    const now = facts(prague(9));
-    const scenario = scenarioNote(now, [])!;
-    expect(scenario.marks.find(m => m.kind === 'ghost')!.ghosts!.every(g => g.slot > 0)).toBe(true);
   });
 });

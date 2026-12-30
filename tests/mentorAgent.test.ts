@@ -240,11 +240,11 @@ describe('rozhovor s agentem', () => {
     expect(AGENT_SYSTEM.length).toBeLessThan(24_000);
     expect(AGENT_SYSTEM).not.toContain('Do odpovědi přidej klíč');
   });
-  it('data končí na kurzoru a neprozradí nejbližší dny', () => {
+  it('data končí na kurzoru a neprozradí nic po něm', () => {
     const measure = {} as never, entries = [cut - 60, cut + 3_600, cut + 5 * 86_400].map((time, i) => ({ id: `${i}`, time, measure, r: 1 }));
     const sent = agentData('MNQ', 'Europe/Prague', facts.time, bars, entries);
     expect(sent.bars.at(-1)![0]).toBe(facts.time);
-    expect(sent.entries.map(e => e.id)).toEqual(['0', '2']);
+    expect(sent.entries.map(e => e.id)).toEqual(['0']);
   });
   it('data se vejdou do zásilky i s dlouhou historií, přednost má to nejnovější', () => {
     const long = Array.from({ length: 20_000 }, (_, i) => ({ ...bars[0], time: cut - (19_999 - i) * 60, open: 24_971.25, high: 24_974.75, low: 24_970.25, close: 24_973.75, volume: 1_234 }));

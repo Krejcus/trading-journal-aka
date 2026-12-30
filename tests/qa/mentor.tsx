@@ -42,12 +42,17 @@ const past = Array.from({ length: query.has('trained') ? 16 : 0 }, (_, i) => {
     { id: `l${i}`, kind: 'level', time, at: i + 1, watch: 'asia-low', level: 'Asie low', side: 'long', tags, steps: i % 3 ? 5 : 0 },
   ] as MentorRecord[] };
 });
+/** `?stops=2`: dnešní longy, které skončily stopem kousek od teď. */
+const stopped = Array.from({ length: Number(query.get('stops') ?? 0) }, (_, i) => {
+  const time = cursor - (50 - i * 25) * 60, entry = day.findLast(bar => bar.time <= cursor)!.close + 4 - i * 6;
+  return { id: `s${i}`, positionId: `s${i}`, instrument: 'MNQ', direction: 'Long', quantity: 1, entryPrice: entry, exitPrice: entry - 12, initialStopLoss: entry - 12, initialTakeProfit: entry + 30, entryTime: time, exitTime: time + 300, commission: 0, pnl: -24, riskAmount: 24 } as unknown as BacktestRun['runtimeState']['closedTrades'][number];
+});
 const makeRun = (): BacktestRun => ({
   id, accountId: 'qa', name: 'Vzorový den', status: 'paused', initialCapital: 50_000, baseCurrency: 'USD',
   startAt: Date.UTC(2025, 10, 11, 23) , endAt: Date.UTC(2025, 10, 12, 21), executionSymbol: 'MNQ', replayInterval: '1m', cursorAt: cursor * 1000,
   config: { ...DEFAULT_BACKTEST_CONFIG, instruments: ['MNQ'] },
   workspaceState: { layoutId: '1', layout: { version: 1, id, name: 'Mentor', panels: {}, tree } },
-  runtimeState: { ...createBacktestRuntime(50_000), ...(past.length ? { mentor: past.flatMap(day => day.records), closedTrades: past.map(day => day.trade) } : {}), maxRevealedTime: cursor, replay: { phase: 'active', cursorTime: cursor, startTime: cursor, playing: false, speed: 5, stepMinutes: 1 } },
+  runtimeState: { ...createBacktestRuntime(50_000), closedTrades: stopped, ...(query.has('rules') ? { mentor: [{ id: 'rule:qa', kind: 'rule', time: cursor - 86_400, at: 1, text: 'Vstupuju až po zlomu struktury s 1m FVG.' }] as MentorRecord[] } : {}), ...(past.length ? { mentor: past.flatMap(day => day.records), closedTrades: [...past.map(day => day.trade), ...stopped] } : {}), maxRevealedTime: cursor, replay: { phase: 'active', cursorTime: cursor, startTime: cursor, playing: false, speed: 5, stepMinutes: 1 } },
   revision: 0, schemaVersion: 1, createdAt: Date.now(), updatedAt: Date.now(), lastOpenedAt: Date.now(),
 });
 /** `?talk=1`: rozhovor už běží, ať jde posoudit vzhled chatu. Vymyšlený, stejně jako celý den. */
