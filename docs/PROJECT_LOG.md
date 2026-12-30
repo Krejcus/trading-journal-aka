@@ -91,7 +91,8 @@ ne úkoly.
   minutě z reálného času. Mimo obchod rozhoduje nejbližší do 15 minut.
   Zrušený příkaz si svoje zprávy nechá a k dalšímu obchodu nejdou.
 - Ručně psaný text se nikdy nepřepisuje. Když Filip připsaný blok upraví nebo
-  smaže, appka ho nevrací (záznam `noted` v session drží, co už zapsala).
+  smaže, appka ho nevrací (záznam `noted` drží otisk toho, co zapsala). Nedotčený
+  blok se přepočítá, když zprávu převezme nový bližší obchod.
 - Zapisuje se jen při otevřeném backtestu a po zavření obchodu, funguje
   i zpětně. Otevřené hodnocení obchodu zápis odloží, jinak by se uložení srazila.
 

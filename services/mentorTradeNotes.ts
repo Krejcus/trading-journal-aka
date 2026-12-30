@@ -1,6 +1,7 @@
 import type { BacktestRuntimeState } from './backtestTypes';
 import { isDefaultBacktestTradeNote } from './backtestSessionNotes';
 import { hash } from './mentorArchive';
+import { MAX_TALK } from './mentorTraining';
 
 /**
  * Zprávy z chatu, které patří k obchodu. Nic se neukládá podruhé: přiřazení se vždy spočítá z rozhovoru
@@ -35,7 +36,7 @@ function slotsOf(state: BacktestRuntimeState): Slot[] {
 /** Čas replaye rozhoduje první. Když replay stál, rozhodne, co Filip udělal dřív. */
 const before = (time: number, at: number, edge: number, edgeAt?: number) => time < edge || (time === edge && edgeAt !== undefined && at < edgeAt);
 
-/** Id uzavřené pozice → blok do poznámky. `clock` píše čas replaye. */
+/** Id uzavřené pozice → blok do poznámky, prázdný text = žádná zpráva. `clock` píše čas replaye. */
 export function tradeChat(state: BacktestRuntimeState, clock: (time: number) => string): Map<string, string> {
   const records = state.mentor ?? [], rewinds = records.filter(record => record.kind === 'rewind');
   const judged = new Set(records.flatMap(record => (record.kind === 'hindsight' ? [record.at] : [])));
@@ -57,22 +58,29 @@ export function tradeChat(state: BacktestRuntimeState, clock: (time: number) => 
     }
     if (slot?.positionId) found.set(slot.positionId, [...(found.get(slot.positionId) ?? []), `${clock(time)} ${when}: ${said}`]);
   }
-  const closed = new Set(slots.filter(slot => slot.to !== Infinity).map(slot => slot.positionId));
-  return new Map([...found].filter(([id]) => closed.has(id)).map(([id, lines]) => [id, [CHAT_HEAD, ...lines].join('\n')]));
+  // Dlouhý rozhovor ztrácí začátek. Obchod, ke kterému už chybí zprávy, se nepřepočítává.
+  const kept = talk.length >= MAX_TALK ? Math.min(...talk.map(line => line.time)) : -Infinity;
+  return new Map(slots.flatMap(slot => {
+    if (!slot.positionId || slot.to === Infinity || slot.from - NEAR <= kept) return [];
+    const lines = found.get(slot.positionId);
+    return [[slot.positionId, lines ? [CHAT_HEAD, ...lines].join('\n') : '']];
+  }));
 }
 
 export const chatStamp = (block: string) => hash(block);
 
 /**
  * Nová poznámka obchodu, nebo `null`, když se nemá měnit. Filipův text zůstává nahoře beze změny.
- * `sent` = blok už v poznámce jednou byl. Když v ní teď není nebo ho Filip upravil, nechá se být.
+ * `stamp` = otisk bloku, který appka zapsala naposled. Upravený nebo smazaný blok se nechá být,
+ * nedotčený se vymění celý: zpráva mohla mezitím přejít k bližšímu obchodu.
  */
-export function withTradeChat(current: string | null | undefined, block: string, sent: boolean): string | null {
+export function withTradeChat(current: string | null | undefined, block: string, stamp?: string): string | null {
   const text = current ?? '', start = text.lastIndexOf(CHAT_HEAD);
   if (start >= 0) {
     const tail = text.slice(start).trimEnd();
-    return tail !== block && block.startsWith(`${tail}\n`) ? text.slice(0, start) + block : null;
+    if (tail === block || (stamp ? chatStamp(tail) !== stamp : !block.startsWith(`${tail}\n`))) return null;
+    return block ? text.slice(0, start) + block : text.slice(0, start).trimEnd();
   }
-  if (sent) return null;
+  if (!block || (stamp && stamp !== chatStamp(''))) return null;
   return isDefaultBacktestTradeNote(text) ? block : `${text.trimEnd()}\n\n${block}`;
 }

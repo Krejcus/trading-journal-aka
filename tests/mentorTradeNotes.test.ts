@@ -3,7 +3,7 @@ import { createBacktestRuntime } from '../services/backtestEngine';
 import type { BacktestRuntimeState } from '../services/backtestTypes';
 
 vi.mock('../services/supabase', () => ({ supabase: {} }));
-const { CHAT_HEAD, tradeChat, withTradeChat } = await import('../services/mentorTradeNotes');
+const { CHAT_HEAD, chatStamp, tradeChat, withTradeChat } = await import('../services/mentorTradeNotes');
 
 const T = 1_784_016_000, REAL = 1_798_600_000_000, min = (n: number) => T + n * 60;
 const clock = (time: number) => `${(time - T) / 60}'`;
@@ -32,6 +32,18 @@ describe('zprávy z chatu u obchodu', () => {
     expect(lines('a', talk)).toEqual(["43' po zavření: tohle nebyl můj setup"]);
     expect(lines('b', talk)).toEqual(["56' před vstupem: teď beru short dolů"]);
   });
+  it('další bližší obchod si zprávu převezme', () => {
+    const talk = [said(50, 4_500, 'teď čekám na druhou stranu')], base = state(talk), first = { ...base, orders: base.orders.slice(0, 3), closedTrades: base.closedTrades.slice(0, 1) };
+    expect(tradeChat(first, clock).get('a')).toContain('teď čekám');
+    const both = { ...base, orders: base.orders.map(row => (row.id === 'b' ? { ...row, createdAt: min(55) } : row)) };
+    expect(tradeChat(both, clock).get('a')).toBe('');
+    expect(tradeChat(both, clock).get('b')).toContain('teď čekám');
+  });
+  it('plný rozhovor nemaže poznámky obchodů, ke kterým už zprávy vypadly', () => {
+    const talk = Array.from({ length: 2_000 }, (_, i) => said(50, 4_500 + i, 'jo'));
+    expect([...tradeChat(state(talk), clock).keys()]).toEqual([]);
+    expect(tradeChat(state(talk.slice(1)), clock).get('a')).toBe('');
+  });
   it('zpráva ke zrušenému příkazu se nepřipíše dalšímu obchodu', () => {
     expect(lines('a', [said(20, 1_900, 'škoda že jsem neposunul limit')])).toEqual([]);
   });
@@ -47,20 +59,27 @@ describe('zprávy z chatu u obchodu', () => {
 });
 
 describe('zápis do poznámky', () => {
-  const one = `${CHAT_HEAD}\n28' před vstupem: čekám odraz`, two = `${one}\n40' po zavření: měl jsem držet`;
+  const one = `${CHAT_HEAD}\n28' před vstupem: čekám odraz`, two = `${one}\n40' po zavření: měl jsem držet`, three = `${two}\n45' po zavření: příště líp`;
   it('nahradí jen výchozí text a ručně psaný nechá nahoře', () => {
-    expect(withTradeChat('Backtest session · stop-loss', one, false)).toBe(one);
-    expect(withTradeChat(undefined, one, false)).toBe(one);
-    expect(withTradeChat('Můj popis', one, false)).toBe(`Můj popis\n\n${one}`);
+    expect(withTradeChat('Backtest session · stop-loss', one)).toBe(one);
+    expect(withTradeChat(undefined, one)).toBe(one);
+    expect(withTradeChat('Můj popis', one)).toBe(`Můj popis\n\n${one}`);
   });
   it('další zprávu jen doplní, stejný stav nezapisuje', () => {
-    expect(withTradeChat(`Můj popis\n\n${one}`, two, true)).toBe(`Můj popis\n\n${two}`);
-    expect(withTradeChat(two, two, true)).toBeNull();
-    expect(withTradeChat(`${one}\n`, one, true)).toBeNull();
+    expect(withTradeChat(`Můj popis\n\n${one}`, two, chatStamp(one))).toBe(`Můj popis\n\n${two}`);
+    expect(withTradeChat(one, two)).toBe(two);
+    expect(withTradeChat(two, two, chatStamp(two))).toBeNull();
   });
   it('co Filip upravil nebo smazal, nevrátí', () => {
-    expect(withTradeChat(one.replace('odraz', 'zlom'), two, true)).toBeNull();
-    expect(withTradeChat('Můj popis', two, true)).toBeNull();
-    expect(withTradeChat('', two, true)).toBeNull();
+    expect(withTradeChat(one.replace('odraz', 'zlom'), two, chatStamp(one))).toBeNull();
+    expect(withTradeChat(one, three, chatStamp(two))).toBeNull();
+    expect(withTradeChat('Můj popis', two, chatStamp(one))).toBeNull();
+    expect(withTradeChat('', two, chatStamp(one))).toBeNull();
+  });
+  it('zpráva, která přešla k jinému obchodu, z nedotčené poznámky zmizí', () => {
+    expect(withTradeChat(`Můj popis\n\n${two}`, one, chatStamp(two))).toBe(`Můj popis\n\n${one}`);
+    expect(withTradeChat(`Můj popis\n\n${one}`, '', chatStamp(one))).toBe('Můj popis');
+    expect(withTradeChat('Můj popis', one, chatStamp(''))).toBe(`Můj popis\n\n${one}`);
+    expect(withTradeChat('Můj popis', '', chatStamp(''))).toBeNull();
   });
 });

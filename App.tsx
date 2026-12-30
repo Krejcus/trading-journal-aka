@@ -3608,9 +3608,9 @@ const App: React.FC = () => {
   }, []);
 
   // Poznámky leží v soukromé tabulce, v seznamu obchodů být nemusí. Čte se proto vždy skutečný stav.
-  const handleBacktestTradeChat = useCallback(async (tradeId: string, block: string, sent: boolean) => {
+  const handleBacktestTradeChat = useCallback(async (tradeId: string, block: string, stamp?: string) => {
     const snapshot = await storageService.prepareBacktestTradeReview(tradeId);
-    const notes = withTradeChat(snapshot.data.notes, block, sent);
+    const notes = withTradeChat(snapshot.data.notes, block, stamp);
     if (notes === null) return;
     const committed = await storageService.updateBacktestTradeReview(tradeId, { notes }, snapshot);
     setTrades(current => current.map(trade => (String(trade.id) === tradeId ? { ...trade, ...committed } : trade)));

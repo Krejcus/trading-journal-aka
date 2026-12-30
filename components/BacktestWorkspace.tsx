@@ -197,7 +197,7 @@ interface Props {
   tagSuggestions?: BacktestTagSuggestions;
   onTradeReviewSave?: (tradeId: string, updates: Partial<Trade>, snapshotDataUrl?: string, expected?: Partial<Trade>) => Promise<void>;
   /** Připíše zprávy z chatu s mentorem do poznámky obchodu. */
-  onTradeChat?: (tradeId: string, block: string, sent: boolean) => Promise<void>;
+  onTradeChat?: (tradeId: string, block: string, stamp?: string) => Promise<void>;
   /** Návrat replaye smazal tyto obchody — pryč z deníku i z front. */
   onTradesDiscarded?: (tradeIds: string[]) => Promise<void>;
   /**

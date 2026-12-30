@@ -77,7 +77,7 @@ function Harness() {
   const [run, setRun] = useState(() => { const next = makeRun(); return { ...next, runtimeState: { ...next.runtimeState, ...noted } }; });
   const [open, setOpen] = useState(true);
   const [note, setNote] = useState('Můj ruční popis');
-  return open ? <>{query.has('notes') && <pre data-testid="note" style={{ position: 'fixed', bottom: 0, left: 0, zIndex: 99999 }}>{note}</pre>}<BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={journal} onTradeChat={async (_id, block, sent) => setNote(old => withTradeChat(old, block, sent) ?? old)} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} /></>
+  return open ? <>{query.has('notes') && <pre data-testid="note" style={{ position: 'fixed', bottom: 0, left: 0, zIndex: 99999 }}>{note}</pre>}<BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={journal} onTradeChat={async (_id, block, stamp) => setNote(old => withTradeChat(old, block, stamp) ?? old)} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} /></>
     : <button onClick={() => setOpen(true)}>Otevřít replay</button>;
 }
 void (query.has('talk') ? saveMentorSteps(getBacktestRunOwnerId(makeRun()), id, talkSteps).catch(() => {}) : Promise.resolve())
