@@ -1,6 +1,6 @@
 import { hash, type ArchiveRow, type ArchivedRow } from './mentorArchive';
 import { UNDONE } from './mentorMemory';
-import { DIARY_LABEL, clockOf, diaryDays, type DiaryItem } from './mentorDiary';
+import { DIARY_LABEL, aliveMemories, clockOf, diaryDays, type DiaryItem } from './mentorDiary';
 
 /**
  * Shrnutí jednoho dne replaye. Píše ho mentor, ale každý bod musí ukázat na zprávy, ze kterých vychází,
@@ -37,7 +37,8 @@ export function readDigests(rows: readonly ArchivedRow[]): Map<string, Digest> {
 export function nextDigest(rows: readonly ArchivedRow[], now: number, skip: ReadonlySet<string> = new Set()): DigestJob | null {
   const digests = readDigests(rows);
   const runs = [...new Set(rows.filter(row => row.kind !== 'digest').map(row => row.run_id))];
-  const all = runs.flatMap(run => [...diaryDays(rows.filter(row => row.run_id === run))].map(([day, items]) => ({ run, day, items })));
+  const alive = aliveMemories(rows);
+  const all = runs.flatMap(run => [...diaryDays(rows.filter(row => row.run_id === run), alive)].map(([day, items]) => ({ run, day, items })));
   for (const { run, day, items } of all.sort((a, b) => a.day.localeCompare(b.day))) {
     const talk = items.filter(item => item.kind === 'said' || item.kind === 'mentor');
     if (talk.length < MIN_TALK || !talk.some(item => item.kind === 'said') || now - Math.max(...items.map(item => item.at)) < QUIET_MS) continue;

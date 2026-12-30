@@ -14,10 +14,14 @@ export const DIARY_LABEL: Record<MemoryKind | 'note' | 'order' | 'drawing', stri
 };
 export interface DiaryItem { id: string; kind: keyof typeof DIARY_LABEL; time: number; at: number; run: string; text: string; r?: number; scene?: MentorScene | null }
 
-export function diaryDays(rows: readonly ArchivedRow[]): Map<string, DiaryItem[]> {
+/** Vzpomínky platné v celém účtu. Zapomenout jde i z jiného backtestu, než kde vznikly. */
+export const aliveMemories = (rows: readonly ArchivedRow[]): Set<string> => new Set(readMemories(archiveSources(rows)).map(memory => memory.id));
+
+/** `alive` předej, když `rows` jsou jen z jednoho backtestu. */
+export function diaryDays(rows: readonly ArchivedRow[], alive?: ReadonlySet<string>): Map<string, DiaryItem[]> {
   const scenes = new Map<string, MentorScene>(), items = new Map<string, DiaryItem>();
   for (const row of rows) if (row.scene) scenes.set(row.id.slice('step:'.length), row.scene);
-  for (const { id, kind, time, at, run, text, r } of readMemories(archiveSources(rows))) items.set(id, { id, kind, time, at, run, text, r, scene: scenes.get(id) });
+  for (const { id, kind, time, at, run, text, r } of readMemories(archiveSources(rows))) if (!alive || alive.has(id)) items.set(id, { id, kind, time, at, run, text, r, scene: scenes.get(id) });
   for (const row of rows) {
     const kind = row.kind.slice('step:'.length);
     if (!row.kind.startsWith('step:') || (kind !== 'note' && kind !== 'order' && kind !== 'drawing') || !row.body.trim() || items.has(row.id)) continue;

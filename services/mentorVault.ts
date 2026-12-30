@@ -1,5 +1,5 @@
 import { archiveSources, type ArchivedRow, type MentorScene } from './mentorArchive';
-import { DIARY_LABEL, clockOf, dayOf, diaryDays } from './mentorDiary';
+import { DIARY_LABEL, aliveMemories, clockOf, dayOf, diaryDays } from './mentorDiary';
 import { DIGEST_PARTS, digestOf, readDigests } from './mentorDigest';
 import { aftermathText } from './mentorHindsight';
 import type { MentorHindsight } from './mentorTraining';
@@ -41,7 +41,7 @@ function folders(rows: readonly ArchivedRow[]): Map<string, { folder: string; na
 export function vaultFiles(rows: readonly ArchivedRow[]): Map<string, string> {
   const sources = archiveSources(rows), digests = readDigests(rows), runs = folders(rows);
   // Co Filip nechal zapomenout v jednom backtestu, neplatí ani v ostatních.
-  const memories = readMemories(sources), alive = new Set(memories.map(memory => memory.id));
+  const memories = readMemories(sources), alive = aliveMemories(rows);
   const files = new Map<string, string>(), overview: string[] = [], together = new Map<string, string[]>();
   const lasting = (path: string, title: string, empty: string, list: readonly MentorMemory[], link: (day: string) => string) => {
     files.set(`${path}.md`, [`# ${title}`, ...(list.length ? [...list].sort((a, b) => a.at - b.at).map(item => `${quote(item.text)}\n\n*${writtenFormat.format(item.at)}, v replayi ${link(dayOf(item.time))} ${clockOf(item.time)}*`) : [empty])].join('\n\n'));
@@ -50,7 +50,7 @@ export function vaultFiles(rows: readonly ArchivedRow[]): Map<string, string> {
     const own = rows.filter(row => row.run_id === run), source = sources.filter(item => item.id === run), days: string[] = [];
     const link = (day: string) => `[[${folder}/Dny/${day}|${day}]]`;
     let sum = 0, closed = 0;
-    for (const [day, list] of [...diaryDays(own)].sort(([a], [b]) => (a < b ? -1 : 1))) {
+    for (const [day, list] of [...diaryDays(own, alive)].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const said = list.filter(item => item.kind === 'said' || item.kind === 'mentor').length;
       const entries = list.filter(item => item.kind === 'entry').length, results = list.filter(item => item.r !== undefined && !item.text.endsWith(UNDONE));
       const total = results.length ? Math.round(results.reduce((all, item) => all + item.r!, 0) * 100) / 100 : null;

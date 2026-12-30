@@ -59,6 +59,17 @@ describe('poznámky pro Obsidian', () => {
     expect(one).toContain('vysledek_r: 2'); expect(two).toContain('vysledek_r: 2');
     expect(files.get('Dny/2026-01-05.md')).toContain('[[První test 2/Dny/2026-01-05|První test]]');
   });
+  it('co zapomenul v jiném backtestu, se do dne ani shrnutí nevrátí', async () => {
+    const { nextDigest } = await import('../services/mentorDigest');
+    const answer = { ...rows()[0], id: 'answer:1', kind: 'record:answer', body: 'Zapomenuté', data: { id: 'answer:1', kind: 'answer', time: T, at: AT, answer: 'a1', text: 'Zapomenuté' }, seq: 40 } as never;
+    const forget = { ...rows()[0], run_id: 'r2', run_name: 'HTF', id: 'forget:a1', kind: 'record:forget', body: '', data: { id: 'forget:a1', kind: 'forget', time: T, at: AT + 1, answer: 'a1' }, seq: 41 } as never;
+    const talk = [2, 3, 4].map(n => ({ ...rows().find(row => row.id === 'step:said:1')!, id: `step:said:${n}`, seq: 60 + n }));
+    const path = 'První test/Dny/2026-01-05.md', find = (list: ArchivedRow[]) => JSON.stringify(nextDigest(list, AT + 3_600_000, new Set())?.items);
+    expect(vaultFiles([...rows(), answer]).get(path)).toContain('Zapomenuté');
+    expect(vaultFiles([...rows(), answer, forget]).get(path)).not.toContain('Zapomenuté');
+    expect(find([...rows(), ...talk, answer])).toContain('Zapomenuté');
+    expect(find([...rows(), ...talk, answer, forget])).not.toContain('Zapomenuté');
+  });
   it('po přejmenování backtestu zůstává stejná složka', () => {
     const files = vaultFiles([...rows(), { ...rows()[0], id: 'step:said:5', run_name: 'HTF: nový/1', body: 'dál', seq: 60 }]);
     expect(files.get('První test/Přehled.md')).toContain('# HTF: nový/1');

@@ -1,7 +1,7 @@
 import type { MentorBar, MentorFacts } from './mentorFacts';
 import type { MentorClock } from './mentorTalk';
 import { mentorPoints, mentorR } from './mentorTalk';
-import type { HindsightAfter, HindsightPlace, MentorHindsight } from './mentorTraining';
+import type { HindsightAfter, HindsightPlace, MentorHindsight, MentorRecord } from './mentorTraining';
 
 /**
  * „Projít zpětně“: po session Filip označí v grafu místo a řekne, jestli by ho vzal a proč.
@@ -100,3 +100,7 @@ export const HINDSIGHT_TASK = [
 ].join(' ');
 /** K dřívějším názorům v běžném rozhovoru. */
 export const HINDSIGHT_NOTE = 'zpetne jsou místa, která Filip po session označil a už věděl, jak dopadla. Ber je jako to, co hledá, ne jako jeho obchody ani jako důkaz, že to funguje.';
+
+/** Nový backtest ještě žádné záznamy nemá. */
+export const hindsightsOf = (records: readonly MentorRecord[] | null | undefined): MentorHindsight[] =>
+  (records ?? []).filter((record): record is MentorHindsight => record.kind === 'hindsight');

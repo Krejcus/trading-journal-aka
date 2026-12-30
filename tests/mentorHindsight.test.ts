@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aftermath, aftermathText, hindsightData, markedPlace, pickPlace, placeRows } from '../services/mentorHindsight';
+import { aftermath, aftermathText, hindsightData, hindsightsOf, markedPlace, pickPlace, placeRows } from '../services/mentorHindsight';
 import { readHtf } from '../services/mentorHtf';
 import { knownStrategies, learningSources, mentorHistory, sameStrategy, strategyOf, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
 import { readMemories, visibleMemories } from '../services/mentorMemory';
@@ -121,5 +121,9 @@ describe('podklady pro model', () => {
     const answer = readChatReply(raw, { ...input, trigger: 'hindsight' });
     expect(answer.order).toBeUndefined();
     expect(answer.story?.marks[0].from).toBe(old.time);
+  });
+  it('nový backtest bez záznamů má prázdný seznam', () => {
+    expect(hindsightsOf(undefined)).toEqual([]);
+    expect(hindsightsOf(null)).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ import {
 } from '../services/mentorTraining';
 import { FULL_STOP, brakeText, hardNo, readDay, holdOffer } from '../services/mentorDay';
 import { HTF_DAYS, htfData, htfEdge, readHtf, type MentorHtf } from '../services/mentorHtf';
-import { aftermath, hindsightData, markedPlace, marketThen, pickPlace, placeRows, placeText, type MarkedPlace } from '../services/mentorHindsight';
+import { aftermath, hindsightData, hindsightsOf, markedPlace, marketThen, pickPlace, placeRows, placeText, type MarkedPlace } from '../services/mentorHindsight';
 import { loadMarketCandles, resolveMarketSymbol } from '../services/marketData';
 import { summable } from '../services/mentorLearning';
 import { readManage } from '../services/mentorVerdict';
@@ -824,7 +824,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const dayFormat = useMemo(() => new Intl.DateTimeFormat('cs-CZ', { timeZone: run.config.timezone || 'Europe/Prague', day: 'numeric', month: 'numeric' }), [run.config.timezone]);
   const placesAt = cursor === null ? null : Math.ceil(cursor / 60) * 60;
   // Jen z tohohle backtestu. Stejný den může Filip jet i v jiném a míchat se nesmí.
-  const hindsights = useMemo(() => records.filter((record): record is MentorHindsight => record.kind === 'hindsight'), [records]);
+  const hindsights = useMemo(() => hindsightsOf(records), [records]);
   const places = useMemo(() => placeRows(hindsights, hindsights.length ? bars : [], placesAt ?? -Infinity, time => dayFormat.format(time * 1000)), [bars.length, dayFormat, hindsights, placesAt]);
   const showPlace = useCallback((item: MentorHindsight) => {
     const { from, side } = item.place, bar = live.current.bars.findLast(row => row.time <= from), at = head.current.cursor;
