@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { aftermath, hindsightData, markedPlace, pickPlace } from '../services/mentorHindsight';
+import { aftermath, aftermathText, hindsightData, markedPlace, pickPlace, placeRows } from '../services/mentorHindsight';
 import { readHtf } from '../services/mentorHtf';
 import { knownStrategies, learningSources, mentorHistory, sameStrategy, strategyOf, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
 import { readMemories, visibleMemories } from '../services/mentorMemory';
@@ -58,6 +58,14 @@ describe('projít zpětně', () => {
     expect(aftermath(place, [bar(1, 101, 99), bar(2, 111, 100)], 120)).toMatchObject({ result: 'TP', r: 2 });
     expect(aftermath(place, [bar(1, 101, 99), bar(2, 111, 94)], 120)).toMatchObject({ result: 'SL', r: -1 });
     expect(aftermath(place, [bar(1, 120, 105)], 120)).toMatchObject({ result: 'nevyplnilo se' });
+  });
+  it('přehled je od nejnovějšího, neprozradí pozdější dny a výsledek drží i bez svíček', () => {
+    const at = (time: number, more = {}) => ({ ...hindsight(time), ...more }) as Extract<MentorRecord, { kind: 'hindsight' }>;
+    const bars: MentorBar[] = [{ time: 6_400, open: 100, high: 104, low: 99, close: 103 }], saved = { best: 20, worst: 3, result: 'TP' as const, r: 2 };
+    const { list, later } = placeRows([at(5_000, { after: saved }), at(10_000), at(4_000), at(20_000)], bars, 10_000, String);
+    expect([list.map(row => row.item.time), later]).toEqual([[10_000, 5_000, 4_000], 1]);
+    expect(list.map(row => [row.here, row.after])).toEqual([[true, { best: 4, worst: 1 }], [false, saved], [false, null]]);
+    expect(aftermathText(saved)).toMatch(/^TP, \+2,0 R, do hodiny 20 .* pro a 3 .* proti$/);
   });
   it('nejde do obchodů a před koncem session neprozradí, co přišlo', () => {
     const history = mentorHistory([{ id: 'a', mentor: [hindsight(10_000), hindsight(20_000, false)] }]);

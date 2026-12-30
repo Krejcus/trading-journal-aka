@@ -12,6 +12,7 @@ import { MentorOrder } from './MentorOrder';
 import { HuntCard, Weigh } from './MentorHunt';
 import { TourList } from './MentorTour';
 import { MentorStrategy } from './MentorStrategy';
+import { MentorPlaces } from './MentorPlaces';
 import { MentorWalk } from './MentorWalk';
 import { htfLine } from '../services/mentorHtf';
 import { MentorPrep } from './MentorPrep';
@@ -113,6 +114,7 @@ export function MentorPanel({ mentor, dark, open, check = false }: { mentor: Men
       {preparing && !talking ? <MentorPrep key={session!.start} mentor={mentor} onDone={() => setEditing(null)} /> : memory ? (
         <div key="memory" className="mentor-log">
           <MentorStrategy mentor={mentor} />
+          <MentorPlaces mentor={mentor} onShow={() => setMemory(false)} />
           <Vault vault={mentor.vault} />
           <div><h4>Jak ti to vychází</h4>
             <p className="mentor-dim">{history.preps.length < GUESS_AFTER
@@ -161,7 +163,7 @@ export function MentorPanel({ mentor, dark, open, check = false }: { mentor: Men
         {mentor.chatError && <p role="alert" className="mentor-alert">{mentor.chatError}</p>}
         {!mentor.linked && canLink() && <div className="mentor-link"><p>{mentor.linkUrl ? 'Prohlížeč okno Astry zablokoval. Otevři ho odtud, povol v něm kartu a vrať se sem.' : 'Aby ti rozuměl a odpovídal, připoj ho přes svůj Mac.'}</p>
           {mentor.linkUrl ? <a className="ink-chip" href={mentor.linkUrl} target="_blank" rel="opener"><Laptop className="size-3.5" />Otevřít okno Astry</a> : <button type="button" className="ink-chip" disabled={mentor.linking} onClick={() => void mentor.connect()}><Laptop className="size-3.5" />{mentor.linking ? 'Potvrď to v okně Astry' : 'Připojit'}</button>}</div>}
-        {!memory && mentor.walking && <MentorWalk mentor={mentor} busy={busy} />}
+        {!memory && mentor.walking && <MentorWalk mentor={mentor} busy={busy} onList={() => setMemory(true)} />}
         {!memory && <div className="note-quick mentor-look">
           {asking && <button type="button" disabled={busy || !!mentor.tour} onClick={mentor.look}>Co vidíš ty?</button>}
           {asking && spoken && mentor.planning !== null && <button type="button" disabled={busy} onClick={mentor.readPlan}>Přečti kresby</button>}

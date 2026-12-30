@@ -26,7 +26,7 @@ export function useMentorDigest(enabled: boolean, owner: string | null, linked: 
           const digest = readDigestReply(job, lines, await askAside(owner, { system: DIGEST_SYSTEM, message }, stop.signal));
           if (stop.signal.aborted) return;
           more = true;
-          if (!digest) failed.add(`${job.day}:${job.basis}`);
+          if (!digest) failed.add(`${job.run}:${job.day}:${job.basis}`);
           else { await saveArchive(owner, [digestRow(digest, job, Date.now())], () => {}); done.current(); }
         }
       } catch { /* Mac se odpojil nebo vypadla síť. Přepis je v bezpečí, zkusí se to příště. */ }
