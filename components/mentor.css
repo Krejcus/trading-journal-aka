@@ -264,3 +264,5 @@ html.native-shell .mentor-dock-host { --dock-safe: 0px; }
 /* Verdikt mentora ke vstupu. */
 .mentor-call { display: block; margin-bottom: 2px; font-size: 16px; line-height: 22px; color: var(--good); }
 .mentor-call[data-call='skip'] { color: var(--bad); }
+.mentor-walk { margin: 0 0 10px; } .mentor-walk .note-quick { margin-top: 6px; } .mentor-walk .rule-text { margin-bottom: 0; }
+.mentor-tick { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; } .mentor-tick input { width: 14px; height: 14px; accent-color: var(--ink); }

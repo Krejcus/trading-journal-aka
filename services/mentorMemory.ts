@@ -61,6 +61,8 @@ export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
         id, kind: 'prep', time, at, window: record.session,
         text: `Plán: ${SIDE[record.bias]}. ${[...record.watch.map(w => `${w.name} ${w.side}${w.why ? `: ${w.why}` : ''}`), ...(record.plans ?? [])].join('; ')}`,
       });
+      // Jako odpověď, ne jako obchod: výsledek už znal a Astra na Macu jiný druh nezná.
+      else if (record.kind === 'hindsight') put({ id, kind: 'answer', time, at, side: record.place.side, text: `Zpětně po session, když už věděl, jak to dopadlo: ${record.take ? 'vzal' : 'nevzal'} by ${record.place.side}. ${record.text}` });
       else if (record.kind === 'level') put({ id, kind: 'level', time, at, side: record.side, text: `${record.level} ${record.side}: ${record.steps === 0 ? 'cena ho nesebrala' : record.steps === 5 ? 'vyšel celý setup' : `sebraný, splněno ${record.steps} z 5 kroků`}` });
       else if (record.kind === 'entry') {
         entries.set(record.orderId, record);

@@ -23,7 +23,7 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'answer'; answer: string; topic: MentorTopic; side: MentorSide; text: string; orderId?: string }
   /** Zapomenutá odpověď nebo pravidlo. */
   | { kind: 'forget'; answer: string }
-  /** Pravidlo z rozhovoru, které Filip potvrdil. Platí ve všech backtestech. */
+  /** Pravidlo z rozhovoru, které Filip potvrdil. Platí v backtestech se stejnou strategií. */
   | { kind: 'rule'; text: string; replaces?: string; example?: MentorExample; /** Jak pravidlo pozná kód. Bez něj ho hlídá jen model. */ check?: RuleCheck }
   /** Návrh pravidla, který Filip odmítl. Mentor ho nemá nosit znovu. */
   | { kind: 'refuse'; text: string }
@@ -35,9 +35,16 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'chat'; talk: MentorLine[] }
   /** Hlídání na větu. `off` = Filip ho zrušil. */
   | { kind: 'hunt'; hunt: MentorHunt; text: string; off?: boolean }
+  /** Podle čeho Filip v tomhle backtestu obchoduje. `base` = platí i pravidla backtestů bez vlastní strategie. */
+  | { kind: 'strategy'; name: string; text: string; base: boolean }
+  /** Zpětný názor na místo v grafu, když už ví, jak to dopadlo. Do obchodů ani statistik nepatří. `text` = proč. `time` je konec odkrytého úseku, ne čas místa. */
+  | { kind: 'hindsight'; place: HindsightPlace; take: boolean; text: string; /** Co bylo na trhu, než se to stalo. */ market: string }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
+export interface HindsightPlace { tool: string; side: MentorSide; /** Svíčka, na které by vstoupil. */ from: number; entry: number; stop?: number; target?: number }
+export type MentorHindsight = Extract<MentorRecord, { kind: 'hindsight' }>;
+export type MentorStrategy = Pick<Extract<MentorRecord, { kind: 'strategy' }>, 'name' | 'text' | 'base'>;
 export interface MentorLine { id: string; time: number; at: number; me: boolean; text: string }
 /** Rezerva, než paměť dostane vlastní tabulku: tři obchodní dny mají kolem 200 zpráv (asi 45 kB). */
 export const MAX_TALK = 2_000;
@@ -79,7 +86,7 @@ export const putRecord = (records: readonly MentorRecord[] | undefined, record: 
 
 /** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil a kolikrát přetočil, platí dál. */
 export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
-  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'refuse' || record.kind === 'view' || record.kind === 'rewind' || record.kind === 'chat'
+  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'refuse' || record.kind === 'view' || record.kind === 'rewind' || record.kind === 'chat' || record.kind === 'strategy' || record.kind === 'hindsight'
     || (record.time <= target && ((record.kind !== 'entry' && record.kind !== 'verdict') || keptOrderIds.has(record.orderId))));
 
 export interface MentorResult { n: number; wins: number; r: number }
@@ -101,10 +108,33 @@ export interface MentorHistory {
   verdicts: VerdictScores;
   /** Uzavřené obchody ze známých úseků. Do výsledků se nepočítají. */
   seenTrades: number;
+  /** Zpětné názory, od nejstaršího. */
+  hindsights: MentorHindsight[];
 }
 
+export const strategyOf = (records: readonly MentorRecord[] | undefined | null): MentorStrategy | null => {
+  const found = records?.findLast(record => record.kind === 'strategy');
+  return found?.kind === 'strategy' && found.name ? { name: found.name, text: found.text, base: found.base } : null;
+};
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+/**
+ * Zdroje, ze kterých se mentor v tomhle backtestu učí. Pravidla i čísla patří ke strategii:
+ * backtesty se stejným názvem je sdílejí a ty bez názvu tvoří dohromady tu původní.
+ */
+type Recorded = { mentor?: readonly MentorRecord[] | null };
+export const sameStrategy = <T extends Recorded>(sources: readonly T[], current: MentorStrategy | null): T[] => sources.filter(source => {
+  const other = strategyOf(source.mentor);
+  return other ? !!current && sameName(other.name, current.name) : !current || current.base;
+});
+/** Strategie z ostatních backtestů, ať ji Filip nemusí psát znovu. */
+export const knownStrategies = (sources: readonly Recorded[]): MentorStrategy[] => {
+  const found = new Map<string, MentorStrategy>();
+  for (const source of sources) { const strategy = strategyOf(source.mentor); if (strategy) found.set(strategy.name.trim().toLowerCase(), strategy); }
+  return [...found.values()];
+};
+
 export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
-  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), entries: [], refused: [], rewinds: 0, views: { n: 0, ok: 0 }, verdicts: noScores(), seenTrades: 0 };
+  const history: MentorHistory = { preps: [], levels: new Map(), tags: new Map(), reached: new Map(), answers: [], rules: [], forgotten: new Set(), entries: [], refused: [], rewinds: 0, views: { n: 0, ok: 0 }, verdicts: noScores(), seenTrades: 0, hindsights: [] };
   const count = (map: Map<string, MentorResult>, key: string, r: number) => {
     const old = map.get(key) ?? { n: 0, wins: 0, r: 0 };
     map.set(key, { n: old.n + 1, wins: old.wins + (r > 0 ? 1 : 0), r: old.r + r });
@@ -121,7 +151,8 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && !running.has(orderId) && sum.risk > 0 ? sum.pnl / sum.risk : null; };
     const preps = new Map<string, MentorPrep>();
     for (const record of source.mentor ?? []) {
-      if (record.kind === 'chat') continue;
+      if (record.kind === 'chat' || record.kind === 'strategy') continue;
+      if (record.kind === 'hindsight') { if (!history.hindsights.some(known => known.id === record.id)) history.hindsights.push(record); continue; }
       // Kopie backtestu nese stejné příkazy, proto podle id.
       if (record.kind === 'entry' && record.measure) {
         const r = resultOf(record.orderId), exit = r === null ? undefined : results.get(record.orderId)!.exit;
@@ -168,6 +199,7 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     }
     history.preps.push(...preps.values());
   }
+  history.hindsights.sort((a, b) => a.at - b.at);
   history.entries = [...entries.values()].sort((a, b) => a.time - b.time);
   history.answers = [...answers.values()].filter(answer => !history.forgotten.has(answer.id)).sort((a, b) => a.recordedAt - b.recordedAt);
   history.rules = history.rules.filter(rule => !history.forgotten.has(rule.id)).sort((a, b) => a.at - b.at);

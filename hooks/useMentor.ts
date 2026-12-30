@@ -10,9 +10,12 @@ import {
 } from '../services/mentorJournal';
 import {
   OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, mergeTalk, playedDays, prepFor, watchGroup,
-  type MentorBias, type MentorLine, type MentorPrep, type MentorRecord, type MentorSource,
+  knownStrategies, sameStrategy, strategyOf, type MentorBias, type MentorHindsight, type MentorLine, type MentorPrep, type MentorRecord, type MentorSource, type MentorStrategy,
 } from '../services/mentorTraining';
 import { FULL_STOP, brakeText, hardNo, readDay, holdOffer } from '../services/mentorDay';
+import { HTF_DAYS, htfData, htfEdge, readHtf, type MentorHtf } from '../services/mentorHtf';
+import { aftermath, hindsightData, markedPlace, marketThen, pickPlace, placeText, type MarkedPlace } from '../services/mentorHindsight';
+import { loadMarketCandles, resolveMarketSymbol } from '../services/marketData';
 import { summable } from '../services/mentorLearning';
 import { readManage } from '../services/mentorVerdict';
 import { bandEvents, drawnPlans, planShape, type DrawnPlan, type PlanOffer } from '../services/mentorPlan';
@@ -114,7 +117,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [archived, setArchived] = useState(0);
   const vault = useMentorVault(enabled, owner, archived);
   const records = runtime.mentor, closedTrades = runtime.closedTrades, positions = runtime.positions;
-  const history = useMemo(() => mentorHistory([...others, { id: run.id, mentor: records, closedTrades, positions }]), [closedTrades, others, positions, records, run.id]);
+  const strategyKey = JSON.stringify(strategyOf(records)), strategy = useMemo(() => JSON.parse(strategyKey) as MentorStrategy | null, [strategyKey]);
+  /** Z ostatních backtestů se počítají jen ty se stejnou strategií. */
+  const peers = useMemo(() => sameStrategy(others, strategy), [others, strategy]);
+  const strategies = useMemo(() => knownStrategies(others), [others]);
+  const history = useMemo(() => mentorHistory([...peers, { id: run.id, mentor: records, closedTrades, positions }]), [closedTrades, peers, positions, records, run.id]);
   const played = useMemo(() => playedDays(others), [others]);
   const playedIn = cursor === null ? null : played.get(newYorkSessionHour(cursor).day) ?? null;
   /** Den známý z jiného backtestu se do učení nepočítá, stejně jako přetočený úsek. */
@@ -129,8 +136,25 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [why, setWhy] = useState<string | null>(null);
   const [focus, setFocus] = useState<number | null>(null);
 
-  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card, others, archive });
-  live.current = { run, bars, answers, mayPause, clock, steps, history, card, others, archive };
+  const live = useRef({ run, bars, answers, mayPause, clock, steps, history, card, others, archive, strategy });
+  live.current = { run, bars, answers, mayPause, clock, steps, history, card, others, archive, strategy };
+  // Hodinové svíčky před začátkem načteného replaye. Bez nich mentor vidí jen vyšší rámce z minut.
+  const hours = useRef<readonly MentorBar[]>([]), edge = useMemo(() => htfEdge(bars), [bars]);
+  const [hoursFor, setHoursFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled || edge === null) return;
+    let gone = false;
+    const key = `${run.executionSymbol}:${edge}`;
+    void loadMarketCandles({ symbol: resolveMarketSymbol(run.executionSymbol), start: new Date((edge - HTF_DAYS * 86_400) * 1000), end: new Date(edge * 1000), schema: 'ohlcv-1h' })
+      .then(({ candles }) => { if (!gone) { hours.current = candles; setHoursFor(key); } }, () => { if (!gone) { hours.current = []; setHoursFor(null); } });
+    return () => { gone = true; };
+  }, [edge, enabled, run.executionSymbol]);
+  /** Vyšší rámce k dané uzavřené minutě. */
+  const htfAt = useCallback((cut: number): MentorHtf | null => (live.current.bars.length ? readHtf(live.current.bars, hours.current, cut) : null), [hoursFor]);
+  // Průchod session zpětně: místo v grafu, na které se Filip právě dívá.
+  const [walking, setWalking] = useState(false), [spot, setSpot] = useState<MarkedPlace | null>(null);
+  const walk = useRef(false), walked = useRef<number | null>(null), judged = useRef<MentorHindsight | null>(null);
+  walk.current = walking;
   const watched = useMemo(() => {
     const latest = new Map<string, MentorWatch[]>();
     for (const record of records ?? []) if (record.kind === 'prep') latest.set(`${record.day}:${record.session}`, record.watch);
@@ -335,8 +359,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     if (!hasMac(owner) || !now || at === null) return;
     if (call.current) {
       if (trigger === 'warm') return;
-      const mine = trigger === 'message' || (trigger === 'plan' && !!message);
-      if (!mine && (trigger === 'market' || ['message', 'view', 'plan', 'review', 'loss'].includes(call.current.trigger))) return;
+      const mine = trigger === 'message' || trigger === 'hindsight' || (trigger === 'plan' && !!message);
+      if (!mine && (trigger === 'market' || ['message', 'hindsight', 'view', 'plan', 'review', 'loss'].includes(call.current.trigger))) return;
       call.current.stop.abort();
     }
     if (trigger === 'market' && Date.now() - quiet.current < QUIET_MS) return;
@@ -352,7 +376,12 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const matches = !!pane && !pane.animating && paneMatchesTape(pane, source as Parameters<typeof paneMatchesTape>[1], at, current.executionSymbol);
       const sideOf = (side: string): 'long' | 'short' => (side === 'buy' || side === 'long' ? 'long' : 'short');
       const plans = readPlans(at), start = trigger === 'plan' ? planning.current ?? undefined : undefined;
+      const stamp = localStamp(current.config.timezone || 'Europe/Prague'), htfOf = (cut: number) => { const read = htfAt(cut); return read ? htfData(read, stamp) : undefined; };
+      const place = trigger === 'hindsight' ? judged.current : null, then = place && readMentorFacts(source, place.place.from - 60, watch.current);
+      if (trigger === 'hindsight' && (!place || !then)) { setChatError('Na tomhle místě nemám načtené svíčky, tvůj názor jsem ale uložil.'); return; }
       const input = {
+        strategy: live.current.strategy, htf: htfOf(now.time), hindsights: hindsightData(past.hindsights.filter(item => item.id !== place?.id), at, stamp),
+        spot: place && then ? { misto: { ...place.place, from: time(place.place.from), vzal_by: place.take, proc: place.text }, facts: then, htf: htfOf(then.time), potom: aftermath(place.place, source, at) ?? undefined } : undefined,
         trigger: trigger === 'warm' ? 'message' as const : trigger, plans, before: past.preps, entries: summable(past.entries, now.time), day: readDay(state, at), refused: past.refused, review: reviewed === undefined ? undefined : windowReview(reviewed),
         symbol: current.executionSymbol, bars: source, facts: now, clock: time, rules: past.rules, verdicts: past.verdicts, steps: visibleSteps(saved, at), hunts: hunting.current.filter(hunt => hunt.since <= now.time && hunt.until > now.time),
         orders: [
@@ -374,7 +403,10 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         const session = `${current.id}:${memory.epoch}`, zone = current.config.timezone || 'Europe/Prague';
         const held = await sendAgentData(owner, session, agentData(current.executionSymbol, zone, now.time, source, past.entries), mine.stop.signal);
         // Aktuální backtest je první, u stejné vzpomínky platí jeho podoba. Na Mac jdou jen vzpomínky, které v téhle chvíli replaye nic neprozradí. Když Astra běžela znovu, pošlou se celé.
-        const memories = readMemories([{ id: current.id, name: current.name, mentor: state.mentor, closedTrades: state.closedTrades, positions: state.positions }, ...live.current.others, ...live.current.archive]);
+        const stored = [...live.current.others, ...live.current.archive], own = new Set(sameStrategy(stored, live.current.strategy));
+        // Pravidla jiné strategie by se tvářila jako platná. Rozhovory zůstávají, ty jen vysvětlují.
+        const memories = readMemories([{ id: current.id, name: current.name, mentor: state.mentor, closedTrades: state.closedTrades, positions: state.positions },
+          ...stored.map(source => (own.has(source) ? source : { ...source, mentor: source.mentor?.filter(record => record.kind !== 'rule' && record.kind !== 'refuse') }))]);
         if (held !== memory.sent.size) memory.sent = new Map();
         const parcels = memoryParcels(memory.sent, visibleMemories(memories, now.time));
         try { for (const parcel of parcels) await sendAgentData(owner, session, parcel, mine.stop.signal, 'memory'); }
@@ -419,7 +451,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     } finally {
       if (call.current === mine) { call.current = null; setThinking(null); setPartial(''); setCounting(false); }
     }
-  }, [add, chart, onRecord, owner, pause, readPlans, show, windowReview]);
+  }, [add, chart, htfAt, onRecord, owner, pause, readPlans, show, windowReview]);
   // První odpověď trvá nejdéle, protože agent teprve čte podklady. Dostane je hned po otevření a po přetočení zpět.
   useEffect(() => {
     if (!enabled || !ready || !linked || !facts || playing || cursor === null || agent.current.on === false) return;
@@ -709,6 +741,11 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const record: SketchSink = (time, changes) => {
       const at = Date.now();
       add(changes.filter(change => change.action === 'edit').map(change => drawingStep(time, change, at)));
+      if (walk.current) {
+        // Zpětně kreslená pozice není nápad na vstup ani plán.
+        for (const change of changes) if (change.market === live.current.run.executionSymbol) setSpot(old => (change.change === 'removed' ? old?.id === change.drawingId ? null : old : markedPlace({ id: change.drawingId, tool: change.tool, points: change.after }, time) ?? old));
+        return;
+      }
       // Pozice nad jiným trhem se podle svíček tohohle posoudit nedá.
       for (const change of changes) if (change.market === live.current.run.executionSymbol && (change.tool === 'LongPosition' || change.tool === 'ShortPosition')) setDrawn(old => (change.change === 'removed' ? old?.id === change.drawingId ? null : old : drawnIdea(change, time) ?? old));
       setSketched(at);
@@ -753,6 +790,38 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     });
     void ask('message', `Odpověď na kartu „${note.title}“, otázka „${note.question}“: ${same?.text ?? text}`, note.id);
   }, [add, ask, learn, onNote, onRecord]);
+
+  const stopWalk = useCallback(() => { setWalking(false); setSpot(null); walked.current = null; }, []);
+  /** Vezme označenou kresbu, jinak poslední, ke které ještě názor není. */
+  const markSpot = useCallback(() => {
+    const at = head.current.cursor, pane = at === null ? undefined : chart.current?.(at);
+    if (at === null || !pane || pane.market !== live.current.run.executionSymbol) return;
+    setSpot(pickPlace(pane.drawings, at, new Set((live.current.run.runtimeState.mentor ?? []).flatMap(record => (record.kind === 'hindsight' ? [record.id.slice('hindsight:'.length)] : []))), pane.selected));
+  }, [chart]);
+  const startWalk = useCallback(() => {
+    if (head.current.cursor === null) return;
+    if (head.current.playing) pauseReplay.current?.();
+    setDrawn(null); setWalking(true); walked.current = null;
+    setTimeout(markSpot, 0);
+  }, [markSpot, pauseReplay]);
+  const judgeSpot = useCallback((found: MarkedPlace, take: boolean, why: string) => {
+    const at = head.current.cursor, { bars: source, clock: time } = live.current;
+    if (at === null) return;
+    const then = readMentorFacts(source, found.place.from - 60, watch.current), text = why.trim().slice(0, MAX_MESSAGE);
+    const record: MentorHindsight = { id: `hindsight:${found.id}`, kind: 'hindsight', time: at, at: Date.now(), place: found.place, take, text, market: then ? marketThen(then) : '' };
+    onRecord(record); judged.current = record; setSpot(null);
+    const said = `${placeText(found.place, time, mentorPrice)}: ${take ? 'vzal bych' : 'nevzal bych'}. ${text}`;
+    add([{ id: `said:${record.at}`, kind: 'said', time: at, at: record.at, text: said }]);
+    void ask('hindsight', said);
+  }, [add, ask, onRecord]);
+  // Zpětný průchod končí, jakmile se replay pohne. Dál už zase platí, co přijde.
+  useEffect(() => {
+    if (!walking) return;
+    walked.current ??= cursor;
+    if (walked.current !== cursor && (playing || Math.abs((cursor ?? 0) - (walked.current ?? 0)) > 5 * 60)) stopWalk();
+  }, [cursor, playing, stopWalk, walking]);
+  useEffect(() => stopWalk, [enabled, run.id, stopWalk]);
+  const setStrategy = useCallback((next: MentorStrategy | null) => onRecord({ id: 'strategy', kind: 'strategy', time: head.current.cursor ?? 0, at: Date.now(), name: next?.name.trim() ?? '', text: next?.text.trim() ?? '', base: next?.base ?? true }), [onRecord]);
 
   const looking = useRef(() => {});
   const say = useCallback((value: string) => {
@@ -891,7 +960,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const readFor = useRef('');
   const talked = start !== null && steps.some(step => step.kind === 'astra' && step.start === start);
   useEffect(() => {
-    if (!enabled || !ready || !linked || playing || start === null || (talked && !sketched)) return;
+    if (!enabled || !ready || !linked || playing || walking || start === null || (talked && !sketched)) return;
     const timer = setTimeout(() => {
       const plans = head.current.cursor === null ? [] : readPlans(head.current.cursor), key = `${start}:${JSON.stringify(plans)}`;
       if (!plans.length || readFor.current === key) return;
@@ -899,13 +968,14 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       void ask('plan', '');
     }, sketched ? SKETCH_MS : 900);
     return () => clearTimeout(timer);
-  }, [ask, enabled, linked, playing, readPlans, ready, sketched, start, talked]);
+  }, [ask, enabled, linked, playing, readPlans, ready, sketched, start, talked, walking]);
   /** Přečte plán na požádání, i když v grafu žádná šipka není. */
   const readPlan = useCallback(() => void ask('plan', ''), [ask]);
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   return useMemo(() => ({
     seenUntil, playedIn, price: last.current?.price ?? null, enabled, ready, facts, prep, prepare, readPlan, history, agreement, othersError, archiveError, vault, cursor, steps: visible, answers, saveError, clock,
+    strategy, strategies, setStrategy, walking, spot, setSpot, startWalk, stopWalk, markSpot, judgeSpot, htfAt,
     planning: start, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, canReview: lastWindow !== null, look, judge, verdict,
     shown, note, why, focus, setFocus, asking, onStep, reply, replyTo, verdictOf, refused, say, forget, hide,
     tour, tourFocus, setTourFocus, playTour: (id: string, value: MentorTour) => playTour(id, value, false),
@@ -924,5 +994,5 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     showStory: (value: InkStory) => { setCard(null); show(value, cursor ?? 0); },
     showSetup: () => { if (facts?.focus && last.current) { setCard(null); show(setupStory(facts.focus, live.current.bars, last.current.time), last.current.time); } },
     closeNote: () => { setCard(null); hide(); },
-  }), [tour, tourFocus, playTour, checked, hunts, ideaKey, stopHunt, readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, vault, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, verdictOf, refused, say, forget, hide, openNote, show]);
+  }), [strategy, strategies, setStrategy, walking, spot, startWalk, stopWalk, markSpot, judgeSpot, htfAt, tour, tourFocus, playTour, checked, hunts, ideaKey, stopHunt, readPlan, linked, linking, linkUrl, connect, thinking, partial, counting, chatError, learnRule, refuseRule, reviewWindow, lastWindow, look, judge, verdict, seenUntil, playedIn, enabled, ready, facts, prep, prepare, history, agreement, othersError, archiveError, vault, cursor, visible, answers, saveError, clock, shown, note, why, focus, asking, onStep, reply, replyTo, verdictOf, refused, say, forget, hide, openNote, show]);
 }
