@@ -168,7 +168,22 @@ export async function askChatGPT(
 }
 
 export interface AgentQuestion { session: string; system: string; intro: string; message: string; image?: string; model?: string }
-export type AgentEvent = { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string };
+export type AgentEvent = { text: string; tools: { name: string; input: Record<string, unknown> }[]; working?: string; /** Odpověď zazněla a je u ní kresba nebo návrh. */ said?: boolean };
+/** Kratší text před kresbou ještě nemusí být odpověď. */
+const ANSWER = 40;
+/**
+ * Přidá jednu událost, `false` = neznámá. Po kresbě nebo návrhu agent rád celou odpověď zopakuje jinými slovy,
+ * takže další text platí, jen když mezitím něco počítal.
+ */
+export function addAgentEvent(now: AgentEvent, event: { delta?: unknown; working?: unknown; tool?: unknown; input?: unknown }): boolean {
+  if (typeof event.delta === 'string') { if (!now.said) now.text += event.delta; now.working = undefined; }
+  else if (typeof event.working === 'string') { now.working = event.working; now.said = false; }
+  else if (typeof event.tool === 'string' && event.input && typeof event.input === 'object') {
+    now.tools.push({ name: event.tool, input: event.input as Record<string, unknown> });
+    now.said = now.text.trim().length >= ANSWER;
+  } else return false;
+  return true;
+}
 /** Data, nad kterými agent počítá. Jdou jen na Filipův Mac. */
 export async function sendAgentData(owner: string | null, session: string, data: object, signal: AbortSignal, mode: 'data' | 'memory' = 'data'): Promise<number> {
   const res = await post(owner, { mode, session, data: JSON.stringify(data) }, signal);
@@ -200,11 +215,8 @@ async function readAgent(res: Response, signal: AbortSignal, show: (now: AgentEv
       for (const line of lines) {
         const event = JSON.parse(line);
         checkPlanIssue(event.error);
-        if (event.done) return { ...now, text: now.text.trim(), working: undefined };
-        if (typeof event.delta === 'string') { now.text += event.delta; now.working = undefined; }
-        else if (typeof event.working === 'string') now.working = event.working;
-        else if (typeof event.tool === 'string' && event.input && typeof event.input === 'object') now.tools.push({ name: event.tool, input: event.input });
-        else throw new MentorFailure(incomplete);
+        if (event.done) return { text: now.text.trim(), tools: now.tools, working: undefined };
+        if (!addAgentEvent(now, event)) throw new MentorFailure(incomplete);
         if (now.text.length > 24000) throw new MentorFailure(incomplete);
       }
       show({ ...now });

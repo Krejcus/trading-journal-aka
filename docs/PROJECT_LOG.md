@@ -82,6 +82,32 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-30 — Mentor: strategie na backtest, „Projít zpětně“ a vyšší rámce (Claude)
+
+- **Strategie patří k backtestu** (`strategy` v `runtimeState.mentor`). Pravidla,
+  výsledky a verdikty sdílejí jen backtesty se stejným názvem strategie; ty bez
+  názvu tvoří dohromady původní. Volba „platí i původní pravidla“ je přidá.
+  Důvod: Filip jede vedle sebe jinou strategii a pravidla dosud platila všude.
+- **„Projít zpětně“**: po session označí místo šipkou, čárou, obdélníkem nebo
+  Long/Short pozicí a řekne vzal / nevzal a proč. Záznam `hindsight` jde mimo
+  obchody i statistiky, protože výsledek už zná. Jeho `time` je konec session,
+  ne čas místa, jinak by po přetočení prozradil budoucnost. Model dostane stav
+  těsně před svíčkou (`tehdy`) zvlášť od toho, co přišlo (`potom`).
+- **Vyšší rámce** (`services/mentorHtf.ts`): směr 15m/1H/4H, otevřené FVG
+  a high/low týdne, jen z uzavřených svíček. Hodinová historie 45 dní zpět se
+  dotahuje zvlášť. Mentor je má brát, jen když s nimi strategie počítá
+  (Filip HTF 24. 12. pro původní strategii vyřadil).
+- Volba „platí i původní pravidla“ přenáší jen pravidla a vysvětlení. Obchody,
+  přípravy a verdikty zůstávají strategii, ve které vznikly (`learningSources`,
+  nález Codexu).
+- Astra na Macu se nemění. Zpětný názor jde do její paměti jako druh `answer`,
+  protože jiný druh by odmítla.
+- **Zkouška se skutečným Claudem** (`scripts/mentor-agent/hindsight.ts`, 9 situací
+  nad vymyšleným dnem): posuzoval podle chvíle před vstupem a výsledek nebral
+  jako důkaz. Opraveno: po kresbě opakoval celou odpověď, teď se text po kresbě
+  zahodí, pokud mezitím nic nepočítal (`addAgentEvent`). Pravidlo, které už
+  říká strategie, nenabízí.
+
 ### 2026-12-28 — Mentor oponuje a jinak mlčí (Claude)
 
 - Filip po dvou týdnech: mentor v ničem neoponuje, po ztrátě se omlouvá, skáče

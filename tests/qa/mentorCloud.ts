@@ -30,6 +30,7 @@ export async function askAgent(_owner: string | null, question: { message: strin
     for (let end = 3; end < say.length; end += 3) { show({ text: say.slice(0, end), tools: [] }); await wait(30); }
     return { text: say, tools: [] };
   }
+  if (/procházíme ji zpětně/.test(question.message)) return { text: `Taky bych to vzal, ale kvůli zlomu, ne kvůli tomu, kam to došlo 👀 Bereš ${state.misto.side} i bez odrazu od levelu?`, tools: [] };
   let text = '';
   const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
   await wait(900);

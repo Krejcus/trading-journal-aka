@@ -6,7 +6,9 @@ import type { GhostBar, InkMark, InkStory, MentorClock } from './mentorTalk';
 import { ORDER_TASK, readOrder, type OrderOffer } from './mentorOrder';
 import { HUNT_TASK, readHuntOffer, type MentorHunt } from './mentorHunt';
 import { readPlanOffer, type DrawnPlan, type PlanOffer } from './mentorPlan';
-import type { MentorExample, MentorPrep, MentorRule } from './mentorTraining';
+import type { MentorExample, MentorPrep, MentorRule, MentorStrategy } from './mentorTraining';
+import { HTF_TASK, type htfData } from './mentorHtf';
+import { HINDSIGHT_NOTE, HINDSIGHT_TASK, type hindsightData } from './mentorHindsight';
 import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredEntry, type RuleCheck } from './mentorLearning';
 
 /**
@@ -14,7 +16,7 @@ import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredE
  * volání dělá `replayCloud`. Model dostane výhradně svíčky do `cut` a nic neovládá: smí mluvit,
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
-export type ChatTrigger = 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review' | 'loss';
+export type ChatTrigger = 'hindsight' | 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review' | 'loss';
 export interface ChatReply { say: string | null; verdict?: Verdict; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
 export interface RuleProposal { text: string; replaces?: string; check?: RuleCheck }
 
@@ -41,6 +43,7 @@ const TASK: Record<ChatTrigger, string> = {
   loss: 'Řiď se polem task v datech. ',
   plan: 'Řiď se polem task v datech. Moje zpráva: ',
   review: 'Řiď se polem task v datech.',
+  hindsight: 'Řiď se polem task v datech. Místo: ',
   view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
 };
 /** Mlčení je výchozí. Kreslí se jen vstup, který by mentor sám vzal, ne každá změna struktury. */
@@ -116,6 +119,8 @@ const talk = (steps: readonly MentorStep[], clock: MentorClock) => steps.flatMap
   return [];
 }).slice(-16);
 
+/** Zpětně označené místo: co Filip řekl, co bylo vidět těsně předtím a co přišlo. */
+export interface HindsightSpot { misto: object; facts: MentorFacts; htf?: ReturnType<typeof htfData>; potom?: object }
 export interface ChatInput {
   symbol: string; bars: readonly MentorBar[]; facts: MentorFacts; steps: readonly MentorStep[]; rules: readonly MentorRule[]; clock: MentorClock;
   orders: readonly { side: MentorSide; entry: number; stop?: number; target?: number; state: string; /** O kolik bodů je pozice teď v zisku. */ ted?: number }[];
@@ -125,6 +130,10 @@ export interface ChatInput {
   /** Všechny změřené vstupy a návrhy, které Filip odmítl. */
   verdicts?: VerdictScores;
   day?: MentorDay;
+  /** Podle čeho Filip v tomhle backtestu obchoduje a pohled vyšších rámců. */
+  strategy?: Pick<MentorStrategy, 'name' | 'text'> | null; htf?: ReturnType<typeof htfData>;
+  /** Zpětné názory a místo, o kterém je zrovna řeč. */
+  hindsights?: ReturnType<typeof hindsightData>; spot?: HindsightSpot;
   entries?: readonly MeasuredEntry[]; refused?: readonly string[]; review?: WindowReview;
 }
 
@@ -151,28 +160,33 @@ function mineOf(entries: readonly MeasuredEntry[] = []) {
   return { all: row(done.map(entry => entry.r!)), ...Object.fromEntries([...groups].map(([key, list]) => [key, row(list)])) };
 }
 
+/** Trh v číslech, jak ho spočítal kód. */
+const factsData = (facts: MentorFacts, clock: MentorClock) => ({
+  levels: facts.levels.map(l => [l.name, round(l.price)]), bands: facts.bands.map(b => [b.name, round(b.price)]),
+  trend: facts.trend && {
+    side: facts.trend.side, breaks: facts.trend.breaks.slice(-4).map(b => [b.type, clock(b.time), round(b.level)]),
+    fvg1m: facts.trend.gap && { from: clock(facts.trend.gap.middle), top: facts.trend.gap.top, bottom: facts.trend.gap.bottom, touched: !!facts.trend.touch },
+    bounce: facts.trend.bounce && [facts.trend.bounce.band, clock(facts.trend.bounce.time)],
+  },
+  sweeps: facts.setups.slice(-4).map(s => ({ level: s.level.name, at: clock(s.sweep.time), back: s.back && clock(s.back.time), breakout: !!s.broken })),
+});
+
 /** Co model o chvíli ví. Nic po `facts.time`: svíčky se tu řežou znovu, i kdyby volající poslal víc. */
 export function chatData(input: ChatInput, minutes: number, rules: number) {
   const { facts, clock } = input;
   const seen = input.bars.filter(bar => bar.time <= facts.time);
   return {
-    task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : input.trigger === 'loss' ? LOSS_TASK : undefined, udalost: input.trigger === 'market' ? `${MARKET_TASK} Mlčet znamená say null.` : undefined,
+    task: input.trigger === 'plan' ? PLAN_TASK : input.trigger === 'review' ? REVIEW_TASK : input.trigger === 'loss' ? LOSS_TASK : input.trigger === 'hindsight' ? HINDSIGHT_TASK : undefined, udalost: input.trigger === 'market' ? `${MARKET_TASK} Mlčet znamená say null.` : undefined,
     den: input.day && dayData(input.day, clock, facts.pace), listek: `${DAY_TASK} Po ztrátě rozeber setup, neomlouvej se a nic neber na sebe. S otevřenou pozicí v orders řiď napřed ji, opačný vstup řekni jen i s jejím zavřením.`,
+    strategie: input.strategy ? { nazev: input.strategy.name, popis: input.strategy.text || undefined } : undefined, zpetne: input.hindsights, vysvetlivky: input.trigger === 'hindsight' ? undefined : [input.htf && HTF_TASK, input.hindsights && HINDSIGHT_NOTE].filter(Boolean).join(' ') || undefined,
+    misto: input.spot?.misto, tehdy: input.spot && { ...factsData(input.spot.facts, clock), price: input.spot.facts.price, htf: input.spot.htf, m1: frame(seen.filter(bar => bar.time <= input.spot!.facts.time).slice(-30), 1, 30, clock) }, potom: input.spot?.potom,
     verdikt: VERDICT_TASK, verdikty: input.verdicts && scoreData(input.verdicts), mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
     mine: input.trigger === 'message' || input.trigger === 'entry' ? mineOf(input.entries) : undefined,
     prikaz: ORDER_TASK, hlidani: HUNT_TASK, hlidam: input.hunts?.length ? input.hunts.map(h => [h.place ?? 'deviace', h.side, `do ${clock(h.until)}`]) : undefined, simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
     rules: input.rules.slice(-rules).map((rule, i, all) => ({ id: rule.id, text: rule.text, check: rule.check, fit: rule.check && input.entries ? fitOf(rule.check, input.entries) : undefined, example: i >= all.length - EXAMPLES ? rule.example : undefined })),
-    facts: {
-      levels: facts.levels.map(l => [l.name, round(l.price)]), bands: facts.bands.map(b => [b.name, round(b.price)]),
-      trend: facts.trend && {
-        side: facts.trend.side, breaks: facts.trend.breaks.slice(-4).map(b => [b.type, clock(b.time), round(b.level)]),
-        fvg1m: facts.trend.gap && { from: clock(facts.trend.gap.middle), top: facts.trend.gap.top, bottom: facts.trend.gap.bottom, touched: !!facts.trend.touch },
-        bounce: facts.trend.bounce && [facts.trend.bounce.band, clock(facts.trend.bounce.time)],
-      },
-      sweeps: facts.setups.slice(-4).map(s => ({ level: s.level.name, at: clock(s.sweep.time), back: s.back && clock(s.back.time), breakout: !!s.broken })),
-    },
+    facts: { ...factsData(facts, clock), htf: input.htf },
     plans: input.plans?.length ? input.plans : undefined,
     // Bez cen: mohly by být ze dne, který je v replayi teprve před námi.
     before: input.trigger === 'plan' || input.trigger === 'view' ? input.before?.slice(-8).map(p => ({ window: p.session, bias: p.bias, watch: p.watch.map(w => [w.name, w.side, w.why]), plans: p.plans })) : undefined,
@@ -224,7 +238,7 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
   let data: Record<string, unknown> | null = null;
   try { data = JSON.parse(raw.slice(from, to + 1)) as Record<string, unknown>; } catch { /* Model odpověděl prostým textem. */ }
   if (!data || typeof data !== 'object') return { say: from >= 0 ? null : text(raw, 1_500) };
-  const seen = input.bars.filter(bar => bar.time <= input.facts.time).slice(-150);
+  const seen = input.bars.filter(bar => bar.time <= input.facts.time).slice(input.trigger === 'hindsight' ? -900 : -150);
   const times = new Map(seen.map(bar => [input.clock(bar.time), bar.time]));
   const high = Math.max(...seen.map(b => b.high)), low = Math.min(...seen.map(b => b.low)), room = Math.max(high - low, input.facts.pace * 10);
   const marks: InkMark[] = [];
@@ -255,8 +269,8 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
   }
   const plan = readPlanOffer(data.plan, input.facts, { high: high + room, low: low - room });
   // K události od hlídače patří jeho vlastní příkaz, druhý vedle něj by mátl.
-  const order = input.trigger === 'market' ? undefined : readOrder(data.order, input.facts, { high: high + room, low: low - room }), lost = !!data.order && input.trigger !== 'market' && !order;
-  const hunt = input.trigger === 'market' ? undefined : readHuntOffer(data.hunt, input.facts);
+  const past = input.trigger === 'market' || input.trigger === 'hindsight', order = past ? undefined : readOrder(data.order, input.facts, { high: high + room, low: low - room }), lost = !!data.order && !past && !order;
+  const hunt = past ? undefined : readHuntOffer(data.hunt, input.facts);
   const rule = text(data.rule, MAX_RULE), replaces = input.rules.find(known => known.id === data.replaces)?.id, check = rule ? readRuleCheck(data.check) : undefined;
   // Co mentor vymyslí sám, musí napřed sedět na datech. Co vysvětlil Filip, platí i bez nich.
   const fit = check && ruleFit(check, input.entries ?? []), alone = input.trigger === 'review';

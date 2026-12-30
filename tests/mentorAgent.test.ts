@@ -10,6 +10,7 @@ import { localDay, memoryParcels, readParcel } from '../services/mentorAgentMemo
 import type { MentorMemory } from '../services/mentorMemory';
 import { callTool, saveAgentData, saveMemories, savedTools, type AgentData } from '../server/mentorAgentTools';
 import { acceptsAgentRequest, acceptsMacRequest } from '../services/replayMac';
+import { addAgentEvent, type AgentEvent } from '../services/replayCloud';
 import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply } from '../services/mentorAgentChat';
 import { readMentorFacts, type MentorBar } from '../services/mentorFacts';
 import { mentorClock } from '../services/mentorTalk';
@@ -264,5 +265,14 @@ describe('rozhovor s agentem', () => {
     expect(readAgentReply({ text: '-', tools: [] }, input).say).toBeNull();
     expect(agentSay('–')).toBe('');
     expect(agentSay('Zbývá jen spodek.\n-')).toBe('Zbývá jen spodek.');
+  });
+  it('po kresbě odpověď nezopakuje, ale výsledek výpočtu nechá', () => {
+    const run = (...events: object[]) => { const now: AgentEvent = { text: '', tools: [] }; expect(events.every(event => addAgentEvent(now, event))).toBe(true); return now; };
+    const say = 'Short, 1H je zlomená dolů a otočí se až nad 24999,75.', draw = { tool: 'nakresli', input: { draw: [] } };
+    expect(run({ delta: say }, draw, { delta: 'Jsme short, 1H je zlomená dolů.' }, { tool: 'navrhni_plan', input: {} })).toMatchObject({ text: say, tools: [{ name: 'nakresli' }, { name: 'navrhni_plan' }] });
+    expect(run({ delta: say }, draw, { working: 'spocitej' }, { delta: ' Vyšlo 12 z 30.' }).text).toBe(`${say} Vyšlo 12 z 30.`);
+    expect(run(draw, { delta: say }).text).toBe(say);
+    expect(run({ delta: 'Koukej. ' }, draw, { delta: say }).text).toBe(`Koukej. ${say}`);
+    expect(addAgentEvent({ text: '', tools: [] }, { tool: 'nakresli' })).toBe(false);
   });
 });
