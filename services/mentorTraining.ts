@@ -39,6 +39,8 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'strategy'; name: string; text: string; base: boolean }
   /** Zpětný názor na místo v grafu, když už ví, jak to dopadlo. Do obchodů ani statistik nepatří. `text` = proč. `time` je konec odkrytého úseku, ne čas místa. */
   | { kind: 'hindsight'; place: HindsightPlace; take: boolean; text: string; /** Co bylo na trhu, než se to stalo. */ market: string; /** Jak to dopadlo, spočítané při uložení. Později už svíčky nemusí být po ruce. */ after?: HindsightAfter }
+  /** Zprávy z chatu už jsou v poznámce obchodu. `stamp` = otisk toho, co se připsalo. */
+  | { kind: 'noted'; trade: string; stamp: string }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );

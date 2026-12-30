@@ -86,6 +86,20 @@ ne úkoly.
 - `ResponsiveGridLayout` drží kopii rozložení vedle té vnitřní. Když se dashboard vrátil ze skrytí (`React.Activity`) a zároveň se změnilo rozložení, kopie si je donekonečna přehazovaly, dokud člověk widget nechytil.
 - Dashboard teď používá přímo `GridLayout`, šířkový režim i sloupce si počítá sám. `ResponsiveGridLayout` nevracet.
 
+### 30. 12. 2026 — Zprávy z chatu s mentorem v poznámce obchodu (Claude)
+
+- Filip si důvody píše do chatu a nechce je psát podruhé do deníku. Zprávy
+  kolem obchodu se proto samy připíšou do jeho poznámky pod nadpis
+  „Z chatu s mentorem:“ jako před vstupem, v obchodu nebo po zavření.
+- Přiřazení počítá `services/mentorTradeNotes.ts` z času replaye, při stejné
+  minutě z reálného času. Mimo obchod rozhoduje nejbližší do 15 minut.
+  Zrušený příkaz si svoje zprávy nechá a k dalšímu obchodu nejdou.
+- Ručně psaný text se nikdy nepřepisuje. Když Filip připsaný blok upraví nebo
+  smaže, appka ho nevrací (záznam `noted` drží otisk toho, co zapsala). Nedotčený
+  blok se přepočítá, když zprávu převezme nový bližší obchod.
+- Zapisuje se jen při otevřeném backtestu a po zavření obchodu, funguje
+  i zpětně. Otevřené hodnocení obchodu zápis odloží, jinak by se uložení srazila.
+
 ### 2026-12-30 — Mentor: seznam „Vzal bych / nevzal bych“ a poznámky podle backtestu (Claude)
 
 - V Paměti je seznam označených míst s filtrem. Klepnutí ukáže místo v grafu.

@@ -57,7 +57,7 @@ export function archiveRows({ id: run, name, steps, records, trades, positions }
   return [
     ...lines.map(line => row(`step:${line.id}`, line.me ? 'step:said' : 'step:astra', line.time, line.at, line)),
     ...steps.map(step => row(`step:${step.id}`, `step:${step.kind}`, step.time, step.at, step)),
-    ...records.filter(record => record.kind !== 'chat').map(record => row(`record:${record.id}`, `record:${record.kind}`, record.time, record.at, record)),
+    ...records.filter(record => record.kind !== 'chat' && record.kind !== 'noted').map(record => row(`record:${record.id}`, `record:${record.kind}`, record.time, record.at, record)),
     ...[...closed.values()].map(result => row(`result:${result.positionId}`, 'result', result.exitTime, result.exitTime * 1000, result)),
   ];
 }

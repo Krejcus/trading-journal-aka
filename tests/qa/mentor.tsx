@@ -5,6 +5,7 @@ import BacktestWorkspace from '../../components/BacktestWorkspace';
 import { createBacktestRuntime } from '../../services/backtestEngine';
 import { DEFAULT_BACKTEST_CONFIG, type BacktestRun } from '../../services/backtestTypes';
 import { buildChartWorkspaceLayout } from '../../services/chartWorkspaceLayouts';
+import { withTradeChat } from '../../services/mentorTradeNotes';
 import type { MentorRecord } from '../../services/mentorTraining';
 import { setMentorArrow, setNewMentor } from '../../services/mentorLook';
 import { saveMentorSteps, type MentorStep } from '../../services/mentorJournal';
@@ -65,10 +66,18 @@ const TALK: [number, 'said' | 'astra', string][] = [
   [7, 'astra', 'Hezky 🔥 Teď mi chybí jen 1m FVG po zlomu. Limit bych dal na jeho hranu a SL těsně za swing.\nPrvní cíl vidím na +1. deviaci 🎯'],
 ];
 const talkSteps = TALK.map(([before, kind, text], i): MentorStep => ({ id: `qa:${i}`, kind, text, time: cursor - before * 60, at: Date.now() - 60_000 * before + i }));
+/** `?notes=1`: zavřený obchod v deníku s ručním popisem a zprávy kolem něj. Poznámka se vypíše dole. */
+const noteTrade = { ...pastTrade(1), id: 'n1', positionId: 'n1', entryTime: cursor - 1_800, exitTime: cursor - 1_200 };
+const noted = query.has('notes') ? {
+  closedTrades: [noteTrade], orders: [{ id: 'n1', status: 'filled', createdAt: cursor - 1_860, updatedAt: cursor - 1_800 }], fills: [{ orderId: 'n1', positionId: 'n1', filledAt: cursor - 1_800 }],
+  mentor: [{ id: 'chat', kind: 'chat', time: cursor - 2_000, at: 1, talk: [[-1_920, 'čekám odraz od VWAP a zlom'], [-1_500, 'posouvám stop na vstup'], [-1_200, 'zavřel jsem to moc brzo']].map(([time, text], i) => ({ id: `m${i}`, time: cursor + Number(time), at: i + 1, me: true, text })) }],
+} as unknown as Partial<BacktestRun['runtimeState']> : {};
+const journal = query.has('notes') ? [{ ...noteTrade, accountId: 'qa', notes: 'Můj ruční popis' }] as unknown as React.ComponentProps<typeof BacktestWorkspace>['journalTrades'] : [];
 function Harness() {
-  const [run, setRun] = useState(makeRun);
+  const [run, setRun] = useState(() => { const next = makeRun(); return { ...next, runtimeState: { ...next.runtimeState, ...noted } }; });
   const [open, setOpen] = useState(true);
-  return open ? <BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={[]} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} />
+  const [note, setNote] = useState('Můj ruční popis');
+  return open ? <>{query.has('notes') && <pre data-testid="note" style={{ position: 'fixed', bottom: 0, left: 0, zIndex: 99999 }}>{note}</pre>}<BacktestWorkspace run={run} isDark={dark} onClose={next => { setRun(next); setOpen(false); }} journalTrades={journal} onTradeChat={async (_id, block, stamp) => setNote(old => withTradeChat(old, block, stamp) ?? old)} onTradeClosed={async () => {}} onTradesDiscarded={async () => {}} /></>
     : <button onClick={() => setOpen(true)}>Otevřít replay</button>;
 }
 void (query.has('talk') ? saveMentorSteps(getBacktestRunOwnerId(makeRun()), id, talkSteps).catch(() => {}) : Promise.resolve())
