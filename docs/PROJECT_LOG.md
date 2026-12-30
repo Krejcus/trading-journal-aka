@@ -97,6 +97,9 @@ ne úkoly.
   a high/low týdne, jen z uzavřených svíček. Hodinová historie 45 dní zpět se
   dotahuje zvlášť. Mentor je má brát, jen když s nimi strategie počítá
   (Filip HTF 24. 12. pro původní strategii vyřadil).
+- Volba „platí i původní pravidla“ přenáší jen pravidla a vysvětlení. Obchody,
+  přípravy a verdikty zůstávají strategii, ve které vznikly (`learningSources`,
+  nález Codexu).
 - Astra na Macu se nemění. Zpětný názor jde do její paměti jako druh `answer`,
   protože jiný druh by odmítla.
 - **Zkouška se skutečným Claudem** (`scripts/mentor-agent/hindsight.ts`, 9 situací

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { aftermath, hindsightData, markedPlace, pickPlace } from '../services/mentorHindsight';
 import { readHtf } from '../services/mentorHtf';
-import { knownStrategies, mentorHistory, sameStrategy, strategyOf, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
+import { knownStrategies, learningSources, mentorHistory, sameStrategy, strategyOf, trimMentorRecords, type MentorRecord } from '../services/mentorTraining';
 import { readMemories, visibleMemories } from '../services/mentorMemory';
 import { agentIntro, agentMessage } from '../services/mentorAgentChat';
 import { readChatReply } from '../services/mentorChat';
@@ -20,6 +20,18 @@ describe('strategie backtestu', () => {
     expect(rules([old, htf, alone], [])).toEqual(['stará']);
     expect(rules([old, htf, alone], [strategy(' htf KONTEXT ')])).toEqual(['stará', 'htf']);
     expect(rules([old, htf, alone], [strategy('Jen NY', false)])).toEqual(['ny']);
+  });
+  it('původní pravidla platí, ale původní výsledky se do nové strategie nepočítají', () => {
+    const traded = (id: string, mentor: MentorRecord[]) => ({ id, mentor: [...mentor,
+      { id: `${id}:v`, kind: 'verdict', time: 1, at: 1, orderId: id, verdict: 'take' } as unknown as MentorRecord, { ...hindsight(9_000), id: `${id}:h` }],
+      closedTrades: [{ positionId: id, pnl: 200, riskAmount: 100, entryTime: 1 }] });
+    const sources = [traded('a', [rule('stará')]), traded('b', [strategy('HTF kontext'), rule('htf')])];
+    const read = (current: MentorRecord[]) => { const history = mentorHistory(learningSources(sources, strategyOf(current))); return [history.rules.map(item => item.id), history.verdicts, history.hindsights.map(item => item.id)]; };
+    const own = mentorHistory([sources[1]]).verdicts;
+    expect(own).not.toEqual(mentorHistory([]).verdicts);
+    expect(read([strategy('HTF kontext')])).toEqual([['stará', 'htf'], own, ['b:h']]);
+    expect(read([strategy('Nová')])).toEqual([['stará'], mentorHistory([]).verdicts, []]);
+    expect(read([])).toEqual([['stará'], own, ['a:h']]);
   });
   it('prázdný název vrací původní a přetočení strategii ani zpětné názory nesmaže', () => {
     expect(strategyOf([strategy('')])).toBeNull();

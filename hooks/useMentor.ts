@@ -10,7 +10,7 @@ import {
 } from '../services/mentorJournal';
 import {
   OWN_LEVEL, guessWatch, mentorAgreement, mentorHistory, mergeAnswers, mergeTalk, playedDays, prepFor, watchGroup,
-  knownStrategies, sameStrategy, strategyOf, type MentorBias, type MentorHindsight, type MentorLine, type MentorPrep, type MentorRecord, type MentorSource, type MentorStrategy,
+  knownStrategies, learningSources, sameStrategy, strategyOf, type MentorBias, type MentorHindsight, type MentorLine, type MentorPrep, type MentorRecord, type MentorSource, type MentorStrategy,
 } from '../services/mentorTraining';
 import { FULL_STOP, brakeText, hardNo, readDay, holdOffer } from '../services/mentorDay';
 import { HTF_DAYS, htfData, htfEdge, readHtf, type MentorHtf } from '../services/mentorHtf';
@@ -119,7 +119,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const records = runtime.mentor, closedTrades = runtime.closedTrades, positions = runtime.positions;
   const strategyKey = JSON.stringify(strategyOf(records)), strategy = useMemo(() => JSON.parse(strategyKey) as MentorStrategy | null, [strategyKey]);
   /** Z ostatních backtestů se počítají jen ty se stejnou strategií. */
-  const peers = useMemo(() => sameStrategy(others, strategy), [others, strategy]);
+  const peers = useMemo(() => learningSources(others, strategy), [others, strategy]);
   const strategies = useMemo(() => knownStrategies(others), [others]);
   const history = useMemo(() => mentorHistory([...peers, { id: run.id, mentor: records, closedTrades, positions }]), [closedTrades, peers, positions, records, run.id]);
   const played = useMemo(() => playedDays(others), [others]);

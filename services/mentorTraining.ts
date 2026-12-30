@@ -126,6 +126,10 @@ export const sameStrategy = <T extends Recorded>(sources: readonly T[], current:
   const other = strategyOf(source.mentor);
   return other ? !!current && sameName(other.name, current.name) : !current || current.base;
 });
+const RULES = new Set<MentorRecord['kind']>(['rule', 'forget', 'refuse', 'answer']);
+/** Podklady pro učení. „Platí i původní pravidla“ přenáší jen pravidla a vysvětlení: obchody, přípravy a verdikty patří strategii, ve které vznikly. */
+export const learningSources = (sources: readonly MentorSource[], current: MentorStrategy | null): MentorSource[] => sameStrategy(sources, current).map(source => (
+  current && !strategyOf(source.mentor) ? { id: source.id, name: source.name, mentor: source.mentor?.filter(record => RULES.has(record.kind)) } : source));
 /** Strategie z ostatních backtestů, ať ji Filip nemusí psát znovu. */
 export const knownStrategies = (sources: readonly Recorded[]): MentorStrategy[] => {
   const found = new Map<string, MentorStrategy>();
