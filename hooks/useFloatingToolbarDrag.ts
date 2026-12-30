@@ -4,6 +4,8 @@ import React, { useEffect, useRef, useState } from 'react';
  * Přetahování plovoucí lišty kresby za úchyt v rámci jejího offsetParent —
  * stejné chování jako lišty Fibonacci a ostatních kreseb. Dokud se netáhne,
  * `position` je null a lišta zůstává na výchozím místě (z tříd).
+ * Nahoru ji pustí jen k `--drawing-toolbar-min-top`: nový vzhled replaye má nad
+ * grafem plovoucí horní lištu, pod kterou by zmizela (components/replayFullLook.css).
  */
 export function useFloatingToolbarDrag<T extends HTMLElement>() {
   const toolbarRef = useRef<T>(null);
@@ -59,5 +61,9 @@ export function useFloatingToolbarDrag<T extends HTMLElement>() {
     event.currentTarget.setPointerCapture(event.pointerId);
   };
 
-  return { toolbarRef, position, startDrag };
+  const style: React.CSSProperties | undefined = position
+    ? { left: position.left, top: `max(${position.top}px, var(--drawing-toolbar-min-top, 4px))` }
+    : undefined;
+
+  return { toolbarRef, position, style, startDrag };
 }
