@@ -99,6 +99,11 @@ ne úkoly.
   (Filip HTF 24. 12. pro původní strategii vyřadil).
 - Astra na Macu se nemění. Zpětný názor jde do její paměti jako druh `answer`,
   protože jiný druh by odmítla.
+- **Zkouška se skutečným Claudem** (`scripts/mentor-agent/hindsight.ts`, 9 situací
+  nad vymyšleným dnem): posuzoval podle chvíle před vstupem a výsledek nebral
+  jako důkaz. Opraveno: po kresbě opakoval celou odpověď, teď se text po kresbě
+  zahodí, pokud mezitím nic nepočítal (`addAgentEvent`). Pravidlo, které už
+  říká strategie, nenabízí.
 
 ### 2026-12-28 — Mentor oponuje a jinak mlčí (Claude)
 

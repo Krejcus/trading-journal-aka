@@ -1,5 +1,5 @@
 // Zkouška „Projít zpětně“ a strategie podle vyšších rámců se skutečným agentem nad vymyšleným dnem. Do appky ani do účtu nesahá.
-// npx esbuild scripts/mentor-agent/hindsight.ts --bundle --platform=node --format=esm --outfile=hindsight.mjs, pak: node hindsight.mjs [--podklady]
+// npx esbuild scripts/mentor-agent/hindsight.ts --bundle --platform=node --format=esm --outfile=hindsight.mjs, pak: node hindsight.mjs [--podklady | písmena situací, třeba DGI]
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -15,11 +15,11 @@ import { aftermath, hindsightData, marketThen, placeText } from '../../services/
 import { htfData, readHtf } from '../../services/mentorHtf';
 import { mentorClock, mentorPrice } from '../../services/mentorTalk';
 import type { HindsightPlace, MentorHindsight } from '../../services/mentorTraining';
-import type { AgentEvent } from '../../services/replayCloud';
+import { addAgentEvent, type AgentEvent } from '../../services/replayCloud';
 
 const self = fileURLToPath(import.meta.url);
 if (process.argv[2] === '--mentor-tools') { serveTools(process.argv[3]); await new Promise(() => {}); }
-const dry = process.argv[2] === '--podklady', zone = 'Europe/Prague', clock = mentorClock(zone), stamp = localStamp(zone);
+const dry = process.argv[2] === '--podklady', only = dry ? undefined : process.argv[2], zone = 'Europe/Prague', clock = mentorClock(zone), stamp = localStamp(zone);
 const bars: MentorBar[] = generateDay().bars.map(bar => ({ ...bar, time: bar.time - 3600 }));
 /** Čas druhého dne v Praze. */
 const at = (hour: number, minute = 0) => bars[0].time + 86_400 + hour * 3600 + minute * 60;
@@ -57,6 +57,7 @@ try {
     const next = agentMessage(ask, trigger, said, known.get(session) ?? null);
     console.log(`\n== ${name} | ${said}`);
     if (place) console.log('tehdy:', judged.at(-1)!.market, '| potom:', JSON.stringify(ask.spot!.potom), '| 1H:', readHtf(bars, [], place.from - 60).frames[1].side);
+    if (only && !only.includes(name[0])) continue;
     if (dry) { console.log(next.text.length, 'znaků'); known.set(session, next.known); continue; }
     if (!known.has(session)) agent.keep(session, agentData('MNQ', zone, cut, bars, []));
     known.set(session, next.known);
@@ -68,8 +69,7 @@ try {
       buffer = lines.pop()!;
       for (const line of lines) {
         const event = JSON.parse(line);
-        reply.text += event.delta ?? '';
-        if (event.tool) reply.tools.push({ name: event.tool, input: event.input });
+        addAgentEvent(reply, event);
         error = event.error ?? error;
       }
     }

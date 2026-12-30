@@ -78,7 +78,7 @@ export const placeText = (place: Pick<HindsightPlace, 'side' | 'from' | 'entry'>
 export const HINDSIGHT_TASK = [
   'Session skončila a procházíme ji zpětně. V misto je vstup, který Filip označil, jestli by ho vzal a proč. tehdy je všechno, co bylo vidět těsně před tou svíčkou, a jen podle toho řekni, jestli bys ho vzal i ty, a hlavní důvod.',
   'potom je, co se stalo dál. Dobrý výsledek nedělá dobrý vstup: když jeho důvod stojí na tom, co už ví, řekni mu to. Když by ho nevzal a tehdy na něm nic špatného nebylo, řekni to taky.',
-  'zpetne jsou jeho dřívější zpětné názory. Když se v nich opakuje stejný důvod, nabídni ho jako pravidlo. Jinak nejvýš jedna konkrétní otázka.',
+  'zpetne jsou jeho dřívější zpětné názory. Když se v nich opakuje stejný důvod, nabídni ho jako pravidlo, ale jen když to už neříká strategie ani rules. Jinak nejvýš jedna konkrétní otázka.',
 ].join(' ');
 /** K dřívějším názorům v běžném rozhovoru. */
 export const HINDSIGHT_NOTE = 'zpetne jsou místa, která Filip po session označil a už věděl, jak dopadla. Ber je jako to, co hledá, ne jako jeho obchody ani jako důkaz, že to funguje.';
