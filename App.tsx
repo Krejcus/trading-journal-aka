@@ -29,6 +29,7 @@ import { preloadDecodedImage } from './services/imageDecodeCache';
 import { warmTradeHistory } from './services/tradeHistoryWarmup';
 import { historyCardOrder } from './lib/historyCardOrder';
 import { persistBacktestTradeReview } from './services/backtestTradeReview';
+import { withTradeChat } from './services/mentorTradeNotes';
 import {
   BacktestTradeOutboxError, discardBacktestTrades, enqueueBacktestTrade, flushBacktestTradeOutbox, getPendingBacktestTrades,
   resolveBacktestClosedTradeDurability, type BacktestClosedTradeIdentity,
@@ -3606,6 +3607,15 @@ const App: React.FC = () => {
     )));
   }, []);
 
+  // Poznámky leží v soukromé tabulce, v seznamu obchodů být nemusí. Čte se proto vždy skutečný stav.
+  const handleBacktestTradeChat = useCallback(async (tradeId: string, block: string, sent: boolean) => {
+    const snapshot = await storageService.prepareBacktestTradeReview(tradeId);
+    const notes = withTradeChat(snapshot.data.notes, block, sent);
+    if (notes === null) return;
+    const committed = await storageService.updateBacktestTradeReview(tradeId, { notes }, snapshot);
+    setTrades(current => current.map(trade => (String(trade.id) === tradeId ? { ...trade, ...committed } : trade)));
+  }, []);
+
   const handleDeletePrep = useCallback(async (date: string) => {
     try {
       await storageService.deleteDailyPrep(date);
@@ -4032,6 +4042,7 @@ const App: React.FC = () => {
               tagSuggestions={backtestTagSuggestions}
               journalSyncState={journalSyncState}
               onTradeReviewSave={handleBacktestTradeReviewSave}
+              onTradeChat={handleBacktestTradeChat}
               onTradesDiscarded={handleBacktestTradesDiscarded}
             />
           </React.Suspense>

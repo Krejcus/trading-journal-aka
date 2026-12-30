@@ -7,6 +7,7 @@ import { putRecord, type MentorRecord } from '../services/mentorTraining';
 import { ReplaySessionCard, ReplaySideDock, type ReplaySideTab } from './ReplaySideDock';
 import { useReplayFullLook, useReplayWideRow } from '../services/replayFullLook';
 import { ReplayMentor } from './ReplayMentor';
+import { useMentorTradeNotes } from '../hooks/useMentorTradeNotes';
 import { useMentor } from '../hooks/useMentor';
 import { useNewMentor } from '../services/mentorLook';
 import { storeShot } from '../services/replayPersonal';
@@ -195,6 +196,8 @@ interface Props {
   journalTrades?: Trade[];
   tagSuggestions?: BacktestTagSuggestions;
   onTradeReviewSave?: (tradeId: string, updates: Partial<Trade>, snapshotDataUrl?: string, expected?: Partial<Trade>) => Promise<void>;
+  /** Připíše zprávy z chatu s mentorem do poznámky obchodu. */
+  onTradeChat?: (tradeId: string, block: string, sent: boolean) => Promise<void>;
   /** Návrat replaye smazal tyto obchody — pryč z deníku i z front. */
   onTradesDiscarded?: (tradeIds: string[]) => Promise<void>;
   /**
@@ -224,6 +227,7 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
   journalTrades = [],
   tagSuggestions,
   onTradeReviewSave,
+  onTradeChat,
   onTradesDiscarded,
   scratch,
 }) => {
@@ -1407,6 +1411,8 @@ const BacktestWorkspaceSession: React.FC<Props & { onReloadRun: (run: BacktestRu
     const market = draft.type === 'market';
     return { side: draft.side === 'buy' ? 'long' : 'short', entry: market ? (draft.side === 'buy' ? quote.ask : quote.bid) : draft.price, stop: draft.stopLoss ?? undefined, target: draft.takeProfit ?? undefined, limit: draft.type === 'limit', from: 'draft' };
   }, [draft, newMentor, quote, ticketOpen, mentorSheet, mentorOpen]);
+  const journalIds = useMemo(() => new Set(sessionJournalTrades.map(trade => String(trade.id))), [sessionJournalTrades]);
+  useMentorTradeNotes(newMentor, run, journalIds, addMentorRecord, onTradeChat);
   const mentor = useMentor({ enabled: newMentor, chart: mentorChart, run, bars: mentorBars, owner: getBacktestRunOwnerId(initialRun), pauseReplay, sketchSink, onNote: addNote, onRecord: addMentorRecord, onPrep: setMentorPrompt, onOrder: draftMentorOrder, idea: mentorIdea });
   mentorStep.current = newMentor ? mentor.onStep : null;
   const decisionFocus = useRef<((seconds: number, anchor?: import('../services/replayMentor').Anchor) => void) | null>(null);
