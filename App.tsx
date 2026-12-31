@@ -1,3 +1,4 @@
+import type { AstraPick } from './components/AppAstra';
 import { WIDGET_CONSTRAINTS, WIDGET_CONSTRAINTS_XXL } from './lib/dashboardConstraints';
 import { inReviewQueue, REVIEW_QUEUE_SINCE_MS } from './lib/tradeReviewFacts';
 import { publishDailyPreps, publishTradingSessions, startAnalysisVisibilityWatch } from './lib/sessionAnalysisStore';
@@ -124,6 +125,8 @@ const BusinessHub = React.lazy(() => import('./components/BusinessHub'));
 const AICoachPage = React.lazy(() => import('./components/AICoachPage'));
 const LabPage = React.lazy(() => import('./components/LabPage'));
 const LabLivePage = React.lazy(() => import('./components/LabLivePage'));
+// Astra přes celou appku: jen místní náhled, bez proměnné se do sestavení nedostane.
+const AppAstra = import.meta.env.DEV && import.meta.env.VITE_APP_ASTRA === '1' ? React.lazy(() => import('./components/AppAstra')) : null;
 
 
 
@@ -688,6 +691,8 @@ const App: React.FC = () => {
   // Pending navigace která čeká na potvrzení v modalu.
   const [pendingNav, setPendingNav] = useState<(() => void) | null>(null);
   const [journalTargetDate, setJournalTargetDate] = useState<string | undefined>(undefined);
+  const [astraPick, setAstraPick] = useState<AstraPick | null>(null);
+  const [astraDay, setAstraDay] = useState(0);
   const isPreferencesDirty = useRef(false);
   const isApplyingPrefsRef = useRef(false);
   const isSyncedWithDbRef = useRef(false);
@@ -3304,8 +3309,9 @@ const App: React.FC = () => {
   const whatIfTrades = useMemo(() => filterHistoryTrades(
     trades, accounts, archivedAccounts, { ...viewFilters, executionStatuses: ['Valid', 'Invalid', 'Missed'] }, dashboardMode,
   ), [trades, accounts, archivedAccounts, viewFilters, dashboardMode]);
-  const filteredDisplayTrades = useMemo(() => viewMode === 'combined'
-    ? aggregateHistoryTrades(baseFilteredTrades) : baseFilteredTrades, [baseFilteredTrades, viewMode]);
+  // Výběr od Astry (jen náhled) dočasně nahradí filtry; samotné filtry nemění.
+  const filteredDisplayTrades = useMemo(() => astraPick ? aggregateHistoryTrades(trades.filter(trade => astraPick.ids.has(String(trade.id)))) : viewMode === 'combined'
+    ? aggregateHistoryTrades(baseFilteredTrades) : baseFilteredTrades, [astraPick, trades, baseFilteredTrades, viewMode]);
   // Deník dne: všechny účty sloučeně, nezávisle na (schovaných) filtrech.
   const journalDayTrades = useMemo(() => aggregateHistoryTrades(filterHistoryTrades(
     trades, accounts, archivedAccounts, JOURNAL_DAY_FILTERS, 'combined',
@@ -4687,6 +4693,7 @@ const App: React.FC = () => {
 
                   {activePage === 'journal' && dashboardMode !== 'backtesting' && journalActiveTab === 'daily' && !legacyDailyJournal && (
                     <DayJournalView
+                      key={astraDay}
                       trades={journalDayTrades}
                       allTrades={trades}
                       sessions={activeSessions}
@@ -5003,6 +5010,14 @@ const App: React.FC = () => {
           exchangeRates={exchangeRates}
           allTrades={trades}
         />
+      )}
+
+      {AppAstra && session && loadedUserId === session.user.id && activePage !== 'ai' && dashboardMode !== 'backtesting' && (
+        <React.Suspense fallback={null}>
+          <AppAstra trades={journalDayTrades} allTrades={trades} sessions={activeSessions} theme={theme} activePage={activePage}
+            pick={astraPick} onPick={setAstraPick} onNavigate={navigateTo} onOpenTrade={setAiChatTrade}
+            onOpenDay={day => { setJournalTargetDate(day); setJournalActiveTab('daily'); setLegacyDailyJournal(false); setAstraDay(value => value + 1); navigateTo('journal'); }} />
+        </React.Suspense>
       )}
 
       {/* Toast: nový obchod dorazil přes Realtime (typicky z AlphaBridge) — neblokuje, sám zmizí, klik → Historie */}

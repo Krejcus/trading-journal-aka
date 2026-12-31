@@ -4,6 +4,7 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
+import { appAstraPlugin } from './scripts/app-astra/vitePlugin';
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, '.', '');
@@ -45,6 +46,7 @@ export default defineConfig(({ mode }) => {
           rmSync(path.resolve(__dirname, nativeOutDir, 'sw.js'), { force: true });
         },
       },
+      ...(env.VITE_APP_ASTRA === '1' ? [appAstraPlugin()] : []),
       react(),
       tailwindcss(),
       VitePWA({

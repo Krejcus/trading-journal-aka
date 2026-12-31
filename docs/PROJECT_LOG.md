@@ -82,6 +82,15 @@ ne úkoly.
 
 ## Deník
 
+### 31. 12. 2026 — Astra přes celou appku, jen místní náhled (Claude)
+
+- Filip chce mentora jako asistenta na každé stránce; návrh oponoval Codex (GPT-6.3-Astra). Okno `components/AppAstra.tsx`, funkce a jejich kontrola `services/appAstra.ts`. V sestavené appce NENÍ: načítá se jen ve vývoji s `VITE_APP_ASTRA=1`.
+- Umí devět věcí (stránka, výběr obchodů, zpět filtry, statistiky, obchod, přehrání, deník, návrh poznámky, limity). Příkazy, kopírka, pravidla a mazání v seznamu nejsou a `checkCall` nic jiného nepustí. Každé volání od modelu jde přes ni.
+- Výběr od Astry (`astraPick`) filtry uživatele nemění, jen je zakryje. Poznámka se uloží do skutečného deníku až klepnutím; vrácení maže jen ji a jen když ji nikdo neupravil.
+- Rozbor se skrytým výsledkem: prop `rehearsal` v `TradeMarketChart`. Stojí svíčku před vstupem a do rozhodnutí neukáže výsledek, výstup ani „Průběh“.
+- Vlastní věty bere místní Claude Code přes `/__astra` (`scripts/app-astra/vitePlugin.ts`), jen z tohohle počítače a bez nástrojů. Spuštění: `VITE_APP_ASTRA=1 npx vite --port 5273 --strictPort --host localhost`.
+- Session se počítá z času vstupu, uložený štítek u novějších obchodů chybí. Limity říká „nevím“, dokud nebude čerstvý zdroj s časem.
+
 ### 2026-12-30 — Claude · Widgety po návratu na dashboard létaly sem a tam
 - `ResponsiveGridLayout` drží kopii rozložení vedle té vnitřní. Když se dashboard vrátil ze skrytí (`React.Activity`) a zároveň se změnilo rozložení, kopie si je donekonečna přehazovaly, dokud člověk widget nechytil.
 - Dashboard teď používá přímo `GridLayout`, šířkový režim i sloupce si počítá sám. `ResponsiveGridLayout` nevracet.

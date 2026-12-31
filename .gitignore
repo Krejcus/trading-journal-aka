@@ -11,6 +11,7 @@ node_modules
 dist
 dist-native
 dist-ssr
+.vite-astra
 *.local
 
 # Editor directories and files

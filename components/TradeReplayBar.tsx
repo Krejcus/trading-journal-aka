@@ -99,7 +99,7 @@ export default function TradeReplayBar({ isDark, playing, atEnd, speed, goTo, on
       <button type="button" className={`${topButton} px-2`} onClick={onStep} title="O jednu svíčku dopředu" aria-label="Krok o jednu svíčku">
         <StepForward size={15} />
       </button>
-      <span className="relative">
+      {goTo.length > 0 && <span className="relative">
         <button type="button" className={`${topButton} gap-1 px-2`} onClick={() => toggle('goto')} aria-expanded={menu === 'goto'} title="Skočit na událost obchodu">
           <ChevronRight size={14} className={`transition-transform duration-200 ${menu === 'goto' ? '-rotate-90' : ''}`} />
           <span className="whitespace-nowrap text-[10px] font-bold">Go To</span>
@@ -114,7 +114,7 @@ export default function TradeReplayBar({ isDark, playing, atEnd, speed, goTo, on
             ))}
           </div>
         )}
-      </span>
+      </span>}
       <span className="relative">
         <button type="button" className={`${topButton} gap-1 px-2 text-[10px]`} onClick={() => toggle('speed')}
           aria-expanded={menu === 'speed'} aria-label="Rychlost přehrávání" title="Rychlost přehrávání">

@@ -99,6 +99,11 @@ interface TradeMarketChartProps {
    * zazní jednou, až jsou data i záběr usazené; `onError`, když graf nebude.
    */
   snapshotRender?: { mode: 'entry' | 'exit'; onReady: () => void; onError: (message: string) => void };
+  /**
+   * Rozbor se skrytým výsledkem (jen `detail`): sám se rozehraje `before` minut před vstupem a stojí těsně
+   * před svíčkou vstupu, dokud `decided` neřekne pokračovat. Do té doby nic v grafu neprozradí, co bylo dál.
+   */
+  rehearsal?: { before: number; decided: boolean; onEntry: () => void; onEnd: () => void };
   /** Detail vstupního příkazu po kliku v grafu ukazuje „Průběh“ (v hodnocení ho má levý panel). */
   entryOrderDetails?: boolean;
 }
@@ -179,7 +184,7 @@ const focusChartOnTrade = (
   });
 };
 
-const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, variant = 'full', revealKey = 0, chartNotes, onChartNotesChange, onSaveSnapshot, review, snapshotRender, entryOrderDetails = true }) => {
+const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, variant = 'full', revealKey = 0, chartNotes, onChartNotesChange, onSaveSnapshot, review, snapshotRender, entryOrderDetails = true, rehearsal }) => {
   const detail = variant === 'detail';
   const containerRef = useRef<HTMLDivElement>(null);
   const chartRef = useRef<IChartApi | null>(null);
@@ -266,17 +271,20 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
   const snapshotFrame = useMemo(() => !snapshotRender ? undefined
     : snapshotEntry ? { ...SNAPSHOT_ENTRY_FRAME, endMs: snapshotEntry.atMs } : SNAPSHOT_FRAME, [snapshotEntry, snapshotRender]);
   const events = useMemo(() => tradeTimelineEvents(history), [history]);
-  const [cursor, setCursor] = useState<number | null>(snapshotCursor);
+  const entryMinute = floorMinute(Math.floor(entryMs / 1000));
+  const hidden = Boolean(rehearsal && !rehearsal.decided);
+  const firstCursor = rehearsal ? entryMinute - Math.max(2, rehearsal.before) * 60 : snapshotCursor;
+  const [cursor, setCursor] = useState<number | null>(firstCursor);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState<TradeReplaySpeed>(1);
   const [focusRequest, setFocusRequest] = useState(0);
-  const replayStart = floorMinute(Math.floor(entryMs / 1000)) - 10 * 60;
+  const replayStart = rehearsal && firstCursor != null ? firstCursor : entryMinute - 10 * 60;
   // Po výstupu ještě čtvrthodina — je vidět, kam trh šel dál.
-  const replayEnd = floorMinute(Math.floor(exitMs / 1000)) + 15 * 60;
+  const replayEnd = hidden ? entryMinute - REPLAY_STEP_S : floorMinute(Math.floor(exitMs / 1000)) + 15 * 60;
   // Události v právě odkryté svíčce už proběhly — svíčka pokrývá celou minutu.
   const cutoffMs = snapshotEntry ? snapshotEntry.cutoffMs : cursor == null ? null : (cursor + REPLAY_STEP_S) * 1000 - 1;
   const replayAnimationRef = useRef<{ time: number; progress: number } | null>(null);
-  useEffect(() => { setCursor(snapshotCursor); setPlaying(false); replayAnimationRef.current = null; }, [trade.id, snapshotCursor]);
+  useEffect(() => { setCursor(firstCursor); setPlaying(false); replayAnimationRef.current = null; }, [trade.id, firstCursor]);
   // Rozpracovaná svíčka přehrávání: během kroku „žije“ přímo v grafu (mimo
   // React) po cestě z candleReplayPath — plnění obchodu v ní padnou přesně
   // na svůj čas a cenu. Po dokončení kroku ji převezme kurzor (a indikátory).
@@ -340,6 +348,15 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
   candleModeRef.current = candleMode;
   useEffect(() => { if (playing && cursor != null && cursor >= replayEnd) setPlaying(false); }, [cursor, playing, replayEnd]);
   const replayAtEnd = cursor != null && cursor >= replayEnd;
+  const rehearsalRef = useRef(rehearsal);
+  rehearsalRef.current = rehearsal;
+  // Rozbor se rozehraje sám, jakmile jsou svíčky, a po rozhodnutí pokračuje.
+  const rehearsalReady = Boolean(rehearsal) && !loading && !error && rawCandles.length > 0;
+  useEffect(() => { if (rehearsalReady) setPlaying(true); }, [rehearsalReady, hidden, trade.id]);
+  useEffect(() => {
+    if (!rehearsalReady || !replayAtEnd) return;
+    if (hidden) rehearsalRef.current?.onEntry(); else rehearsalRef.current?.onEnd();
+  }, [rehearsalReady, replayAtEnd, hidden]);
 
   // Při prvním zobrazení se svíčky „postaví“ zleva doprava: clona v barvě
   // pozadí přes plochu svíček se stáhne doprava, osy zůstávají stát.
@@ -517,8 +534,11 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
     [candles, cursor, replayRawCandles, timeframe],
   );
   const replayTrade = useMemo(
-    () => cutoffMs != null && history ? { ...trade, executionHistory: historyAt(history, cutoffMs) } : trade,
-    [cutoffMs, history, trade],
+    () => {
+      const shown = cutoffMs != null && history ? { ...trade, executionHistory: historyAt(history, cutoffMs) } : trade;
+      return hidden ? { ...shown, pnl: 0, exitPrice: undefined, stopLoss: undefined, takeProfit: undefined } : shown;
+    },
+    [cutoffMs, hidden, history, trade],
   );
 
   // Úrovně na cenové ose: vstup, SL a TP platné v okamžiku přehrávání
@@ -1013,7 +1033,7 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
         <button type="button" className={detailButton} onClick={() => setFocusRequest(value => value + 1)} title="Vycentrovat graf na obchod" aria-label="Vycentrovat na obchod">
           <LocateFixed size={13} /> <span className="hidden sm:inline">Obchod</span>
         </button>
-        <TradeProgress events={events} cursorMs={cutoffMs} isDark={isDark} orderDetails={entryOrderDetails} />
+        {!hidden && <TradeProgress events={events} cursorMs={cutoffMs} isDark={isDark} orderDetails={entryOrderDetails} />}
         {onSaveSnapshot && candles.length > 0 && !loading && !error && (
           <ChartSnapshotButton
             className={detailButton}
@@ -1025,9 +1045,9 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
             flashTarget={() => chartAreaRef.current}
           />
         )}
-        <button type="button" className={detailButton} onClick={() => setIsFullscreen(true)} title="Otevřít ve fullscreenu — timeframy, indikátory, kreslení" aria-label="Otevřít fullscreen graf">
+        {!rehearsal && <button type="button" className={detailButton} onClick={() => setIsFullscreen(true)} title="Otevřít ve fullscreenu — timeframy, indikátory, kreslení" aria-label="Otevřít fullscreen graf">
           <Maximize2 size={13} /> <span className="hidden sm:inline">Fullscreen</span>
-        </button>
+        </button>}
       </div>}
       <div ref={chartAreaRef} className="relative flex-1 min-h-0">
         {candles.length > 0 && (
@@ -1063,13 +1083,13 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
             // Snímky: víc okolí obchodu (užší svíčky) než v detailu; při
             // vstupu vstup vpravo, za ním jen malá rezerva prázdné budoucnosti.
             tradeViewFrame={snapshotFrame}
-            hideTradeResult={Boolean(snapshotEntry)}
+            hideTradeResult={Boolean(snapshotEntry) || hidden}
             olderHistoryLoading={historyLoading}
             onChartApiReady={setChartApi}
             onAddChartNote={onChartNotesChange ? (clientX, clientY) => setNoteAddRequest({ clientX, clientY, nonce: Date.now() }) : undefined}
           />
         )}
-        {candles.length > 0 && !loading && !error && (
+        {candles.length > 0 && !loading && !error && !rehearsal && (
           <ChartNotesLayer
             chartApi={chartApi}
             containerRef={chartAreaRef}
@@ -1082,7 +1102,7 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
             onChange={next => onChartNotesChange?.(next)}
           />
         )}
-        {candles.length > 0 && !loading && !error && dayNotes.length > 0 && (
+        {candles.length > 0 && !loading && !error && !rehearsal && dayNotes.length > 0 && (
           <ChartNotesLayer
             chartApi={chartApi}
             containerRef={chartAreaRef}
@@ -1107,13 +1127,13 @@ const TradeMarketChart: React.FC<TradeMarketChartProps> = ({ trade, isDark, vari
             className={`trade-chart-reveal pointer-events-none absolute left-0 top-0 right-[84px] bottom-[28px] z-10 bg-[var(--bg-card)]`} />
         )}
         {statusOverlays}
-        {!loading && !error && candles.length > 0 && history && !snapshotMode && (
+        {!loading && !error && candles.length > 0 && (history || rehearsal) && !snapshotMode && (
           <TradeReplayBar
             isDark={isDark}
             playing={playing}
             atEnd={replayAtEnd}
             speed={speed}
-            goTo={goToTargets}
+            goTo={rehearsal ? [] : goToTargets}
             onPlayPause={playPause}
             onStep={stepReplay}
             onSpeed={setSpeed}

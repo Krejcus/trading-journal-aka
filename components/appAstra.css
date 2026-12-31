@@ -1,0 +1,32 @@
+/* Astra přes celou appku (AppAstra.tsx, zatím jen náhled). Barvy a bubliny bere z mentor.css. */
+.astra-app { position: fixed; right: 20px; bottom: 18px; z-index: 340; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; pointer-events: none; font: 400 14px/1.45 Inter, system-ui, sans-serif; color: var(--card-ink); }
+.astra-app > * { pointer-events: auto; }
+.astra-orb { position: relative; width: 60px; height: 60px; border-radius: 30px; transition: scale .2s; }
+.astra-orb:hover { scale: 1.06; } .astra-orb:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+.astra-app .mentor-panel { flex: none; width: 380px; height: min(620px, calc(100dvh - 130px)); border-radius: 24px; box-shadow: inset 0 0 0 1px var(--card-line), 0 24px 50px -18px rgba(0,0,0,.6); }
+.astra-app .mentor-log { flex: 1; min-height: 0; }
+.astra-app .mentor-panel > footer .note-input { margin-right: 0; }
+.astra-chips { display: flex; gap: 6px; margin-inline: -10px; padding: 2px 10px; overflow-x: auto; scrollbar-width: none; } .astra-chips .ink-chip { flex: none; }
+.astra-app .astra-mic { background: transparent; color: var(--card-dim); } .astra-app .astra-mic:hover { color: var(--card-ink) !important; background: var(--card-line); } .astra-app .astra-mic[aria-pressed=true] { color: #fff !important; background: var(--bad); }
+.astra-step { display: block; margin-bottom: 3px; } .astra-step::before { content: '✓ '; color: var(--good); } .astra-step[data-no]::before { content: '× '; color: var(--bad); }
+.astra-info ul { list-style: disc; padding-left: 18px; } .astra-info li[data-no] { color: var(--bad); }
+.astra-draft { margin-top: 8px; } .astra-draft textarea { display: block; width: 100%; margin-top: 4px; padding: 8px 10px; border-radius: 10px; color: inherit; background: var(--card); resize: vertical; field-sizing: content; }
+.astra-app .mentor-step:has(.astra-draft) { width: 88% !important; }
+.astra-app .note-quick .ink-solid { color: var(--ink-on); background: var(--ink); box-shadow: none; }
+.astra-bubble { position: relative; width: max-content; max-width: min(320px, calc(100vw - 32px)); padding: 11px 34px 12px 15px; border-radius: 20px; background: var(--card); box-shadow: inset 0 0 0 1px var(--card-line), 0 18px 36px -14px rgba(0,0,0,.6); } .astra-bubble > .note-icon { position: absolute; right: 5px; top: 5px; width: 26px; height: 26px; }
+.astra-pick { position: fixed; left: 50%; bottom: 22px; z-index: 339; translate: -50% 0; display: flex; align-items: center; gap: 12px; max-width: min(640px, calc(100vw - 220px)); padding: 8px 8px 8px 16px; border-radius: 20px; font: 400 14px/1.35 Inter, system-ui, sans-serif; color: var(--card-ink); background: var(--card); box-shadow: inset 0 0 0 1px var(--card-line), 0 18px 36px -14px rgba(0,0,0,.6); }
+.astra-pick button { flex: none; padding: 7px 13px; border-radius: 999px; font-weight: 600; color: var(--ink-on); background: var(--ink); }
+.astra-room { position: fixed; inset: 0; z-index: 345; display: flex; flex-direction: column; padding: env(safe-area-inset-top, 0) 0 env(safe-area-inset-bottom, 0); font: 400 15px/1.4 Inter, system-ui, sans-serif; color: var(--card-ink); background: var(--card); }
+.astra-room > header { display: flex; align-items: center; gap: 12px; padding: 10px 14px 10px 20px; } .astra-room > header span { flex: 1; color: var(--card-dim); }
+.astra-room-chart { position: relative; flex: 1; min-height: 0; }
+.astra-room > footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 18px; min-height: 76px; padding: 12px 20px; } .astra-room > footer div { display: flex; gap: 8px; }
+.astra-room > footer button { min-height: 44px; padding: 0 20px; border-radius: 999px; font-weight: 600; color: var(--card-ink); box-shadow: inset 0 0 0 1px var(--card-dim); } .astra-room > footer .astra-main { color: var(--ink-on); background: var(--ink); box-shadow: none; }
+.astra-room .good { color: var(--good); } .astra-room .bad { color: var(--bad); }
+@media (max-width: 1023px) {
+  .astra-app { right: 10px; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+  .astra-app[data-open] { left: 0; right: 0; bottom: 0; } .astra-app[data-open] .astra-orb { display: none; }
+  .astra-app .mentor-panel { width: 100%; height: 66dvh; border-radius: 22px 22px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px) !important; }
+  .astra-app textarea { font-size: 16px !important; }
+  .astra-pick { left: 10px; right: 84px; bottom: calc(92px + env(safe-area-inset-bottom, 0px)); translate: none; max-width: none; }
+  .astra-pick span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+}
