@@ -5,6 +5,7 @@ import { ArrowDownToLine, ArrowUpToLine, Copy, Eye, EyeOff, GripVertical, Lock, 
 import { drawingDialogLayerClass, drawingDialogSectionClass } from '../lib/drawingDialogLayout';
 import ChartColorPicker from './ChartColorPicker';
 import IndicatorTemplateMenu from './IndicatorTemplateMenu';
+import { useFloatingToolbarDrag } from '../hooks/useFloatingToolbarDrag';
 import {
   DEFAULT_FIB_SETTINGS,
   getFibSettings,
@@ -298,58 +299,7 @@ export const FibDrawingFloatingToolbar: React.FC<{
   const settings = getFibSettings(drawing);
   const update = (next: FibRetracementSettings) => updateFibDrawing(engine, drawing.id, next, true);
   const [moreOpen, setMoreOpen] = useState(false);
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const toolbarDragRef = useRef<{
-    pointerX: number;
-    pointerY: number;
-    left: number;
-    top: number;
-    maxLeft: number;
-    maxTop: number;
-  } | null>(null);
-  const [toolbarPosition, setToolbarPosition] = useState<{ left: number; top: number } | null>(null);
-
-  useEffect(() => {
-    const move = (event: PointerEvent) => {
-      const drag = toolbarDragRef.current;
-      if (!drag) return;
-      setToolbarPosition({
-        left: Math.max(4, Math.min(drag.maxLeft, drag.left + event.clientX - drag.pointerX)),
-        top: Math.max(4, Math.min(drag.maxTop, drag.top + event.clientY - drag.pointerY)),
-      });
-    };
-    const stop = () => { toolbarDragRef.current = null; };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    window.addEventListener('pointercancel', stop);
-    return () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
-    };
-  }, []);
-
-  const startToolbarDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const toolbar = toolbarRef.current;
-    const parent = toolbar?.offsetParent as HTMLElement | null;
-    if (!toolbar || !parent) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = toolbar.getBoundingClientRect();
-    const parentRect = parent.getBoundingClientRect();
-    const left = rect.left - parentRect.left;
-    const top = rect.top - parentRect.top;
-    setToolbarPosition({ left, top });
-    toolbarDragRef.current = {
-      pointerX: event.clientX,
-      pointerY: event.clientY,
-      left,
-      top,
-      maxLeft: Math.max(4, parent.clientWidth - rect.width - 4),
-      maxTop: Math.max(4, parent.clientHeight - rect.height - 4),
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
+  const { toolbarRef, position: toolbarPosition, style: toolbarStyle, startDrag: startToolbarDrag } = useFloatingToolbarDrag<HTMLDivElement>();
   const duplicate = () => {
     const copy = clone(drawing);
     copy.id = engine.newDrawingId();
@@ -369,7 +319,7 @@ export const FibDrawingFloatingToolbar: React.FC<{
     engine.select(drawing.id);
     setMoreOpen(false);
   };
-  return <div ref={toolbarRef} className={`absolute z-[120] flex items-center gap-0 rounded-xl p-1 ${chartGlassBar(isDark)} ${toolbarPosition ? '' : 'left-1/2 top-1 -translate-x-1/2'}`} style={toolbarPosition ?? undefined} role="toolbar" aria-label="Nástroje Fibonacci" data-chart-overlay-menu>
+  return <div ref={toolbarRef} className={`absolute z-[120] flex items-center gap-0 rounded-xl p-1 ${chartGlassBar(isDark)} ${toolbarPosition ? '' : 'left-1/2 top-1 -translate-x-1/2'}`} style={toolbarStyle} role="toolbar" aria-label="Nástroje Fibonacci" data-chart-overlay-menu>
     <button type="button" aria-label="Přesunout nástroje Fibonacci" title="Přesunout" onPointerDown={startToolbarDrag} className={`flex h-7 w-5 shrink-0 cursor-move touch-none items-center justify-center rounded-lg ${isDark ? 'text-slate-600 hover:bg-white/5 hover:text-slate-300' : 'text-slate-400 hover:bg-white/60 hover:text-slate-700'}`}><GripVertical size={13} strokeWidth={1.5} /></button>
     <IndicatorTemplateMenu compact placement="bottom" indicator="drawing:fib-retracement" value={settings} defaultValue={DEFAULT_FIB_SETTINGS} onApply={value => update(normalizeFibSettings(value as FibRetracementSettings))} />
     <ChartColorPicker compact value={settings.oneColor ? settings.oneColorValue : settings.levels.find(level => level.visible)?.color ?? '#2962ff'} opacity={settings.oneColor ? settings.oneColorOpacity : 100} onChange={(color, opacity) => update({ ...settings, oneColor: true, oneColorValue: color, oneColorOpacity: opacity })} label="Barva Fibonacci" />

@@ -29,4 +29,19 @@ describe('nový vzhled replaye', () => {
     expect(selectors.length).toBeGreaterThan(30);
     for (const selector of selectors) expect(selector.startsWith('[data-replay-full]'), selector).toBe(true);
   });
+
+  it('lišta vybrané kresby se otevře pod horní lištou a nejde pod ni zatáhnout', () => {
+    const css = read('components/replayFullLook.css');
+    expect(css).toMatch(/--drawing-toolbar-min-top: calc\(54px/);
+    expect(css).toMatch(/\[data-chart-overlay-menu\]\[role=toolbar\]\.top-1 \{ top: calc\(94px/);
+    expect(read('hooks/useFloatingToolbarDrag.ts')).toContain('var(--drawing-toolbar-min-top, 4px)');
+    // Pravidlo míří na značky, které musí mít všechny tři lišty.
+    for (const file of ['PositionDrawingSettingsDialog', 'FibDrawingSettingsDialog', 'GenericDrawingFloatingToolbar']) {
+      const source = read(`components/${file}.tsx`);
+      expect(source, file).toContain('useFloatingToolbarDrag<HTMLDivElement>()');
+      expect(source, file).toContain('left-1/2 top-1 -translate-x-1/2');
+      expect(source, file).toContain('data-chart-overlay-menu');
+      expect(source, file).toContain('style={toolbarStyle}');
+    }
+  });
 });

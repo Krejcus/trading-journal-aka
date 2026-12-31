@@ -67,6 +67,9 @@
 }
 [data-replay-full] .replay-top button { border-radius: 999px !important; }
 [data-replay-full] .replay-rail-host { top: 50px; }
+/* Lišta vybrané kresby: pod horní lištou a pod oblíbenými (výchozí 56–88 px), jinak by ji zakryly. */
+[data-replay-full] { --drawing-toolbar-min-top: calc(54px + var(--rf-safe-top)); }
+[data-replay-full] [data-chart-overlay-menu][role=toolbar].top-1 { top: calc(94px + var(--rf-safe-top)); }
 [data-replay-full] .alphatrade-candlekit-workspace, [data-replay-full] .alphatrade-workspace-panel { border-radius: 0; }
 [data-replay-full] .alphatrade-workspace-panel[data-top-edge] { --chart-top-inset: 48px; }
 [data-replay-full] .alphatrade-workspace-panel [data-chart-legend] { top: calc(6px + var(--chart-top-inset, 0px)); }
