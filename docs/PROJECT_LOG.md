@@ -82,6 +82,16 @@ ne úkoly.
 
 ## Deník
 
+### 30. 12. 2026 — Lišta vybrané kresby v novém vzhledu replaye (Claude)
+
+- Po kliknutí na kresbu „nic nevyskočilo“: lišta (barvy, blesk, nastavení, koš)
+  se otevřela 4 px od horní hrany a celou ji zakryla plovoucí horní lišta nového
+  vzhledu. Teď je pod ní i pod oblíbenými nástroji a nahoru ji nejde zatáhnout.
+- Tažení mají všechny tři lišty společné (`hooks/useFloatingToolbarDrag.ts`), mez
+  nahoře určuje `--drawing-toolbar-min-top`. Mimo nový vzhled se poloha nemění.
+- Poučení: co je v grafu přichycené k horní hraně, se v novém vzhledu musí
+  odsadit zvlášť, graf tam začíná až u okraje okna.
+
 ### 30. 12. 2026 — Zprávy z chatu s mentorem v poznámce obchodu (Claude)
 
 - Filip si důvody píše do chatu a nechce je psát podruhé do deníku. Zprávy

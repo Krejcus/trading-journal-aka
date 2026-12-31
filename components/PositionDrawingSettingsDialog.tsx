@@ -48,7 +48,7 @@ export const PositionDrawingFloatingToolbar: React.FC<Props & {
   engine, drawing, onOpenSettings, onQuickOrder, quickOrderDisabled = false, quickOrderTitle, onMissedTrade, isDark = false,
 }) => {
   const glassButton = `flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${chartGlassButton(isDark)}`;
-  const { toolbarRef, position: toolbarPosition, startDrag } = useFloatingToolbarDrag<HTMLDivElement>();
+  const { toolbarRef, position: toolbarPosition, style: toolbarStyle, startDrag } = useFloatingToolbarDrag<HTMLDivElement>();
   const [labelsOpen, setLabelsOpen] = useState(false);
   const labelsRef = useRef<HTMLDivElement>(null);
   const settings = normalizePositionSettings(drawing.style.position);
@@ -82,7 +82,7 @@ export const PositionDrawingFloatingToolbar: React.FC<Props & {
     data-chart-overlay-menu
     ref={toolbarRef}
     className={`absolute z-[121] flex items-center gap-0.5 rounded-xl p-1 ${toolbarPosition ? '' : 'left-1/2 top-1 -translate-x-1/2'} ${chartGlassBar(isDark)}`}
-    style={toolbarPosition ?? undefined}
+    style={toolbarStyle}
     onPointerDown={event => event.stopPropagation()}
   >
     <button

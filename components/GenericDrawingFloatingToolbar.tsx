@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import { chartGlassBar, chartGlassButton } from '../services/chartGlass';
 import { DEFAULT_STYLE, type Drawing, type DrawingEngine } from '@getcandlekit/charts';
 import { GripVertical, Settings, Trash2 } from 'lucide-react';
@@ -9,6 +9,7 @@ import {
 } from '../services/chartDrawingStyleDefaults';
 import ChartColorPicker, { colorWithAlpha, splitColorAlpha } from './ChartColorPicker';
 import IndicatorTemplateMenu from './IndicatorTemplateMenu';
+import { useFloatingToolbarDrag } from '../hooks/useFloatingToolbarDrag';
 
 interface GenericDrawingFloatingToolbarProps {
   engine: DrawingEngine;
@@ -28,58 +29,7 @@ const GenericDrawingFloatingToolbar: React.FC<GenericDrawingFloatingToolbarProps
   onOpenSettings,
   onRemove,
 }) => {
-  const toolbarRef = useRef<HTMLDivElement>(null);
-  const dragRef = useRef<{
-    pointerX: number;
-    pointerY: number;
-    left: number;
-    top: number;
-    maxLeft: number;
-    maxTop: number;
-  } | null>(null);
-  const [position, setPosition] = useState<{ left: number; top: number } | null>(null);
-
-  useEffect(() => {
-    const move = (event: PointerEvent) => {
-      const drag = dragRef.current;
-      if (!drag) return;
-      setPosition({
-        left: Math.max(4, Math.min(drag.maxLeft, drag.left + event.clientX - drag.pointerX)),
-        top: Math.max(4, Math.min(drag.maxTop, drag.top + event.clientY - drag.pointerY)),
-      });
-    };
-    const stop = () => { dragRef.current = null; };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', stop);
-    window.addEventListener('pointercancel', stop);
-    return () => {
-      window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', stop);
-      window.removeEventListener('pointercancel', stop);
-    };
-  }, []);
-
-  const startDrag = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const toolbar = toolbarRef.current;
-    const parent = toolbar?.offsetParent as HTMLElement | null;
-    if (!toolbar || !parent) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const rect = toolbar.getBoundingClientRect();
-    const parentRect = parent.getBoundingClientRect();
-    const left = rect.left - parentRect.left;
-    const top = rect.top - parentRect.top;
-    setPosition({ left, top });
-    dragRef.current = {
-      pointerX: event.clientX,
-      pointerY: event.clientY,
-      left,
-      top,
-      maxLeft: Math.max(4, parent.clientWidth - rect.width - 4),
-      maxTop: Math.max(4, parent.clientHeight - rect.height - 4),
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
+  const { toolbarRef, position, style: toolbarStyle, startDrag } = useFloatingToolbarDrag<HTMLDivElement>();
 
   const lineColor = splitColorAlpha(drawing.style.color);
   const fillColor = splitColorAlpha(drawing.style.fill ?? DEFAULT_FILL);
@@ -100,7 +50,7 @@ const GenericDrawingFloatingToolbar: React.FC<GenericDrawingFloatingToolbarProps
       className={`absolute z-[121] flex items-center gap-0.5 rounded-xl p-1 ${
         position ? '' : 'left-1/2 top-1 -translate-x-1/2'
       } ${chartGlassBar(isDark)}`}
-      style={position ?? undefined}
+      style={toolbarStyle}
       onPointerDown={event => event.stopPropagation()}
       onDoubleClick={event => event.stopPropagation()}
     >
