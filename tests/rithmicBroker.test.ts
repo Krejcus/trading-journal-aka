@@ -496,7 +496,10 @@ describe('RithmicBroker — čtení', () => {
   });
 
   it('risk snapshot: P&L z Rithmicu, neznámé hodnoty null (nikdy nula), den null', async () => {
-    const { broker, account } = await setup({ config: { riskSnapshotMaxAgeMs: 0 } });
+    // Pevné hodiny: při povoleném stáří 0 ms stačilo na zatíženém stroji zdržení o 1 ms a test spadl.
+    let clock = Date.now();
+    const { broker, account } = await setup({ config: { riskSnapshotMaxAgeMs: 0, now: () => clock } });
+    clock += 1; // snímek z přihlášení už je starý, musí se přečíst nový
     const [snapshot] = await broker.listAccountRiskSnapshots([account]);
     expect(snapshot).toMatchObject({
       accountId: account, netLiq: null, minNetLiq: null, dailyLossAutoLiq: null, trailingMaxDrawdown: null, realizedTradeDate: null,

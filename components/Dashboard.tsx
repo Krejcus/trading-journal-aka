@@ -122,7 +122,7 @@ import {
   arrangeDuringDrag, firstFreeSpot, packMidLayout, phoneLayoutFromRows, phoneRows, PHONE_LAYOUT_KEY, type PhoneRow,
 } from '../lib/dashboardLayoutEdit';
 import MonteCarloLab from './MonteCarloLab';
-import { getBreakpointFromWidth, Responsive as ResponsiveGridLayout, useContainerWidth, verticalCompactor } from 'react-grid-layout';
+import { getBreakpointFromWidth, GridLayout, useContainerWidth, verticalCompactor } from 'react-grid-layout';
 import { WIDGET_CONSTRAINTS, WIDGET_CONSTRAINTS_XXL } from '../lib/dashboardConstraints';
 import { followDragAtEdge } from '../lib/dragEdgeScroll';
 import type { Compactor } from 'react-grid-layout/core';
@@ -2439,6 +2439,8 @@ const Dashboard: React.FC<DashboardProps> = ({
   };
 
   const gridCols = (GRID_COLS as Record<string, number>)[currentBreakpoint] ?? GRID_COLS.lg;
+  const gridLayout = (rglLayouts as Record<string, Layout>)[currentBreakpoint] ?? rglLayouts.lg;
+  const gridConfig = useMemo(() => ({ cols: gridCols, rowHeight: GRID_ROW_HEIGHT, margin: [12, 12] as [number, number], containerPadding: [0, 12] as [number, number] }), [gridCols]);
   // Mezera 12 px jen mezi sloupci — mřížka nemá boční odsazení (containerPadding [0, 12]).
   const colWidth = (containerWidth - 12 * (gridCols - 1)) / gridCols;
   const spanPx = (units: number, unit: number) => units * unit + Math.max(0, units - 1) * 12;
@@ -2822,15 +2824,13 @@ const Dashboard: React.FC<DashboardProps> = ({
 
           {/* Desktop: react-grid-layout */}
           {(!isMobile || isEditing) && widthMounted && (
-            <ResponsiveGridLayout
+            // Schválně ne ResponsiveGridLayout: drží vlastní kopii rozložení vedle té vnitřní a při návratu na
+            // dashboard se změnou rozložení si je obě donekonečna přehazovaly (widgety létaly sem a tam).
+            <GridLayout
               className={`layout dbe-grid ${gridSettled ? '' : 'dbe-grid-settling'} ${isEditing ? 'editing' : ''} ${canEditGrid ? 'dbe-editing' : ''}`}
               width={containerWidth}
-              layouts={rglLayouts}
-              breakpoints={GRID_BREAKPOINTS}
-              cols={GRID_COLS}
-              rowHeight={GRID_ROW_HEIGHT}
-              margin={[12, 12] as [number, number]}
-              containerPadding={[0, 12] as [number, number]}
+              layout={gridLayout}
+              gridConfig={gridConfig}
               compactor={editCompactor}
               dragConfig={{ enabled: canEditGrid, cancel: '.dbe-no-drag' }}
               resizeConfig={{ enabled: canEditGrid, handles: ['se'] }}
@@ -2905,7 +2905,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                   </div>
                 );
               })}
-            </ResponsiveGridLayout>
+            </GridLayout>
           )}
         </div>
       </div>

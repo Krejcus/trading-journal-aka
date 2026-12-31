@@ -82,6 +82,10 @@ ne úkoly.
 
 ## Deník
 
+### 2026-12-30 — Claude · Widgety po návratu na dashboard létaly sem a tam
+- `ResponsiveGridLayout` drží kopii rozložení vedle té vnitřní. Když se dashboard vrátil ze skrytí (`React.Activity`) a zároveň se změnilo rozložení, kopie si je donekonečna přehazovaly, dokud člověk widget nechytil.
+- Dashboard teď používá přímo `GridLayout`, šířkový režim i sloupce si počítá sám. `ResponsiveGridLayout` nevracet.
+
 ### 30. 12. 2026 — Lišta vybrané kresby v novém vzhledu replaye (Claude)
 
 - Po kliknutí na kresbu „nic nevyskočilo“: lišta (barvy, blesk, nastavení, koš)

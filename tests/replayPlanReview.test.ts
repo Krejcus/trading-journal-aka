@@ -1,6 +1,6 @@
 import { createBacktestOrder, createBacktestRuntime, enqueueBacktestOrder } from '../services/backtestEngine';
 import { planTrail } from '../services/replayPlanReview';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { BacktestEntryNote, BacktestPlanNote, BacktestSkipNote } from '../services/backtestSessionNotes';
 import type { BacktestOrderEvent } from '../services/backtestTypes';
 import { localView, mentorContext, mentorPrompt, type Turn } from '../services/replayMentor';
@@ -705,6 +705,11 @@ it('separates changes to the setup from reversals and never infers a missing dir
 });
 
 describe('Cena při zadání příkazu', () => {
+  // Pevná ID: náhodné UUID občas samo obsahuje „8888“ nebo „9999“ a kontrola cen níž pak spadla bez chyby v kódu.
+  let ids = 0;
+  beforeEach(() => { ids = 0; vi.spyOn(crypto, 'randomUUID').mockImplementation(() => `00000000-0000-4000-8000-${String(++ids).padStart(12, '0')}` as ReturnType<typeof crypto.randomUUID>); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
   const question = 'Jakou cenu jsem zadal u posledního příkazu?';
   const submitted: BacktestOrderEvent = { ...event, side: 'buy', price: 101.25 };
   const saved = { ...entry, price: 9999 };
