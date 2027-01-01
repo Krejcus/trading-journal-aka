@@ -69,8 +69,10 @@ export function readPlanOffer(value: unknown, facts: MentorFacts, near: { high: 
     else if (Number.isFinite(given) && given <= near.high && given >= near.low) { const price = Math.round(given * 4) / 4; found = { ...base, id: `own:${price}:${side}`, name: OWN_LEVEL, price, side, why, own: true }; }
     if (found && !watch.some(known => known.id === found!.id)) watch.push(found);
   }
-  if (!watch.length) return null;
-  return { bias: sideOf(data.bias) ?? 'neutral', watch };
+  // „Jsem spíš bullish“ je změna plánu i bez levelu. Jinak by dál platil starý opačný směr.
+  const bias = sideOf(data.bias);
+  if (!watch.length && !bias) return null;
+  return { bias: bias ?? 'neutral', watch };
 }
 
 /**

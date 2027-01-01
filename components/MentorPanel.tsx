@@ -204,6 +204,7 @@ function PlanCard({ prep, onEdit }: { prep: MentorPrepRecord; onEdit: () => void
   return (
     <div className="mentor-review">
       <div className="mentor-row"><b>Zapsal jsem si plán</b><button type="button" className="ink-link" onClick={onEdit}>Upravit</button></div>
+      {!prep.watch.length && <p>Čekáš <b className={prep.bias === 'long' ? 'good' : 'bad'}>{prep.bias}</b>, zatím bez levelu.</p>}
       {prep.watch.map(watch => <p key={watch.id}><b className={watch.side === 'long' ? 'good' : 'bad'}>{watch.side === 'long' ? 'Long' : 'Short'}</b> {watch.name} {mentorPrice(watch.price)}{watch.why && <span className="mentor-dim"> {watch.why}</span>}</p>)}
     </div>
   );

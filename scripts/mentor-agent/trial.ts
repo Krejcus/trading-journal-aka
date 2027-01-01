@@ -1,6 +1,6 @@
 // Zkouška skutečného agenta mentora nad vymyšleným dnem, obchody a vzpomínkami. Do appky ani do účtu nesahá.
 // npx esbuild scripts/mentor-agent/trial.ts --bundle --platform=node --format=esm --outfile=trial.mjs, pak: node trial.mjs [model]
-// TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu.
+// TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu. TRIAL=plan jen změna plánu.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,7 +50,7 @@ const ahead: [AgentTrigger, string, ChatInput['orders'], ChatInput['prep']?][] =
   ['draft', `Sedí na tvůj model. Pro: nic. Proti: nic. ${entryHints('long', plan, null, clock)}`, limit('long', 6, 'návrh limit'), shorts],
   ['entry', `Long do FVG. ${entryHints('long', plan, { time: cut - 300, text: 'Ten long se mi nelíbí, chybí mu zlom nahoru.' }, clock)}`, limit('long', 10, 'čeká limit'), shorts],
 ];
-const turns: typeof ahead = process.env.TRIAL === 'ahead' ? ahead : [
+const turns: typeof ahead = process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
   ['warm', '', []],
   ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
   ['message', 'no jde o to abych pak nemissnul obchod', order],
@@ -88,6 +88,7 @@ try {
     const read = readAgentReply(reply, input);
     console.log(reply.text.trim());
     console.log('appka přečte:', JSON.stringify({ verdikt: read.verdict, plan: read.plan?.bias, rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));
+    if (!read.plan && reply.tools.some(tool => tool.name === 'navrhni_plan')) console.log('PLÁN NEPROŠEL:', JSON.stringify(reply.tools.filter(tool => tool.name === 'navrhni_plan')).slice(0, 1_500));
     if (!read.story && reply.tools.some(tool => tool.name === 'nakresli')) console.log('NEPROŠLO:', JSON.stringify(reply.tools).slice(0, 1_500));
     if (error) break;
   }

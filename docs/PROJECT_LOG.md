@@ -96,8 +96,9 @@ ne úkoly.
   Rozhodne model a plán přepíše. Brzda a třetí pokus v kódu zůstávají.
 - Agent na Macu si před 40. dotazem potichu připraví nástupce. Tahle část
   začne platit až po výměně Astry na Macu.
-- Rychlost se skutečným Claudem zatím neměřená, v náhledu je zpoždění
-  napodobené. Nově se ukládá u každé odpovědi (`took`).
+- Měřeno jednou na Macu (`TRIAL=ahead`, vymyšlená data): verdikt předem
+  3,8 a 5,0 s. Claude posílal změnu plánu bez levelu a appka ji zahazovala,
+  teď stačí směr (`readPlanOffer`). Nově se ukládá u každé odpovědi (`took`).
 
 ### 1. 1. 2027 — Služba si výchozí účet vybere sama (Claude) — NENASAZENO
 
