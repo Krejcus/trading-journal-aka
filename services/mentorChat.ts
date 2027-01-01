@@ -51,12 +51,12 @@ export const MARKET_TASK = [
   'Bez otevřené pozice v orders se ozvi, jen když bys ten vstup sám vzal za svoje peníze: začni „Beru.“ a jednou větou řekni proč zrovna tenhle, co se tu stalo důležitého. Samotný zlom struktury a FVG nestačí. Pochybuješ nebo bys ho nevzal? Mlč.',
   'S otevřenou pozicí neříkej Beru ani Neberu. Ozvi se, jen když událost něco mění: „Drž.“, „Ven.“ nebo „Otočit.“ a jedna věta s důvodem. Otočit znamená hned zavřít a vzít opačný směr, řekni obojí. Jinak mlč.',
 ].join(' ');
-export const LOSS_TASK = 'Můj obchod právě skončil stopem, výsledek je v den. Nejvýš dvě krátké věty: co bylo na tom vstupu špatně, nebo že byl v pořádku a jen nevyšel. Mluv o setupu, ne o pocitech, neomlouvej se. Když jsem ke vstupu nic nenapsal, skonči jednou konkrétní otázkou na to, co jsem v něm viděl.';
+export const LOSS_TASK = 'Můj obchod právě skončil stopem, výsledek je v den. Jedna krátká věta do 110 znaků: co bylo na tom vstupu špatně, nebo že byl v pořádku a jen nevyšel. Mluv o setupu, ne o pocitech, neomlouvej se. Když jsem ke vstupu nic nenapsal, skonči jednou konkrétní otázkou na to, co jsem v něm viděl.';
 /** Delší zadání jde v podkladech, v otázce by ubralo místo Filipově zprávě. */
 export const PLAN_TASK = [
   'Začíná moje okno a připravujeme se na něj spolu. plans jsou šipky, které jsem nakreslil do budoucna: jak čekám, že se cena pohne. Víc cest jsou většinou varianty podle toho, kam cena půjde dřív. structure u bodu je moje čárka: zlom tohohle swingu je změna struktury, na kterou čekám.',
-  'Popiš mi plán vlastními slovy krok za krokem: kam cena dojde, co tam je, co má potvrdit vstup a kde je cíl. Ať je vidět, že mi rozumíš. Pak řekni, s čím podle dat a rules nesouhlasíš, jestli s něčím. Nakonec polož jednu otázku na to, co je nejmíň jasné. Tady smíš až 7 vět.',
-  'Když jsme plán už probrali, neopakuj ho celý a reaguj jen na to nové. Když plans chybí a nic jsem nenapsal, řekni stručně svůj pohled a zeptej se na můj. before jsou moje dřívější plány, zmiň je, jen když pomůžou.',
+  'Plán mi nepřevyprávěj, nakreslil jsem ho já. Řekni jen největší slabinu, kterou v něm podle dat a rules vidíš, a co bys s ní udělal. Když žádná není, řekni „Sedí mi to.“ a na co budeš čekat první. Otázku polož, jen když bez odpovědi nevíš, kdy by vstup platil. Celé nejvýš 2 věty do 200 znaků.',
+  'Když jsme plán už probrali, neopakuj ho celý a reaguj jen na to nové. Když plans chybí a nic jsem nenapsal, řekni jednou větou svůj pohled a zeptej se na můj. before jsou moje dřívější plány, zmiň je, jen když pomůžou.',
   'Do odpovědi přidej klíč plan: {"bias":"long|short|neutral","watch":[{"level":název z levels nebo bands, jinak null,"price":cena,"side":"long|short","why":"moje potvrzení a cíl do 120 znaků"}]}. Ber jen to, co jsem nakreslil nebo řekl. Dvě varianty jsou neutral a dvě položky. Pošli ho v každé odpovědi celý, jak platí teď. Dej null, jen když ještě není co hlídat nebo jsem plán odvolal.',
 ].join(' ');
 /** Stojí v podkladech, protože otázka má pevný strop. */

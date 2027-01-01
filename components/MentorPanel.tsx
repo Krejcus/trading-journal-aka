@@ -246,6 +246,12 @@ function Results({ title, rows }: { title: string; rows: Map<string, MentorResul
   ))}</div>;
 }
 
+/** Co se nevejde na jeden pohled, čeká za „Víc“. Hlavní věc má mentor říct první větou. */
+function Said({ text }: { text: string }) {
+  const [open, setOpen] = useState(false), { lead, more } = glance(toEmoji(text));
+  return <><p className="mentor-say">{open && more ? `${lead}\n${more}` : lead}</p>{more && !open && <button type="button" className="ink-link" onClick={() => setOpen(true)}>Víc</button>}</>;
+}
+
 /** Verdikt ke vstupu nebo signálu na první pohled. */
 const CallMark = ({ verdict }: { verdict: Call }) => <b className="mentor-call" data-call={verdict}>{VERDICT_WORD[verdict]}</b>;
 function Called({ text, verdict }: { text: string; verdict: Call }) {
@@ -274,7 +280,7 @@ function Step({ step, mentor, time, typing }: { step: MentorStep; mentor: Mentor
     case 'hunt': return row('', <HuntCard mentor={mentor} hunt={step.hunt} />);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <NoteMessage mentor={mentor} note={step.note} />);
     case 'astra': if (typing) return row(step.review ? 'Rozbor session' : '', <>{step.verdict && <CallMark verdict={step.verdict} />}<TypedText className="mentor-say" text={toEmoji(step.verdict ? readVerdict(step.text).rest : step.text)} {...typing} /></>);
-      return row(step.review ? 'Rozbor session' : '', <>{step.verdict ? <Called text={step.text} verdict={step.verdict} /> : <p className="mentor-say">{toEmoji(step.text)}</p>}{step.held && <p className="mentor-dim">{step.held}</p>}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
+      return row(step.review ? 'Rozbor session' : '', <>{step.verdict ? <Called text={step.text} verdict={step.verdict} /> : <Said text={step.text} />}{step.held && <p className="mentor-dim">{step.held}</p>}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
     case 'reply': case 'said': { const text = toEmoji(step.text); return <p className={onlyEmoji(text) ? 'ink-me ink-big' : 'ink-me'} data-new={pop}>{text}</p>; }
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row">{step.verdict ? <b>Říkal jsem {VERDICT_WORD[step.verdict].toLowerCase()}</b> : <b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b>}<b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>
