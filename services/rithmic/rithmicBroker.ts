@@ -172,6 +172,11 @@ export interface RithmicBrokerConfig {
   maxReconnectFailures?: number;
   /** Odmítnuté přihlášení (šablona 10) při obnově = zastavit hned, bez dalších pokusů. */
   haltOnLoginRejected?: boolean;
+  /**
+   * Výjimka z `haltOnLoginRejected`: kolik ms počkat s dalším přihlášením místo zastavení (víkendová odstávka Rithmicu),
+   * nebo null = zastavit. Na rozdíl od `reconnectHold` tohle čekání `wake()` (otevřená appka) NEukončí.
+   */
+  loginRejectedRetryMs?: (message: string) => number | null;
   /** Trvalý záznam vstupů s ochranou a operací zavírání. Bez něj jen v paměti (testy). */
   protectionStore?: ProtectionStore;
   /** Do kdy po vyplnění vstupu musí pracovat všechny požadované nohy (výchozí 3 s). */
@@ -356,6 +361,8 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   /** Kdy se naposledy povedlo složit relaci; null = od té doby už byla prodleva vyhodnocena. */
   let connectedAt: number | null = null;
   let reconnectFailures = 0;
+  /** Do kdy se po odmítnutí o víkendu nepřihlašovat (`loginRejectedRetryMs`). */
+  let loginRefusedUntil = 0;
   let transportFailures = 0;
   let selfDrops: number[] = [];
   /** Kniha byla před tímto připojením vymazána (ruční spuštění) — mezera je celá neověřená. */
@@ -789,6 +796,13 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
   function attemptReconnect(): void {
     reconnectTimer = null;
     if (state !== 'down') return;
+    // Po víkendovém odmítnutí se do stanovené chvíle nepřihlašuje vůbec (po krocích: časovač přes uspání Macu neplyne).
+    if (loginRefusedUntil > now()) {
+      holding = false;
+      reconnectTimer = setTimeout(() => attemptReconnect(), Math.min(loginRefusedUntil - now(), HOLD_STEP_MS));
+      (reconnectTimer as { unref?: () => void }).unref?.();
+      return;
+    }
     let hold: number | null = null;
     try { hold = config.reconnectHold?.() ?? null; } catch { hold = null; }
     if (hold !== null && hold > 0) {
@@ -814,6 +828,14 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         // Výslovně odmítnuté přihlášení (identita, oprávnění): žádný další pokus — opakované přihlašování může účet
         // zamknout a launchd by ho po restartu zkoušel dál (Codex 29. 11., 3. kolo, P1-6).
         if (config.haltOnLoginRejected && error instanceof RithmicRequestError && error.outcome === 'rejected' && error.templateId === 10) {
+          let retryMs: number | null = null;
+          try { retryMs = config.loginRejectedRetryMs?.(error.message) ?? null; } catch { retryMs = null; }
+          if (retryMs !== null && retryMs > 0) {
+            loginRefusedUntil = now() + retryMs;
+            incident('reconnect-failed', `Rithmic odmítl přihlášení při víkendové odstávce (${error.message}) — další pokus až ${new Date(loginRefusedUntil).toISOString()}`);
+            scheduleReconnect();
+            return;
+          }
           incident('state-undetermined', `Rithmic odmítl přihlášení při obnově spojení (${(error as Error).message}) — adaptér je zastavený, je nutné ruční spuštění`);
           halt();
           return;

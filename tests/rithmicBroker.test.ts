@@ -199,6 +199,47 @@ describe('RithmicBroker — výchozí stav a spojení', () => {
     broker.stop();
   });
 
+  // 12. a 26. 12. 2026: víkendová odstávka Rithmicu odmítla správné přihlášení a služba pak stála do ruční instalace.
+  it('odmítnuté přihlášení o víkendu: do stanovené chvíle žádný pokus (ani po wake()), pak se připojí', async () => {
+    const creds = { ...credentials };
+    const messages: string[] = [];
+    let logins = 0;
+    const { server, broker, incidents } = await setup({ config: {
+      credentials: creds, haltOnLoginRejected: true, loginAllowed: () => { logins += 1; return true; },
+      loginRejectedRetryMs: (message) => { messages.push(message); return 400; },
+    } });
+    creds.password = 'odstavka';
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(200);
+    expect(messages).toHaveLength(1);
+    expect(messages[0]).toMatch(/13 permission denied/);
+    expect(broker.isHalted()).toBe(false);
+    expect(broker.isConnected()).toBe(false);
+    expect(logins).toBe(2);
+    broker.wake?.();
+    await sleep(80);
+    expect(logins).toBe(2);
+    expect(incidents.some((i) => i.kind === 'state-undetermined')).toBe(false);
+    creds.password = 'secret';
+    await sleep(500);
+    expect(broker.isConnected()).toBe(true);
+    expect(logins).toBe(3);
+    broker.stop();
+  });
+
+  it('odmítnuté přihlášení mimo odstávku (null nebo chyba v posouzení) adaptér zastaví bez dalšího pokusu', async () => {
+    for (const loginRejectedRetryMs of [() => null, () => { throw new Error('x'); }]) {
+      const creds = { ...credentials };
+      const { server, broker, incidents } = await setup({ config: { credentials: creds, haltOnLoginRejected: true, loginRejectedRetryMs } });
+      creds.password = 'spatne';
+      server.sockets.filter((s) => s.readyState === 1)[0].drop();
+      await sleep(200);
+      expect(broker.isHalted()).toBe(true);
+      expect(incidents.some((i) => i.kind === 'state-undetermined' && /odmítl přihlášení/.test(i.message))).toBe(true);
+      broker.stop();
+    }
+  });
+
   it('spojení, které se přihlásí a hned spadne, zkouší čím dál řidčeji (prodleva se vrací až po stabilní relaci)', async () => {
     const drop = (server: ReturnType<typeof createFakeRithmicServer>) => server.sockets.filter((s) => s.readyState === 1)[0].drop();
     const flaky = await setup({ config: { reconnectMinMs: 40, reconnectMaxMs: 4_000 } });

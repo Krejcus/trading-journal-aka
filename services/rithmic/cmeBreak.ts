@@ -22,6 +22,19 @@ export function chicagoToUtcMs(y: number, m: number, d: number, h: number, mi = 
 }
 
 /**
+ * Jak dlouho (ms) počkat s dalším přihlášením, když ho Rithmic odmítl kódem 13 „permission denied“ o víkendu, nebo null =
+ * zastavit jako dřív. Při víkendové odstávce Rithmic takhle odmítá i správné přihlášení (12. a 26. 12. 2026, vždy v sobotu)
+ * a služba pak stála do ruční instalace. Čeká se až do `reserveMin` před nedělním otevřením: žádné zkoušení mezitím
+ * (opakované přihlašování může účet zamknout). Odmítnutí po té chvíli nebo ve dnech obchodu = skutečné = null.
+ */
+export function weekendLoginRetryMs(nowMs: number, message: string, reserveMin = 30): number | null {
+  if (!/\b13 permission denied\b/i.test(message)) return null;
+  if (![5, 6, 0].includes(ctParts(nowMs).wd)) return null;
+  const retryAt = historyPauseDeadline(nowMs, reserveMin);
+  return retryAt === null ? null : retryAt - nowMs;
+}
+
+/**
  * Smí teď stahování historie pozastavit službu ve čtení? Jen v zavřeném trhu a s rezervou 10 min před otevřením.
  * Vrací čas (UTC ms), do kdy se musí čtení vrátit, nebo null (trh je otevřený nebo se brzy otevře).
  */

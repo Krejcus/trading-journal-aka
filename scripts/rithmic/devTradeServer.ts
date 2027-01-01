@@ -50,7 +50,7 @@ import type { ProtectionState, ProtectionStore } from '../../services/rithmic/ri
 import { RithmicRequestError, type RithmicSocketLike } from '../../services/rithmic/rithmicPlant';
 import { acquireServiceLock, currentBootId, holderAlive, nodeLockFs, parseLock, processAlive, releaseServiceLock } from '../../services/rithmic/serviceLock';
 import { historyToOrderFlow, nextGapWindow, verifiedMinutes } from '../../services/rithmic/orderFlowGapFill';
-import { historyPauseDeadline } from '../../services/rithmic/cmeBreak';
+import { historyPauseDeadline, weekendLoginRetryMs } from '../../services/rithmic/cmeBreak';
 import { TradeRecorder } from '../../services/rithmic/tradeRecorder';
 import { copierDisarmNeedsAlert, isNoiseIncident } from '../../services/rithmic/incidentNoise';
 import { acknowledgeRunIncident, beginRun, endRun, exposureDetail, markRunning, parseRunRecord, writeFileDurable, type ServiceRunMode, type ServiceRunRecord } from '../../services/rithmic/serviceState';
@@ -762,6 +762,8 @@ async function main(): Promise<void> {
   const broker = createRithmicBroker({
     loginAllowed,
     haltOnLoginRejected: true,
+    // Víkendová odstávka Rithmicu odmítá i správné přihlášení: místo zastavení služby jeden pokus před otevřením trhu.
+    ...(SERVICE_JOB && !IS_TEST_SYSTEM && !READ_ONLY ? { loginRejectedRetryMs: (message: string) => weekendLoginRetryMs(Date.now(), message, RMS_LIMITS_BEFORE_OPEN_MIN) } : {}),
     // Odklad obnovy po výpadku v klidu (6. 12. 2026): přes víkend údržba Rithmicu a uspávání Macu spálily desítky
     // přihlášení. Jen stálá služba na skutečném systému; chyba v posouzení = null = přihlásit jako dřív.
     ...(SERVICE_JOB && !IS_TEST_SYSTEM && !READ_ONLY ? { reconnectHold: () => reconnectHoldNow() } : {}),
@@ -1127,6 +1129,8 @@ async function main(): Promise<void> {
   let forcedOut = false;
   /** Spojení, ke kterým Rithmic přihlášení výslovně odmítl: v tomto procesu se už samo nepřihlašuje (Codex 3. kolo, P1-6). */
   const refusedPlants = new Set<'ticker' | 'history'>();
+  /** Odmítnutí při víkendové odstávce: do kdy se cena / historie nepřihlašuje (služba mezitím běží dál). */
+  const plantRefusedUntil = new Map<'ticker' | 'history', number>();
   /** Kdy spojení pro ceny spadlo (ms); null = běží. Svíčky od té minuty po minutu obnovy jsou z ticků neúplné. */
   let feedGapFrom: number | null = null;
   /**
@@ -1173,6 +1177,13 @@ async function main(): Promise<void> {
     setTimeout(() => {
       void (async () => {
         if (forcedOut) { restoring.delete(plant); return; }
+        // Po krocích podle hodin, ne jedním dlouhým časovačem (přes uspání Macu neplyne).
+        const refusedFor = (plantRefusedUntil.get(plant) ?? 0) - Date.now();
+        if (refusedFor > 0) {
+          restoring.delete(plant);
+          scheduleFeedRestore(plant, Math.min(refusedFor, 5 * 60_000));
+          return;
+        }
         try {
           if (!plantLoginAllowed(plant)) throw new Error('hodinový strop přihlášení');
           await ticker.connect([plant]);
@@ -1204,6 +1215,14 @@ async function main(): Promise<void> {
           restoring.delete(plant);
           if (forcedOut) return;
           if (loginRefusedByRithmic(error)) {
+            const reason = error instanceof Error ? error.message : String(error);
+            const retryMs = SERVICE_JOB && !IS_TEST_SYSTEM ? weekendLoginRetryMs(Date.now(), reason, RMS_LIMITS_BEFORE_OPEN_MIN) : null;
+            if (retryMs !== null && retryMs > 0) {
+              plantRefusedUntil.set(plant, Date.now() + retryMs);
+              console.log(`[ticker] Rithmic odmítl přihlášení pro ${plant} při víkendové odstávce (${reason}) — další pokus až ${new Date(Date.now() + retryMs).toISOString()}`);
+              scheduleFeedRestore(plant, Math.min(retryMs, 5 * 60_000));
+              return;
+            }
             refusedPlants.add(plant);
             console.error(`[ticker] Rithmic odmítl přihlášení pro ${plant} (${error instanceof Error ? error.message : String(error)}) — znovu se samo nepřihlašuje`);
             jobHold(`Rithmic odmítl přihlášení pro ${plant === 'ticker' ? 'ceny' : 'historii'}`);
