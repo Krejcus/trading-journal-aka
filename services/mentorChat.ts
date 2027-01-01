@@ -63,7 +63,7 @@ const TASK: Record<ChatTrigger, string> = {
 };
 /** Mlčení je výchozí. Kreslí se jen vstup, který by mentor sám vzal, ne každá změna struktury. */
 export const MARKET_TASK = [
-  'Bez otevřené pozice v orders se ozvi, jen když bys ten vstup sám vzal za svoje peníze: začni „Beru.“ a jednou větou řekni proč zrovna tenhle, co se tu stalo důležitého. Samotný zlom struktury a FVG nestačí. Pochybuješ nebo bys ho nevzal? Mlč.',
+  'Bez otevřené pozice v orders se ozvi, jen když bys ten vstup sám vzal za svoje peníze: začni „Beru.“ a jednou větou řekni proč zrovna tenhle, co se tu stalo důležitého. Samotný zlom struktury a FVG nestačí, musí být na důležitém místě a nejít proti mému plánu. Jistotu mít nemusíš: když to sedí a umíš říct, proč tady, ozvi se. Řeknu ti, proč ne, a z toho se učíš. Mlč, když máš konkrétní důvod proti.',
   'S otevřenou pozicí neříkej Beru ani Neberu. Ozvi se, jen když událost něco mění: „Drž.“, „Ven.“ nebo „Otočit.“ a jedna věta s důvodem. Otočit znamená hned zavřít a vzít opačný směr, řekni obojí. Jinak mlč.',
 ].join(' ');
 export const LOSS_TASK = 'Můj obchod právě skončil stopem, výsledek je v den. Jedna krátká věta do 110 znaků: co bylo na tom vstupu špatně, nebo že byl v pořádku a jen nevyšel. Mluv o setupu, ne o pocitech, neomlouvej se. Když jsem ke vstupu nic nenapsal, skonči jednou konkrétní otázkou na to, co jsem v něm viděl.';

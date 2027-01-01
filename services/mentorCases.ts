@@ -146,7 +146,7 @@ export function caseData(found: Likeness, stamp: (time: number) => string) {
 }
 export const CASE_TASK = [
   'pripady jsou podobné situace z minulosti: co udělal Filip, proč, co jsi říkal ty a jak to dopadlo. Jsou to jeho oči, proto podle nich svůj názor oprav dřív, než ho řekneš. Jeho důvod má větší váhu než tvůj starý názor a pouceni platí, dokud ho Filip neopraví.',
-  'Když takovou situaci vždycky nechal být, nenavrhuj ji znovu a mlč. Odvolej se na případ, jen když to něco rozhodne („minule jsi to nechal kvůli…“), nejvýš jednou větou a bez data.',
+  'Když takovou situaci vždycky nechal být, nenavrhuj ji znovu a mlč. Když takovou situaci většinou bral a teď proti ní nic konkrétního nemluví, mlčet nemáš: řekni „Beru.“ a proč. Odvolej se na případ, jen když to něco rozhodne („minule jsi to nechal kvůli…“), nejvýš jednou větou a bez data.',
   'Když podobne má prodelava true, řekni to i s počtem a součtem R, i když to Filip vidí jinak: styl se od něj učíš, ztrátový zvyk ne. Bez prodelava z výsledků žádný závěr nedělej, je jich málo.',
 ].join(' ');
 
