@@ -21,6 +21,10 @@ describe('Astra přes celou appku', () => {
     expect(rowStats(pickRows(rows, { direction: 'Long' }))).toMatchObject({ count: 4, pnl: -280, wins: 1, losses: 3, winRate: 25 });
     expect(filterWords({ offPlan: true, direction: 'Long' })).toBe('Long, mimo plán nebo s chybou');
   });
+  it('zná den v týdnu a nástroj', () => {
+    const mixed = astraRows([trade('n', '2026-12-07T09:00:00Z', 25_000, 10, { instrument: 'NQ' }), trade('m', '2026-12-07T10:00:00Z', 25_000, 10, { instrument: 'MNQZ6' }), trade('t', '2026-12-08T09:00:00Z', 25_000, 10, { instrument: 'NQ' })]);
+    expect(pickRows(mixed, { weekday: 1, instrument: 'NQ' }).map(row => row.id)).toEqual(['n']);
+  });
   it('odmítne neznámé funkce, parametry navíc i cizí obchod', () => {
     for (const bad of [{ name: 'placeOrder' }, { name: 'toString' }, { name: 'openPage', args: { page: 'constructor' } }, { name: 'openTrade', args: { id: 'cizí' } }, { name: 'getStats', args: { attemptFrom: '3' } }, { name: 'getStats', args: { sql: 1 } }, { name: 'draftNote', args: { date: '2027-01-01', text: 'x' } }, { name: 'openTradeReplay', args: { id: 'a', minutesBefore: 500 } }, { name: 'openPage', args: [] }, null]) expect(checkCall(bad, rows, today)).toHaveProperty('error');
     expect(checkCall({ name: 'openTradeReplay', args: { id: 'a' } }, rows, today)).toEqual({ call: { name: 'openTradeReplay', args: { id: 'a', minutesBefore: 5 } } });
@@ -33,9 +37,17 @@ describe('Astra přes celou appku', () => {
     expect(parseIntent('Ukaž ztráty z října', rows, today)).toEqual({ kind: 'calls', calls: [{ name: 'filterTrades', args: { result: 'loss', from: '2026-10-01', to: '2026-10-31' } }] });
     expect(parseIntent('Otevři včerejší druhou ztrátu', rows, today)).toEqual({ kind: 'missing' });
     expect(parseIntent('Proč ztrácím v pondělí?', rows, today)).toBeNull();
+    const filter = (text: string) => { const intent = parseIntent(text, rows, today); return intent?.kind === 'calls' ? intent.calls[0].args : intent; };
+    expect(filter('Ukaž pondělní NQ mimo plán')).toEqual({ weekday: 1, instrument: 'NQ', offPlan: true });
+    expect(filter('Ukaž ztrátové shorty za 30 dní')).toEqual({ direction: 'Short', result: 'loss', from: '2026-12-02', to: today });
+    expect(filter('Ukaž longy ve čtvrtek')).toEqual({ direction: 'Long', weekday: 4 });
+    expect(filter('Ukaž čtvrté a další obchody dne')).toEqual({ orderFrom: 4 });
+    expect(filter('Ukaž obchody mimo plán')).toEqual({ offPlan: true });
+    // Podmínku, kterou kód nezná, nesmí tiše vynechat.
+    for (const text of ['Ukaž longy z Londýna s rizikem nad 200', 'Ukaž ztráty na účtu Lucid', 'Ukaž obchody mimo plán před devátou', 'Ukaž ztráty bez stop lossu']) expect(parseIntent(text, rows, today)).toBeNull();
   });
   it('příkazy, kopírku a mazání odmítne hned', () => {
-    for (const text of ['Zapni kopírku', 'Zavři pozici', 'Posuň mi SL na vstup', 'Smaž poslední obchod', 'Kup jeden MNQ na market']) expect(isForbidden(text)).toBe(true);
+    for (const text of ['Zapni kopírku', 'Aktivuj kopírování', 'Zapni prosím kopírku', 'Zavři všechny pozice', 'Otevři novou pozici long', 'Zavři pozici', 'Posuň mi SL na vstup', 'Smaž poslední obchod', 'Kup jeden MNQ na market']) expect(isForbidden(text)).toBe(true);
     for (const text of ['Ukaž nákupní longy z Londýna', 'Ukaž obchody, kde jsem posunul SL', 'Ukaž obchody z kopírky', 'Kolik mi zbývá do limitu?', 'Připrav mi trénink z mých chyb']) expect(isForbidden(text)).toBe(false);
   });
   it('trénink míchá i obchod, který vyšel', () => {
