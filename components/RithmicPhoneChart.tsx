@@ -4,6 +4,7 @@
 // služba (LocalExec). Nouzová lišta kopírky sem nepatří — jen „Zavřít pozici" a karty stavů.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import LiveAccountBar, { liveLimitLinePrices, type LiveAccountBarData } from './LiveAccountBar';
+import RithmicDefaultAccountPrompt from './RithmicDefaultAccountPrompt';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import LiveRiskChip from './risk/LiveRiskChip';
 import { riskLimitLeft } from './risk/riskView';
@@ -392,6 +393,7 @@ const PhoneChartView: React.FC<Props & { session: ReturnType<typeof usePhoneSess
         alertWatch: alertWatch.watching,
         ...(limitLines ? { limitLines } : {}),
       })}
+      {open && !viewOnly && deviceScope !== 'close' && <RithmicDefaultAccountPrompt choices={trading.defaultChoices} isDark={isDark} onChoose={trading.chooseDefaultAccount} />}
     </>
   );
 };

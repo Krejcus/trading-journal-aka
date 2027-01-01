@@ -177,6 +177,8 @@ export interface RithmicBrokerConfig {
    * nebo null = zastavit. Na rozdíl od `reconnectHold` tohle čekání `wake()` (otevřená appka) NEukončí.
    */
   loginRejectedRetryMs?: (message: string) => number | null;
+  /** Obnova spojení najde přihlášení bez účtů: po vyčerpání rychlých pokusů za jak dlouho zkusit znovu místo zastavení (bez volby = zastavit jako dřív). */
+  noAccountsRetryMs?: number;
   /** Trvalý záznam vstupů s ochranou a operací zavírání. Bez něj jen v paměti (testy). */
   protectionStore?: ProtectionStore;
   /** Do kdy po vyplnění vstupu musí pracovat všechny požadované nohy (výchozí 3 s). */
@@ -270,6 +272,7 @@ export interface RithmicBrokerPort extends BrokerPort {
 }
 
 type State = 'idle' | 'connecting' | 'connected' | 'down' | 'halted';
+const NO_ACCOUNTS = 'přihlášení nemá žádný účet';
 const TERMINAL: ReadonlySet<string> = new Set(['filled', 'canceled', 'rejected']);
 const BASELINE_ATTEMPTS = 3;
 const POSITION_READ_ATTEMPTS = 3;
@@ -845,6 +848,14 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
         reconnectFailures += 1;
         incident('reconnect-failed', `obnovení spojení selhalo (${reconnectFailures}×): ${(error as Error).message}`);
         if (reconnectFailures >= (config.maxReconnectFailures ?? 5)) {
+          // Všechny účty spálené, nový ještě není: místo zastavení jeden pokus za hodinu (každý = dotaz z týdenního
+          // rozpočtu). Dřív služba po koupi účtu chtěla ruční spuštění (1. 1. 2027). Rychlé pokusy předtím zůstávají.
+          if (config.noAccountsRetryMs && error instanceof Error && error.message === NO_ACCOUNTS) {
+            reconnectFailures -= 1;
+            loginRefusedUntil = now() + config.noAccountsRetryMs;
+            scheduleReconnect();
+            return;
+          }
           incident('state-undetermined', 'obnovení spojení opakovaně selhává na stavu, ne na síti — adaptér je zastavený, je nutné ruční spuštění');
           halt();
           return;
@@ -1018,7 +1029,7 @@ export function createRithmicBroker(config: RithmicBrokerConfig): RithmicBrokerP
     try {
       await created.connect(['order', 'pnl']);
       mine();
-      if (created.accounts.length === 0) throw new Error('přihlášení nemá žádný účet');
+      if (created.accounts.length === 0) throw new Error(NO_ACCOUNTS);
       if (!protectionLoaded) {
         // Bez záznamu o vstupech a zavírání se nepřipojujeme: nevěděli bychom, co minulý běh rozdělal.
         const interrupted = await protection.load();

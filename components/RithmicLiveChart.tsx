@@ -14,6 +14,7 @@ import { rithmicLocalUrl } from '../lib/rithmicLocalLink';
 import { cmeSessionCloseWarning } from '../lib/cmeSessionClose';
 import type { TradeToast } from '../lib/liveTradeToasts';
 import { type LiveAccountBarData } from './LiveAccountBar';
+import RithmicDefaultAccountPrompt from './RithmicDefaultAccountPrompt';
 import { useRithmicAccountBar } from './useRithmicAccountBar';
 import LiveRiskChip from './risk/LiveRiskChip';
 import { riskLimitLeft } from './risk/riskView';
@@ -306,6 +307,7 @@ const RithmicLiveChart: React.FC<Props> = ({ open, isDark, tabs, onNavigate, nav
         riskSlotRef={riskSlotRef} riskLimitLeftUsd={riskLimitLeft(trading.risk, trading.accountName ?? null, Date.now())}
       />
       {riskSlot && trading.risk && !trading.readOnly && !crashed && createPortal(<LiveRiskChip risk={trading.risk} account={trading.accountName ?? null} sendRisk={trading.sendRisk} />, riskSlot)}
+      {!crashed && !trading.readOnly && <RithmicDefaultAccountPrompt choices={trading.defaultChoices} isDark={isDark} onChoose={trading.chooseDefaultAccount} />}
       {/* Nejistý příkaz: karta se vrací, dokud uživatel nepotvrdí, že stav u brokera ověřil. */}
       {uncertain && !crashed && createPortal(<button type="button" data-rithmic-verified disabled={!trading.helloFresh || link !== 'open'} onClick={dismissUncertain} title={uncertainList.map(item => `${item.label} · ${item.reason}`).join('; ')}
         className={`fixed left-[76px] z-[310] rounded-lg border border-amber-500/60 bg-amber-500/15 px-3 py-1.5 text-[12px] font-extrabold text-amber-500 hover:bg-amber-500/25 ${stackClass(blocked ? 1 : 0)}`}>{uncertain?.confirmed ? 'Zavřít potvrzení' : 'Stav u brokera ověřen'}</button>, document.body)}

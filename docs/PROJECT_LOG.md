@@ -82,7 +82,19 @@ ne úkoly.
 
 ## Deník
 
-### 1. 1. 2027 — Služba Rithmic přežije víkendovou odstávku (Claude) — NENASAZENO
+### 1. 1. 2027 — Služba si výchozí účet vybere sama (Claude) — NENASAZENO
+
+- Filip účty točí: spálí a koupí nový. Když výchozí účet z přihlášení zmizí,
+  služba vezme první, co jde: účet vybraný v appce, leader skupiny kopírky,
+  jediný účet přihlášení, poslední obchodovaný účet. Jinak se appka zeptá
+  (`RithmicDefaultAccountPrompt`). Z víc neobchodovaných účtů nikdy nevybírá
+  sama (rozhodnutí z 1. 12. platí).
+- Mění se jen účet, na kterém se otevře graf. Kopírka, její skupiny ani riziko
+  se nemění. Přechod = restart služby v úplném klidu, jako dřív u leadera.
+- Přihlášení bez jediného účtu za běhu službu nezastaví, zkouší ho jednou za
+  hodinu. Start procesu bez účtů pořád po pár pokusech čeká na ruční spuštění.
+
+### 1. 1. 2027 — Služba Rithmic přežije víkendovou odstávku (Claude) — nasazeno 1. 1.
 
 - Služba stála od soboty 26. 12. 08:11 UTC: Rithmic při obnově spojení odmítl
   přihlášení („13 permission denied“). Stejně to bylo v sobotu 12. 12. (00:29

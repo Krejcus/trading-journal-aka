@@ -38,7 +38,7 @@ import { createOrderFlowFeed, type OrderFlowFeed } from '../../services/rithmic/
 import { barRepairWindow, mergeRepairedBars, mergeRepairWindows, repairedBarsFrom, type BarRepairWindow } from '../../services/rithmic/barRepair';
 import { historyFileContent, historyRetryDelayMs, parseHistoryFile } from '../../services/rithmic/historyCache';
 import { liveCheckoutProblem } from '../../services/rithmic/serviceCheckout';
-import { accountWriteProblem, copierLeaders, envValue, installedAccountOf, parseKnownAccounts, parseLucidEnv, installedCodeProblem, NO_FEATURES, parseTradingConfig, resolveDefaultAccount, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
+import { accountWriteProblem, copierLeaders, envValue, installedAccountOf, parseKnownAccounts, parseLucidEnv, installedCodeProblem, NO_FEATURES, parseTradingConfig, resolveDefaultAccount, DEFAULT_ACCOUNT_REASON, tradedAccounts, tradingProblem, type TradingConfigResult } from '../../services/rithmic/tradingConfig';
 import { changeTradingHalt, effectiveHalt, haltInstanceTag, nodeReadFile, readTradingHalt, type HaltState } from '../../services/rithmic/tradingHalt';
 import { RithmicClient } from '../../services/rithmic/rithmicClient';
 import { createRithmicAlertWatch, type AlertWatchPersisted } from '../../services/rithmic/alertWatch';
@@ -709,16 +709,24 @@ async function main(): Promise<void> {
   /** Všechny účty přihlášení obchodovatelné samostatně (§26/§27) — jen stálá služba s platnou instalací `allAccounts`. */
   const ALL_ACCOUNTS = ALWAYS && LIVE_TRADING && !IS_TEST_SYSTEM && !READ_ONLY && installedRawOk?.allAccounts === true;
   // Točení účtů (8. 12. 2026, rozhodnutí Filipa): seznam účtů z posledního přihlášení se ukládá; když v něm nainstalovaný
-  // výchozí účet chybí (propka ho odebrala), výchozím je leader skupiny kopírky, kterého přihlášení vidí. Skupiny ani
-  // riziko se nemění — jen kotva výchozího účtu. Bez seznamu nebo bez leadera beze změny (služba stojí jako dřív).
+  // výchozí účet chybí (propka ho odebrala), vybere náhradu `resolveDefaultAccount`. Skupiny ani
+  // riziko se nemění — jen kotva výchozího účtu. Bez seznamu nebo bez náhrady beze změny (služba stojí jako dřív).
   const knownAccountsFile = join(stateDir, `known-accounts-${instanceKey}.json`);
   const copierStateFile = join(dirname(fileURLToPath(import.meta.url)), 'results', `copier-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}.json`);
   const readJsonFile = (file: string): unknown => { try { return JSON.parse(readFileSync(file, 'utf8')); } catch { return null; } };
+  // Účet vybraný v appce a účty ze záznamu obchodů (1. 1. 2027): použijí se, jen když výchozí účet v přihlášení chybí.
+  const chosenAccountFile = join(stateDir, `default-account-${instanceKey}.json`);
+  const defaultSources = () => {
+    const chosen = (readJsonFile(chosenAccountFile) as { account?: unknown } | null)?.account;
+    let records = '';
+    try { records = readFileSync(join(dirname(copierStateFile), `trade-journal-${SYSTEM.replace(/[^A-Za-z0-9]+/g, '-').toLowerCase()}-records.jsonl`), 'utf8'); } catch { /* bez záznamu obchodů */ }
+    return { leaders: copierLeaders(readJsonFile(copierStateFile)), chosen: typeof chosen === 'string' ? chosen : null, traded: tradedAccounts(records, SYSTEM) };
+  };
   const defaultChoice = ALL_ACCOUNTS && installedRawOk
-    ? resolveDefaultAccount({ installed: installedRawOk.account, known: parseKnownAccounts(readJsonFile(knownAccountsFile)), leaders: copierLeaders(readJsonFile(copierStateFile)), now: Date.now() })
+    ? resolveDefaultAccount({ installed: installedRawOk.account, known: parseKnownAccounts(readJsonFile(knownAccountsFile)), ...defaultSources(), now: Date.now() })
     : null;
   if (defaultChoice?.replaced && installedRawOk) {
-    console.log(`[účty] POZOR: výchozí účet ${installedRawOk.account} poslední přihlášení nevidělo (propka ho odebrala) — výchozím je leader skupiny kopírky ${defaultChoice.account}; skupiny beze změny`);
+    console.log(`[účty] POZOR: výchozí účet ${installedRawOk.account} poslední přihlášení nevidělo (propka ho odebrala) — výchozím je ${defaultChoice.account} (${DEFAULT_ACCOUNT_REASON[defaultChoice.reason!]}); skupiny beze změny`);
   }
   const installedAccount = installedAccountRaw && defaultChoice?.replaced && !('problem' in installedAccountRaw) ? { ...installedAccountRaw, account: defaultChoice.account } : installedAccountRaw;
   const installedOk = installedAccount && !('problem' in installedAccount) ? installedAccount : null;
@@ -767,6 +775,7 @@ async function main(): Promise<void> {
     // Odklad obnovy po výpadku v klidu (6. 12. 2026): přes víkend údržba Rithmicu a uspávání Macu spálily desítky
     // přihlášení. Jen stálá služba na skutečném systému; chyba v posouzení = null = přihlásit jako dřív.
     ...(SERVICE_JOB && !IS_TEST_SYSTEM && !READ_ONLY ? { reconnectHold: () => reconnectHoldNow() } : {}),
+    ...(SERVICE_JOB && !IS_TEST_SYSTEM && !READ_ONLY ? { noAccountsRetryMs: 60 * 60_000 } : {}),
     onOrderJournal: (entry) => { orderJournal.write('order', entry); try { noteNotifyLag(entry.update); } catch { /* jen měření */ } },
     // Odběr změn účtu: Rithmic sám pošle zprávu, když se účet změní → limity se přečtou znovu (ne dotazováním v čase).
     onAccountUpdate: (account, updateType) => {
@@ -1981,6 +1990,14 @@ async function main(): Promise<void> {
     const ids = [lead, ...[...followerExecs.values()].map((item) => item.ownAccountId())].filter((id): id is number => typeof id === 'number');
     return ids.length > 0 ? ids : null;
   };
+  /** Výchozí účet zmizel a služba za něj sama nevybere: účty, ze kterých má vybrat člověk v appce (prázdné = neptat se). */
+  let defaultAsk: { at: number; accounts: string[] } = { at: 0, accounts: [] };
+  const defaultAccountChoices = (): string[] => {
+    if (!installedRawOk || !leadGone()) return [];
+    // Zdroje jsou na disku a seznam účtů se skládá každou sekundu → posoudit nejvýš jednou za 15 s.
+    if (Date.now() - defaultAsk.at >= 15_000) defaultAsk = { at: Date.now(), accounts: resolveDefaultAccount({ installed: chartAccountName ?? installedRawOk.account, known: { accounts: sessionAccounts(), at: Date.now() }, ...defaultSources(), now: Date.now() }).ask ?? [] };
+    return defaultAsk.accounts;
+  };
   exec.attach();
   for (const item of followerExecs.values()) item.attach();
   // ── Záznam obchodů pro deník (7. 12. 2026) ── služba obchody jen POZORUJE a hotové drží na disku; appka si je
@@ -2081,8 +2098,9 @@ async function main(): Promise<void> {
     });
     // Seznam účtů přihlášení (lišta LIVE) jen při změně.
     const list = accountsList();
-    const key = JSON.stringify(list);
-    if (key !== publishedAccounts) { publishedAccounts = key; broadcast({ type: 'accounts', accounts: list }); }
+    const defaultChoices = defaultAccountChoices();
+    const key = JSON.stringify([list, defaultChoices]);
+    if (key !== publishedAccounts) { publishedAccounts = key; broadcast({ type: 'accounts', accounts: list, defaultChoices }); }
     // A stalled RMS refresh can expire even while the market feed remains active.
     publishLimits();
   }, 1_000).unref();
@@ -2610,7 +2628,7 @@ async function main(): Promise<void> {
     // Identita podle účtu POHLEDU (§27 bod 8): účet, blokace, limity; `accounts` = účty přihlášení pro lištu.
     const hello = (bars: unknown[], at: number) => {
       const name = viewName(socket);
-      send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: name ?? broker.accountName(chartId()), ...(READ_ONLY ? {} : { rmsBudget: budgetViewNow() }), accounts: accountsList(), defaultAccount: defaultName(), views: ALL_ACCOUNTS, limits: limitsFor(name), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
+      send(socket, { type: 'hello', ...(orderFlow?.capability() ? { orderFlow: orderFlow.capability() } : {}), ...(access.local && LIVE_TRADING && !CLOSE_ONLY ? { maintenancePid: process.pid, ...(ALWAYS ? { maintenanceRunId: runId, maintenanceVersion: 2 } : {}) } : {}), readOnly: READ_ONLY, closeOnly: CLOSE_ONLY, live: LIVE_TRADING, ...(ALWAYS ? { alwaysTrading: true, tradingBlocked: tradingBlockedFor(name) } : {}), ...(installedAccount ? { closeBlocked: closeBlockedFor(name) } : {}), ...(LIVE_TRADING && !IS_TEST_SYSTEM ? { tradingHalt: haltNow(), tradingHaltInstance: haltInstanceTag(instanceKey) } : {}), account: name ?? broker.accountName(chartId()), ...(READ_ONLY ? {} : { rmsBudget: budgetViewNow() }), accounts: accountsList(), defaultAccount: defaultName(), defaultChoices: defaultAccountChoices(), views: ALL_ACCOUNTS, limits: limitsFor(name), feed: freshPrice(at) !== null, system: SYSTEM, symbol: CONTRACT, tickSize, pointValue: ref?.pointValue ?? null, price: candles.lastPrice(CONTRACT, at, 30_000) ?? freshPrice(at) ?? displayPrice(at), bars });
       send(socket, { type: 'risk', status: risk.status(riskAccounts()) });
     };
     hello(liveBars(now, -Infinity), now);
@@ -2878,6 +2896,19 @@ async function main(): Promise<void> {
           }
           const denied = scopeProblem(access.scope, rawCommand.op);
           if (denied) throw new Error(denied);
+          // Výběr výchozího účtu v appce (1. 1. 2027): jen uloží volbu; na nový účet přejde kontrola točení účtů níže
+          // (restart až v úplném klidu). Nic neposílá k Rithmicu a jde jen ve chvíli, kdy se služba ptá.
+          if (rawCommand.op === 'default-account') {
+            const wanted = rawCommand.account;
+            if (READ_ONLY) throw new Error('služba je připojená jen pro čtení');
+            if (typeof wanted !== 'string' || !defaultAccountChoices().includes(wanted) || !sessionAccounts().includes(wanted)) throw new Error('tenhle účet teď nejde nastavit jako výchozí');
+            mkdirSync(stateDir, { recursive: true });
+            writeFileDurable(chosenAccountFile, JSON.stringify({ account: wanted, at: Date.now() }));
+            defaultAsk = { at: 0, accounts: [] };
+            console.log(`[účty] výchozí účet vybraný v appce (${access.label}): ${wanted}`);
+            send(socket, { type: 'reply', id, ok: true, result: { defaultAccount: wanted } });
+            return;
+          }
           // Potvrzení incidentu uvolňuje blokaci, rezervace i nejistotu noh najednou → z telefonu jen tehdy, když služba
           // sama ověří, že jsou všechny účty flat bez příkazů (pak není co rezervovat ani nejisté noze hlídat).
           if (rawCommand.op === 'ack' && !access.local) { const problem = phoneAckProblem(); if (problem) throw new Error(phoneAckRefusal(problem)); }
@@ -3165,8 +3196,8 @@ async function main(): Promise<void> {
     setTimeout(() => process.exit(exitCode), 200);
   };
   onSignal = () => stop();
-  // Točení účtů (8. 12. 2026): výchozí účet zmizel z přihlášení a skupina kopírky má leadera, kterého přihlášení vidí →
-  // služba se po dvou kontrolách sama restartuje (kód 1 → launchd ji spustí znovu) a start zvolí leadera. Jen v úplném
+  // Točení účtů (8. 12. 2026): výchozí účet zmizel z přihlášení a je za něj náhrada (`resolveDefaultAccount`) →
+  // služba se po dvou kontrolách sama restartuje (kód 1 → launchd ji spustí znovu) a start zvolí ji. Jen v úplném
   // klidu na všech účtech a s rezervou přihlášení; jinak čeká. Nikdy, když by volba dala stejný (chybějící) účet — bez
   // smyčky restartů.
   if (SERVICE_JOB && ALL_ACCOUNTS && installedRawOk) {
@@ -3175,18 +3206,18 @@ async function main(): Promise<void> {
       try {
         if (draining || !leadGone()) { goneChecks = 0; return; }
         const session = sessionAccounts();
-        const choice = resolveDefaultAccount({ installed: chartAccountName ?? installedRawOk.account, known: { accounts: session, at: Date.now() }, leaders: copierLeaders(readJsonFile(copierStateFile)), now: Date.now() });
+        const choice = resolveDefaultAccount({ installed: chartAccountName ?? installedRawOk.account, known: { accounts: session, at: Date.now() }, ...defaultSources(), now: Date.now() });
         if (!choice.replaced || choice.account === chartAccountName || !session.includes(choice.account)) { goneChecks = 0; return; }
         const calm = servedIds() !== null && !activeCommands && uncertainAccounts.size === 0 && restartBudgetAvailable()
           && otherExecsForRestart().every((item) => item.canRestart(CONTRACT))
           && (copier ? copier.restartProblem() === null : copierFileProblem() === null)
           && (lastWriteAt === null || performance.now() - lastWriteAt >= 5_000)
           && !(servedIds() ?? []).some((account) => (broker.unsettledPositions?.(account) ?? []).length > 0);
-        if (!calm) { if (goneChecks === 0) console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restart s leaderem ${choice.account} počká na klid na všech účtech`); goneChecks = 1; return; }
+        if (!calm) { if (goneChecks === 0) console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restart s účtem ${choice.account} počká na klid na všech účtech`); goneChecks = 1; return; }
         goneChecks += 1;
         if (goneChecks < 2) return;
         saveKnownAccounts(session);
-        console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restartuji se, výchozím bude leader skupiny ${choice.account}`);
+        console.log(`[účty] výchozí účet ${chartAccountName} chybí v přihlášení — restartuji se, výchozím bude ${choice.account} (${DEFAULT_ACCOUNT_REASON[choice.reason!]})`);
         stop(1);
       } catch { /* posouzení selhalo = nic nedělat */ }
     }, 60_000).unref();

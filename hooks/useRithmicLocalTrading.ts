@@ -69,6 +69,7 @@ export interface RithmicServiceAccountInfo {
   rmsStatus?: string | null;
 }
 const finite = (value: unknown): number | null => (typeof value === 'number' && Number.isFinite(value) ? value : null);
+const parseNames = (raw: unknown): string[] => (Array.isArray(raw) ? raw : []).filter((item): item is string => typeof item === 'string');
 const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isArray(raw) ? raw : [])
   .filter((item): item is Record<string, unknown> & { name: string } => !!item && typeof (item as { name?: unknown }).name === 'string')
   .map((item) => ({
@@ -83,7 +84,7 @@ const parseAccounts = (raw: unknown): RithmicServiceAccountInfo[] => (Array.isAr
 const viewStorageKey = (system: string) => `at:rithmic:view:${system}`;
 const readStoredView = (system: string): string | null => { try { return window.localStorage.getItem(viewStorageKey(system)); } catch { return null; } };
 const storeView = (system: string, account: string | null): void => { try { if (account) window.localStorage.setItem(viewStorageKey(system), account); else window.localStorage.removeItem(viewStorageKey(system)); } catch { /* jen pohodlí */ } };
-interface Hello { rmsBudget?: unknown; /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
+interface Hello { rmsBudget?: unknown; /** Služba umí pohled na jiný účet (všechny účty přihlášení). */ views?: boolean; accounts?: unknown; defaultAccount?: string | null; defaultChoices?: unknown; maintenancePid?: number; alwaysTrading?: boolean; tradingHalt?: unknown; tradingBlocked?: string | null; closeBlocked?: string | null; account?: string; closeOnly?: boolean; limits?: Limits | null; readOnly?: boolean; /** Služba posílá příkazy na SKUTEČNÝ účet (souhlas vydaný člověkem). */ live?: boolean; feed?: boolean; system: string; symbol: string; tickSize: number; pointValue: number | null; price: number | null; bars: Bar[] }
 export interface Reply { ok: boolean; sent?: boolean | 'unknown'; error?: string; result?: unknown; /** Broker zápis doloženě odmítl (stav beze změny). */ brokerRejected?: true; /** Čas příkazu ve službě (jen měření). */ serverMs?: number }
 export type RithmicLocalLinkState = 'off' | 'connecting' | 'open' | 'closed';
 
@@ -277,6 +278,8 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
   const helloRef = useRef<Hello | null>(null);
   /** Účty přihlášení ze služby (lišta LIVE). */
   const [serviceAccounts, setServiceAccounts] = useState<RithmicServiceAccountInfo[]>([]);
+  /** Účty, ze kterých má člověk vybrat výchozí (služba za zmizelý účet sama nevybrala); prázdné = neptat se. */
+  const [defaultChoices, setDefaultChoices] = useState<string[]>([]);
   const [tradingHalt, setTradingHalt] = useState<RithmicTradingHalt | null>(null);
   const [tradingBlocked, setTradingBlocked] = useState<string | null>(null);
   const [closeBlocked, setCloseBlocked] = useState<string | null>(null);
@@ -481,6 +484,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             const marketScope = JSON.stringify([info.system, info.symbol]);
             helloRef.current = info;
             setServiceAccounts(parseAccounts(info.accounts));
+            setDefaultChoices(parseNames(info.defaultChoices));
             // Vybraný účet z minula: služba ho ukáže, jen když ho obsluhuje (jinak zůstane výchozí účet).
             const wanted = info.views === true ? readStoredView(info.system) : null;
             if (wanted && wanted !== info.account && parseAccounts(info.accounts).some((item) => item.name === wanted)) connectionRef.current?.sendView(wanted);
@@ -603,6 +607,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
             }
           } else if (message.type === 'accounts') {
             setServiceAccounts(parseAccounts(message.accounts));
+            setDefaultChoices(parseNames(message.defaultChoices));
           } else if (message.type === 'risk') {
             const status = message.status as RiskStatus | undefined;
             if (status && typeof status === 'object' && typeof status.now === 'number' && status.rules) setRisk({ status, at: Date.now() });
@@ -780,6 +785,14 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     if (!reply.ok) return { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
     return { ok: true, changed: (reply.result as { changed?: unknown } | undefined)?.changed === true };
   }, []);
+  /** Výběr výchozího účtu, když se na něj služba ptá. Jen volba pohledu — žádný obchodní příkaz. */
+  const chooseDefaultAccount = useCallback(async (account: string): Promise<{ ok: boolean; error?: string }> => {
+    const reply = await (connectionRef.current?.send({ op: 'default-account', account }) ?? Promise.resolve({ ok: false, sent: false, error: 'místní proces není připojený' } as Reply));
+    if (!reply.ok) return { ok: false, error: (reply as { error?: string }).error ?? 'neodesláno' };
+    setDefaultChoices([]);
+    selectAccount(account);
+    return { ok: true };
+  }, [selectAccount]);
   const alertFiredListeners = useRef(new Set<(fired: RithmicAlertFired) => void>());
   /** Odběr křížení ohlášených službou (jen zobrazení). Vrací odhlášení. */
   const onAlertFired = useCallback((listener: (fired: RithmicAlertFired) => void): (() => void) => {
@@ -1331,7 +1344,7 @@ export function useRithmicLocalTrading({ url, enabled, onMeasure, auth = null }:
     risk, sendRisk,
     /** Účty přihlášení a výběr účtu pohledu (§26/§27). `accountViews` = služba umí víc účtů. */
     rmsBudget,
-    serviceAccounts, accountViews: hello?.views === true, defaultAccount: hello?.defaultAccount ?? null, selectAccount, refreshAccounts,
+    serviceAccounts, accountViews: hello?.views === true, defaultAccount: hello?.defaultAccount ?? null, selectAccount, refreshAccounts, defaultChoices, chooseDefaultAccount,
     liveFills,
     legsRemovable,
     reducible, reduceOne,

@@ -325,7 +325,7 @@ describe('zapojení záznamu obchodů ve službě a appce (jen čtení, INV-UI-0
   });
 
   it('appka čtení záznamu nevede jako příkaz a ukládá jen přes funkci databáze', () => {
-    expect(source('lib/rithmicLocalConnection.ts')).toContain("'refresh-accounts', 'trade-journal']");
+    expect(source('lib/rithmicLocalConnection.ts')).toContain("'refresh-accounts', 'trade-journal', 'default-account']");
     const sync = source('services/rithmicTradeJournalSync.ts');
     expect(sync).toContain("supabase.rpc('save_rithmic_trade'");
     expect(sync).not.toMatch(/from\('trades'\)|from\('trade_execution_history'\)/);
