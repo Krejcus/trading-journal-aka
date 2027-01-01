@@ -240,6 +240,24 @@ describe('RithmicBroker — výchozí stav a spojení', () => {
     }
   });
 
+  // 1. 1. 2027: všechny účty spálené a nový se teprve kupuje.
+  it('přihlášení bez účtů: po rychlých pokusech čeká místo zastavení a nový účet pak najde', async () => {
+    const accounts = ['ACC1'];
+    let logins = 0;
+    const { server, broker } = await setup({ server: { accounts }, config: { maxReconnectFailures: 2, noAccountsRetryMs: 400, loginAllowed: () => { logins += 1; return true; } } });
+    accounts.length = 0;
+    server.sockets.filter((s) => s.readyState === 1)[0].drop();
+    await sleep(300);
+    expect(broker.isHalted()).toBe(false);
+    expect(logins).toBe(3);
+    accounts.push('NOVY');
+    await sleep(600);
+    expect(broker.isConnected()).toBe(true);
+    expect(logins).toBe(4);
+    expect(broker.accountIds().map((id) => broker.accountName(id))).toContain('NOVY');
+    broker.stop();
+  });
+
   it('spojení, které se přihlásí a hned spadne, zkouší čím dál řidčeji (prodleva se vrací až po stabilní relaci)', async () => {
     const drop = (server: ReturnType<typeof createFakeRithmicServer>) => server.sockets.filter((s) => s.readyState === 1)[0].drop();
     const flaky = await setup({ config: { reconnectMinMs: 40, reconnectMaxMs: 4_000 } });

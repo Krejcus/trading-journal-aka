@@ -71,8 +71,9 @@ const RESUME_PROBE_MS = 1_500;
  */
 // `trading-halt` = nouzové zastavení služby (ne příkaz k brokerovi — critic 29. 11., P2-2).
 // `refresh-accounts` = „Načíst účty“ (jen seznam účtů u Rithmicu, žádný obchod — §27 bod 10).
+// `default-account` = výběr výchozího účtu služby (jen pohled, žádný příkaz — 1. 1. 2027).
 // `trade-journal` = čtení zavřených obchodů ze služby pro deník (7. 12. 2026) — žádný příkaz.
-const UNTRACKED_OPS = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts', 'trade-journal']);
+const UNTRACKED_OPS = new Set(['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts', 'trade-journal', 'default-account']);
 const tracked = (op: string): boolean => !UNTRACKED_OPS.has(op);
 
 export class RithmicLocalConnection {

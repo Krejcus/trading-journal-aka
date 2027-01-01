@@ -189,7 +189,7 @@ describe('hook místního procesu', () => {
     // Nejistou odpověď služby zapisuje příjem odpovědi pro každý příkaz kromě potvrzení incidentu, dohledání
     // a zpráv o upozorněních na cenu (ty nejsou příkaz).
     expect(conn).toMatch(/if \(tracked\(pending\.op\) && !reply\.ok && reply\.sent !== false\) this\.options\.handlers\.onUncertain\(/);
-    expect(conn).toMatch(/const UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts', 'trade-journal'\]\);/);
+    expect(conn).toMatch(/const UNTRACKED_OPS = new Set\(\['ack', 'lookup', 'alerts-key', 'alerts-set', 'trading-halt', 'refresh-accounts', 'trade-journal', 'default-account'\]\);/);
     // Třetí zavření: SL posunutý za trh (11. 12. 2026) — taky přes rithmicFlattenReply.
     expect(hook.match(/op: 'flatten'/g)).toHaveLength(3);
     expect(hook).toMatch(/const closed = rithmicFlattenReply\(await send\(\{ op: 'flatten', clientId: newId\(\), symbol: ctx\.symbol \}\)\);/);

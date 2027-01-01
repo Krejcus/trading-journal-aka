@@ -331,24 +331,57 @@ export function envValue(content: string, name: string): string | null {
 /** Jak dlouho platí uložený seznam účtů přihlášení pro volbu výchozího účtu před přihlášením. */
 export const KNOWN_ACCOUNTS_MAX_AGE_MS = 14 * 24 * 3_600_000;
 
+export type DefaultAccountReason = 'chosen' | 'leader' | 'only' | 'last-traded';
+export const DEFAULT_ACCOUNT_REASON: Record<DefaultAccountReason, string> = {
+  chosen: 'vybraný v appce', leader: 'leader skupiny kopírky', only: 'jediný účet přihlášení', 'last-traded': 'poslední obchodovaný účet',
+};
+
 /**
  * Výchozí účet služby se všemi účty přihlášení (8. 12. 2026, rozhodnutí Filipa: účty se točí, služba má fungovat sama).
  * Nainstalovaný účet platí, dokud ho poslední přihlášení vidělo. Když ho propka z přihlášení odebrala (spálený / zrušený
- * účet), výchozím se stane leader skupiny kopírky (v pořadí skupin), kterého přihlášení vidí. Nikdy „první účet
- * přihlášení“ — ten může být nově koupený (critic 1. 12., nález 1). Bez čerstvého seznamu nebo bez leadera = nainstalovaný
- * účet beze změny (služba pak stojí jako dřív).
+ * účet), výchozím se stane první, co jde (rozšířeno 1. 1. 2027, rozhodnutí Filipa): účet vybraný v appce, leader skupiny
+ * kopírky (v pořadí skupin), jediný účet přihlášení, poslední obchodovaný účet. Nikdy „první z víc účtů“ — ten může být
+ * nově koupený (critic 1. 12., nález 1): pak zůstává nainstalovaný účet, `ask` = účty, ze kterých má vybrat člověk.
+ * Bez čerstvého seznamu účtů beze změny. Jen kotva pohledu: žádný obchod, skupinu kopírky ani riziko nemění.
  */
 export function resolveDefaultAccount(input: {
   installed: string;
   known: { accounts: readonly string[]; at: number } | null;
   leaders: readonly string[];
+  /** Účet, který člověk vybral v appce (platí jen, když nainstalovaný chybí). */
+  chosen?: string | null;
+  /** Obchodované účty od posledního. */
+  traded?: readonly string[];
   now: number;
-}): { account: string; replaced: boolean } {
+}): { account: string; replaced: boolean; reason?: DefaultAccountReason; ask?: string[] } {
   const known = input.known;
-  if (!known || !Number.isFinite(known.at) || input.now - known.at > KNOWN_ACCOUNTS_MAX_AGE_MS || known.accounts.length === 0) return { account: input.installed, replaced: false };
-  if (known.accounts.includes(input.installed)) return { account: input.installed, replaced: false };
-  const leader = input.leaders.find((name) => name !== input.installed && known.accounts.filter((item) => item === name).length === 1);
-  return leader ? { account: leader, replaced: true } : { account: input.installed, replaced: false };
+  const keep = { account: input.installed, replaced: false };
+  if (!known || !Number.isFinite(known.at) || input.now - known.at > KNOWN_ACCOUNTS_MAX_AGE_MS || known.accounts.length === 0) return keep;
+  if (known.accounts.includes(input.installed)) return keep;
+  const visible = known.accounts.filter((name, _index, all) => all.filter((item) => item === name).length === 1);
+  const pick = (names: readonly string[]): string | undefined => names.find((name) => visible.includes(name));
+  const options: Array<[DefaultAccountReason, string | undefined]> = [
+    ['chosen', input.chosen ? pick([input.chosen]) : undefined],
+    ['leader', pick(input.leaders)],
+    ['only', known.accounts.length === 1 ? visible[0] : undefined],
+    ['last-traded', pick(input.traded ?? [])],
+  ];
+  for (const [reason, account] of options) if (account) return { account, replaced: true, reason };
+  return visible.length > 1 ? { ...keep, ask: visible } : keep;
+}
+
+/** Účty ze záznamu obchodů (jeden JSON na řádek) od posledního zavřeného obchodu; vadné řádky se přeskočí. */
+export function tradedAccounts(jsonl: string, system: string): string[] {
+  const last = new Map<string, number>();
+  for (const line of jsonl.split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const row = JSON.parse(line) as { system?: unknown; account?: unknown; closedAt?: unknown } | null;
+      if (!row || row.system !== system || typeof row.account !== 'string' || typeof row.closedAt !== 'number' || !Number.isFinite(row.closedAt)) continue;
+      last.set(row.account, Math.max(last.get(row.account) ?? 0, row.closedAt));
+    } catch { /* nedopsaný řádek */ }
+  }
+  return [...last].sort((a, b) => b[1] - a[1]).map(([account]) => account);
 }
 
 /** Seznam účtů přihlášení uložený službou (null = chybí nebo je neplatný). */
