@@ -26,6 +26,9 @@ const SETTLE_MS = 3_000;
 const TURN_MS = 90_000;
 /** Dlouhý rozhovor zpomaluje a ukrajuje z limitu. Po tolika dotazech začne nový proces s `intro`. */
 const MAX_TURNS = 40;
+/** Tolik dotazů předem se potichu připraví nástupce, aby Filip při výměně nečekal na první odpověď od nuly. */
+const SPARE_TURNS = 4;
+const SPARE_TASK = 'Navazuješ na rozběhnutý rozhovor. Projdi si podklady, nic nepočítej, nekresli a odpověz jen pomlčkou „-“.';
 /** Kolik otevřených karet s replayem si drží svá data. */
 const MAX_SESSIONS = 4;
 
@@ -38,11 +41,13 @@ const environment = () => {
 const failure = (reason: string) => (/usage limit|session limit|rate limit|hit your/i.test(reason) ? 'claude_limit' : /authenticat|401|log ?in|OAuth/i.test(reason) ? 'claude_login' : 'claude_failed');
 
 interface Kept { data?: AgentData; memories: Map<string, MentorMemory> }
-interface Turn { push: (frame: object) => void; end: (error?: string) => void; wrote: boolean }
+interface Turn { push: (frame: object) => void; end: (error?: string) => void; wrote: boolean; said?: string }
 interface Live { key: string; child: ChildProcess; turn: Turn | null; idle: Promise<void>; settle: () => void; request: number; turns: number }
+/** `missed` = co se v rozhovoru řeklo, než nástupce převzal slovo. */
+interface Spare extends Live { ready: boolean; missed: { message: string; turn: Turn }[] }
 
 export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDeps) {
-  let live: Live | null = null, side: Live | null = null;
+  let live: Live | null = null, side: Live | null = null, spare: Spare | null = null;
   let queue: Promise<unknown> = Promise.resolve(), asides: Promise<unknown> = Promise.resolve();
   const latest = new Map<string, Kept>();
   /** Data čekají na dotaz své karty. Kdyby se zapsala hned, přepsala by je agentovi uprostřed výpočtu pro jinou kartu. */
@@ -66,6 +71,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
     if (!target) return;
     if (live === target) live = null;
     if (side === target) side = null;
+    if (spare === target) spare = null;
     target.turn?.end(reason); target.turn = null; target.settle();
     target.child.kill();
   };
@@ -105,7 +111,7 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
     if (!turn) return;
     if (event.type === 'stream_event') {
       const delta = event.event?.delta;
-      if (delta?.type === 'text_delta' && delta.text) { turn.wrote = true; turn.push({ delta: delta.text }); }
+      if (delta?.type === 'text_delta' && delta.text) { turn.wrote = true; turn.said = (turn.said ?? '') + delta.text; turn.push({ delta: delta.text }); }
       // Mezi názorem a doplněním po výpočtu je nový blok textu.
       if (event.event?.type === 'content_block_stop' && turn.wrote) { turn.wrote = false; turn.push({ delta: '\n' }); }
       return;
@@ -148,6 +154,12 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
     target.child.stdin!.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content } })}\n`);
   }
 
+  /** Nástupce dostane stejný úvod jako nový proces a mlčky si ho přečte. */
+  function prepare(key: string, question: AgentAsk) {
+    const next: Spare = spare = Object.assign(open(key, question), { ready: false, missed: [] as Spare['missed'] });
+    say(next, { push: () => {}, end: error => { next.ready = !error; }, wrote: false }, [{ type: 'text', text: `${question.intro}\n\n${SPARE_TASK}` }]);
+  }
+
   /** Jeden dotaz po druhém. Nový dotaz ten předchozí přeruší a počká, až agent zmlkne. */
   function ask(question: AgentAsk, signal: AbortSignal): Response {
     const kept = latest.get(question.session), data = kept?.data, memories = [...kept?.memories.values() ?? []];
@@ -164,11 +176,19 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
         if (ended()) return;
         saveAgentData(dir, data); saveMemories(dir, memories);
         const key = `${question.session}\n${question.model ?? ''}\n${question.system}`;
-        if (live?.key !== key || live.turns >= MAX_TURNS) { stop(); live = open(key, question); }
+        if (spare && spare.key !== key) stop(spare);
+        // Nástupce převezme slovo, jen když už má všechno přečtené. Jinak se začne od nuly jako dřív.
+        const heir = live?.key === key && live.turns >= MAX_TURNS && spare?.ready ? spare : null;
+        if (heir) { spare = null; stop(); live = heir; }
+        else if (live?.key !== key || live.turns >= MAX_TURNS) { stop(spare); stop(); live = open(key, question); }
+        else if (!spare && live.turns >= MAX_TURNS - SPARE_TURNS) prepare(key, question);
+        const caught = heir?.missed.length ? `Mezitím v rozhovoru zaznělo:\n${heir.missed.map(({ message, turn: old }) => `${message}\nOdpověděl jsi: ${old.said?.trim() || '-'}`).join('\n\n')}\n\n` : '';
+        // Nástupce vznikl před tímhle dotazem, takže ho i s odpovědí musí dostat.
+        spare?.missed.push({ message: question.message, turn });
         const image = /^data:(image\/jpeg);base64,(.+)$/.exec(question.image ?? '');
         say(live, turn, [
           ...(image ? [{ type: 'image', source: { type: 'base64', media_type: image[1], data: image[2] } }] : []),
-          { type: 'text', text: live.turns === 0 ? `${question.intro}\n\n${question.message}` : question.message },
+          { type: 'text', text: live.turns === 0 ? `${question.intro}\n\n${question.message}` : `${caught}${question.message}` },
         ]);
       }).catch(() => turn.end('claude_failed'));
     });
@@ -194,6 +214,6 @@ export function createMentorAgent({ dir, claude, tools, start = spawn }: AgentDe
       catch { done({ installed: (error as NodeJS.ErrnoException | null)?.code !== 'ENOENT', signedIn: false }); }
     });
   });
-  return { ask, aside, keep, remember, status, stop: () => { stop(); stop(side); } };
+  return { ask, aside, keep, remember, status, stop: () => { stop(); stop(side); stop(spare); } };
 }
 export type MentorAgent = ReturnType<typeof createMentorAgent>;

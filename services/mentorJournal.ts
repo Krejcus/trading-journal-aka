@@ -31,7 +31,7 @@ export type MentorStep = { id: string; time: number; at: number; /** Co bylo na 
   | { kind: 'reply'; note: string; text: string; answer: string }
   | { kind: 'said'; text: string }
   /** Odpověď modelu. `rule` je jen návrh, platí až po potvrzení. `note` = karta, ke které patří. */
-  | { kind: 'astra'; text: string; story?: MentorEvent['story']; order?: OrderOffer; rule?: RuleProposal; note?: string; /** Beru nebo neberu, stojí i na začátku textu. */ verdict?: Verdict; /** Událost trhu, ke které mluví. */ about?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; plan?: PlanOffer }
+  | { kind: 'astra'; text: string; story?: MentorEvent['story']; order?: OrderOffer; rule?: RuleProposal; note?: string; /** Beru nebo neberu, stojí i na začátku textu. */ verdict?: Verdict; /** Událost trhu, ke které mluví. */ about?: string; /** Začátek okna, které tahle zpráva rozebírá. */ review?: number; /** Proč mentor pravidlo z rozboru nenavrhl. */ held?: string; example?: MentorExample; /** Mentorův vlastní pohled na graf, čeká na verdikt. */ view?: boolean; /** Čtení plánu na začátku okna a co z něj plyne k hlídání. */ start?: number; /** Za kolik ms přišlo první slovo a celá odpověď. U názoru připraveného dopředu od zadání vstupu. */ took?: { first: number; all: number }; plan?: PlanOffer }
   /** `level`: vodorovná hladina, kterou jde vybrat v přípravě. Bez ceny = smazaná. */
   | { kind: 'drawing'; text: string; level?: { id: string; price: number | null } }
   | { kind: 'order'; text: string }

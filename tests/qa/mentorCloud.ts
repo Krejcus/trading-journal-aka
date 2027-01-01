@@ -25,7 +25,8 @@ export async function askAgent(_owner: string | null, question: { message: strin
     const price = state.price, up = !/short/i.test(question.message), dir = up ? 1 : -1;
     return { text: 'Připravil jsem limit na hranu FVG, SL za swing a TP na deviaci 🎯 Zadat ho musíš ty.', tools: [{ name: 'nakresli', input: { order: { side: up ? 'long' : 'short', entry: price - dir * 6, stop: price - dir * 15, target: price + dir * 14 } } }] };
   }
-  if (/zadal vstup/.test(question.message)) {
+  if (/právě zadal vstup|vstup teprve chystá/.test(question.message)) {
+    await wait(2400); // tak dlouho čeká na první slovo skutečný Claude na Macu
     const say = query.has('beru') ? 'Beru. Nejvíc mi vadí VWAP v cestě, je už po 1,2R 👀' : 'Neberu. TP nestojí na žádném levelu a do první deviace je to jen 0,6R 👀';
     for (let end = 3; end < say.length; end += 3) { show({ text: say.slice(0, end), tools: [] }); await wait(30); }
     return { text: say, tools: [] };

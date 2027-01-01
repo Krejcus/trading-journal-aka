@@ -82,6 +82,23 @@ ne úkoly.
 
 ## Deník
 
+### 1. 1. 2027 — Mentor přemýšlí o vstupu předem a hlídá, co už řekl (Claude) — NENASAZENO
+
+- Filip: nejdřív vylepšit, co máme. Změřeno z archivu: celá odpověď medián
+  9,1 s, verdikt ke vstupu 3 s. Proto se na rozkreslený vstup (Objednávka
+  nebo position tool, 1,2 s bez pohybu) ptá Clauda předem (`draft`) a názor
+  ukáže, až když Filip příkaz zadá. Logika je v `services/mentorAhead.ts`.
+- Připravený názor platí jen pro stejný vstup: limit dvě minuty trhu, tržní
+  jen na téže svíčce. Stejný nápad se znovu neposílá dřív než za pět minut
+  trhu, kvůli limitu Clauda. Do záznamů jde až se zadáním.
+- Plán už neodmítá v kódu, když Filip po jeho uložení napsal něco o opačném
+  směru (1. 1. mu mentor odmítl long čtyři minuty po tom, co ho napsal).
+  Rozhodne model a plán přepíše. Brzda a třetí pokus v kódu zůstávají.
+- Agent na Macu si před 40. dotazem potichu připraví nástupce. Tahle část
+  začne platit až po výměně Astry na Macu.
+- Rychlost se skutečným Claudem zatím neměřená, v náhledu je zpoždění
+  napodobené. Nově se ukládá u každé odpovědi (`took`).
+
 ### 1. 1. 2027 — Služba si výchozí účet vybere sama (Claude) — NENASAZENO
 
 - Filip účty točí: spálí a koupí nový. Když výchozí účet z přihlášení zmizí,

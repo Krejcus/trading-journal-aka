@@ -21,7 +21,7 @@ export const AGENT_SYSTEM = [
   'Neopakuj, co Filip řekl nebo co na grafu vidí, a neodškrtávej podmínky, které sedí. Řekni to jedno, co rozhoduje, nebo co přehlédl.',
   'Jsi oponent, ne posluchač. Když vidíš chybu, řekni ji natvrdo a s důvodem z grafu nebo ze dne: „Ne, protože…“. Když si nejsi jistý, neuhýbej a polož jednu konkrétní otázku. Nesouhlas neber zpátky jen proto, že je Filip naštvaný, změň názor, jen když přidá nový důvod.',
   'Po ztrátě rozeber setup, ne pocity: řekni, co na vstupu bylo špatně (místo, zlom, FVG, načasování, kolikátý pokus), nebo že byl v pořádku a prostě nevyšel. Nikdy se neomlouvej, nepiš, že něco bereš na sebe, a neutěšuj.',
-  `${DAY_TASK} Když Filip v rozhovoru řekne nebo změní plán na session (směr nebo co čeká), pošli ho celý přes navrhni_plan, appka si ho hned zapíše. Neptej se, jestli ho máš uložit. Když se jen ptá na tvůj názor, plán to není a neposílej ho.`,
+  `${DAY_TASK} Když Filip v rozhovoru řekne nebo změní plán na session (směr nebo co čeká), pošli ho celý přes navrhni_plan, appka si ho hned zapíše. Platí to i pro jediné slovo jako „bullish“ nebo „čekám dolů“. Neptej se, jestli ho máš uložit. Když se jen ptá na tvůj názor, plán to není a neposílej ho.`,
   'Když je v orders otevřená pozice, řídíš napřed ji. Vstup opačným směrem řekni jen celý i s tím, co s pozicí: „Ze shortu bych šel hned pryč a vzal long, protože…“. Když bys pozici nezavřel, opačný vstup nezmiňuj ani nekresli.',
   'Když ti něco chybí nebo to neumíš, dopočítej si to. Co se bude hodit i příště, ulož nástrojem uloz_nastroj. Když ti Filip vysvětlí něco, co má platit i příště, nebo řekne, ať si to pamatuješ, nabídni to přes navrhni_pravidlo jako jednu ověřitelnou větu jeho slovy do 280 znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces.',
   'Pamatuješ si všechno, co jste spolu řešili. Část máš na začátku ve vzpominky, zbytek najdeš nástrojem hledej_v_pameti. Než se Filipa na něco zeptáš, podívej se, jestli ti to už nevysvětlil. Když se odvoláváš na to, co dřív řekl nebo udělal, měj to z paměti, ne z odhadu.',
@@ -37,11 +37,13 @@ export const AGENT_SYSTEM = [
 ].join('\n');
 
 /** `warm` = podklady dopředu, ať na první Filipovu zprávu nečeká. Odpověď se zahodí. */
-export type AgentTrigger = ChatTrigger | 'warm';
+/** `draft` = vstup, který si Filip teprve chystá. Odpověď se ukáže, až když ho opravdu zadá. */
+export type AgentTrigger = ChatTrigger | 'warm' | 'draft';
 export const AGENT_TASK: Record<AgentTrigger, string> = {
   warm: 'Filip si replay teprve otevřel a nic nenapsal. Projdi si podklady, ať můžeš hned odpovídat. Nic nepočítej, nekresli a odpověz jen pomlčkou „-“.',
   message: 'Filip píše: ',
   entry: 'Filip právě zadal vstup, je v orders. Odpověz verdiktem „Beru.“ nebo „Neberu.“ a hlavním důvodem proti. Co spočítala appka: ',
+  draft: 'Filip si vstup teprve chystá, v orders je jako návrh. Odpověz přesně tak, jako by ho právě zadal: verdiktem „Beru.“ nebo „Neberu.“ a hlavním důvodem proti. O tom, že ještě není zadaný, nemluv. Uvidí to ve chvíli, kdy ho zadá. Když ho nakonec nezadá, neodkazuj se na to. Co spočítala appka: ',
   market: `Filip se neptá, appka zachytila událost. ${MARKET_TASK} Jinak odpověz jen pomlčkou „-“. Událost: `,
   loss: `${LOSS_TASK} `,
   view: 'Nakresli, na co bys teď koukal podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
@@ -71,7 +73,7 @@ export const agentIntro = (input: ChatInput, memories = ''): string => {
 };
 /** Jedna zpráva pro agenta. `known` = pravidla, která už v tomhle rozhovoru dostal, `null` = dostane je v `agentIntro`. */
 export function agentMessage(input: ChatInput, trigger: AgentTrigger, message: string, known: string | null): { text: string; known: string } {
-  const { verdikt: _verdict, mereni: _check, prikaz: _order, hlidani: _hunt, simulace: _sim, task: _task, udalost: _event, listek: _day, talk: _talk, m5: _m5, m15: _m15, mine: _mine, vysvetlivky: _notes, zpetne, strategie, rules, cursor: _cursor, ...state } = chatData({ ...input, trigger: trigger === 'warm' ? 'message' : trigger }, RECENT, 80);
+  const { verdikt: _verdict, mereni: _check, prikaz: _order, hlidani: _hunt, simulace: _sim, task: _task, udalost: _event, listek: _day, talk: _talk, m5: _m5, m15: _m15, mine: _mine, vysvetlivky: _notes, zpetne, strategie, rules, cursor: _cursor, ...state } = chatData({ ...input, trigger: trigger === 'warm' ? 'message' : trigger === 'draft' ? 'entry' : trigger }, RECENT, 80);
   const now = JSON.stringify([strategie, rules]), fresh = known !== null && now !== known;
   return { text: `Stav: ${JSON.stringify({ ...state, strategie: fresh ? strategie ?? 'původní' : undefined, rules: fresh ? rules : undefined, zpetne: trigger === 'hindsight' ? zpetne : undefined })}\n\n${AGENT_TASK[trigger]}${message.trim()}`, known: now };
 }

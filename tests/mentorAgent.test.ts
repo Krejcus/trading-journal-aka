@@ -161,6 +161,34 @@ describe('stálý proces', () => {
     expect(await frames(second)).toEqual([{ error: 'claude_failed' }]);
     expect(children[1].kill).toHaveBeenCalled();
   });
+  it('před restartem dlouhého rozhovoru si potichu připraví nástupce a ten ví, co mezitím zaznělo', async () => {
+    const { agent, children } = open();
+    const turn = async (child: number, n: number, answer: string) => {
+      const reply = agent.ask(ask({ message: `m${n}` }), signal());
+      await vi.waitFor(() => expect(children[child]?.got.some(line => sent(line).endsWith(`m${n}`))).toBe(true));
+      children[child].say(text(answer)); children[child].say(done); await reply.text();
+    };
+    for (let n = 0; n < 36; n++) await turn(0, n, 'ok');
+    expect(children).toHaveLength(1);
+    await turn(0, 36, 'Neberu long.');
+    expect(sent(children[1].got[0])).toMatch(/^ÚVOD\n\nNavazuješ/);
+    children[1].say(text('-')); children[1].say(done);
+    for (let n = 37; n < 40; n++) await turn(0, n, 'ok');
+    await turn(1, 40, 'Beru.');
+    expect(children).toHaveLength(2); expect(children[0].kill).toHaveBeenCalled();
+    expect(sent(children[1].got[1])).toMatch(/^Mezitím v rozhovoru zaznělo:\nm36\nOdpověděl jsi: Neberu long\.\n\nm37/);
+    agent.stop();
+  });
+  it('nepřipravený nástupce nic nezdrží, rozhovor začne od nuly', async () => {
+    const { agent, children } = open();
+    for (let n = 0; n <= 40; n++) {
+      const child = n < 40 ? 0 : 2, reply = agent.ask(ask({ message: `m${n}` }), signal());
+      await vi.waitFor(() => expect(children[child]?.got.some(line => sent(line).endsWith(`m${n}`))).toBe(true));
+      children[child].say(done); await reply.text();
+    }
+    expect(children[1].kill).toHaveBeenCalled(); expect(sent(children[2].got[0])).toBe('ÚVOD\n\nm40');
+    agent.stop();
+  });
   it('vypršené přihlášení, limit a pád procesu řekne jako chybu', async () => {
     for (const [result, error] of [['Failed to authenticate. API Error: 401 OAuth access token has expired', 'claude_login'], ["You've hit your session limit", 'claude_limit'], ['?', 'claude_failed']]) {
       const { agent, children } = open(), reply = agent.ask(ask(), signal());
