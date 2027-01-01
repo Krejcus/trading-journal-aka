@@ -82,6 +82,25 @@ ne úkoly.
 
 ## Deník
 
+### 2. 1. 2027 — Mentor se učí z neshod s Filipem (Claude) — NENASAZENO
+
+- Filip: diskreční styl jde natrénovat jen tak, že mentor řekne svůj názor
+  první, Filip napíše, proč to vidí jinak, a mentor si z toho vezme poučení.
+- Případ (`services/mentorCases.ts`) = situace, názor a tip mentora, rozhodnutí
+  Filipa, důvod, výsledek. Podobné případy jdou modelu před novým názorem.
+  Ceny ze dnů za hranicí replaye se skrývají.
+- Ráno dá rozbor první mentor (bez Filipových kreseb). „Beru“ zastaví graf
+  a zeptá se; počet zastavení v okně klesá ze 3 na 0 podle toho, jak často
+  mentor trefuje Filipovo rozhodnutí. Po okně projití nejvýš 5 míst v grafu.
+- Ztrátový zvyk se hlásí až od 20 obchodů a jen když průměr i s rozptylem
+  leží pod nulou. Dřívější práh 8 obchodů na skutečné historii nic
+  nepředpověděl, označené situace dopadly dál lépe než ostatní.
+- Kresby se přichytávají na skutečný swing, FVG a level (`mentorSnap.ts`).
+- Malé zkoušky se skutečným Claudem (vymyšlená data): po braných případech
+  změnil tip na „vezme“ 4 ze 4, bez nich 0 ze 4. „Beru“ řekl po úpravě zadání
+  1 ze 2, takže ozývání není stálé a trvá asi 6 s. Opačné učení z odmítnutých
+  situací zkouška neprokázala. Ztrátový zvyk po poslední úpravě zadání nezkoušen.
+
 ### 1. 1. 2027 — Mentor přemýšlí o vstupu předem a hlídá, co už řekl (Claude) — NENASAZENO
 
 - Filip: nejdřív vylepšit, co máme. Změřeno z archivu: celá odpověď medián
