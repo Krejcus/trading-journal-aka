@@ -1,5 +1,6 @@
 // Zkouška skutečného agenta mentora nad vymyšleným dnem, obchody a vzpomínkami. Do appky ani do účtu nesahá.
 // npx esbuild scripts/mentor-agent/trial.ts --bundle --platform=node --format=esm --outfile=trial.mjs, pak: node trial.mjs [model]
+// TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu.
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { generateDay } from '../../mockups/replay-glass/data';
 import { createMentorAgent } from '../../server/mentorAgent';
 import { serveTools } from '../../server/mentorAgentTools';
 import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, readAgentReply, type AgentTrigger } from '../../services/mentorAgentChat';
+import { entryHints } from '../../services/mentorAhead';
 import { localStamp } from '../../services/mentorAgentMemory';
 import type { ChatInput } from '../../services/mentorChat';
 import { readMentorFacts, type MentorBar } from '../../services/mentorFacts';
@@ -36,7 +38,19 @@ const memories = [
 const facts = readMentorFacts(bars, cut)!, price = facts.price;
 const base: ChatInput = { symbol: 'MNQ', bars, facts, clock, steps: [], entries, orders: [], frame: '1m', rules: [{ id: 'r1', text: 'Vstup je limit na bližší hraně 1m FVG, SL těsně za posledním swingem.', at: 1 }] };
 const order: ChatInput['orders'] = [{ side: 'short', entry: price + 6, stop: price + 14, target: price - 28, state: 'čeká limit' }];
-const turns: [AgentTrigger, string, ChatInput['orders']][] = [
+const limit = (side: 'long' | 'short', gap: number, state: string): ChatInput['orders'] => { const dir = side === 'long' ? 1 : -1; return [{ side, entry: price - dir * gap, stop: price - dir * (gap + 9), target: price + dir * 24, state }]; };
+const shorts: ChatInput['prep'] = { bias: 'short', watch: [] };
+const plan = { time: cut - 600, text: 'teď jsem spíš bullish' };
+const ahead: [AgentTrigger, string, ChatInput['orders'], ChatInput['prep']?][] = [
+  ['warm', '', []],
+  ['message', 'dneska čekám dolů, shorty od Asie high', []],
+  ['draft', 'Sedí na tvůj model. Pro: cíl je 2,7 R daleko. Proti: nic.', limit('short', 6, 'návrh limit'), shorts],
+  ['entry', 'Short do FVG.', limit('short', 9, 'čeká limit'), shorts],
+  ['message', plan.text, [], shorts],
+  ['draft', `Sedí na tvůj model. Pro: nic. Proti: nic. ${entryHints('long', plan, null, clock)}`, limit('long', 6, 'návrh limit'), shorts],
+  ['entry', `Long do FVG. ${entryHints('long', plan, { time: cut - 300, text: 'Ten long se mi nelíbí, chybí mu zlom nahoru.' }, clock)}`, limit('long', 10, 'čeká limit'), shorts],
+];
+const turns: typeof ahead = process.env.TRIAL === 'ahead' ? ahead : [
   ['warm', '', []],
   ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
   ['message', 'no jde o to abych pak nemissnul obchod', order],
@@ -53,8 +67,8 @@ try {
   console.log('stav', JSON.stringify(await agent.status()));
   agent.keep('trial', { ...agentData('MNQ', zone, cut, bars, entries) });
   agent.remember('trial', { fresh: true, put: memories, gone: [] });
-  for (const [trigger, message, orders] of turns) {
-    const input = { ...base, orders }, next = agentMessage(input, trigger, message, known), start = Date.now();
+  for (const [trigger, message, orders, prep] of turns) {
+    const input = { ...base, orders, prep }, next = agentMessage(input, trigger, message, known), start = Date.now();
     const response = agent.ask({ session: 'trial', system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: next.text, model: process.argv[2] }, new AbortController().signal);
     const reply: AgentEvent = { text: '', tools: [] }, used: string[] = [];
     let first: number | null = null, error = '', buffer = '';
@@ -73,7 +87,7 @@ try {
     console.log(`\n== ${trigger}: ${message || '(podklady dopředu)'}\nprvní slovo ${first === null ? '-' : (first / 1000).toFixed(1)} s, celé ${((Date.now() - start) / 1000).toFixed(1)} s, nástroje: ${used.join(', ') || '-'}${error ? `, CHYBA ${error}` : ''}`);
     const read = readAgentReply(reply, input);
     console.log(reply.text.trim());
-    console.log('appka přečte:', JSON.stringify({ rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));
+    console.log('appka přečte:', JSON.stringify({ verdikt: read.verdict, plan: read.plan?.bias, rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));
     if (!read.story && reply.tools.some(tool => tool.name === 'nakresli')) console.log('NEPROŠLO:', JSON.stringify(reply.tools).slice(0, 1_500));
     if (error) break;
   }
