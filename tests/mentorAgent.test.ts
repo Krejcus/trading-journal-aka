@@ -62,6 +62,11 @@ const done = { type: 'result', is_error: false, result: '' };
 const frames = async (response: Response) => (await response.text()).trim().split('\n').map(line => JSON.parse(line));
 const sent = (line: string) => JSON.parse(line).message.content.at(-1).text as string;
 
+it('osamocený smajlík za odpovědí se neukáže, samotný zůstane', () => {
+  expect(agentSay('Vzal bych to níž.\n🎯')).toBe('Vzal bych to níž.');
+  expect(agentSay('Vzal bych to níž.\n-\n👀\n')).toBe('Vzal bych to níž.');
+  expect(agentSay('👍')).toBe('👍'); expect(agentSay('Jo 👀')).toBe('Jo 👀');
+});
 describe('stálý proces', () => {
   const open = (f = fake()) => ({ ...f, agent: createMentorAgent({ dir, claude: 'claude', tools: { command: 'node', args: ['x'] }, start: f.start }) });
   const signal = () => new AbortController().signal;

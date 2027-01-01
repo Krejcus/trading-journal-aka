@@ -20,10 +20,12 @@ export function QuickReplies({ mentor, note, onSent }: { mentor: MentorApi; note
 /** Vstup nebo blízký level v rozhovoru: co mentor vidí, na co se ptá, a na rozkliknutí rozbor krok po kroku. */
 export function NoteMessage({ mentor, note }: { mentor: MentorApi; note: MentorNote }) {
   const current = mentor.note?.id === note.id, asked = openQuestion(mentor, note), verdict = mentor.verdictOf(note);
+  // S připojeným mentorem má ke vstupu názor jen on. Šablona kódu („Validní long“) by mu odporovala.
+  const plain = !!verdict || (mentor.linked && !!note.orderId);
   const [open, setOpen] = useState<boolean | null>(null);
-  const detail = !!note.steps || note.ladder?.stop !== undefined, shown = detail && (open ?? (current && !verdict));
+  const detail = !!note.steps || note.ladder?.stop !== undefined, shown = detail && (open ?? (current && !plain));
   return <>
-    {verdict ? <p><b>{note.side === 'long' ? 'Long' : 'Short'} {mentorPrice(note.price)}</b>{note.ladder?.stop !== undefined && `, SL\u00a0${mentorPrice(note.ladder.stop)}`}{note.ladder?.target !== undefined && `, TP\u00a0${mentorPrice(note.ladder.target)}`}</p>
+    {plain ? <p><b>{note.side === 'long' ? 'Long' : 'Short'} {mentorPrice(note.price)}</b>{note.ladder?.stop !== undefined && `, SL\u00a0${mentorPrice(note.ladder.stop)}`}{note.ladder?.target !== undefined && `, TP\u00a0${mentorPrice(note.ladder.target)}`}</p>
       : <p><b>{note.title}.</b> {note.lead}</p>}
     {note.seen !== undefined ? <p className="mentor-dim">Přetočil jsi. Úsek znáš do {mentor.clock(note.seen)}, do výsledků ho nepočítám.</p>
       : note.played && <p className="mentor-dim">Den už znáš z „{note.played}“, nepočítám ho.</p>}
@@ -36,8 +38,8 @@ export function NoteMessage({ mentor, note }: { mentor: MentorApi; note: MentorN
       ))}</ol>}
       {note.ladder?.stop !== undefined && <Ladder {...note.ladder} stop={note.ladder.stop} />}
     </div>}
-    {!verdict && <p className="note-q">{asked?.question ?? note.question}</p>}
-    <QuickReplies mentor={mentor} note={note} />
+    {!plain && <p className="note-q">{asked?.question ?? note.question}</p>}
+    {!plain && <QuickReplies mentor={mentor} note={note} />}
     {!mentor.linked && mentor.replyTo(note.id) !== undefined && <p className="mentor-dim">{note.orderId ? 'Zapsáno k obchodu i do paměti.' : 'Zapsáno. Příště u levelu ti to připomenu.'}</p>}
     <div className="note-links">
       {detail && <button type="button" className="ink-link" aria-expanded={shown} onClick={() => setOpen(!shown)}>{shown ? 'Skrýt rozbor' : 'Rozbor vstupu'}<ChevronDown className={`size-3.5 transition-transform ${shown ? 'rotate-180' : ''}`} /></button>}

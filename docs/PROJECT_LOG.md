@@ -94,6 +94,11 @@ ne úkoly.
 - Plán už neodmítá v kódu, když Filip po jeho uložení napsal něco o opačném
   směru (1. 1. mu mentor odmítl long čtyři minuty po tom, co ho napsal).
   Rozhodne model a plán přepíše. Brzda a třetí pokus v kódu zůstávají.
+- Odpovědi: Filip 22:53 „generické, zbytečně dlouhé, nic mi nedávají“.
+  Průměr byl přes 400 znaků, příprava směla mít 7 vět a rozbor 6. Nově jedna
+  věta do 110 znaků, co udělat nebo co přehlédl, nejvýš jedna cena; pravidla
+  v `ANSWER_STYLE`. Přesah se schová za „Víc“. Ke vstupu se s připojeným
+  mentorem neukazuje šablona kódu, odporovala verdiktu. `TRIAL=style`.
 - Agent na Macu si před 40. dotazem potichu připraví nástupce. Tahle část
   začne platit až po výměně Astry na Macu.
 - Měřeno jednou na Macu (`TRIAL=ahead`, vymyšlená data): verdikt předem
