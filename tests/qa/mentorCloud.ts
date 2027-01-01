@@ -20,8 +20,10 @@ export async function askAgent(_owner: string | null, question: { message: strin
   const wish = /(?:čekám|chci) (long|short)/i.exec(question.message.split('Filip píše: ').at(-1)!)?.[1].toLowerCase();
   if (wish) return { text: `Beru to tak, že dnes chceš jen ${wish}y. Co ten plán zruší?`, tools: [{ name: 'navrhni_plan', input: { bias: wish, watch: [{ level: 'Asie low', side: wish, why: 'zlom struktury a 1m FVG' }] } }] };
   if (/Filip píše: .*bullish/.test(question.message)) return { text: 'Jo, ale long až po zavření nad posledním high.', tools: [{ name: 'navrhni_plan', input: { bias: 'long', watch: [] } }] };
-  if (/Filip se neptá/.test(question.message) && query.has('bere')) return { text: 'Beru. Odraz od VWAP a hned zlom, tohle bych si pustil 👀', tools: [] };
-  if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
+  if (/Začíná okno a první mluvíš ty/.test(question.message)) { await wait(1500); return { text: 'Dnes bych šel long od Asie low, až se sebere a struktura se zlomí nahoru. Close pod ním to ruší.', tools: [{ name: 'navrhni_plan', input: { bias: 'long', watch: [{ level: 'Asie low', side: 'long', why: 'zlom struktury a 1m FVG' }] } }, { name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'tady čekám' }] } }] }; }
+  if (/Odpověz jediným řádkem/.test(question.message)) { await wait(700); return { text: 'Příště: bez odrazu od levelu nechám první zlom být.', tools: [] }; }
+  if (/Filip se neptá/.test(question.message) && query.has('bere')) return { text: 'Filip: vezme\nBeru. Odraz od VWAP a hned zlom, tohle bych si pustil 👀', tools: [] };
+  if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: 'Filip: ne', tools: [] }); return { text: 'Filip: nevezme\n-', tools: [] }; }
   if (/připrav/i.test(question.message.split('Filip píše: ')[1] ?? '')) {
     const price = state.price, up = !/short/i.test(question.message), dir = up ? 1 : -1;
     return { text: 'Připravil jsem limit na hranu FVG, SL za swing a TP na deviaci 🎯 Zadat ho musíš ty.', tools: [{ name: 'nakresli', input: { order: { side: up ? 'long' : 'short', entry: price - dir * 6, stop: price - dir * 15, target: price + dir * 14 } } }] };

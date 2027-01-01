@@ -60,6 +60,12 @@ const listText = (list: readonly Condition[]) => list.map(conditionText).join(',
 export const checkText = ({ when, must, quiet }: RuleCheck): string =>
   `${when.length ? `Když ${listText(when)}: ` : 'U každého vstupu: '}${[listText(must), quiet && `neřeším, že ${QUIET[quiet]}`].filter(Boolean).join(', ')}`;
 
+/** Celý tvar vstupu slovy, pro model a pro paměť. */
+export const measureText = (m: EntryMeasure): string => [
+  m.side, m.window ? WORDS.window![m.window] : 'mimo okno', m.minute !== null && NUMBERS.minute!(number(m.minute)), NUMBERS.breaks!(number(m.breaks)), WORDS.bounce![m.bounce], WORDS.fvg![m.fvg], WORDS.target![m.target],
+  m.rr !== null && NUMBERS.rr!(number(m.rr)), m.loss !== null && m.loss <= 60 && NUMBERS.loss!(number(m.loss)),
+].filter(Boolean).join(', ');
+
 const holds = (measure: EntryMeasure, { f, op, v }: Condition): boolean | null => {
   const value = measure[f];
   if (value === null || value === undefined) return null;

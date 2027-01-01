@@ -63,6 +63,10 @@ export function readMemories(sources: readonly MemorySource[]): MentorMemory[] {
       });
       // Jako odpověď, ne jako obchod: výsledek už znal a Astra na Macu jiný druh nezná.
       else if (record.kind === 'hindsight') put({ id, kind: 'answer', time, at, side: record.place.side, text: `Zpětně po session, když už věděl, jak to dopadlo: ${record.take ? 'vzal' : 'nevzal'} by ${record.place.side}. ${record.text}` });
+      // Astra na Macu nové druhy nezná, proto jdou jako jeho odpovědi.
+      else if (record.kind === 'case' && (record.why || record.lesson)) put({ id, kind: 'answer', time, at, side: record.side, text: `Situaci ${record.side}, kterou bych ${record.mine ? 'vzal' : 'nevzal'}, Filip ${record.take ? 'bral taky' : 'nebral'}. ${record.why ?? ''}${record.lesson ? ` Poučení: ${record.lesson}` : ''}` });
+      else if (record.kind === 'myprep' && record.diff) put({ id, kind: 'answer', time, at, window: record.session, text: `Před session jsem řekl: ${record.text} Filip to viděl jinak: ${record.diff}${record.lesson ? ` Poučení: ${record.lesson}` : ''}` });
+      else if (record.kind === 'again' && record.text) put({ id, kind: 'answer', time, at, text: `Zpětně při rozboru dne: ${record.take ? 'vzal' : 'nevzal'} by to. ${record.text}` });
       else if (record.kind === 'level') put({ id, kind: 'level', time, at, side: record.side, text: `${record.level} ${record.side}: ${record.steps === 0 ? 'cena ho nesebrala' : record.steps === 5 ? 'vyšel celý setup' : `sebraný, splněno ${record.steps} z 5 kroků`}` });
       else if (record.kind === 'entry') {
         entries.set(record.orderId, record);

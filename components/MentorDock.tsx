@@ -13,6 +13,7 @@ import { checkLine } from '../services/mentorCheck';
 import { MentorPanel } from './MentorPanel';
 import { MentorSheet, dragBy, type SheetDrag } from './MentorSheet';
 import { QuickReplies } from './MentorNote';
+import { AskCase } from './MentorLearn';
 import { MentorOrder } from './MentorOrder';
 import { TypedText } from './TypedText';
 
@@ -70,10 +71,10 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt, sheet = false, 
   const spot = useCallSpot(), place = bubble?.pinned && spot?.id === bubble.id ? spot : null;
   useEffect(() => { if (open) { setBubble(null); setTyping(false); } }, [open]);
   // Otázka má v bublině i připravené odpovědi, na ně se nemusí rozhovor otevírat.
-  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null, order = asked && 'order' in asked && !mentor.refused(asked.id) ? asked.order : undefined;
+  const asked = mentor.steps.find(step => step.id === bubble?.id), question = asked?.kind === 'note' ? asked.note : null, asks = asked?.kind === 'astra' && asked.ask && mentor.caseOf(asked.ask)?.take === undefined ? asked.ask : null, order = asked && 'order' in asked && !mentor.refused(asked.id) ? asked.order : undefined;
   useEffect(() => {
     if (!bubble) return;
-    const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text) + (question || order ? 15_000 : 0));
+    const timer = window.setTimeout(() => setBubble(null), readMs(bubble.text) + (question || order || asks ? 15_000 : 0));
     return () => window.clearTimeout(timer);
   }, [bubble]);
 
@@ -128,7 +129,7 @@ export function MentorDock({ mentor, dark, open, onOpen, prompt, sheet = false, 
       </div>}
       <AnimatePresence>
         {bubble && !open && (place || !bubble.pinned) && <Call key={bubble.id} spot={place} plain={sheet} onOpen={() => onOpen(true)} onClose={() => { setBubble(null); setTyping(false); }}
-          replies={question && <QuickReplies mentor={mentor} note={question} onSent={text => { if (text === RECALL_OTHER) onOpen(true); else setBubble(null); }} /> || order && <MentorOrder brief mentor={mentor} order={order} time={asked!.time} onDone={() => setBubble(null)} />}>
+          replies={question && <QuickReplies mentor={mentor} note={question} onSent={text => { if (text === RECALL_OTHER) onOpen(true); else setBubble(null); }} /> || asks && <AskCase mentor={mentor} id={asks} onDone={() => setBubble(null)} /> || order && <MentorOrder brief mentor={mentor} order={order} time={asked!.time} onDone={() => setBubble(null)} />}>
           <TypedText reserve text={bubble.text} shown={shown} onDone={() => setTyping(false)} />
         </Call>}
         {sheet && !bubble && !open && !busy && mentor.checked && <Call key="check" plain spot={null} onOpen={() => onOpen(true)} onClose={mentor.closeCheck}><p>{checkLine(mentor.checked)}</p></Call>}

@@ -1,9 +1,10 @@
-import { LOSS_TASK, MARKET_TASK, PLAN_TASK, SIM_TASK, chatData, readChatReply, type ChatInput, type ChatReply, type ChatTrigger } from './mentorChat';
+import { LESSON_TASK, LOSS_TASK, MARKET_TASK, OPEN_TASK, PLAN_TASK, SIM_TASK, chatData, readChatReply, type ChatInput, type ChatReply, type ChatTrigger } from './mentorChat';
 import { HTF_TASK } from './mentorHtf';
 import { HINDSIGHT_NOTE, HINDSIGHT_TASK } from './mentorHindsight';
 import { HUNT_TASK } from './mentorHunt';
 import { ORDER_TASK } from './mentorOrder';
 import { CHECK_TASK, REVIEW_TASK, type MeasuredEntry } from './mentorLearning';
+import { CASE_TASK, GUESS_TASK, readGuess, readLesson } from './mentorCases';
 import { DAY_TASK } from './mentorDay';
 import { VERDICT_TASK } from './mentorVerdict';
 import type { MentorBar } from './mentorFacts';
@@ -40,6 +41,7 @@ export const AGENT_SYSTEM = [
   'Když mluvíš o konkrétním místě v grafu, ukaž ho přes nakresli. draw je nejvýš 6 značek: from a to jsou časy HH:MM ze svíček, top a bottom ceny, label do 24 znaků. break je čára zlomu od swingu ke svíčce, která ho prorazila. Na level nebo pásmo z facts dej line na jeho cenu a do label přesně jeho jméno, appka rozsvítí čáru, která v grafu už je. Nejdřív napiš text, potom kresli a po kresbě už nic nedodávej.',
   `strategie říká, podle čeho Filip v tomhle backtestu obchoduje. Posuzuj ho podle ní, ne podle toho, jak obchodoval jindy. ${HTF_TASK}`,
   HINDSIGHT_NOTE,
+  CASE_TASK,
   `Když chce Filip něco předvést nebo nasimulovat, pošli v nakresli pole sim. ${SIM_TASK.replace('Do odpovědi přidej klíč sim:', 'Tvar sim je')}`,
   ORDER_TASK.replace('přidej klíč order:', 'pošli v nakresli pole order:').replaceAll('jsem neřekl', 'Filip neřekl').replace('ti řeknu', 'ti Filip řekne').replace('shodneme', 'shodnete').replace('zadám ho já', 'zadá ho Filip'),
   HUNT_TASK.replace('Když chci, ať něco hlídáš nebo mi dáš vědět, přidej klíč hunt:', 'Když Filip chce, ať něco hlídáš nebo mu dáš vědět, pošli v nakresli pole hunt (draw může být prázdné):').replace('to mi řekni', 'to mu řekni') + ' Co už hlídáš, je v hlidam.',
@@ -55,12 +57,14 @@ export const AGENT_TASK: Record<AgentTrigger, string> = {
   message: 'Odpověz jednou větou do 110 znaků, pokud si Filip neřekne o rozbor nebo výpočet. Filip píše: ',
   entry: 'Filip právě zadal vstup, je v orders. Odpověz verdiktem „Beru.“ nebo „Neberu.“ a hlavním důvodem proti. Co spočítala appka: ',
   draft: 'Filip si vstup teprve chystá, v orders je jako návrh. Odpověz přesně tak, jako by ho právě zadal: verdiktem „Beru.“ nebo „Neberu.“ a hlavním důvodem proti. O tom, že ještě není zadaný, nemluv. Uvidí to ve chvíli, kdy ho zadá. Když ho nakonec nezadá, neodkazuj se na to. Co spočítala appka: ',
-  market: `Filip se neptá, appka zachytila událost. ${MARKET_TASK} Jinak odpověz jen pomlčkou „-“. Událost: `,
+  market: `Filip se neptá, appka zachytila událost. ${GUESS_TASK} ${MARKET_TASK} Jinak na druhý řádek napiš jen pomlčku „-“. Událost: `,
   loss: `${LOSS_TASK} `,
   view: 'Nakresli, na co bys teď koukal podle rules a jejich příkladů, a jednou větou řekni, na co čekáš a co to zruší. Ceny nech v kresbě. ',
   plan: `${PLAN_TASK.split(' Do odpovědi přidej klíč plan:')[0]} Plán k hlídání nabídni přes navrhni_plan: ber jen to, co Filip nakreslil nebo řekl, dvě varianty jsou neutral a dvě položky, a co v plánu měníš, v textu nevypisuj, appka ho ukáže. Pošli ho pokaždé celý, jak platí teď. Filip píše: `,
   review: `${REVIEW_TASK} `,
   hindsight: `${HINDSIGHT_TASK} Místo: `,
+  open: `${OPEN_TASK} Plán pošli přes navrhni_plan a kresby přes nakresli. `,
+  lesson: `${LESSON_TASK} Nic nekresli a nepočítej. Situace: `,
 };
 /** Poslední svíčky, na které se dá odpovědět hned. Zbytek si agent vezme nástrojem. */
 const RECENT = 45;
@@ -96,10 +100,12 @@ export const agentData = (symbol: string, zone: string, cursor: number, bars: re
   return { cursor, symbol, zone, bars: candles.kept, entries: trades.kept };
 };
 
+/** Tip, co Filip udělá, se nesmí mihnout ani během psaní. */
+const withoutGuess = (text: string): string => (/^\s*(?:f(?:i(?:l(?:i(?:p(?:\s*:?\s*(?:n(?:e)?)?(?:v[^\n]*)?)?)?)?)?)?)?$/iu.test(text) ? '' : readGuess(text).rest);
 const MUTE = /^[-–—\s.]*$/;
 /** Pomlčka znamená mlčení, takže se neukáže ani průběžně. Po kresbě ji agent někdy přidá na vlastní řádek za odpověď. */
 export const agentSay = (text: string): string => {
-  const lines = text.split('\n').filter(line => !MUTE.test(line));
+  const lines = withoutGuess(text).split('\n').filter(line => !MUTE.test(line));
   // Totéž s osamoceným smajlíkem za odpovědí. Když je celá odpověď jen smajlík, zůstane.
   while (lines.length > 1 && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(lines.at(-1)!)) lines.pop();
   return lines.join('\n').trim();
@@ -109,7 +115,8 @@ export function readAgentReply({ text, tools }: AgentEvent, input: Parameters<ty
   const pick = (name: string) => tools.findLast(tool => tool.name === name)?.input ?? {};
   const shown = tools.filter(tool => tool.name === 'nakresli').map(tool => tool.input);
   const { rule, replaces, check } = pick('navrhni_pravidlo'), plan = tools.some(tool => tool.name === 'navrhni_plan') ? pick('navrhni_plan') : undefined;
-  return readChatReply(JSON.stringify({
-    say: agentSay(text) || null, draw: shown.flatMap(input => (Array.isArray(input.draw) ? input.draw : [])), sim: shown.findLast(input => input.sim)?.sim, order: shown.findLast(input => input.order)?.order, hunt: shown.findLast(input => input.hunt)?.hunt, rule, replaces, check, plan,
-  }), input);
+  const { guess } = readGuess(text), { lesson, rest } = readLesson(agentSay(text));
+  return { ...(guess === undefined ? {} : { guess }), ...(lesson ? { lesson } : {}), ...readChatReply(JSON.stringify({
+    say: rest || (lesson ? `Příště: ${lesson}` : null), draw: shown.flatMap(input => (Array.isArray(input.draw) ? input.draw : [])), sim: shown.findLast(input => input.sim)?.sim, order: shown.findLast(input => input.order)?.order, hunt: shown.findLast(input => input.hunt)?.hunt, rule, replaces, check, plan,
+  }), input) };
 }

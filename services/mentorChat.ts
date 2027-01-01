@@ -1,3 +1,5 @@
+import { snapMarks } from './mentorSnap';
+import type { caseData } from './mentorCases';
 import { VERDICT_TASK, readVerdict, scoreData, type Verdict, type VerdictScores } from './mentorVerdict';
 import type { MentorBar, MentorFacts, MentorSide } from './mentorFacts';
 import { DAY_TASK, dayData, type MentorDay } from './mentorDay';
@@ -16,8 +18,8 @@ import { CHECK_TASK, REVIEW_TASK, readRuleCheck, ruleFit, whyNot, type MeasuredE
  * volání dělá `replayCloud`. Model dostane výhradně svíčky do `cut` a nic neovládá: smí mluvit,
  * nakreslit značky a navrhnout pravidlo, které platí až po Filipově potvrzení.
  */
-export type ChatTrigger = 'hindsight' | 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review' | 'loss';
-export interface ChatReply { say: string | null; verdict?: Verdict; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
+export type ChatTrigger = 'hindsight' | 'message' | 'entry' | 'market' | 'view' | 'plan' | 'review' | 'loss' | 'open' | 'lesson';
+export interface ChatReply { say: string | null; /** Skrytý tip, co Filip s událostí udělá. */ guess?: boolean; /** Poučení z neshody. */ lesson?: string; verdict?: Verdict; story?: InkStory; rule?: RuleProposal; plan?: PlanOffer; order?: OrderOffer; hunt?: Omit<MentorHunt, 'id'>; /** Mentor chtěl přijít s pravidlem sám, ale data na něj nestačí. */ held?: string }
 export interface RuleProposal { text: string; replaces?: string; check?: RuleCheck }
 
 /** Kolik textu se vejde do jedné zprávy: přenos dovolí 3 000 znaků i s pokyny. */
@@ -36,6 +38,17 @@ const GUIDE = [
   'Když tě žádám o ukázku, nakresli svíčky do sim podle pole simulace. Vstup připrav podle pole prikaz, hlídání podle pole hlidani.',
   `rule vyplň, jen když jsem vysvětlil něco, co má platit i příště: jedna ověřitelná věta mými slovy do ${MAX_RULE} znaků. Když opravuje dřívější pravidlo, dej jeho id do replaces. Když řeknu, ať si něco pamatuješ, rule vyplň vždy.`,
 ].join(' ');
+/** Na začátku okna mluví mentor první. Filip chce vidět, jestli mentor přemýšlí jako on, proto jeho plán v datech schválně není. */
+export const OPEN_TASK = [
+  'Začíná okno a první mluvíš ty: ukaž vlastní rozbor dřív, než Filip řekne svůj. Jeho dnešní plán jsi schválně nedostal, neptej se na něj.',
+  'Řekni, kterým směrem dnes jdeš, odkud bys vstupoval a co to zruší. Nejvýš 2 krátké věty do 200 znaků. Mysli jako on: vezmi si rules, before (jeho dřívější plány) a rozbory (kde ses ráno lišil a proč).',
+  'Nakresli k tomu, o co se opíráš: level nebo pásmo, kde čekáš vstup, a případně zlom nebo FVG. Pošli i plán se směrem a místy k hlídání. Je to jen tvůj návrh, platit začne, až ho Filip potvrdí.',
+].join(' ');
+/** Jedna věta, kterou může Filip hned opravit. */
+export const LESSON_TASK = [
+  'Filip právě řekl, proč se na situaci dívá jinak než ty. Odpověz jediným řádkem „Příště: …“: co si z toho bereš pro podobnou situaci. Jedna ověřitelná věta v první osobě do 140 znaků, obecně, bez cen, časů a dat.',
+  'Drž se jeho důvodu, nic nepřidávej a nehodnoť ho. Když z něj nic obecného neplyne, odpověz pomlčkou.',
+].join(' ');
 const TASK: Record<ChatTrigger, string> = {
   message: 'Moje zpráva: ',
   entry: 'Právě jsem zadal vstup, je v orders. Řiď se polem verdikt v datech. Událost: ',
@@ -44,6 +57,8 @@ const TASK: Record<ChatTrigger, string> = {
   plan: 'Řiď se polem task v datech. Moje zpráva: ',
   review: 'Řiď se polem task v datech.',
   hindsight: 'Řiď se polem task v datech. Místo: ',
+  open: `${OPEN_TASK} `,
+  lesson: `${LESSON_TASK} Situace: `,
   view: 'Nakresli do draw, na co bych teď koukal já podle rules a jejich příkladů, a řekni proč a co čekáš, že bude dál. Co z pravidel nevyplývá, označ jako svůj odhad. ',
 };
 /** Mlčení je výchozí. Kreslí se jen vstup, který by mentor sám vzal, ne každá změna struktury. */
@@ -134,6 +149,8 @@ export interface ChatInput {
   strategy?: Pick<MentorStrategy, 'name' | 'text'> | null; htf?: ReturnType<typeof htfData>;
   /** Zpětné názory a místo, o kterém je zrovna řeč. */
   hindsights?: ReturnType<typeof hindsightData>; spot?: HindsightSpot;
+  /** Podobné případy z minulosti a dřívější neshody v ranním rozboru. */
+  cases?: ReturnType<typeof caseData>; preps?: readonly { jak: string; filip?: string; pouceni?: string }[];
   entries?: readonly MeasuredEntry[]; refused?: readonly string[]; review?: WindowReview;
 }
 
@@ -182,6 +199,7 @@ export function chatData(input: ChatInput, minutes: number, rules: number) {
     misto: input.spot?.misto, tehdy: input.spot && { ...factsData(input.spot.facts, clock), price: input.spot.facts.price, htf: input.spot.htf, m1: frame(seen.filter(bar => bar.time <= input.spot!.facts.time).slice(-30), 1, 30, clock) }, potom: input.spot?.potom,
     verdikt: VERDICT_TASK, verdikty: input.verdicts && scoreData(input.verdicts), mereni: CHECK_TASK, review: input.review, refused: input.trigger === 'review' ? input.refused?.slice(-20) : undefined,
     all: input.trigger === 'review' ? input.entries?.slice(-40).map(compact) : undefined,
+    pripady: input.cases?.pripady, podobne: input.cases?.podobne, rozbory: input.preps?.length ? input.preps : undefined,
     mine: input.trigger === 'message' || input.trigger === 'entry' ? mineOf(input.entries) : undefined,
     prikaz: ORDER_TASK, hlidani: HUNT_TASK, hlidam: input.hunts?.length ? input.hunts.map(h => [h.place ?? 'deviace', h.side, `do ${clock(h.until)}`]) : undefined, simulace: SIM_TASK, lastSim: lastSim(input.steps), lastTrade: simMark(input.steps)?.ghostTrade, pace: round(facts.pace),
     cursor: facts.time, symbol: input.symbol, now: clock(facts.time), price: facts.price, window: facts.window,
@@ -189,7 +207,7 @@ export function chatData(input: ChatInput, minutes: number, rules: number) {
     facts: { ...factsData(facts, clock), htf: input.htf },
     plans: input.plans?.length ? input.plans : undefined,
     // Bez cen: mohly by být ze dne, který je v replayi teprve před námi.
-    before: input.trigger === 'plan' || input.trigger === 'view' ? input.before?.slice(-8).map(p => ({ window: p.session, bias: p.bias, watch: p.watch.map(w => [w.name, w.side, w.why]), plans: p.plans })) : undefined,
+    before: input.trigger === 'plan' || input.trigger === 'open' || input.trigger === 'view' ? input.before?.slice(-8).map(p => ({ window: p.session, bias: p.bias, watch: p.watch.map(w => [w.name, w.side, w.why]), plans: p.plans })) : undefined,
     prep: input.prep ?? undefined, orders: input.orders, chart: { frame: input.frame, drawings: input.drawings },
     talk: talk(input.steps, clock),
     m1: frame(seen.slice(-minutes), 1, minutes, clock), m5: frame(seen.slice(-400), 5, 60, clock), m15: frame(seen.slice(-900), 15, 48, clock),
@@ -250,6 +268,8 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
     if (!Number.isFinite(top) || !Number.isFinite(bottom) || top > high + room || bottom < low - room) continue;
     marks.push({ id: `ai${marks.length}`, kind, from: Math.min(start, end), to: bar ? start : Math.max(start, end), top, bottom, label: text(item.label, 24) ?? undefined, step: marks.length + 1 });
   }
+  // Model vybírá, co ukázat. Přesné body jsou ve svíčkách.
+  marks.splice(0, marks.length, ...snapMarks(marks, seen, input.facts));
   // Ukázka vlastních svíček. Rozbitá nebo daleko od trhu se zahodí celá, půlka tvaru by lhala.
   const sim = data.sim as { level?: unknown; name?: unknown; bars?: unknown; trade?: unknown } | null | undefined;
   const rows = Array.isArray(sim?.bars) ? (sim.bars as unknown[]).slice(0, MAX_SIM) : [];
@@ -265,7 +285,7 @@ export function readChatReply(raw: string, input: Pick<ChatInput, 'bars' | 'fact
     marks.push({ id: 'sim', kind: 'ghost', from: now, to: now + (ghosts.length + 2) * 60, top: Math.max(...ghosts.map(g => g.high), ...box), bottom: Math.min(...ghosts.map(g => g.low), ...box), ghosts, up: ghosts.at(-1)!.close >= ghosts[0].open, ...shape });
     const level = typeof sim!.level === 'number' && sim!.level <= high + room && sim!.level >= low - room ? sim!.level : null;
     // Stejný level často pošle i v draw. Dvě čáry a dva popisky přes sebe nejdou přečíst.
-    if (level !== null && !marks.some(m => m.kind === 'line' && Math.abs(m.top - level) <= 1)) marks.push({ id: 'level', kind: 'line', from: now - 14 * 60, to: now + (ghosts.length + 2) * 60, top: level, bottom: level, label: text(sim!.name, 24) ?? undefined });
+    if (level !== null && !marks.some(m => m.kind === 'line' && (Math.abs(m.top - level) <= 1 || (!!m.label && m.label === text(sim!.name, 24))))) marks.push({ id: 'level', kind: 'line', from: now - 14 * 60, to: now + (ghosts.length + 2) * 60, top: level, bottom: level, label: text(sim!.name, 24) ?? undefined });
   }
   const plan = readPlanOffer(data.plan, input.facts, { high: high + room, low: low - room });
   // K události od hlídače patří jeho vlastní příkaz, druhý vedle něj by mátl.

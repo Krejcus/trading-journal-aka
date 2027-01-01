@@ -41,6 +41,12 @@ export type MentorRecord = { id: string; /** Čas replaye. */ time: number; at: 
   | { kind: 'hindsight'; place: HindsightPlace; take: boolean; text: string; /** Co bylo na trhu, než se to stalo. */ market: string; /** Jak to dopadlo, spočítané při uložení. Později už svíčky nemusí být po ruce. */ after?: HindsightAfter }
   /** Zprávy z chatu už jsou v poznámce obchodu. `stamp` = otisk toho, co se připsalo. */
   | { kind: 'noted'; trade: string; stamp: string }
+  /** Situace, kterou by mentor vzal, a co s ní udělal Filip. Mentorův názor a tip se zapisují dřív než Filipova odpověď. */
+  | { kind: 'case'; about: string; side: MentorSide; shape: EntryMeasure; order?: { entry: number; stop?: number; target?: number }; mine: boolean; /** Kvůli téhle situaci mentor zastavil graf. */ asked?: boolean; guess?: boolean; take?: boolean; why?: string; lesson?: string }
+  /** Mentorův vlastní rozbor před session, zapsaný dřív, než viděl Filipův plán. `diff` = v čem to Filip vidí jinak. */
+  | { kind: 'myprep'; day: string; session: MentorWindow; text: string; bias?: MentorBias; agree?: boolean; diff?: string; lesson?: string }
+  /** Zpětně z rozboru dne: vzal by to Filip znovu? */
+  | { kind: 'again'; about: string; take: boolean; text: string }
   /** Návrat replaye: `from` = kam až už Filip trh viděl, `time` = kam se vrátil. */
   | { kind: 'rewind'; from: number }
 );
@@ -89,7 +95,9 @@ export const putRecord = (records: readonly MentorRecord[] | undefined, record: 
 
 /** Návrat replaye ruší rozhodnutí za cílem. Co Filip vysvětlil a kolikrát přetočil, platí dál. */
 export const trimMentorRecords = (records: readonly MentorRecord[] | undefined, target: number, keptOrderIds: ReadonlySet<string>) =>
-  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'refuse' || record.kind === 'view' || record.kind === 'rewind' || record.kind === 'chat' || record.kind === 'strategy' || record.kind === 'hindsight'
+  records?.filter(record => record.kind === 'answer' || record.kind === 'forget' || record.kind === 'rule' || record.kind === 'refuse' || record.kind === 'view' || record.kind === 'rewind' || record.kind === 'chat' || record.kind === 'strategy' || record.kind === 'hindsight' || record.kind === 'again'
+    // Co Filip k situaci napsal, platí i po přetočení. Samotný tip ne, rozhoduje se znovu.
+    || (record.kind === 'case' && !!(record.why || record.lesson)) || (record.kind === 'myprep' && !!(record.diff || record.lesson))
     || (record.time <= target && ((record.kind !== 'entry' && record.kind !== 'verdict') || keptOrderIds.has(record.orderId))));
 
 export interface MentorResult { n: number; wins: number; r: number }
@@ -158,7 +166,7 @@ export function mentorHistory(sources: readonly MentorSource[]): MentorHistory {
     const resultOf = (orderId: string) => { const sum = results.get(orderId); return sum && !running.has(orderId) && sum.risk > 0 ? sum.pnl / sum.risk : null; };
     const preps = new Map<string, MentorPrep>();
     for (const record of source.mentor ?? []) {
-      if (record.kind === 'chat' || record.kind === 'strategy') continue;
+      if (record.kind === 'chat' || record.kind === 'strategy' || record.kind === 'case' || record.kind === 'myprep' || record.kind === 'again') continue;
       if (record.kind === 'hindsight') { if (!history.hindsights.some(known => known.id === record.id)) history.hindsights.push(record); continue; }
       // Kopie backtestu nese stejné příkazy, proto podle id.
       if (record.kind === 'entry' && record.measure) {
