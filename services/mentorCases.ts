@@ -103,7 +103,7 @@ export function alikeness(a: EntryMeasure, b: EntryMeasure): number {
 
 export const CLOSE = 0.72;
 const SHOWN = 5;
-export interface Likeness { rows: { item: SeenCase; like: number }[]; /** Souhrn přes všechny podobné, nejen ukázané. */ n: number; took: number; skipped: number; done: number; r: number }
+export interface Likeness { rows: { item: SeenCase; like: number }[]; /** Souhrn přes všechny podobné, nejen ukázané. */ n: number; took: number; skipped: number; done: number; r: number; /** Průměr i s rozptylem leží pod nulou, není to jen pár smolných obchodů. */ bad: boolean }
 /** Nejpodobnější případy. Když se Filip rozhodl jednou tak a jindy naopak, jsou mezi nimi oba. */
 export function alikeCases(cases: readonly SeenCase[], shape: EntryMeasure): Likeness {
   const close = cases.flatMap(item => { const like = alikeness(item.shape, shape); return like >= CLOSE ? [{ item, like }] : []; });
@@ -111,13 +111,21 @@ export function alikeCases(cases: readonly SeenCase[], shape: EntryMeasure): Lik
   const sorted = [...close].sort((a, b) => order(b) - order(a) || b.item.at - a.item.at), rows = sorted.slice(0, SHOWN);
   const other = rows.length === SHOWN && rows.every(row => row.item.take === rows[0].item.take) ? sorted.find(row => row.item.sure && row.item.take !== rows[0].item.take) : undefined;
   if (other) rows[SHOWN - 1] = other;
-  const done = close.filter(row => row.item.r !== undefined);
-  return { rows, n: close.length, took: close.filter(row => row.item.take).length, skipped: close.filter(row => !row.item.take && row.item.sure).length, done: done.length, r: Math.round(done.reduce((sum, row) => sum + row.item.r!, 0) * 10) / 10 };
+  const done = close.flatMap(row => (row.item.r === undefined ? [] : [row.item.r]));
+  return { rows, n: close.length, took: close.filter(row => row.item.take).length, skipped: close.filter(row => !row.item.take && row.item.sure).length, done: done.length, r: Math.round(done.reduce((sum, r) => sum + r, 0) * 10) / 10, bad: losing(done) };
 }
 
-/** Od kolika obchodů smí mentor říct, že něco dlouhodobě prodělává, a kolik R na obchod to musí být. */
-export const LOSING_AFTER = 8, LOSING_R = -0.2;
-export const losing = ({ done, r }: Pick<Likeness, 'done' | 'r'>): boolean => done >= LOSING_AFTER && r / done <= LOSING_R;
+/**
+ * Od kolika obchodů smí mentor říct, že něco dlouhodobě prodělává. Součet sám nestačí: při výhrách za 2 až 8 R
+ * ho otočí jeden obchod. Na Filipových obchodech vycházely situace označené podle osmi kusů dál líp než ostatní.
+ */
+export const LOSING_AFTER = 20;
+export function losing(results: readonly number[]): boolean {
+  const n = results.length;
+  if (n < LOSING_AFTER) return false;
+  const mean = results.reduce((sum, r) => sum + r, 0) / n, spread = Math.sqrt(results.reduce((sum, r) => sum + (r - mean) ** 2, 0) / (n - 1));
+  return mean + 1.64 * spread / Math.sqrt(n) < 0;
+}
 /** Co Filip s podobnou situací udělal pokaždé stejně. Od tří jasných případů se mentor nemusí ptát. */
 export function settled({ rows }: Likeness): boolean | null {
   const sure = rows.filter(row => row.item.sure);
@@ -133,7 +141,7 @@ export function caseData(found: Likeness, stamp: (time: number) => string) {
       filip: item.take ? 'vzal' : item.sure ? 'nevzal' : 'nechal být beze slova', proc: item.why || undefined, tys: item.mine === undefined ? undefined : item.mine ? 'vzal bys' : 'nevzal bys',
       vysledek: item.r, pouceni: item.lesson, zpetne: item.again ? `${item.again.take ? 'vzal by to' : 'nevzal by to'}${item.again.text ? `, ${item.again.text}` : ''}` : undefined,
     })),
-    podobne: { vzal: found.took, nevzal: found.skipped, skoncilo: found.done, soucetR: found.done ? found.r : undefined, prodelava: losing(found) || undefined },
+    podobne: { vzal: found.took, nevzal: found.skipped, skoncilo: found.done, soucetR: found.done ? found.r : undefined, prodelava: found.bad || undefined },
   };
 }
 export const CASE_TASK = [

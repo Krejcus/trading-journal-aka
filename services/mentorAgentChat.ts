@@ -102,10 +102,18 @@ export const agentData = (symbol: string, zone: string, cursor: number, bars: re
 
 /** Tip, co Filip udělá, se nesmí mihnout ani během psaní. */
 const withoutGuess = (text: string): string => (/^\s*(?:f(?:i(?:l(?:i(?:p(?:\s*:?\s*(?:n(?:e)?)?(?:v[^\n]*)?)?)?)?)?)?)?$/iu.test(text) ? '' : readGuess(text).rest);
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\d]+/gu) ?? [];
+/** Platí i pro větu, která se teprve píše. */
+const repeats = (old: string, line: string): boolean => {
+  if (old.startsWith(line.trim())) return true;
+  const known = new Set(wordsOf(old)), words = wordsOf(line);
+  return words.length >= 6 && words.filter(word => known.has(word)).length / words.length >= 0.85;
+};
 const MUTE = /^[-–—\s.]*$/;
 /** Pomlčka znamená mlčení, takže se neukáže ani průběžně. Po kresbě ji agent někdy přidá na vlastní řádek za odpověď. */
 export const agentSay = (text: string): string => {
-  const lines = withoutGuess(text).split('\n').filter(line => !MUTE.test(line));
+  // Kolem kresby agent někdy zopakuje celou odpověď.
+  const lines = withoutGuess(text).split('\n').filter(line => !MUTE.test(line)).filter((line, i, all) => !all.slice(0, i).some(old => repeats(old, line)));
   // Totéž s osamoceným smajlíkem za odpovědí. Když je celá odpověď jen smajlík, zůstane.
   while (lines.length > 1 && /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f\s]+$/u.test(lines.at(-1)!)) lines.pop();
   return lines.join('\n').trim();

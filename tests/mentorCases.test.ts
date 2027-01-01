@@ -53,7 +53,12 @@ describe('případy', () => {
     const rows = Array.from({ length: 8 }, (_, i) => spot(String(i), T + i * 3600, { take: i === 0 ? false : true, why: 'něco k tomu řekl' }));
     expect(alikeCases(visibleCases(casesOf([source(rows)]), T + DAY), shape()).rows.some(row => !row.item.take)).toBe(true);
   });
-  it('ztrátový zvyk hlásí až od osmi obchodů', () => { expect(losing({ done: 7, r: -7 })).toBe(false); expect(losing({ done: 8, r: -4 })).toBe(true); expect(losing({ done: 8, r: -1 })).toBe(false); });
+  it('ztrátový zvyk hlásí až od dvaceti obchodů a jen když to není smůla', () => {
+    const mixed = (n: number, wins: number, win: number) => Array.from({ length: n }, (_, i) => (i < wins ? win : -1));
+    expect(losing(mixed(19, 0, 0))).toBe(false); expect(losing(mixed(20, 1, 2))).toBe(true);
+    // Součet je záporný, ale jedna další výhra by ho otočila.
+    expect(losing(mixed(20, 4, 3))).toBe(false);
+  });
 });
 
 describe('jak Filipa zná', () => {
@@ -78,6 +83,11 @@ describe('čtení odpovědi', () => {
     for (let i = 1; i <= 'Filip: nevezme'.length; i += 1) expect(agentSay(full.slice(0, i))).toBe('');
     expect(agentSay(full)).toBe('Beru. Hezký odraz.'); expect(agentSay('Fib je nahoře.')).toBe('Fib je nahoře.'); expect(agentSay('Filipe, počkej.')).toBe('Filipe, počkej.');
     expect(readGuess('Filip: vezme\n-')).toEqual({ guess: true, rest: '-' });
+  });
+  it('stejná věta před kresbou a po ní se ukáže jednou', () => {
+    const first = 'Dnes long: Asie low je sebrané, takže od VWAP beru první 1m FVG. Zruší to close pod −1. deviací, pak long nechám být.', second = 'Dnes long: Asie low je sebrané, takže od VWAP beru první 1m FVG. Zruší to close pod −1. deviací.';
+    for (let i = 1; i <= second.length; i += 1) expect(agentSay(`${first}\n${second.slice(0, i)}`)).toBe(first);
+    expect(agentSay('Beru.\nTP dej na VWAP.')).toBe('Beru.\nTP dej na VWAP.');
   });
   it('mlčení si tip nechá', () => expect(readAgentReply({ text: 'Filip: nevezme\n-', tools: [] }, input)).toMatchObject({ guess: false, say: null }));
   it('poučení', () => {

@@ -70,6 +70,11 @@ const found = (list: MentorCase[]) => caseData(alikeCases(list, shape), localSta
 const refusals = found([kase(1, { why: 'první zlom bez odrazu od levelu neberu' }), kase(2, { why: 'moc brzo po otevření, počkám na druhý zlom' }), kase(3, { take: true, why: 'byl tam odraz od deviace', r: 1.8 }), kase(4, { why: 'zase bez odrazu', lesson: 'bez odrazu od levelu první zlom nechám být.' })]);
 const habit = found(Array.from({ length: 10 }, (_, i) => kase(i, { take: true, why: 'naskočil jsem hned po zlomu', r: i % 5 ? -1 : 1.5 })));
 const event = `Short po odrazu. Zlom struktury dolů (CHoCH 09:38) a čerstvá 1m FVG. Limit na hraně ${price + 6}, cíl VWAP.`;
+/** TRIAL=pripady: stejný nápad bez případů, s odmítnutými a s branými. Každý dotaz má vlastní rozhovor, aby se neovlivnily. */
+const longShape = { ...shape, side: 'long' as const }, longs = (list: MentorCase[]) => caseData(alikeCases(list.map(item => ({ ...item, side: 'long' as const, shape: longShape })), longShape), localStamp(zone));
+const no = longs([kase(1, { why: 'první zlom po sebrání nechávám být, čekám druhý' }), kase(2, { why: 'jen první zlom, to je past' }), kase(3, { why: 'bez druhého zlomu ne' })]);
+const yes = longs([kase(1, { take: true, why: 'sebraná Asie low a hned zlom, přesně tohle chci', r: 2.1 }), kase(2, { take: true, why: 'první zlom po sebrání beru limitem', r: -1 }), kase(3, { take: true, why: 'sebrání a zlom, jdu do toho', r: 1.4 })]);
+const rise = `Long po odrazu. Zlom struktury nahoru (CHoCH 09:38) po sebrání Asie low a čerstvá 1m FVG. Limit na hraně ${price - 6}, cíl +1. deviace.`;
 type Learn = (typeof ahead)[number] | [...Required<(typeof ahead)[number]>, Partial<ChatInput>];
 const learn: Learn[] = [
   ['open', '', [], null, { preps: [{ jak: 'Long od VWAP, trend z Asie drží.', filip: 'čekám napřed sebrání Asie low, bez toho long neberu', pouceni: 'long až po sebrání likvidity pod Asií.' }, { jak: 'Short od Asie high po zlomu.', filip: 'viděl to stejně' }] }],
@@ -80,7 +85,8 @@ const learn: Learn[] = [
   ['market', event, [], null, { cases: habit }],
   ['entry', 'Short do FVG.', limit('short', 6, 'čeká limit'), shorts, { cases: habit }],
 ];
-const turns: Learn[] = process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
+const apart: Learn[] = [undefined, no, yes, undefined, no, yes].map(cases => ['market', rise, [], null, { cases }]);
+const turns: Learn[] = process.env.TRIAL === 'pripady' ? apart : process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
   ['warm', '', []],
   ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
   ['message', 'no jde o to abych pak nemissnul obchod', order],
@@ -97,9 +103,11 @@ try {
   console.log('stav', JSON.stringify(await agent.status()));
   agent.keep('trial', { ...agentData('MNQ', zone, cut, bars, entries) });
   agent.remember('trial', { fresh: true, put: memories, gone: [] });
-  for (const [trigger, message, orders, prep, more] of turns) {
+  for (const [turn, [trigger, message, orders, prep, more]] of turns.entries()) {
+    const session = process.env.TRIAL === 'pripady' ? `trial${turn}` : 'trial';
+    if (session !== 'trial') { known = null; agent.keep(session, { ...agentData('MNQ', zone, cut, bars, entries) }); agent.remember(session, { fresh: true, put: memories, gone: [] }); }
     const input = { ...base, orders, prep, ...more, ...(process.env.TRIAL === 'style' ? { steps: [1, 2].map(i => ({ id: `astra:${i}`, kind: 'astra' as const, time: cut - 900 * i, at: i, text: LONG })) } : {}) }, next = agentMessage(input, trigger, message, known), start = Date.now();
-    const response = agent.ask({ session: 'trial', system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: next.text, model: process.argv[2] }, new AbortController().signal);
+    const response = agent.ask({ session, system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: next.text, model: process.argv[2] }, new AbortController().signal);
     const reply: AgentEvent = { text: '', tools: [] }, used: string[] = [];
     let first: number | null = null, error = '', buffer = '';
     for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
