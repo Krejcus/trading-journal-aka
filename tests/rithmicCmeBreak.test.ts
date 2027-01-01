@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chicagoToUtcMs, historyPauseDeadline } from '../services/rithmic/cmeBreak';
+import { chicagoToUtcMs, historyPauseDeadline, weekendLoginRetryMs } from '../services/rithmic/cmeBreak';
 
 const iso = (ms: number | null) => (ms === null ? null : new Date(ms).toISOString());
 
@@ -31,5 +31,18 @@ describe('přestávka CME pro stahování historie (America/Chicago)', () => {
     expect(iso(historyPauseDeadline(Date.UTC(2026, 9, 30, 21, 30)))).toBe('2026-11-01T22:50:00.000Z');
     // pondělí 2. 11. 2026 16:10 CST = 22:10 UTC
     expect(iso(historyPauseDeadline(Date.UTC(2026, 10, 2, 22, 10)))).toBe('2026-11-02T22:50:00.000Z');
+  });
+
+  it('odmítnuté přihlášení o víkendu počká do 30 min před nedělním otevřením, jindy ne', () => {
+    const denied = 'Rithmic odmítl požadavek 10: 13 permission denied';
+    const retryAt = (at: number, message = denied) => { const wait = weekendLoginRetryMs(at, message); return wait === null ? null : iso(at + wait); };
+    // Skutečné případy z logu služby.
+    expect(retryAt(Date.UTC(2026, 11, 12, 0, 29))).toBe('2026-12-13T22:30:00.000Z');
+    expect(retryAt(Date.UTC(2026, 11, 12, 8, 11))).toBe('2026-12-13T22:30:00.000Z');
+    expect(retryAt(Date.UTC(2026, 11, 26, 8, 11))).toBe('2026-12-27T22:30:00.000Z');
+    expect(retryAt(Date.UTC(2026, 11, 27, 22, 30))).toBeNull(); // pokus před otevřením znovu odmítnutý = zastavit
+    expect(retryAt(Date.UTC(2026, 11, 23, 22, 10))).toBeNull(); // denní přestávka ve středu
+    expect(retryAt(Date.UTC(2026, 11, 23, 15, 0))).toBeNull(); // otevřený trh
+    expect(retryAt(Date.UTC(2026, 11, 26, 8, 11), 'Rithmic odmítl požadavek 10: 1039 FCM ID')).toBeNull(); // jiný důvod
   });
 });

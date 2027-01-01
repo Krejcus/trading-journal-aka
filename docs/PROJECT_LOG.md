@@ -82,6 +82,18 @@ ne úkoly.
 
 ## Deník
 
+### 1. 1. 2027 — Služba Rithmic přežije víkendovou odstávku (Claude) — NENASAZENO
+
+- Služba stála od soboty 26. 12. 08:11 UTC: Rithmic při obnově spojení odmítl
+  přihlášení („13 permission denied“). Stejně to bylo v sobotu 12. 12. (00:29
+  a 08:11 UTC) a v pondělí přihlášení zase prošlo. Služba to brala jako
+  trvalé odmítnutí a čekala na ruční instalaci.
+- Kód 13 o víkendu (pá 16:00 – ne 16:30 Chicago) teď službu nezastaví: příkazy,
+  ceny i historie počkají a zkusí to jednou 30 min před nedělním otevřením.
+  Mezitím se nepřihlašuje ani po otevření appky (časté pokusy můžou účet
+  zamknout). Odmítnutí jindy nebo i po této chvíli zastaví službu jako dřív.
+- Svátky v týdnu a odmítnutí hned při startu procesu se neřeší.
+
 ### 2026-12-30 — Claude · Widgety po návratu na dashboard létaly sem a tam
 - `ResponsiveGridLayout` drží kopii rozložení vedle té vnitřní. Když se dashboard vrátil ze skrytí (`React.Activity`) a zároveň se změnilo rozložení, kopie si je donekonečna přehazovaly, dokud člověk widget nechytil.
 - Dashboard teď používá přímo `GridLayout`, šířkový režim i sloupce si počítá sám. `ResponsiveGridLayout` nevracet.
