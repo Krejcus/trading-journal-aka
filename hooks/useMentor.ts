@@ -49,6 +49,8 @@ const MARKS_SECONDS = 3 * 60;
 const WINDOW_SECONDS = 2 * 3600;
 /** Nejkratší rozestup dotazů, které mentor posílá sám, ať replay nevyčerpá limit předplatného. */
 const QUIET_MS = 20_000;
+/** Na vstupu se mentor učí, proto ho kvůli rozestupu nesmí přejít. */
+const QUIET_IDEA_MS = 5_000;
 /** Graf se po otevření a přetočení chvíli rovná. */
 const WARM_MS = 1_500;
 /** Jak dlouho po poslední kresbě si mentor plán přečte. */
@@ -374,6 +376,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const [opening, setOpening] = useState<{ start: number; sent?: boolean } | null>(null);
   /** Neshoda, ze které si má mentor něco vzít, jakmile domluví. */
   const [lessonFrom, setLessonFrom] = useState<{ id: string; text: string } | null>(null);
+  const openingNow = useRef(false);
+  openingNow.current = !!opening;
   const myPrep = useCallback((at: number | null = planning.current) => {
     const found = at === null ? undefined : live.current.run.runtimeState.mentor?.find(record => record.id === `myprep:${at}`);
     return found?.kind === 'myprep' ? found : undefined;
@@ -388,7 +392,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       if (!mine && ((trigger === 'market' && call.current.trigger !== 'draft') || ['message', 'hindsight', 'view', 'plan', 'review', 'loss', 'open', 'lesson'].includes(call.current.trigger))) return;
       call.current.stop.abort();
     }
-    if (trigger === 'market' && Date.now() - quiet.current < QUIET_MS) return;
+    if (trigger === 'market' && Date.now() - quiet.current < (about && spots.current.has(about) ? QUIET_IDEA_MS : QUIET_MS)) return;
     const silent = trigger === 'warm' || trigger === 'draft';
     if (!silent) quiet.current = Date.now();
     // Chystaný vstup může Filip zadat, než odpověď doběhne. Pak se z ní stane odpověď na vstup, proto se spoušť čte až z `mine`.
@@ -644,7 +648,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       prompted.current.add(session.start);
       if (!prepFor(live.current.run.runtimeState.mentor, session.day, session.window, next.time)) {
         const name = session.window === 'london' ? 'Londýn' : 'New York', first = hasMac(owner) && !myPrep(session.start);
-        if (first) setOpening({ start: session.start });
+        if (first) { openingNow.current = true; setOpening({ start: session.start }); }
         onPrep({ id: `prep:${session.start}`, text: first ? `Začíná ${name} 👋 Nejdřív ti řeknu, jak to vidím já. Ty mě pak oprav.` : `Začíná ${name} 👋 Co čekáš? Nakresli mi to šipkami, nebo mi to napiš.` });
         pause(first ? `začíná ${name}, chystám ti svůj rozbor` : `začíná ${name}, ukaž mi šipkami nebo napiš, co čekáš`);
       }
@@ -680,7 +684,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         if (known === false) onRecord({ id: `case:${about}`, kind: 'case', time: next.time, at: Date.now(), about, side: shape.side, shape, mine: false, guess: false });
       }
     }
-    if (telling && !refusedIdea && known !== false && live.current.history.rules.length) void ask('market', `${telling.tag}. ${telling.text}`, undefined, undefined, `market:${telling.key}`);
+    // Dokud neřekne svůj rozbor, o jednotlivých vstupech nemluví.
+    if (telling && !refusedIdea && known !== false && !openingNow.current && live.current.history.rules.length) void ask('market', `${telling.tag}. ${telling.text}`, undefined, undefined, `market:${telling.key}`);
     if (loud) {
       setCard(null);
       if (loud.story) show(loud.story, next.time);
@@ -841,7 +846,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   useEffect(() => {
     if (due === null || !enabled || !ready || thinking) return;
     const ids = new Set((records ?? []).flatMap(record => (record.kind === 'entry' && record.measure?.start === due ? [record.orderId] : [])));
-    const places = recapPlaces(casesOf([{ id: run.id, mentor: records, closedTrades, positions }], cursor ?? 0), due - 60, Math.min(cursor ?? 0, due + WINDOW_SECONDS), new Set((records ?? []).flatMap(record => (record.kind === 'again' ? [record.about] : []))));
+    const places = recapPlaces(casesOf([{ id: run.id, mentor: records, closedTrades, positions }]), due - 60, Math.min(cursor ?? 0, due + WINDOW_SECONDS), new Set((records ?? []).flatMap(record => (record.kind === 'again' ? [record.about] : []))));
     if (!ids.size && !places.length) { setDue(null); return; }
     if (runtime.positions.some(p => ids.has(p.positionId ?? '')) || runtime.orders.some(o => ids.has(o.id) && o.status === 'pending')) return;
     setDue(null);
