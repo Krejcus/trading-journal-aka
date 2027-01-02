@@ -27,7 +27,7 @@ import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, partialSa
 import { askAgent, askChatGPT, cloudError, mentorStatus, sendAgentData } from '../services/replayCloud';
 import { localStamp, memoryParcels } from '../services/mentorAgentMemory';
 import { pickMemories, readMemories, visibleMemories } from '../services/mentorMemory';
-import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, chatTrigger, isSilent, readAgentReply, wantsPicture, type AgentTrigger } from '../services/mentorAgentChat';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, chatTrigger, isSilent, readAgentReply, type AgentTrigger } from '../services/mentorAgentChat';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
 import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '../services/replaySight';
@@ -287,7 +287,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   /** Agent zrovna něco počítá nad daty. */
   const [counting, setCounting] = useState(false);
   /** `on` = na Macu běží agent s Claudem, `null` = ještě nevíme. `epoch` se změní po přetočení zpět i po novém otevření replaye. */
-  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null; sent: Map<string, string>; /** Kresby na posledním snímku, který agent viděl. */ drawn?: string }>({ on: null, epoch: '', until: 0, known: null, sent: new Map() });
+  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null; sent: Map<string, string> }>({ on: null, epoch: '', until: 0, known: null, sent: new Map() });
   const [linking, setLinking] = useState(false);
   /** Adresa okna Astry, když ho prohlížeč nenechal otevřít sám. */
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -433,7 +433,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         prep: !blind && prepNow.current && !prepNow.current.skipped ? { bias: prepNow.current.bias, watch: prepNow.current.watch.map(({ name, price, why, tags }) => ({ name, price, why, tags })) } : null,
         drawings: !blind && pane && pane.market === current.executionSymbol ? visibleDrawings(pane, at) : undefined, frame: pane?.frame,
       };
-      const picture = () => (matches && !blind ? jpeg(pane.screenshot(), 500_000) : undefined);
+      const image = matches && !blind ? jpeg(pane.screenshot(), 500_000) : undefined;
       const memory = agent.current;
       memory.on ??= !!(await mentorStatus(owner, mine.stop.signal)).agent;
       let answer: ChatReply;
@@ -442,8 +442,6 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         if (!memory.epoch || at < memory.until) { memory.epoch = crypto.randomUUID(); memory.known = null; memory.sent = new Map(); }
         memory.until = at;
         const next = agentMessage(input, trigger, message, memory.known);
-        const drawn = JSON.stringify(input.drawings ?? []), image = wantsPicture(trigger, message, drawn !== (memory.drawn ?? '[]')) ? picture() : undefined;
-        if (image) memory.drawn = drawn;
         const session = `${current.id}:${memory.epoch}`, zone = current.config.timezone || 'Europe/Prague';
         const held = await sendAgentData(owner, session, agentData(current.executionSymbol, zone, now.time, source, past.entries), mine.stop.signal);
         // Aktuální backtest je první, u stejné vzpomínky platí jeho podoba. Na Mac jdou jen vzpomínky, které v téhle chvíli replaye nic neprozradí. Když Astra běžela znovu, pošlou se celé.
@@ -465,7 +463,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         answer = readAgentReply(reply, input);
       } else {
         if (silent) return;
-        answer = readChatReply(await askChatGPT(owner, chatQuestion(trigger as ChatTrigger, message), { context: chatContext(input), image: picture() }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); }), input);
+        answer = readChatReply(await askChatGPT(owner, chatQuestion(trigger as ChatTrigger, message), { context: chatContext(input), image }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); }), input);
       }
       // Názor přijde až po prohlídce, na kterou navazuje.
       if (trigger === 'view') await tourOver.current?.wait;

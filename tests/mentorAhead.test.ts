@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { entryHints, lastStance, openHolds, saidSince, sameTry, stillHolds, type Idea } from '../services/mentorAhead';
-import { wantsPicture } from '../services/mentorAgentChat';
 import { windowSoon } from '../services/mentorFacts';
 import type { MentorStep } from '../services/mentorJournal';
 
@@ -44,16 +43,6 @@ describe('ranní rozbor předem', () => {
     expect(windowSoon(london - 240, 300)).toEqual({ window: 'london', start: london });
     expect(windowSoon(london - 600, 300)).toBeNull(); expect(windowSoon(london - 60, 300)).toBeNull(); expect(windowSoon(london + 60, 300)).toBeNull();
     expect(windowSoon(Date.UTC(2025, 10, 12, 14, 27) / 1000, 300)?.window).toBe('ny');
-  });
-});
-
-describe('obrázek grafu', () => {
-  it('jde jen tam, kde na něm záleží', () => {
-    for (const text of ['co vidíš v grafu?', 'podívej na tenhle zlom', 'nakreslil jsem šipku']) expect(wantsPicture('message', text, false)).toBe(true);
-    for (const text of ['šel bych long, ale už jsme vysoko', 'asie low trefeno', 'kdy dávám BE?']) expect(wantsPicture('message', text, false)).toBe(false);
-    expect(wantsPicture('message', 'asie low trefeno', true)).toBe(true);
-    expect(wantsPicture('market', '', true)).toBe(false); expect(wantsPicture('draft', '', true)).toBe(false); expect(wantsPicture('plan', '', false)).toBe(true);
-    expect(wantsPicture('plan', 'čekám short', false)).toBe(false);
   });
 });
 

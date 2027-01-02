@@ -56,13 +56,6 @@ export type AgentTrigger = ChatTrigger | 'warm' | 'draft' | 'early';
 /** Dotazy, které mentor posílá potichu a dopředu. */
 export const isSilent = (trigger: AgentTrigger): boolean => trigger === 'warm' || trigger === 'draft' || trigger === 'early';
 export const chatTrigger = (trigger: AgentTrigger): ChatTrigger => (trigger === 'warm' ? 'message' : trigger === 'draft' ? 'entry' : trigger === 'early' ? 'open' : trigger);
-const POINTS = /(?<!\p{L})(?:graf|obráz|obraz|snímk|kresl|nakres|zakres|šipk|čár|čar|obdéln|obdeln|vidíš|vidis|podívej|podivej|koukni|mrkni|koukej|tady|tenhle|tahle|tohle|tuhle|tamto|vlevo|vpravo)/iu;
-/**
- * Snímek grafu zdržuje, a čísla ze svíček i kresby chodí tak jako tak. Posílá se, když na něj Filip ukazuje,
- * když od posledně něco nakreslil, a u dotazů, které jsou o obrázku.
- */
-export const wantsPicture = (trigger: AgentTrigger, message: string, drew: boolean): boolean =>
-  trigger === 'message' || (trigger === 'plan' && !!message.trim()) ? drew || POINTS.test(message) : ['warm', 'plan', 'view', 'review', 'hindsight'].includes(trigger);
 const OPEN = `${OPEN_TASK} Napřed napiš věty, potom v jednom kroku zavolej navrhni_plan i nakresli zároveň a skonči pomlčkou. `;
 export const AGENT_TASK: Record<AgentTrigger, string> = {
   warm: 'Filip si replay teprve otevřel a nic nenapsal. Projdi si podklady, ať můžeš hned odpovídat. Nic nepočítej, nekresli a odpověz jen pomlčkou „-“.',

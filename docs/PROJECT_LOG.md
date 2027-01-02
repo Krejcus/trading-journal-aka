@@ -82,6 +82,17 @@ ne úkoly.
 
 ## Deník
 
+### 2. 1. 2027 — Rychlost mentora: co pomohlo a co ne (Claude) — NENASAZENO
+
+- Rada od Codexu (jen čtení kódu): neposílat obrázek grafu s každou zprávou,
+  ranní rozbor chystat předem a plán i kresby poslat v jednom kroku.
+- Měřeno se skutečným Claudem, stará proti nové, 12 odpovědí na verzi
+  (`TRIAL=rychlost`). Ranní rozbor medián 9,8 → 5,7 s, první slovo 3,9 → 1,5 s.
+- **Vynechání obrázku běžné zprávy nezrychlilo** (3,4 proti 4,7 s, šum je větší
+  než rozdíl), proto zůstává jako dřív. Nejdelší jsou odpovědi s kreslením.
+- Rozbor se chystá 5 minut před oknem potichu (`early`) a na začátku se ukáže,
+  jen když mezitím nevznikl zlom, nesebral se level a cena neutekla.
+
 ### 2. 1. 2027 — Mentor se učí z neshod s Filipem (Claude) — NENASAZENO
 
 - Filip: diskreční styl jde natrénovat jen tak, že mentor řekne svůj názor
