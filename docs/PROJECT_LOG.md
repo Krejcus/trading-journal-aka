@@ -82,7 +82,7 @@ ne úkoly.
 
 ## Deník
 
-### 2. 1. 2027 — Rychlost mentora: co pomohlo a co ne (Claude) — NENASAZENO
+### 2. 1. 2027 — Rychlost mentora: co pomohlo a co ne (Claude) — NASAZENO (PR 144, 4f7ad117)
 
 - Rada od Codexu (jen čtení kódu): neposílat obrázek grafu s každou zprávou,
   ranní rozbor chystat předem a plán i kresby poslat v jednom kroku.
@@ -93,7 +93,7 @@ ne úkoly.
 - Rozbor se chystá 5 minut před oknem potichu (`early`) a na začátku se ukáže,
   jen když mezitím nevznikl zlom, nesebral se level a cena neutekla.
 
-### 2. 1. 2027 — Mentor se učí z neshod s Filipem (Claude) — NENASAZENO
+### 2. 1. 2027 — Mentor se učí z neshod s Filipem (Claude) — NASAZENO (PR 144, 4f7ad117)
 
 - Filip: diskreční styl jde natrénovat jen tak, že mentor řekne svůj názor
   první, Filip napíše, proč to vidí jinak, a mentor si z toho vezme poučení.
@@ -112,7 +112,7 @@ ne úkoly.
   1 ze 2, takže ozývání není stálé a trvá asi 6 s. Opačné učení z odmítnutých
   situací zkouška neprokázala. Ztrátový zvyk po poslední úpravě zadání nezkoušen.
 
-### 1. 1. 2027 — Mentor přemýšlí o vstupu předem a hlídá, co už řekl (Claude) — NENASAZENO
+### 1. 1. 2027 — Mentor přemýšlí o vstupu předem a hlídá, co už řekl (Claude) — NASAZENO (PR 144, 4f7ad117)
 
 - Filip: nejdřív vylepšit, co máme. Změřeno z archivu: celá odpověď medián
   9,1 s, verdikt ke vstupu 3 s. Proto se na rozkreslený vstup (Objednávka
