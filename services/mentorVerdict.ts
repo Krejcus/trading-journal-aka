@@ -40,7 +40,7 @@ export const scoreData = ({ take, skip }: VerdictScores) => (take.n + skip.n ===
 
 export const VERDICT_TASK = [
   'Ke vstupu, který jsem zadal, začni say jedním slovem s tečkou: „Beru.“ nebo „Neberu.“ Potom jedna krátká věta do 90 znaků: u Neberu důvod, který rozhodl, u Beru největší riziko. Nejvýš jedna cena, žádný druhý důvod, bez počítání.',
-  'Rozhoduj, jako bys riskoval svoje peníze: napřed najdi nejsilnější důvod proti a teprve potom řekni verdikt. Neberu platí, když vstup porušuje rules, po ztrátě jde o stejný směr bez nového zlomu, je proti mému plánu v den, nebo důvody proti převažují a sám čekáš, že spíš nevyjde. Jediný level v cestě ani TP mimo level samy na Neberu nestačí: cena levely bere, řekni je jen jako důvod proti.',
+  'Rozhoduj, jako bys riskoval svoje peníze: napřed najdi nejsilnější důvod proti a teprve potom řekni verdikt. Neberu platí, když vstup porušuje rules, po ztrátě jde o stejný směr bez nového zlomu, je proti mému plánu v den a sám jsi ho předtím neporadil, nebo důvody proti převažují a sám čekáš, že spíš nevyjde. Jediný level v cestě ani TP mimo level samy na Neberu nestačí: cena levely bere, řekni je jen jako důvod proti.',
   '„Beru, ale až“ neexistuje: když by ses přidal teprve po změně, je to Neberu a řekni tu změnu. SL přesně na swingu nebo o pár ticků vedle není důvod ani námitka, nezmiňuj to.',
   'verdikty říkají, jak často jsi měl zatím pravdu. Když ti beru nevychází, buď přísnější. Názor máš jediný: nepiš, že se hlídač, kód nebo kontrola plete, prostě řekni svůj.',
 ].join(' ');

@@ -1,6 +1,6 @@
 // Zkouška skutečného agenta mentora nad vymyšleným dnem, obchody a vzpomínkami. Do appky ani do účtu nesahá.
 // npx esbuild scripts/mentor-agent/trial.ts --bundle --platform=node --format=esm --outfile=trial.mjs, pak: node trial.mjs [model]
-// TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu. TRIAL=plan jen změna plánu. TRIAL=style délka a užitečnost odpovědí.
+// TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu. TRIAL=plan jen změna plánu. TRIAL=rada vstup, který mentor sám poradil proti plánu. TRIAL=style délka a užitečnost odpovědí.
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -51,6 +51,13 @@ const ahead: [AgentTrigger, string, ChatInput['orders'], ChatInput['prep']?][] =
   ['draft', `Sedí na tvůj model. Pro: nic. Proti: nic. ${entryHints('long', plan, null, clock)}`, limit('long', 6, 'návrh limit'), shorts],
   ['entry', `Long do FVG. ${entryHints('long', plan, { time: cut - 300, text: 'Ten long se mi nelíbí, chybí mu zlom nahoru.' }, clock)}`, limit('long', 10, 'čeká limit'), shorts],
 ];
+/** TRIAL=rada: 2. 1. 2027 mentor poradil vstup po zavření za levelem a po půl hodině ho odmítl, protože v plánu zůstal opačný směr. Tady zrcadlově: zlom dolů v 09:31 podmínku opravdu splnil. */
+const asked = { time: cut - 1_900, text: 'co short ted? na 5m bear, fvg a na minute budem u posledniho nemitig fvg' };
+const advice = { time: cut - 1_880, text: `Místo sedí, ale chybí zlom dolů, short bych bral až po 1m close pod 24975,5 a limitem v novém FVG.` };
+const rada = ['a', 'b', 'c', 'd'].map((): [AgentTrigger, string, ChatInput['orders'], ChatInput['prep'], Partial<ChatInput>] => [
+  'entry', `Validní short. Zlom dolů v 09:31 a limit v novém 1m FVG. ${entryHints('short', asked, process.env.BEZ_RADY ? null : advice, clock)}`, [{ side: 'short', entry: 24964.5, stop: 24981, target: 24922, state: 'čeká limit' }], { bias: 'long', watch: [] },
+  { steps: [{ id: 'said:1', kind: 'said', time: asked.time, at: 1, text: asked.text }, { id: 'astra:1', kind: 'astra', time: advice.time, at: 2, text: advice.text }] },
+]);
 /** Otázky podle skutečného rozhovoru z 1. 1. 2027. Starší dlouhé odpovědi v talk zkouší, jestli je mentor nezačne napodobovat. */
 const LONG = 'Na Asie high bych nečekal, pořád koukám po shortu z +1. deviace, protože poslední svíčka smazala skoro celý výstřel. Zlom dolů ale chybí, a hned pod ním stojí nemitigované long FVG, odkud to může odskočit. Můj odhad: nižší high v short FVG, pak tlak dolů, a short bych bral až po zavření pod tím long FVG. Když cena zavře výš, otočka padá 🎯';
 const style: typeof ahead = [
@@ -101,7 +108,7 @@ const fast: Learn[] = [
 const morning: Learn = ['open', '', [], null, { preps: [{ jak: 'Long od VWAP, trend z Asie drží.', filip: 'čekám napřed sebrání Asie low, bez toho long neberu', pouceni: 'long až po sebrání likvidity pod Asií.' }] }];
 const speed = process.env.TRIAL === 'rychlost', BLOCKS = ['stará', 'nová', 'nová', 'stará'], SIZE = fast.length + 2;
 const chart = speed ? `data:image/jpeg;base64,${readFileSync(process.env.CHART ?? 'chart.jpg').toString('base64')}` : undefined;
-const turns: Learn[] = speed ? BLOCKS.flatMap(() => [...fast, fast[0], morning]) : process.env.TRIAL === 'pripady' ? apart : process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
+const turns: Learn[] = speed ? BLOCKS.flatMap(() => [...fast, fast[0], morning]) : process.env.TRIAL === 'pripady' ? apart : process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'rada' ? rada : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
   ['warm', '', []],
   ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
   ['message', 'no jde o to abych pak nemissnul obchod', order],
@@ -119,7 +126,7 @@ try {
   agent.keep('trial', { ...agentData('MNQ', zone, cut, bars, entries) });
   agent.remember('trial', { fresh: true, put: memories, gone: [] });
   for (const [turn, [trigger, message, orders, prep, more]] of turns.entries()) {
-    const session = process.env.TRIAL === 'pripady' ? `trial${turn}` : speed ? `trial${Math.floor(turn / SIZE)}-${turn % SIZE < fast.length ? 0 : 1}` : 'trial', old = speed && BLOCKS[Math.floor(turn / SIZE)] === 'stará';
+    const session = process.env.TRIAL === 'pripady' || process.env.TRIAL === 'rada' ? `trial${turn}` : speed ? `trial${Math.floor(turn / SIZE)}-${turn % SIZE < fast.length ? 0 : 1}` : 'trial', old = speed && BLOCKS[Math.floor(turn / SIZE)] === 'stará';
     const begins = session !== 'trial' && session !== latest; latest = session;
     if (begins) { known = null; agent.keep(session, { ...agentData('MNQ', zone, cut, bars, entries) }); agent.remember(session, { fresh: true, put: memories, gone: [] }); }
     const input = { ...base, orders, prep, ...more, ...(process.env.TRIAL === 'style' ? { steps: [1, 2].map(i => ({ id: `astra:${i}`, kind: 'astra' as const, time: cut - 900 * i, at: i, text: LONG })) } : {}) }, next = agentMessage(input, trigger, message, known), start = Date.now();

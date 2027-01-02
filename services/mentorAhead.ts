@@ -45,7 +45,8 @@ export function saidSince(steps: readonly MentorStep[], plan: { time: number; at
   return found && (found.kind === 'said' || found.kind === 'reply') ? { time: found.time, text: cut(found.text) } : null;
 }
 
-const STANCE_SECONDS = 30 * 60;
+/** Na podmínku, kterou mentor řekl, Filip klidně čeká přes celé okno. Půl hodiny nestačilo a mentor pak odmítl long, který sám poradil. */
+const STANCE_SECONDS = 3 * 60 * 60;
 /** Co mentor o tomhle směru naposledy řekl sám. Odmítnutí z kódu jeho názor není. */
 export function lastStance(steps: readonly MentorStep[], side: MentorSide, cursor: number): { time: number; text: string } | null {
   const found = steps.findLast(step => step.kind === 'astra' && step.time <= cursor && cursor - step.time <= STANCE_SECONDS && !step.id.startsWith('no:') && mentions(step.text, side));
@@ -54,6 +55,10 @@ export function lastStance(steps: readonly MentorStep[], side: MentorSide, curso
 
 /** Doplnění k dotazu na vstup: novější Filipova slova než plán a mentorův poslední názor na tenhle směr. */
 export function entryHints(side: MentorSide, said: ReturnType<typeof saidSince>, stance: ReturnType<typeof lastStance>, clock: MentorClock): string {
+  // Mentor na Filipovu otázku odpověděl až po plánu, takže platí jeho rada, ne starý plán.
+  if (said && stance && stance.time >= said.time) {
+    return `Plán v lístku čeká opačný směr, ale Filip potom v ${clock(said.time)} napsal: „${said.text}“ a ty jsi k ${side}u naposledy v ${clock(stance.time)} řekl: „${stance.text}“. Jestli jsi ho tam vzal, nebo řekl, za jakých podmínek ho vezmeš, a ty už jsou splněné, stojíš si za tím: plán není důvod k Neberu, nezmiňuj ho a pošli celý nový přes navrhni_plan. Neberu smí být jen kvůli nesplněné podmínce nebo něčemu, co se v grafu stalo až potom, a to pojmenuj.`;
+  }
   return [
     said && `Plán v lístku čeká opačný směr, ale Filip potom v ${clock(said.time)} napsal: „${said.text}“. Jestli tím plán změnil, platí to novější: posuď vstup podle něj a pošli celý nový plán přes navrhni_plan. Jestli ho nezměnil, řekni, že je vstup proti plánu.`,
     stance && `K ${side}u jsi v ${clock(stance.time)} řekl: „${stance.text}“. Drž se toho, nebo jednou větou řekni, co se od té doby změnilo.`,

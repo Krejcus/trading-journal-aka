@@ -82,6 +82,17 @@ ne úkoly.
 
 ## Deník
 
+### 2. 1. 2027 — Mentor neodmítne vstup, který sám poradil (Claude) — NENASAZENO
+
+- Filip: v 9:53 mentor poradil long po 1m close nad levelem, v 10:24 ho odmítl,
+  protože v plánu zůstal short. Jeho rada se modelu připomínala jen 30 minut
+  a uplynulo 31. Dotaz navíc přímo říkal „řekni, že je vstup proti plánu“.
+- Rada teď platí 3 hodiny. Když zazněla až po Filipově zprávě o opačném směru,
+  má přednost před plánem a mentor pošle nový. Odmítnout smí jen kvůli
+  nesplněné podmínce nebo něčemu novému v grafu. Brzda a třetí pokus zůstávají.
+- Měřeno (`TRIAL=rada`, vymyšlený den): u vstupu s chybným SL se na plán
+  odvolaly 3 z 8 starých odpovědí a 0 z 8 nových. Bezchybný vstup vzaly obě 8 z 8.
+
 ### 2. 1. 2027 — Astra v backtestu připojená natrvalo (Claude) — WEB NENASAZEN
 
 - Filip: nechce mentora pokaždé připojovat a držet otevřené okno Astry.

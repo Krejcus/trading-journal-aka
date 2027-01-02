@@ -59,12 +59,21 @@ describe('plán a protiřečení', () => {
     for (const text of ['půjdeme dolů', 'shorty', 'čekám dolu']) expect(saidSince([step('said', 200, text)], plan, 'short', 300)).not.toBeNull();
     for (const text of ['dolar', 'FVG dole', 'oblong']) for (const side of ['long', 'short'] as const) expect(saidSince([step('said', 200, text)], plan, side, 300)).toBeNull();
   });
-  it('mentorův poslední názor je jeho, ne odmítnutí z kódu, a po půl hodině už neplatí', () => {
+  it('mentorův poslední názor je jeho, ne odmítnutí z kódu, a po třech hodinách už neplatí', () => {
     const steps = [step('astra', 200, 'Ten long se mi líbí.'), step('astra', 260, 'Neberu. Třetí long ze stejného místa.', 'no:1')];
     expect(lastStance(steps, 'long', 300)?.text).toBe('Ten long se mi líbí.');
-    expect(lastStance(steps, 'long', 200 + 1_801)).toBeNull();
-    const hint = entryHints('long', { time: 200, text: 'bullish' }, lastStance(steps, 'long', 300), clock);
-    expect(hint).toContain('v t200 napsal: „bullish“'); expect(hint).toContain('navrhni_plan'); expect(hint).toContain('K longu jsi v t200 řekl');
+    expect(lastStance(steps, 'long', 200 + 31 * 60)?.text).toBe('Ten long se mi líbí.'); // rada v 9:53, vstup v 10:24
+    expect(lastStance(steps, 'long', 200 + 3 * 3_600 + 1)).toBeNull();
+    const hint = entryHints('long', { time: 200, text: 'bullish' }, null, clock);
+    expect(hint).toContain('v t200 napsal: „bullish“'); expect(hint).toContain('navrhni_plan');
+    expect(entryHints('long', null, lastStance(steps, 'long', 300), clock)).toContain('K longu jsi v t200 řekl');
     expect(entryHints('long', null, null, clock)).toBe('');
+  });
+  it('long, který mentor sám poradil po plánu, nesmí kvůli plánu odmítnout', () => {
+    const asked = { time: 200, text: 'co long teď?' }, advice = { time: 200, text: 'Long až po 1m close nad 25677,25.' };
+    const hint = entryHints('long', asked, advice, clock);
+    expect(hint).toContain('plán není důvod k Neberu'); expect(hint).toContain(advice.text); expect(hint).not.toContain('řekni, že je vstup proti plánu');
+    // Starší názor než Filipova změna plánu radou k ní není.
+    expect(entryHints('long', asked, { ...advice, time: 150 }, clock)).toContain('řekni, že je vstup proti plánu');
   });
 });
