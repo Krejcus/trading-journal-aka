@@ -69,6 +69,15 @@ describe('jak Filipa zná', () => {
     const cases = [...judged(10, () => true), { id: 'z', at: 99, take: true } as unknown as MentorCase];
     expect(knowScore(cases)).toMatchObject({ n: 11, hit: 10 });
   });
+  it('nerozhodnutá situace se do znalosti nepočítá, dokud na ni může vstoupit', () => {
+    const open = [source([spot('x', T, { guess: true })])];
+    expect(knowScore(casesOf(open, T + 60)).n).toBe(0); expect(knowScore(casesOf(open, T + 1000)).n).toBe(1);
+  });
+  it('výsledky z už známého dne ztrátový zvyk netvoří, důvod zůstane', () => {
+    const rows = (over: object) => alikeCases(visibleCases(casesOf([source(Array.from({ length: 20 }, (_, i) => entry(String(i), T + i * 3600, over)), Array.from({ length: 20 }, (_, i) => trade(String(i), T + i * 3600 + 60, -100)))]), T + 2 * DAY), shape());
+    expect(rows({})).toMatchObject({ n: 20, done: 20, bad: true });
+    expect(rows({ replayed: true })).toMatchObject({ n: 20, done: 0, bad: false });
+  });
   it('pořád stejný tip není znalost', () => {
     const lazy = Array.from({ length: 30 }, (_, i) => ({ id: String(i), at: i, take: false, guess: false }) as unknown as MentorCase);
     expect(stopsAllowed(knowScore(lazy))).toBe(3); expect(knowText(knowScore(lazy))).toContain('zatím neznám');

@@ -298,6 +298,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const prepNow = useRef<MentorPrep | null>(null);
   /** Začátek okna, na které se teď připravujeme. Prázdné = příprava je hotová nebo okno neběží. */
   const planning = useRef<number | null>(null);
+  /** Míry právě zadaného vstupu. Záznam o něm se v tu chvíli do stavu teprve zapisuje. */
+  const justMeasured = useRef<{ id: string; measure: EntryMeasure } | null>(null);
   /** Ranní rozbor chystaný před oknem. `tell` ho ukáže, `done` skončí s dotazem. */
   const early = useRef<{ start: number; facts: MentorFacts; tries: number; done?: Promise<void>; tell?: (at: number) => void } | null>(null);
   useEffect(() => {
@@ -418,7 +420,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       if (trigger === 'hindsight' && (!place || !then)) { setChatError('Na tomhle místě nemám načtené svíčky, tvůj názor jsem ale uložil.'); return; }
       const entered = noteId && state.mentor?.find(record => record.kind === 'entry' && record.id === noteId);
       const shape = trigger === 'market' ? spots.current.get(about ?? '')?.shape : trigger === 'draft' && ahead.current ? shapeOf(ahead.current.idea, now)
-        : entered && entered.kind === 'entry' ? entered.measure : trigger === 'message' ? [...spots.current.values()].findLast(row => row.time <= at && at - row.time <= FRESH_SECONDS)?.shape : undefined;
+        : entered && entered.kind === 'entry' ? entered.measure : noteId && justMeasured.current?.id === noteId ? justMeasured.current.measure : trigger === 'message' ? [...spots.current.values()].findLast(row => row.time <= at && at - row.time <= FRESH_SECONDS)?.shape : undefined;
       const input = {
         cases: shape && caseData(alikeTo(shape, now.time, noteId), localStamp(current.config.timezone || 'Europe/Prague')), preps: trigger === 'open' || trigger === 'early' ? prepLessons(sourcesNow.current(), now.time) : undefined,
         strategy: live.current.strategy, htf: htfOf(now.time), hindsights: hindsightData(past.hindsights.filter(item => item.id !== place?.id), at, stamp),
@@ -808,6 +810,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         level: note.level ? watched.some(w => w.own && w.id === note.watch) ? OWN_LEVEL : note.level : null, watch: note.watch ?? null,
         tags: watched.find(w => w.id === note.watch)?.tags ?? [], measure: note.measure,
       });
+      justMeasured.current = note.measure ? { id: note.id, measure: note.measure } : null;
       openNote(note, cursor);
       const no = hardNo(readDay(runtime, at), { side: note.side, entry }, { pace: now.pace, bias: plan.bias, clock });
       if (no) {
@@ -1210,7 +1213,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const agreement = useMemo(() => mentorAgreement(history), [history]);
 
   /** Jak často mentor předem tipl, co Filip udělá. */
-  const score = useMemo(() => knowScore(casesOf([...peers, { id: run.id, mentor: records, closedTrades, positions }])), [closedTrades, peers, positions, records, run.id]);
+  const score = useMemo(() => knowScore([...casesOf(peers), ...casesOf([{ id: run.id, mentor: records, closedTrades, positions }], cursor ?? Infinity)]), [closedTrades, cursor, peers, positions, records, run.id]);
   /** Kolikrát smí v tomhle okně ještě zastavit graf kvůli vlastnímu vstupu. */
   stopsLeft.current = () => stopsAllowed(score) - (live.current.run.runtimeState.mentor ?? []).filter(record => record.kind === 'case' && record.asked && record.time >= (last.current?.session?.start ?? 0)).length;
 

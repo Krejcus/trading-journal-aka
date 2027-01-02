@@ -29,6 +29,8 @@ export interface MentorCase {
   /** Co k tomu řekl zpětně při rozboru dne. */
   again?: { time: number; take: boolean; text: string };
   r?: number; exit?: number;
+  /** Den už znal, proto se z výsledku nedělá statistika. Důvod platí dál. */
+  replayed?: true;
 }
 
 /** Do kdy musí po situaci přijít vstup, aby k ní patřil. */
@@ -64,7 +66,7 @@ export function casesOf(sources: readonly MentorSource[], cursor = Infinity): Me
         id: `entry:${record.orderId}`, time: record.time, at: record.at, known: known(record.time, record.at), side: record.side, shape: record.measure, take: true, sure: true,
         why: (spot?.why || reasons.get(record.orderId) || said).slice(0, 300),
         mine: spot?.mine ?? (verdicts.has(record.orderId) ? verdicts.get(record.orderId) === 'take' : undefined), guess: spot?.guess, lesson: spot?.lesson,
-        ...(result && result.risk > 0 ? { r: Math.round(result.pnl / result.risk * 100) / 100, exit: result.exit } : {}),
+        ...(record.replayed ? { replayed: true as const } : {}), ...(result && result.risk > 0 ? { r: Math.round(result.pnl / result.risk * 100) / 100, exit: result.exit } : {}),
       });
     }
     for (const spot of spots) {
@@ -111,7 +113,7 @@ export function alikeCases(cases: readonly SeenCase[], shape: EntryMeasure): Lik
   const sorted = [...close].sort((a, b) => order(b) - order(a) || b.item.at - a.item.at), rows = sorted.slice(0, SHOWN);
   const other = rows.length === SHOWN && rows.every(row => row.item.take === rows[0].item.take) ? sorted.find(row => row.item.sure && row.item.take !== rows[0].item.take) : undefined;
   if (other) rows[SHOWN - 1] = other;
-  const done = close.flatMap(row => (row.item.r === undefined ? [] : [row.item.r]));
+  const done = close.flatMap(row => (row.item.r === undefined || row.item.replayed ? [] : [row.item.r]));
   return { rows, n: close.length, took: close.filter(row => row.item.take).length, skipped: close.filter(row => !row.item.take && row.item.sure).length, done: done.length, r: Math.round(done.reduce((sum, r) => sum + r, 0) * 10) / 10, bad: losing(done) };
 }
 
@@ -185,7 +187,7 @@ export function readLesson(text: string): { lesson?: string; rest: string } {
 export interface KnowScore { n: number; hit: number; /** Kolik by trefil ten, kdo by pokaždé řekl to samé. */ base: number; /** Posledních `LAST` a `LAST` před nimi, v podílu. */ last: number | null; before: number | null }
 const LAST = 20;
 export function knowScore(cases: readonly MentorCase[]): KnowScore {
-  const since = cases.find(item => item.guess !== undefined)?.at ?? Infinity;
+  const since = Math.min(...cases.filter(item => item.guess !== undefined).map(item => item.at));
   const judged = cases.filter(item => item.guess !== undefined || (item.take && item.at >= since)).sort((a, b) => a.at - b.at);
   const hits = judged.map(item => item.guess === item.take), share = (list: readonly boolean[]) => (list.length >= LAST / 2 ? list.filter(Boolean).length / list.length : null);
   const took = judged.filter(item => item.take).length;
