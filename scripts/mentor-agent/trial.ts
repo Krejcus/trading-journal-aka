@@ -1,7 +1,7 @@
 // Zkouška skutečného agenta mentora nad vymyšleným dnem, obchody a vzpomínkami. Do appky ani do účtu nesahá.
 // npx esbuild scripts/mentor-agent/trial.ts --bundle --platform=node --format=esm --outfile=trial.mjs, pak: node trial.mjs [model]
 // TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu. TRIAL=plan jen změna plánu. TRIAL=style délka a užitečnost odpovědí.
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -86,7 +86,22 @@ const learn: Learn[] = [
   ['entry', 'Short do FVG.', limit('short', 6, 'čeká limit'), shorts, { cases: habit }],
 ];
 const apart: Learn[] = [undefined, no, yes, undefined, no, yes].map(cases => ['market', rise, [], null, { cases }]);
-const turns: Learn[] = process.env.TRIAL === 'pripady' ? apart : process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
+/**
+ * TRIAL=rychlost: stejné situace postaru (obrázek u každého dotazu, kresby a plán zvlášť) a nově. Bloky jdou stará, nová, nová, stará,
+ * aby výsledek nezkreslila chvilková zátěž. Každý blok i rozbor má vlastní rozhovor. CHART = cesta k vymyšlenému grafu (chart.jpg).
+ */
+const fast: Learn[] = [
+  ['warm', '', []],
+  ['message', 'šel bych long, ale už jsme hodně vysoko', []],
+  ['message', 'struktura je zatím bearish, čekal bych reakci u VWAP, je tam víc levelů', []],
+  ['draft', 'Sedí na tvůj model. Pro: cíl je 2,7 R daleko. Proti: nic.', limit('short', 6, 'návrh limit'), shorts],
+  ['market', event, [], shorts],
+  ['message', 'kam by sis dal stop a proč?', limit('short', 6, 'čeká limit'), shorts],
+];
+const morning: Learn = ['open', '', [], null, { preps: [{ jak: 'Long od VWAP, trend z Asie drží.', filip: 'čekám napřed sebrání Asie low, bez toho long neberu', pouceni: 'long až po sebrání likvidity pod Asií.' }] }];
+const speed = process.env.TRIAL === 'rychlost', BLOCKS = ['stará', 'nová', 'nová', 'stará'], SIZE = fast.length + 2;
+const chart = speed ? `data:image/jpeg;base64,${readFileSync(process.env.CHART ?? 'chart.jpg').toString('base64')}` : undefined;
+const turns: Learn[] = speed ? BLOCKS.flatMap(() => [...fast, fast[0], morning]) : process.env.TRIAL === 'pripady' ? apart : process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
   ['warm', '', []],
   ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
   ['message', 'no jde o to abych pak nemissnul obchod', order],
@@ -98,16 +113,17 @@ const turns: Learn[] = process.env.TRIAL === 'pripady' ? apart : process.env.TRI
 ];
 const dir = mkdtempSync(join(tmpdir(), 'mentor-trial-'));
 const agent = createMentorAgent({ dir, claude: process.env.MENTOR_CLAUDE ?? 'claude', tools: { command: process.execPath, args: [self, '--mentor-tools'] } });
-let known: string | null = null;
+let known: string | null = null, latest = '';
 try {
   console.log('stav', JSON.stringify(await agent.status()));
   agent.keep('trial', { ...agentData('MNQ', zone, cut, bars, entries) });
   agent.remember('trial', { fresh: true, put: memories, gone: [] });
   for (const [turn, [trigger, message, orders, prep, more]] of turns.entries()) {
-    const session = process.env.TRIAL === 'pripady' ? `trial${turn}` : 'trial';
-    if (session !== 'trial') { known = null; agent.keep(session, { ...agentData('MNQ', zone, cut, bars, entries) }); agent.remember(session, { fresh: true, put: memories, gone: [] }); }
+    const session = process.env.TRIAL === 'pripady' ? `trial${turn}` : speed ? `trial${Math.floor(turn / SIZE)}-${turn % SIZE < fast.length ? 0 : 1}` : 'trial', old = speed && BLOCKS[Math.floor(turn / SIZE)] === 'stará';
+    const begins = session !== 'trial' && session !== latest; latest = session;
+    if (begins) { known = null; agent.keep(session, { ...agentData('MNQ', zone, cut, bars, entries) }); agent.remember(session, { fresh: true, put: memories, gone: [] }); }
     const input = { ...base, orders, prep, ...more, ...(process.env.TRIAL === 'style' ? { steps: [1, 2].map(i => ({ id: `astra:${i}`, kind: 'astra' as const, time: cut - 900 * i, at: i, text: LONG })) } : {}) }, next = agentMessage(input, trigger, message, known), start = Date.now();
-    const response = agent.ask({ session, system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: next.text, model: process.argv[2] }, new AbortController().signal);
+    const response = agent.ask({ session, system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: old && trigger === 'open' ? next.text.replace(/ Napřed napiš věty.*$/s, ' Plán pošli přes navrhni_plan a kresby přes nakresli. ') : next.text, image: old && trigger !== 'open' ? chart : trigger === 'warm' ? chart : undefined, model: process.argv[2] }, new AbortController().signal);
     const reply: AgentEvent = { text: '', tools: [] }, used: string[] = [];
     let first: number | null = null, error = '', buffer = '';
     for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
@@ -122,7 +138,7 @@ try {
       }
     }
     known = next.known;
-    console.log(`\n== ${trigger}: ${message || '(podklady dopředu)'}\nprvní slovo ${first === null ? '-' : (first / 1000).toFixed(1)} s, celé ${((Date.now() - start) / 1000).toFixed(1)} s, nástroje: ${used.join(', ') || '-'}${error ? `, CHYBA ${error}` : ''}`);
+    console.log(`\n== ${speed ? `${old ? 'STARÁ' : 'NOVÁ'} ` : ''}${trigger}: ${message || '(podklady dopředu)'}\nprvní slovo ${first === null ? '-' : (first / 1000).toFixed(1)} s, celé ${((Date.now() - start) / 1000).toFixed(1)} s, nástroje: ${used.join(', ') || '-'}${error ? `, CHYBA ${error}` : ''}`);
     const read = readAgentReply(reply, input);
     console.log(reply.text.trim()); console.log('znaků', agentSay(reply.text).length);
     console.log('appka přečte:', JSON.stringify({ verdikt: read.verdict, tip: read.guess, pouceni: read.lesson, kresby: read.story?.marks.map(m => `${m.kind} ${m.label ?? ''}`), plan: read.plan?.bias, rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));

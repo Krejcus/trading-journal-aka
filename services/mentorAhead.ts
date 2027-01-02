@@ -1,5 +1,5 @@
 import type { Probe } from './mentorCheck';
-import type { MentorSide } from './mentorFacts';
+import type { MentorFacts, MentorSide } from './mentorFacts';
 import type { MentorStep } from './mentorJournal';
 import type { MentorClock } from './mentorTalk';
 
@@ -17,6 +17,15 @@ export const sameIdea = (a: Idea, b: Idea): boolean => {
 };
 export const stillHolds = (made: { idea: Idea; time: number }, idea: Idea, now: number): boolean =>
   sameIdea(made.idea, idea) && now >= made.time && now - made.time <= (made.idea.limit ? LIMIT_SECONDS : 0);
+
+/** Ranní rozbor se chystá chvíli před oknem, ať ho má mentor hned na začátku. */
+export const OPEN_AHEAD_SECONDS = 5 * 60;
+type Picture = Pick<MentorFacts, 'time' | 'price' | 'pace' | 'trend' | 'setups'>;
+/** Platí, jen když se mezitím nic podstatného nestalo: žádný nový zlom ani sebraný level a cena zůstala poblízku. */
+export function openHolds(made: Picture, now: Picture): boolean {
+  const key = (facts: Picture) => JSON.stringify([facts.trend?.side, facts.trend?.breaks.at(-1)?.time, facts.setups.map(setup => [setup.level.name, setup.sweep.time])]);
+  return now.time >= made.time && now.time - made.time <= OPEN_AHEAD_SECONDS + 60 && Math.abs(now.price - made.price) <= 3 * made.pace && key(made) === key(now);
+}
 
 /** O stejném nápadu se dopředu přemýšlí nejvýš jednou za pět minut trhu. U tržního vstupu se cena hýbe sama, rozhoduje SL a TP. */
 const RETRY_SECONDS = 300;

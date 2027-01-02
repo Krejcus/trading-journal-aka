@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { entryHints, lastStance, saidSince, sameTry, stillHolds, type Idea } from '../services/mentorAhead';
+import { entryHints, lastStance, openHolds, saidSince, sameTry, stillHolds, type Idea } from '../services/mentorAhead';
+import { wantsPicture } from '../services/mentorAgentChat';
+import { windowSoon } from '../services/mentorFacts';
 import type { MentorStep } from '../services/mentorJournal';
 
 const idea: Idea = { side: 'long', entry: 100, stop: 90, target: 130, limit: true };
@@ -24,6 +26,34 @@ describe('názor předem', () => {
     expect(sameTry(made, { ...made.idea, stop: 85 }, 660)).toBe(false);
     expect(sameTry(made, made.idea, 900)).toBe(false);
     expect(sameTry({ idea, time: 600 }, { ...idea, entry: 104 }, 660)).toBe(false);
+  });
+});
+
+describe('ranní rozbor předem', () => {
+  const facts = { time: 1000, price: 100, pace: 4, trend: { side: 'long', breaks: [{ type: 'BOS', time: 900, level: 98, from: 800 }] }, setups: [] } as unknown as Parameters<typeof openHolds>[0];
+  it('platí, dokud se nezlomí struktura, nesebere level a cena neodejde', () => {
+    expect(openHolds(facts, { ...facts, time: 1240, price: 108 })).toBe(true);
+    expect(openHolds(facts, { ...facts, time: 1240, price: 113 })).toBe(false);
+    expect(openHolds(facts, { ...facts, time: 940 })).toBe(false); // přetočeno zpět
+    expect(openHolds(facts, { ...facts, time: 1000 + 7 * 60 })).toBe(false);
+    expect(openHolds(facts, { ...facts, time: 1240, trend: { ...facts.trend!, breaks: [...facts.trend!.breaks, { ...facts.trend!.breaks[0], time: 1200 }] } })).toBe(false);
+    expect(openHolds(facts, { ...facts, time: 1240, setups: [{ level: { name: 'Asie low' }, sweep: { time: 1200 } }] as never })).toBe(false);
+  });
+  it('pozná okno, které teprve začne', () => {
+    const london = Date.UTC(2025, 10, 12, 8, 0) / 1000;
+    expect(windowSoon(london - 240, 300)).toEqual({ window: 'london', start: london });
+    expect(windowSoon(london - 600, 300)).toBeNull(); expect(windowSoon(london - 60, 300)).toBeNull(); expect(windowSoon(london + 60, 300)).toBeNull();
+    expect(windowSoon(Date.UTC(2025, 10, 12, 14, 27) / 1000, 300)?.window).toBe('ny');
+  });
+});
+
+describe('obrázek grafu', () => {
+  it('jde jen tam, kde na něm záleží', () => {
+    for (const text of ['co vidíš v grafu?', 'podívej na tenhle zlom', 'nakreslil jsem šipku']) expect(wantsPicture('message', text, false)).toBe(true);
+    for (const text of ['šel bych long, ale už jsme vysoko', 'asie low trefeno', 'kdy dávám BE?']) expect(wantsPicture('message', text, false)).toBe(false);
+    expect(wantsPicture('message', 'asie low trefeno', true)).toBe(true);
+    expect(wantsPicture('market', '', true)).toBe(false); expect(wantsPicture('draft', '', true)).toBe(false); expect(wantsPicture('plan', '', false)).toBe(true);
+    expect(wantsPicture('plan', 'čekám short', false)).toBe(false);
   });
 });
 

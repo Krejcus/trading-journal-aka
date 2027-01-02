@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { trendReady, mentorDone, readMentorContext, readMentorFacts, type MentorFacts, type MentorBar, type MentorLevel, type MentorWatch } from '../services/mentorFacts';
+import { trendReady, mentorDone, readMentorContext, readMentorFacts, windowSoon, type MentorFacts, type MentorBar, type MentorLevel, type MentorWatch } from '../services/mentorFacts';
 import { gapOrder, orderWaits, type OrderOffer } from '../services/mentorOrder';
 import { checkEntryIdea, checkTitle, type Probe } from '../services/mentorCheck';
 import { mentorTour, tourEnd, wantsTour, withLateGap, type MentorTour } from '../services/mentorTour';
@@ -14,7 +14,7 @@ import {
 } from '../services/mentorTraining';
 import { alikeCases, caseData, casesOf, knowScore, prepLessons, readStand, settled, stopsAllowed, visibleCases, type CaseRecord, type Likeness } from '../services/mentorCases';
 import { placeStory, recapPlaces, type RecapPlace } from '../services/mentorRecap';
-import { AHEAD_MS, entryHints, lastStance, saidSince, sameTry, stillHolds, type Idea } from '../services/mentorAhead';
+import { AHEAD_MS, entryHints, lastStance, OPEN_AHEAD_SECONDS, openHolds, saidSince, sameTry, stillHolds, type Idea } from '../services/mentorAhead';
 import { FULL_STOP, brakeText, hardNo, readDay, holdOffer } from '../services/mentorDay';
 import { HTF_DAYS, htfData, htfEdge, readHtf, type MentorHtf } from '../services/mentorHtf';
 import { aftermath, hindsightData, hindsightsOf, markedPlace, marketThen, pickPlace, placeRows, placeText, type MarkedPlace } from '../services/mentorHindsight';
@@ -27,7 +27,7 @@ import { MAX_MESSAGE, chatContext, chatExample, lastSim, chatQuestion, partialSa
 import { askAgent, askChatGPT, cloudError, mentorStatus, sendAgentData } from '../services/replayCloud';
 import { localStamp, memoryParcels } from '../services/mentorAgentMemory';
 import { pickMemories, readMemories, visibleMemories } from '../services/mentorMemory';
-import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply, type AgentTrigger } from '../services/mentorAgentChat';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, chatTrigger, isSilent, readAgentReply, wantsPicture, type AgentTrigger } from '../services/mentorAgentChat';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
 import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '../services/replaySight';
@@ -287,7 +287,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   /** Agent zrovna něco počítá nad daty. */
   const [counting, setCounting] = useState(false);
   /** `on` = na Macu běží agent s Claudem, `null` = ještě nevíme. `epoch` se změní po přetočení zpět i po novém otevření replaye. */
-  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null; sent: Map<string, string> }>({ on: null, epoch: '', until: 0, known: null, sent: new Map() });
+  const agent = useRef<{ on: boolean | null; epoch: string; until: number; known: string | null; sent: Map<string, string>; /** Kresby na posledním snímku, který agent viděl. */ drawn?: string }>({ on: null, epoch: '', until: 0, known: null, sent: new Map() });
   const [linking, setLinking] = useState(false);
   /** Adresa okna Astry, když ho prohlížeč nenechal otevřít sám. */
   const [linkUrl, setLinkUrl] = useState<string | null>(null);
@@ -298,6 +298,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   const prepNow = useRef<MentorPrep | null>(null);
   /** Začátek okna, na které se teď připravujeme. Prázdné = příprava je hotová nebo okno neběží. */
   const planning = useRef<number | null>(null);
+  /** Ranní rozbor chystaný před oknem. `tell` ho ukáže, `done` skončí s dotazem. */
+  const early = useRef<{ start: number; facts: MentorFacts; tries: number; done?: Promise<void>; tell?: (at: number) => void } | null>(null);
   useEffect(() => {
     const check = () => {
       setLinked(hasMac(owner)); agent.current.on = null;
@@ -387,17 +389,17 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
     const now = last.current, at = head.current.cursor;
     if (!hasMac(owner) || !now || at === null) return;
     if (call.current) {
-      if (trigger === 'warm' || (trigger === 'draft' && call.current.trigger !== 'draft')) return;
+      if (trigger === 'warm' || trigger === 'early' || (trigger === 'draft' && call.current.trigger !== 'draft')) return;
       const mine = trigger === 'message' || trigger === 'hindsight' || (trigger === 'plan' && !!message);
       if (!mine && ((trigger === 'market' && call.current.trigger !== 'draft') || ['message', 'hindsight', 'view', 'plan', 'review', 'loss', 'open', 'lesson'].includes(call.current.trigger))) return;
       call.current.stop.abort();
     }
     if (trigger === 'market' && Date.now() - quiet.current < (about && spots.current.has(about) ? QUIET_IDEA_MS : QUIET_MS)) return;
-    const silent = trigger === 'warm' || trigger === 'draft';
+    const silent = isSilent(trigger);
     if (!silent) quiet.current = Date.now();
     // Chystaný vstup může Filip zadat, než odpověď doběhne. Pak se z ní stane odpověď na vstup, proto se spoušť čte až z `mine`.
     const mine: NonNullable<typeof call.current> = { stop: new AbortController(), trigger, note: noteId, at, since: Date.now() };
-    const quietly = () => mine.trigger === 'warm' || mine.trigger === 'draft';
+    const quietly = () => isSilent(mine.trigger);
     let first = 0;
     if (!silent) toured.current = trigger === 'view' && !!touring.current;
     call.current = mine;
@@ -409,8 +411,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const matches = !!pane && !pane.animating && paneMatchesTape(pane, source as Parameters<typeof paneMatchesTape>[1], at, current.executionSymbol);
       const sideOf = (side: string): 'long' | 'short' => (side === 'buy' || side === 'long' ? 'long' : 'short');
       // Svůj rozbor říká první. Jeho plán ani kresby přitom vidět nesmí, jinak by jen opakoval, co v nich je.
-      const blind = trigger === 'open' || (trigger === 'warm' && planning.current !== null && !myPrep());
-      const plans = blind ? [] : readPlans(at), start = trigger === 'plan' || trigger === 'open' ? planning.current ?? undefined : undefined;
+      const blind = trigger === 'open' || trigger === 'early' || (trigger === 'warm' && planning.current !== null && !myPrep());
+      const plans = blind ? [] : readPlans(at), begun = trigger === 'plan' || trigger === 'open' ? planning.current ?? undefined : undefined;
       const stamp = localStamp(current.config.timezone || 'Europe/Prague'), htfOf = (cut: number) => { const read = htfAt(cut); return read ? htfData(read, stamp) : undefined; };
       const place = trigger === 'hindsight' ? judged.current : null, then = place && readMentorFacts(source, place.place.from - 60, watch.current);
       if (trigger === 'hindsight' && (!place || !then)) { setChatError('Na tomhle místě nemám načtené svíčky, tvůj názor jsem ale uložil.'); return; }
@@ -418,10 +420,10 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       const shape = trigger === 'market' ? spots.current.get(about ?? '')?.shape : trigger === 'draft' && ahead.current ? shapeOf(ahead.current.idea, now)
         : entered && entered.kind === 'entry' ? entered.measure : trigger === 'message' ? [...spots.current.values()].findLast(row => row.time <= at && at - row.time <= FRESH_SECONDS)?.shape : undefined;
       const input = {
-        cases: shape && caseData(alikeTo(shape, now.time, noteId), localStamp(current.config.timezone || 'Europe/Prague')), preps: trigger === 'open' ? prepLessons(sourcesNow.current(), now.time) : undefined,
+        cases: shape && caseData(alikeTo(shape, now.time, noteId), localStamp(current.config.timezone || 'Europe/Prague')), preps: trigger === 'open' || trigger === 'early' ? prepLessons(sourcesNow.current(), now.time) : undefined,
         strategy: live.current.strategy, htf: htfOf(now.time), hindsights: hindsightData(past.hindsights.filter(item => item.id !== place?.id), at, stamp),
         spot: place && then ? { misto: { ...place.place, from: time(place.place.from), vzal_by: place.take, proc: place.text }, facts: then, htf: htfOf(then.time), potom: aftermath(place.place, source, at) ?? undefined } : undefined,
-        trigger: trigger === 'warm' ? 'message' as const : trigger === 'draft' ? 'entry' as const : trigger, plans, before: past.preps, entries: summable(past.entries, now.time), day: readDay(state, at), refused: past.refused, review: reviewed === undefined ? undefined : windowReview(reviewed),
+        trigger: chatTrigger(trigger), plans, before: past.preps, entries: summable(past.entries, now.time), day: readDay(state, at), refused: past.refused, review: reviewed === undefined ? undefined : windowReview(reviewed),
         symbol: current.executionSymbol, bars: source, facts: now, clock: time, rules: past.rules, verdicts: past.verdicts, steps: visibleSteps(saved, at), hunts: hunting.current.filter(hunt => hunt.since <= now.time && hunt.until > now.time),
         orders: [
           ...state.orders.filter(o => !o.reduceOnly && o.status === 'pending').map(o => ({ side: sideOf(o.side), entry: o.limitPrice ?? o.stopPrice ?? now.price, stop: o.stopLoss, target: o.takeProfit, state: `čeká ${o.type}` })),
@@ -431,7 +433,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         prep: !blind && prepNow.current && !prepNow.current.skipped ? { bias: prepNow.current.bias, watch: prepNow.current.watch.map(({ name, price, why, tags }) => ({ name, price, why, tags })) } : null,
         drawings: !blind && pane && pane.market === current.executionSymbol ? visibleDrawings(pane, at) : undefined, frame: pane?.frame,
       };
-      const image = matches && !blind ? jpeg(pane.screenshot(), 500_000) : undefined;
+      const picture = () => (matches && !blind ? jpeg(pane.screenshot(), 500_000) : undefined);
       const memory = agent.current;
       memory.on ??= !!(await mentorStatus(owner, mine.stop.signal)).agent;
       let answer: ChatReply;
@@ -440,6 +442,8 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         if (!memory.epoch || at < memory.until) { memory.epoch = crypto.randomUUID(); memory.known = null; memory.sent = new Map(); }
         memory.until = at;
         const next = agentMessage(input, trigger, message, memory.known);
+        const drawn = JSON.stringify(input.drawings ?? []), image = wantsPicture(trigger, message, drawn !== (memory.drawn ?? '[]')) ? picture() : undefined;
+        if (image) memory.drawn = drawn;
         const session = `${current.id}:${memory.epoch}`, zone = current.config.timezone || 'Europe/Prague';
         const held = await sendAgentData(owner, session, agentData(current.executionSymbol, zone, now.time, source, past.entries), mine.stop.signal);
         // Aktuální backtest je první, u stejné vzpomínky platí jeho podoba. Na Mac jdou jen vzpomínky, které v téhle chvíli replaye nic neprozradí. Když Astra běžela znovu, pošlou se celé.
@@ -461,7 +465,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
         answer = readAgentReply(reply, input);
       } else {
         if (silent) return;
-        answer = readChatReply(await askChatGPT(owner, chatQuestion(trigger, message), { context: chatContext(input), image }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); }), input);
+        answer = readChatReply(await askChatGPT(owner, chatQuestion(trigger as ChatTrigger, message), { context: chatContext(input), image: picture() }, mine.stop.signal, text => { if (call.current === mine) setPartial(partialSay(text)); }), input);
       }
       // Názor přijde až po prohlídce, na kterou navazuje.
       if (trigger === 'view') await tourOver.current?.wait;
@@ -479,6 +483,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       }
       if (!answer.say) { if (trigger !== 'market' && !quietly()) setChatError('Odpověď nešla přečíst. Zkus to napsat znovu.'); return; }
       const tell = (trigger: ChatTrigger, noteId: string | undefined, at: number, took: { first: number; all: number }) => {
+      const start = trigger === 'plan' ? begun : trigger === 'open' ? planning.current ?? begun : undefined;
       // Na událost trhu mluví, jen když by vstup sám vzal, nebo když chce něco udělat s otevřenou pozicí.
       const event = trigger === 'market' ? saved.find(step => step.id === about) : undefined, idea = event?.kind === 'market' && event.quiet ? event : undefined;
       const opened = state.positions[0], manage = opened && trigger === 'market' ? readManage(answer.say) : undefined;
@@ -505,6 +510,10 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
       if (story && !(trigger === 'view' && toured.current) && head.current.cursor !== null && head.current.cursor >= at && head.current.cursor - at <= MARKS_SECONDS) show(story, at, noteId);
       };
       const ended = Date.now();
+      if (mine.trigger === 'early') {
+        if (early.current) early.current.tell = shown => tell('open', undefined, shown, { first: 0, all: 0 });
+        return;
+      }
       if (mine.trigger === 'draft') {
         if (ahead.current) ahead.current.tell = (note, entered) => tell('entry', note, entered, { first: 0, all: 0 });
         return;
@@ -523,11 +532,44 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
   }, [ask, lessonFrom, linked, thinking]);
   useEffect(() => {
     if (!opening || opening.sent || thinking) return;
-    // Po zastavení se dokreslí poslední svíčka.
-    const timer = setTimeout(() => { setOpening({ ...opening, sent: true }); void ask('open', '').finally(() => setOpening(null)); }, 700);
-    return () => clearTimeout(timer);
+    setOpening({ ...opening, sent: true });
+    const made = early.current, now = last.current, at = head.current.cursor;
+    early.current = null;
+    if (made && now && at !== null && made.start === opening.start && openHolds(made.facts, now)) {
+      if (made.tell) { quiet.current = Date.now(); made.tell(at); setOpening(null); return; }
+      const running = call.current;
+      if (running?.trigger === 'early' && made.done) {
+        quiet.current = Date.now();
+        Object.assign(running, { trigger: 'open', at, since: Date.now() });
+        setThinking('open'); setChatError(null);
+        void made.done.finally(() => setOpening(null));
+        return;
+      }
+    }
+    // Rozbor vzniká bez obrázku grafu, proto nečeká, až se dokreslí poslední svíčka.
+    if (call.current?.trigger === 'early') { call.current.stop.abort(); call.current = null; }
+    void ask('open', '').finally(() => setOpening(null));
   }, [ask, opening, thinking]);
-  useEffect(() => () => { setOpening(null); setLessonFrom(null); spots.current.clear(); }, [enabled, owner, run.id]);
+  // Chystá rozbor pár minut před oknem. Když se do té doby něco změní, zkusí to ještě jednou, víc limit Clauda nestojí.
+  useEffect(() => {
+    if (!enabled || !ready || !linked || !facts || agent.current.on === false || !live.current.history.rules.length) return;
+    const soon = windowSoon(facts.time, OPEN_AHEAD_SECONDS), made = early.current;
+    if (!soon || myPrep(soon.start)) return;
+    const same = made?.start === soon.start ? made : null;
+    if (same && (same.tries >= 2 || openHolds(same.facts, facts))) return;
+    const begin = () => {
+      if (call.current && call.current.trigger !== 'early') return false;
+      call.current?.stop.abort(); call.current = null;
+      const next: NonNullable<typeof early.current> = { start: soon.start, facts, tries: (same?.tries ?? 0) + 1 };
+      early.current = next; next.done = ask('early', '');
+      return true;
+    };
+    // Při přehrávání chodí svíčky rychle, proto začne hned.
+    if (begin()) return;
+    let timer = setTimeout(function next() { if (!begin()) timer = setTimeout(next, 500); }, 500);
+    return () => clearTimeout(timer);
+  }, [ask, enabled, facts, linked, myPrep, ready]);
+  useEffect(() => () => { early.current = null; setOpening(null); setLessonFrom(null); spots.current.clear(); }, [enabled, owner, run.id]);
   /** Názor na právě zadaný vstup. Když o něm mentor přemýšlel už při kreslení, použije to. */
   const judgeEntry = useCallback((idea: Idea, message: string, noteId: string) => {
     const made = ahead.current, at = head.current.cursor;

@@ -51,7 +51,19 @@ export const AGENT_SYSTEM = [
 
 /** `warm` = podklady dopředu, ať na první Filipovu zprávu nečeká. Odpověď se zahodí. */
 /** `draft` = vstup, který si Filip teprve chystá. Odpověď se ukáže, až když ho opravdu zadá. */
-export type AgentTrigger = ChatTrigger | 'warm' | 'draft';
+/** `early` = ranní rozbor chystaný před oknem. Ukáže se na jeho začátku, pokud pořád sedí. */
+export type AgentTrigger = ChatTrigger | 'warm' | 'draft' | 'early';
+/** Dotazy, které mentor posílá potichu a dopředu. */
+export const isSilent = (trigger: AgentTrigger): boolean => trigger === 'warm' || trigger === 'draft' || trigger === 'early';
+export const chatTrigger = (trigger: AgentTrigger): ChatTrigger => (trigger === 'warm' ? 'message' : trigger === 'draft' ? 'entry' : trigger === 'early' ? 'open' : trigger);
+const POINTS = /(?<!\p{L})(?:graf|obráz|obraz|snímk|kresl|nakres|zakres|šipk|čár|čar|obdéln|obdeln|vidíš|vidis|podívej|podivej|koukni|mrkni|koukej|tady|tenhle|tahle|tohle|tuhle|tamto|vlevo|vpravo)/iu;
+/**
+ * Snímek grafu zdržuje, a čísla ze svíček i kresby chodí tak jako tak. Posílá se, když na něj Filip ukazuje,
+ * když od posledně něco nakreslil, a u dotazů, které jsou o obrázku.
+ */
+export const wantsPicture = (trigger: AgentTrigger, message: string, drew: boolean): boolean =>
+  trigger === 'message' || (trigger === 'plan' && !!message.trim()) ? drew || POINTS.test(message) : ['warm', 'plan', 'view', 'review', 'hindsight'].includes(trigger);
+const OPEN = `${OPEN_TASK} Napřed napiš věty, potom v jednom kroku zavolej navrhni_plan i nakresli zároveň a skonči pomlčkou. `;
 export const AGENT_TASK: Record<AgentTrigger, string> = {
   warm: 'Filip si replay teprve otevřel a nic nenapsal. Projdi si podklady, ať můžeš hned odpovídat. Nic nepočítej, nekresli a odpověz jen pomlčkou „-“.',
   message: 'Odpověz jednou větou do 110 znaků, pokud si Filip neřekne o rozbor nebo výpočet. Filip píše: ',
@@ -63,7 +75,8 @@ export const AGENT_TASK: Record<AgentTrigger, string> = {
   plan: `${PLAN_TASK.split(' Do odpovědi přidej klíč plan:')[0]} Plán k hlídání nabídni přes navrhni_plan: ber jen to, co Filip nakreslil nebo řekl, dvě varianty jsou neutral a dvě položky, a co v plánu měníš, v textu nevypisuj, appka ho ukáže. Pošli ho pokaždé celý, jak platí teď. Filip píše: `,
   review: `${REVIEW_TASK} `,
   hindsight: `${HINDSIGHT_TASK} Místo: `,
-  open: `${OPEN_TASK} Plán pošli přes navrhni_plan a kresby přes nakresli. `,
+  open: OPEN,
+  early: `${OPEN}Okno začne za pár minut. Mluv, jako by právě začalo, a cenu, která je teď, neuváděj. `,
   lesson: `${LESSON_TASK} Nic nekresli a nepočítej. Situace: `,
 };
 /** Poslední svíčky, na které se dá odpovědět hned. Zbytek si agent vezme nástrojem. */
@@ -88,7 +101,7 @@ export const agentIntro = (input: ChatInput, memories = ''): string => {
 };
 /** Jedna zpráva pro agenta. `known` = pravidla, která už v tomhle rozhovoru dostal, `null` = dostane je v `agentIntro`. */
 export function agentMessage(input: ChatInput, trigger: AgentTrigger, message: string, known: string | null): { text: string; known: string } {
-  const { verdikt: _verdict, mereni: _check, prikaz: _order, hlidani: _hunt, simulace: _sim, task: _task, udalost: _event, listek: _day, talk: _talk, m5: _m5, m15: _m15, mine: _mine, vysvetlivky: _notes, zpetne, strategie, rules, cursor: _cursor, ...state } = chatData({ ...input, trigger: trigger === 'warm' ? 'message' : trigger === 'draft' ? 'entry' : trigger }, RECENT, 80);
+  const { verdikt: _verdict, mereni: _check, prikaz: _order, hlidani: _hunt, simulace: _sim, task: _task, udalost: _event, listek: _day, talk: _talk, m5: _m5, m15: _m15, mine: _mine, vysvetlivky: _notes, zpetne, strategie, rules, cursor: _cursor, ...state } = chatData({ ...input, trigger: chatTrigger(trigger) }, RECENT, 80);
   const now = JSON.stringify([strategie, rules]), fresh = known !== null && now !== known;
   return { text: `Stav: ${JSON.stringify({ ...state, strategie: fresh ? strategie ?? 'původní' : undefined, rules: fresh ? rules : undefined, zpetne: trigger === 'hindsight' ? zpetne : undefined })}\n\n${AGENT_TASK[trigger]}${message.trim()}`, known: now };
 }
