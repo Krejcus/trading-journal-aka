@@ -4,6 +4,8 @@ export const query = new URLSearchParams(location.search || import.meta.env.VITE
 if (location.hash === '#light') query.set('theme', 'light');
 export const macEvent = 'alphatrade:astra-desktop-change', personalOrigin = '', chartOrigin = '';
 export const disconnectMac = () => {};
+export const forgetMac = () => {};
+export const resumeMac = async () => on();
 export const openMac = async () => ({ owner: '' });
 const on = () => query.has('ai');
 export const hasMac = on;

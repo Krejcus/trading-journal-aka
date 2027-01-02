@@ -68,16 +68,39 @@ export function acceptsMacRequest(value: unknown) {
   );
 }
 
+/** Trvalé spojení: web volá Astru přímo, s klíčem z jednorázového povolení v jejím okně. */
+export const webPath = '/web/replay-mentor';
+export const runHeader = 'X-Astra-Run';
+export const isMacKey = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const keyName = (owner: string) => 'alphatrade:astra-klic:' + owner;
+function macKey(owner: string) {
+  try {
+    const key = localStorage.getItem(keyName(owner));
+    return isMacKey(key) ? key : null;
+  } catch {
+    return null;
+  }
+}
+function keepKey(owner: string, key: string | null) {
+  try {
+    if (key) localStorage.setItem(keyName(owner), key);
+    else localStorage.removeItem(keyName(owner));
+  } catch {
+    /* Bez úložiště zůstane spojení přes okno. */
+  }
+}
+
 type Link = {
   owner: string;
-  peer: Window;
-  port: MessagePort;
+  /** Okno Astry a jeho kanál. Trvalé spojení je nemá. */
+  peer?: Window;
+  port?: MessagePort;
   close: () => void;
   send: (data: object, signal: AbortSignal) => Promise<Response>;
 };
 let linked: Link | undefined;
 const changed = () => window.dispatchEvent(new Event(macEvent));
-export const hasMac = (owner: string | null) => !!owner && owner === linked?.owner && !linked.peer.closed;
+export const hasMac = (owner: string | null) => !!owner && owner === linked?.owner && !linked.peer?.closed;
 export function disconnectMac(owner?: string | null) {
   if (linked && (!owner || linked.owner === owner)) linked.close();
 }
@@ -85,6 +108,86 @@ export function localModelRequest(owner: string, data: object, signal: AbortSign
   if (!hasMac(owner) || !linked || !acceptsMacRequest(data))
     return Promise.resolve(Response.json({ error: 'not_paired' }, { status: 409 }));
   return linked.send(data, signal);
+}
+
+function directFetch(key: string, data: object, signal: AbortSignal) {
+  return fetch(personalOrigin + webPath, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
+    body: JSON.stringify(data),
+    signal,
+    cache: 'no-store',
+    credentials: 'omit',
+    redirect: 'error',
+  });
+}
+/** Ověří klíč a vrátí spojení bez okna. `null` = Astra neběží, prohlížeč ji nepustil, nebo klíč neplatí. */
+async function openDirect(owner: string, key: string, signal: AbortSignal): Promise<Link | null> {
+  let run: string | null;
+  try {
+    const response = await directFetch(key, { mode: 'status' }, signal);
+    // Jen Astra sama smí říct, že klíč neplatí. Výpadek ho nesmaže.
+    if (response.status === 403 && (await response.json().catch(() => null))?.error === 'bad_key' && macKey(owner) === key)
+      keepKey(owner, null);
+    run = response.headers.get(runHeader);
+    if (!response.ok || !run) return null;
+    await response.body?.cancel();
+  } catch {
+    return null;
+  }
+  const link: Link = {
+    owner,
+    close() {
+      if (linked !== link) return;
+      linked = undefined;
+      changed();
+    },
+    async send(data, cancel) {
+      const gone = () => {
+        link.close();
+        return Response.json({ error: 'not_paired' }, { status: 409 });
+      };
+      // Stejný strop jako přes okno. Platí pro celou odpověď, ne jen pro její začátek.
+      const limit = AbortSignal.any([cancel, AbortSignal.timeout(100000)]);
+      try {
+        const response = await directFetch(key, data, limit);
+        // Nově spuštěná Astra rozhovor nezná. Nové spojení ho založí znovu.
+        return response.status === 403 || response.headers.get(runHeader) !== run ? gone() : response;
+      } catch (error) {
+        if (limit.aborted) throw error;
+        return gone();
+      }
+    },
+  };
+  return link;
+}
+let resuming: { owner: string; done: Promise<boolean> } | undefined;
+/** Naváže trvalé spojení, pokud ho tenhle prohlížeč už jednou dostal povolené. Jinak neudělá nic. */
+export function resumeMac(owner: string | null): Promise<boolean> {
+  if (!owner || !canLink()) return Promise.resolve(false);
+  if (hasMac(owner)) return Promise.resolve(true);
+  if (resuming?.owner === owner) return resuming.done;
+  const key = macKey(owner);
+  if (!key) return Promise.resolve(false);
+  const done = openDirect(owner, key, AbortSignal.timeout(60000)).then((link) => {
+    if (resuming?.done === done) resuming = undefined;
+    // Mezitím mohl klíč zmizet odpojením, nebo se karta připojila oknem.
+    if (link && macKey(owner) === key && !hasMac(owner)) {
+      linked?.close();
+      linked = link;
+      changed();
+    }
+    return hasMac(owner);
+  });
+  resuming = { owner, done };
+  return done;
+}
+/** Odpojení, o které si člověk řekl: klíč zmizí tady i na Macu, takže se spojení samo neobnoví. */
+export function forgetMac(owner: string) {
+  const key = macKey(owner);
+  keepKey(owner, null);
+  disconnectMac(owner);
+  if (key && canLink()) void directFetch(key, { mode: 'forget' }, AbortSignal.timeout(10000)).catch(() => {});
 }
 
 export type WebIdentity = { owner: string; label: string };
@@ -103,7 +206,7 @@ export function openMac(
   let peer = window.open(url, '_blank', 'popup,width=530,height=650');
   if (!peer && !blocked) return Promise.reject(Error('Povol otevření okna Astry a zkus to znovu.'));
   const unavailable =
-    'Na Macu spusť Spustit-Replay-Mentora.command pro v28 a zkus to znovu ve stejném prohlížeči.';
+    'Astra na Macu neodpovídá. Spusť Astra.command ve složce AlphaTrade-Astra a zkus to znovu.';
   return new Promise((resolve, reject) => {
     let offered = false,
       done = false,
@@ -225,6 +328,17 @@ export function openMac(
           } else {
             linked?.close();
             linked = { owner: profile.owner, peer: local, port, close: quit, send };
+            // Novější Astra pošle i klíč. Když s ním jde spojení navázat přímo, okno už není potřeba.
+            if (isMacKey(data.key)) {
+              const windowed = linked;
+              keepKey(profile.owner, data.key);
+              const direct = await openDirect(profile.owner, data.key, AbortSignal.timeout(60000));
+              if (direct && macKey(profile.owner) === data.key && (!linked || linked === windowed)) {
+                linked = direct;
+                port.postMessage({ type: 'permanent' });
+                finish('');
+              } else if (done) return reject(Error('Připojení k Macu skončilo.'));
+            }
             changed();
             resolve({ owner: profile.owner });
           }

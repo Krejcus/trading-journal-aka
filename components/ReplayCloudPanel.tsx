@@ -1,4 +1,4 @@
-import { disconnectMac, hasMac, macEvent } from '../services/replayMac';
+import { forgetMac, hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
 import { exampleReflection, parseReflection, reflectionPrompt } from '../services/replayReflection';
 import React, { useEffect, useState } from 'react';
@@ -210,7 +210,7 @@ export function ReplayCloudPanel({
   async function connect(mode: 'login' | 'logout') {
     if (desktop) {
       if (mode === 'logout' || hasMac(owner)) {
-        disconnectMac(owner);
+        forgetMac(owner);
         onPlanAccess('off');
         if (chat) setChat(false, true);
         return;

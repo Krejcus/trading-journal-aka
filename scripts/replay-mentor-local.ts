@@ -7,14 +7,15 @@ import { randomBytes } from 'node:crypto';
 import { createReplayPlan } from '../server/replayPlan.js';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type IncomingMessage } from 'node:http';
 import { readFile, realpath } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { createMentorProvider, writeMentorResponse } from '../server/replayMentorProvider.js';
 import { createMentorAgent } from '../server/mentorAgent.js';
 import { serveTools, type AgentData } from '../server/mentorAgentTools.js';
 import { readParcel } from '../services/mentorAgentMemory.js';
-import { acceptsAgentRequest } from '../services/replayMac.js';
+import { acceptsAgentRequest, webPath } from '../services/replayMac.js';
+import { admitWeb, createMacKeys } from '../server/replayMacWeb.js';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 
@@ -47,6 +48,10 @@ const agent = process.argv.includes('--claude')
     })
   : undefined;
 if (agent) for (const end of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.once(end, () => { agent.stop(); process.exit(0); });
+// Trvalé připojení webu platí jen pro agenta s Claudem. ChatGPT je přihlášený v okně Astry, a tak ho potřebuje.
+const keys = createMacKeys(join(homedir(), 'AlphaTrade-Astra', 'karty.json'));
+const run = randomBytes(8).toString('hex');
+let webRequests = 0;
 const providers = new WeakMap<object, ReturnType<typeof createMentorProvider>>();
 const apiKey = plan
   ? undefined
@@ -65,6 +70,31 @@ function readData(text: string): AgentData | null {
   } catch {
     return null;
   }
+}
+const claudeStatus = { configured: true, plan: true, agent: true, aside: true, model: 'Claude' };
+/** Tělo dotazu, nebo stavový kód, proč nejde přečíst. */
+async function readBody(req: IncomingMessage): Promise<any> {
+  let size = 0;
+  const chunks = [];
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 750000) return 413;
+    chunks.push(chunk);
+  }
+  try {
+    const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return typeof body === 'number' ? 400 : body;
+  } catch {
+    return 400;
+  }
+}
+/** Dotaz ověřený `acceptsAgentRequest`. `null` = data nemají správný tvar. */
+function askClaude(claude: NonNullable<typeof agent>, body: any, signal: AbortSignal) {
+  if (body.mode === 'agent') return claude.ask(body, signal);
+  if (body.mode === 'aside') return claude.aside(body, signal);
+  const data = body.mode === 'data' ? readData(body.data) : null, parcel = body.mode === 'memory' ? readParcel(body.data) : null;
+  if (!data && !parcel) return null;
+  return Response.json({ configured: true, held: data ? claude.keep(body.session, data) : claude.remember(body.session, parcel!) });
 }
 const types: Record<string, string> = {
   gz: 'application/gzip',
@@ -117,7 +147,28 @@ const server = createServer(async (req, res) => {
           '</p></body></html>',
       );
     }
-    if (path === '/api/ai/replay-mentor') {
+    if (agent && path === webPath) {
+      const key = admitWeb(req, res, keys, run);
+      if (!key) return;
+      if (webRequests >= 12) return fail(429);
+      webRequests++;
+      res.once('close', () => webRequests--);
+      const controller = new AbortController();
+      res.once('close', () => controller.abort());
+      const body = await readBody(req);
+      if (typeof body === 'number') return fail(body);
+      if (body?.mode === 'forget') {
+        keys.forget(key);
+        return await writeMentorResponse(res, Response.json({ configured: false }));
+      }
+      if (body?.mode === 'status') {
+        const { signedIn } = await agent.status();
+        return await writeMentorResponse(res, Response.json(signedIn ? claudeStatus : { configured: false, plan: true }));
+      }
+      const response = acceptsAgentRequest(body) ? askClaude(agent, body, controller.signal) : null;
+      return response ? await writeMentorResponse(res, await response) : fail(400);
+    }
+    if (path === '/api/ai/replay-mentor' || path === '/web/povolit') {
       if (
         req.method !== 'POST' ||
         req.headers.origin !== origin ||
@@ -127,29 +178,19 @@ const server = createServer(async (req, res) => {
         return fail(403);
       const controller = new AbortController();
       res.once('close', () => controller.abort());
-      let size = 0;
-      const chunks = [];
-      for await (const chunk of req) {
-        size += chunk.length;
-        if (size > 750000) return fail(413);
-        chunks.push(chunk);
-      }
-      let body;
-      try {
-        body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      } catch {
-        return fail(400);
-      }
+      const body = await readBody(req);
+      if (typeof body === 'number') return fail(body);
+      // Klíč vydá jen kliknutí v okně Astry. Stejná kontrola původu jako u dotazů platí výš.
+      if (path === '/web/povolit')
+        return agent && (await agent.status()).signedIn
+          ? await writeMentorResponse(res, Response.json({ key: keys.create() }))
+          : fail(409);
       if (agent && acceptsAgentRequest(body)) {
-        if (body.mode === 'agent') return await writeMentorResponse(res, agent.ask(body, controller.signal));
-        if (body.mode === 'aside') return await writeMentorResponse(res, agent.aside(body, controller.signal));
-        const data = body.mode === 'data' ? readData(body.data) : null, parcel = body.mode === 'memory' ? readParcel(body.data) : null;
-        if (!data && !parcel) return fail(400);
-        const held = data ? agent.keep(body.session, data) : agent.remember(body.session, parcel!);
-        return await writeMentorResponse(res, Response.json({ configured: true, held }));
+        const response = askClaude(agent, body, controller.signal);
+        return response ? await writeMentorResponse(res, await response) : fail(400);
       }
       const signedIn = agent && body?.mode === 'status' ? (await agent.status()).signedIn : false;
-      if (signedIn) return await writeMentorResponse(res, Response.json({ configured: true, plan: true, agent: true, aside: true, model: 'Claude' }));
+      if (signedIn) return await writeMentorResponse(res, Response.json(claudeStatus));
       if (plan) {
         const id = browser || randomBytes(32).toString('hex');
         if (!browser) res.setHeader('Set-Cookie', cookie + '=' + id + '; HttpOnly; SameSite=Lax; Path=/');

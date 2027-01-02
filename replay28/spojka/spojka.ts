@@ -8,7 +8,7 @@ type Status = { configured?: boolean; agent?: boolean; waiting?: boolean; model?
 const el = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const login = el<HTMLButtonElement>('login'), allow = el<HTMLButtonElement>('allow'), leave = el<HTMLButtonElement>('leave');
 const pairing = location.hash === '#pripojit';
-let state: Status | undefined, offer: MessagePort | undefined, stop: (() => void) | undefined, ended = false, checking = false;
+let state: Status | undefined, offer: MessagePort | undefined, stop: (() => void) | undefined, ended = false, checking = false, forever = false;
 
 async function call(mode: 'status' | 'login' | 'logout') {
   const response = await fetch('/api/ai/replay-mentor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode }), cache: 'no-store', redirect: 'error' });
@@ -24,7 +24,8 @@ const reasons: Record<string, string> = {
 };
 function draw() {
   const ready = !!state?.configured;
-  el('status').textContent = ended ? 'Karta je odpojená. Toto okno můžeš zavřít.'
+  el('status').textContent = forever ? 'Připojeno natrvalo. Toto okno můžeš zavřít.'
+    : ended ? 'Karta je odpojená. Toto okno můžeš zavřít.'
     : stop ? 'Propojeno s Replayem.'
     : !state ? 'Ověřuji připojení…'
     : state.agent ? 'Mentor běží na Claudovi z tvého předplatného.'
@@ -37,9 +38,9 @@ function draw() {
   allow.hidden = !pairing || ended || !!stop || !ready;
   allow.disabled = !offer;
   leave.hidden = pairing || !ready || !!state?.agent;
-  el('hint').textContent = ended ? ''
-    : stop ? 'Vrať se k grafu a nech toto okno otevřené. Zavřením propojení skončí.'
-    : pairing ? 'Karta bude moct posílat dotazy mentora přes tvůj tarif. Přihlašovací údaje nedostane.'
+  el('hint').textContent = ended || forever ? ''
+    : stop ? 'Vrať se k AlphaTrade. Když se prohlížeč zeptá na přístup k aplikacím na tomto zařízení, povol ho a okno se samo zavře. Jinak ho nech otevřené.'
+    : pairing ? 'AlphaTrade v tomhle prohlížeči bude moct posílat dotazy mentora přes tvůj tarif, i příště bez ptaní. Přihlašovací údaje nedostane. Zrušíš to tlačítkem Odpojit v AlphaTrade.'
     : ready ? 'Teď v AlphaTrade otevři backtest a v panelu Astra klikni na Připojit.'
     : 'Přihlášení platí, dokud běží okno Terminálu.';
 }
@@ -67,9 +68,16 @@ login.onclick = async () => {
   void refresh();
 };
 leave.onclick = async () => { await call('logout').catch(() => note('Odpojení se nepovedlo. Zkus to znovu.')); void refresh(); };
-allow.onclick = () => {
-  if (!offer) return;
-  stop = runMacSession(offer, () => { stop = undefined; ended = true; draw(); }, note);
+/** Klíč pro trvalé připojení. Bez Clauda ho server nevydá a karta pojede přes tohle okno jako dřív. */
+const permanentKey = () => fetch('/web/povolit', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}', cache: 'no-store', redirect: 'error' })
+  .then(async response => (response.ok ? (await response.json()).key as string : undefined), () => undefined);
+allow.onclick = async () => {
+  const port = offer;
+  if (!port || allow.disabled) return;
+  allow.disabled = true;
+  const key = state?.agent ? await permanentKey() : undefined;
+  if (ended || stop) return;
+  stop = runMacSession(port, () => { stop = undefined; ended = true; draw(); }, note, key, () => { forever = true; draw(); window.close(); });
   draw();
 };
 if (pairing) {
