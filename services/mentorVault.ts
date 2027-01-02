@@ -3,6 +3,8 @@ import { DIARY_LABEL, aliveMemories, clockOf, dayOf, diaryDays } from './mentorD
 import { DIGEST_PARTS, digestOf, readDigests } from './mentorDigest';
 import { aftermathText } from './mentorHindsight';
 import type { MentorHindsight } from './mentorTraining';
+import { casesOf } from './mentorCases';
+import { placeTitle } from './mentorRecap';
 import { UNDONE, readMemories, type MentorMemory } from './mentorMemory';
 
 /**
@@ -50,6 +52,12 @@ export function vaultFiles(rows: readonly ArchivedRow[]): Map<string, string> {
     const own = rows.filter(row => row.run_id === run), source = sources.filter(item => item.id === run), days: string[] = [];
     const link = (day: string) => `[[${folder}/Dny/${day}|${day}]]`;
     let sum = 0, closed = 0;
+    const cases = casesOf(source.map(({ positions: _open, ...item }) => item)).filter(item => item.lesson || item.again || (item.mine !== undefined && item.mine !== item.take && item.sure)), mornings = source.flatMap(item => item.mentor.flatMap(record => (record.kind === 'myprep' && (record.diff || record.agree) ? [record] : [])));
+    /** Čím se mentor ten den od Filipa lišil a co si z toho vzal. */
+    const learned = (day: string) => [
+      ...mornings.filter(item => dayOf(item.time) === day).map(item => `- ${clockOf(item.time)} před session, mentor: ${item.text.replace(/\s+/g, ' ')} ${item.diff ? `Filip: ${item.diff.replace(/\s+/g, ' ')}` : 'Filip to viděl stejně.'}${item.lesson ? ` **Příště: ${item.lesson}**` : ''}`),
+      ...cases.filter(item => dayOf(item.time) === day).map(item => `- ${clockOf(item.time)} ${item.side}: ${placeTitle(item)}.${item.why ? ` Důvod: ${item.why.replace(/\s+/g, ' ')}.` : ''}${item.lesson ? ` **Příště: ${item.lesson}**` : ''}${item.again ? ` Zpětně: ${item.again.take ? 'vzal bych' : 'nevzal bych'}${item.again.text ? `, ${item.again.text.replace(/\s+/g, ' ')}` : ''}.` : ''}`),
+    ];
     for (const [day, list] of [...diaryDays(own, alive)].sort(([a], [b]) => (a < b ? -1 : 1))) {
       const said = list.filter(item => item.kind === 'said' || item.kind === 'mentor').length;
       const entries = list.filter(item => item.kind === 'entry').length, results = list.filter(item => item.r !== undefined && !item.text.endsWith(UNDONE));
@@ -66,7 +74,7 @@ export function vaultFiles(rows: readonly ArchivedRow[]): Map<string, string> {
       ].filter(Boolean).join('\n\n'));
       files.set(`${folder}/Dny/${day}.md`, [
         ['---', `den: ${day}`, `backtest: ${yaml(name)}`, `zprav: ${said}`, `vstupu: ${entries}`, ...(total === null ? [] : [`vysledek_r: ${total}`]), 'tags: [replay]', '---'].join('\n'),
-        `# ${titleFormat.format(list[0].time * 1000)}`, `Backtest ${name}. Časy v nadpisech jsou z replaye. [[${folder}/Přehled|Přehled]], [[Pravidla]], [[${folder}/Vysvětlení|Vysvětlení]]`, ...summary, '## Průběh', ...body,
+        `# ${titleFormat.format(list[0].time * 1000)}`, `Backtest ${name}. Časy v nadpisech jsou z replaye. [[${folder}/Přehled|Přehled]], [[Pravidla]], [[${folder}/Vysvětlení|Vysvětlení]]`, ...summary, ...(learned(day).length ? ['## Kde jsme se lišili', learned(day).join('\n')] : []), '## Průběh', ...body,
       ].join('\n\n'));
       const line = `zpráv ${said}, vstupů ${entries}${total === null ? '' : `, výsledek ${signed(total)}`}`;
       if (total !== null) { sum += total; closed += results.length; }

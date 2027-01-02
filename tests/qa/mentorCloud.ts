@@ -17,16 +17,20 @@ export async function askAgent(_owner: string | null, question: { message: strin
   (window as unknown as { asked: object[] }).asked = [...((window as unknown as { asked?: object[] }).asked ?? []), question];
   const state = JSON.parse(/^Stav: (.*)$/m.exec(question.message)![1]), last = state.m1.at(-1), start = state.m1.at(-12);
   const wait = (ms: number) => new Promise(done => setTimeout(done, ms));
+  if (/Odpověz jediným řádkem/.test(question.message)) { await wait(700); return { text: 'Příště: bez odrazu od levelu nechám první zlom být.', tools: [] }; }
   const wish = /(?:čekám|chci) (long|short)/i.exec(question.message.split('Filip píše: ').at(-1)!)?.[1].toLowerCase();
   if (wish) return { text: `Beru to tak, že dnes chceš jen ${wish}y. Co ten plán zruší?`, tools: [{ name: 'navrhni_plan', input: { bias: wish, watch: [{ level: 'Asie low', side: wish, why: 'zlom struktury a 1m FVG' }] } }] };
-  if (/Filip se neptá/.test(question.message) && query.has('bere')) return { text: 'Beru. Odraz od VWAP a hned zlom, tohle bych si pustil 👀', tools: [] };
-  if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: '-', tools: [] }); return { text: '-', tools: [] }; }
+  if (/Filip píše: .*bullish/.test(question.message)) return { text: 'Jo, ale long až po zavření nad posledním high.', tools: [{ name: 'navrhni_plan', input: { bias: 'long', watch: [] } }] };
+  if (/Začíná okno a první mluvíš ty/.test(question.message)) { await wait(1500); return { text: 'Dnes bych šel long od Asie low, až se sebere a struktura se zlomí nahoru. Close pod ním to ruší.', tools: [{ name: 'navrhni_plan', input: { bias: 'long', watch: [{ level: 'Asie low', side: 'long', why: 'zlom struktury a 1m FVG' }] } }, { name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'tady čekám' }] } }] }; }
+  if (/Filip se neptá/.test(question.message) && query.has('bere')) return { text: 'Filip: vezme\nBeru. Odraz od VWAP a hned zlom, tohle bych si pustil 👀', tools: [] };
+  if (/Filip se neptá|teprve otevřel/.test(question.message)) { await wait(400); show({ text: 'Filip: ne', tools: [] }); return { text: 'Filip: nevezme\n-', tools: [] }; }
   if (/připrav/i.test(question.message.split('Filip píše: ')[1] ?? '')) {
     const price = state.price, up = !/short/i.test(question.message), dir = up ? 1 : -1;
     return { text: 'Připravil jsem limit na hranu FVG, SL za swing a TP na deviaci 🎯 Zadat ho musíš ty.', tools: [{ name: 'nakresli', input: { order: { side: up ? 'long' : 'short', entry: price - dir * 6, stop: price - dir * 15, target: price + dir * 14 } } }] };
   }
-  if (/zadal vstup/.test(question.message)) {
-    const say = query.has('beru') ? 'Beru. Nejvíc mi vadí VWAP v cestě, je už po 1,2R 👀' : 'Neberu. TP nestojí na žádném levelu a do první deviace je to jen 0,6R 👀';
+  if (/právě zadal vstup|vstup teprve chystá/.test(question.message)) {
+    await wait(2400); // tak dlouho čeká na první slovo skutečný Claude na Macu
+    const say = query.has('beru') ? 'Beru. Nejvíc mi vadí VWAP v cestě, je už po 1,2R.' : 'Neberu. Do první deviace je to jen 0,6R a za ní tě nic nedrží.';
     for (let end = 3; end < say.length; end += 3) { show({ text: say.slice(0, end), tools: [] }); await wait(30); }
     return { text: say, tools: [] };
   }
@@ -34,10 +38,7 @@ export async function askAgent(_owner: string | null, question: { message: strin
   let text = '';
   const type = async (words: string) => { for (const word of words.split(' ')) { text += `${word} `; show({ text, tools: [] }); await wait(40); } };
   await wait(900);
-  await type('Nech vstup nahoře, čekáním na spodní FVG bys přišel o půlku výher 😅');
-  show({ text, tools: [], working: 'spocitej' }); await wait(2500);
-  text += '\n';
-  await type('Z 25 podobných obchodů, které došly na TP, se jich 14 na spodní FVG nevrátilo 👀 Jestli chceš jistotu, dej tam půlku pozice 🎯');
+  await type('Nech vstup nahoře, ze 25 výher se jich 14 na spodní FVG vůbec nevrátilo.');
   return { text: text.trim(), tools: [{ name: 'nakresli', input: { draw: [{ kind: 'zone', from: start[0], to: last[0], top: start[2], bottom: start[3], label: 'spodní FVG' }] } }] };
 }
 /** Shrnutí dne. Poslední bod má schválně vymyšlený zdroj. */

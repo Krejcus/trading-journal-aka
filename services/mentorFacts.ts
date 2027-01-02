@@ -361,6 +361,13 @@ export function windowAt(time: number): MentorWindow | null {
   return inside(localTime(day, 9 * 60 + 30, NEW_YORK), localTime(day, 11 * 60, NEW_YORK)) ? 'ny' : inside(localTime(day, 9 * 60, LONDON), localTime(day, 11 * 60, LONDON)) ? 'london' : null;
 }
 
+/** Okno, které začne nejvýš za `ahead` sekund. */
+export function windowSoon(time: number, ahead: number): { window: MentorWindow; start: number } | null {
+  const day = Math.floor(wallClock(time, LONDON) / 86_400) * 86_400;
+  const starts = [{ window: 'london' as const, start: localTime(day, 9 * 60, LONDON) }, { window: 'ny' as const, start: localTime(day, 9 * 60 + 30, NEW_YORK) }];
+  return starts.find(({ start }) => time < start - MINUTE && time >= start - ahead) ?? null;
+}
+
 /** @param cut Čas poslední UZAVŘENÉ 1m svíčky, kterou smí mentor vidět. */
 export function readMentorFacts(bars: readonly MentorBar[], cut: number, watch: readonly MentorWatch[] = []): MentorFacts | null {
   const count = replayCandleCountAt(bars as MarketCandle[], cut);

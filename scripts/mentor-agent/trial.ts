@@ -1,13 +1,16 @@
 // Zkouška skutečného agenta mentora nad vymyšleným dnem, obchody a vzpomínkami. Do appky ani do účtu nesahá.
 // npx esbuild scripts/mentor-agent/trial.ts --bundle --platform=node --format=esm --outfile=trial.mjs, pak: node trial.mjs [model]
-import { mkdtempSync, rmSync } from 'node:fs';
+// TRIAL=ahead node trial.mjs: sedm dotazů, názor na vstup předem proti přímému dotazu a změna plánu. TRIAL=plan jen změna plánu. TRIAL=style délka a užitečnost odpovědí.
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { generateDay } from '../../mockups/replay-glass/data';
 import { createMentorAgent } from '../../server/mentorAgent';
 import { serveTools } from '../../server/mentorAgentTools';
-import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, readAgentReply, type AgentTrigger } from '../../services/mentorAgentChat';
+import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, readAgentReply, type AgentTrigger } from '../../services/mentorAgentChat';
+import { alikeCases, caseData, type MentorCase } from '../../services/mentorCases';
+import { entryHints } from '../../services/mentorAhead';
 import { localStamp } from '../../services/mentorAgentMemory';
 import type { ChatInput } from '../../services/mentorChat';
 import { readMentorFacts, type MentorBar } from '../../services/mentorFacts';
@@ -36,7 +39,69 @@ const memories = [
 const facts = readMentorFacts(bars, cut)!, price = facts.price;
 const base: ChatInput = { symbol: 'MNQ', bars, facts, clock, steps: [], entries, orders: [], frame: '1m', rules: [{ id: 'r1', text: 'Vstup je limit na bližší hraně 1m FVG, SL těsně za posledním swingem.', at: 1 }] };
 const order: ChatInput['orders'] = [{ side: 'short', entry: price + 6, stop: price + 14, target: price - 28, state: 'čeká limit' }];
-const turns: [AgentTrigger, string, ChatInput['orders']][] = [
+const limit = (side: 'long' | 'short', gap: number, state: string): ChatInput['orders'] => { const dir = side === 'long' ? 1 : -1; return [{ side, entry: price - dir * gap, stop: price - dir * (gap + 9), target: price + dir * 24, state }]; };
+const shorts: ChatInput['prep'] = { bias: 'short', watch: [] };
+const plan = { time: cut - 600, text: 'teď jsem spíš bullish' };
+const ahead: [AgentTrigger, string, ChatInput['orders'], ChatInput['prep']?][] = [
+  ['warm', '', []],
+  ['message', 'dneska čekám dolů, shorty od Asie high', []],
+  ['draft', 'Sedí na tvůj model. Pro: cíl je 2,7 R daleko. Proti: nic.', limit('short', 6, 'návrh limit'), shorts],
+  ['entry', 'Short do FVG.', limit('short', 9, 'čeká limit'), shorts],
+  ['message', plan.text, [], shorts],
+  ['draft', `Sedí na tvůj model. Pro: nic. Proti: nic. ${entryHints('long', plan, null, clock)}`, limit('long', 6, 'návrh limit'), shorts],
+  ['entry', `Long do FVG. ${entryHints('long', plan, { time: cut - 300, text: 'Ten long se mi nelíbí, chybí mu zlom nahoru.' }, clock)}`, limit('long', 10, 'čeká limit'), shorts],
+];
+/** Otázky podle skutečného rozhovoru z 1. 1. 2027. Starší dlouhé odpovědi v talk zkouší, jestli je mentor nezačne napodobovat. */
+const LONG = 'Na Asie high bych nečekal, pořád koukám po shortu z +1. deviace, protože poslední svíčka smazala skoro celý výstřel. Zlom dolů ale chybí, a hned pod ním stojí nemitigované long FVG, odkud to může odskočit. Můj odhad: nižší high v short FVG, pak tlak dolů, a short bych bral až po zavření pod tím long FVG. Když cena zavře výš, otočka padá 🎯';
+const style: typeof ahead = [
+  ['warm', '', []],
+  ['message', 'šel bych long, ale už jsme hodně vysoko', []],
+  ['message', 'asie low trefeno', []],
+  ['message', 'struktura je zatím bearish, čekal bych reakci u VWAP, je tam víc levelů', []],
+  ['draft', 'Sedí na tvůj model. Pro: cíl je 2,7 R daleko. Proti: nic.', limit('short', 6, 'návrh limit'), shorts],
+  ['message', 'je tam ale odraz od deviace', limit('short', 6, 'čeká limit'), shorts],
+  ['plan', 'čekám short z +1. deviace, cíl Asie low', []],
+  ['view', '', []],
+];
+/** TRIAL=uceni: první rozbor ráno, poučení z neshody a stejná událost bez případů, s odmítnutými a se ztrátovým zvykem. Případy jsou vymyšlené. */
+const shape = { ...entries[0].measure, side: 'short' as const };
+const kase = (i: number, over: Partial<MentorCase>): MentorCase => ({ id: `k${i}`, time: cut - (i + 1) * 86_400, at: i, known: cut - (i + 1) * 86_400, side: 'short', shape, take: false, sure: true, why: '', mine: true, ...over });
+const found = (list: MentorCase[]) => caseData(alikeCases(list, shape), localStamp(zone));
+const refusals = found([kase(1, { why: 'první zlom bez odrazu od levelu neberu' }), kase(2, { why: 'moc brzo po otevření, počkám na druhý zlom' }), kase(3, { take: true, why: 'byl tam odraz od deviace', r: 1.8 }), kase(4, { why: 'zase bez odrazu', lesson: 'bez odrazu od levelu první zlom nechám být.' })]);
+const habit = found(Array.from({ length: 10 }, (_, i) => kase(i, { take: true, why: 'naskočil jsem hned po zlomu', r: i % 5 ? -1 : 1.5 })));
+const event = `Short po odrazu. Zlom struktury dolů (CHoCH 09:38) a čerstvá 1m FVG. Limit na hraně ${price + 6}, cíl VWAP.`;
+/** TRIAL=pripady: stejný nápad bez případů, s odmítnutými a s branými. Každý dotaz má vlastní rozhovor, aby se neovlivnily. */
+const longShape = { ...shape, side: 'long' as const }, longs = (list: MentorCase[]) => caseData(alikeCases(list.map(item => ({ ...item, side: 'long' as const, shape: longShape })), longShape), localStamp(zone));
+const no = longs([kase(1, { why: 'první zlom po sebrání nechávám být, čekám druhý' }), kase(2, { why: 'jen první zlom, to je past' }), kase(3, { why: 'bez druhého zlomu ne' })]);
+const yes = longs([kase(1, { take: true, why: 'sebraná Asie low a hned zlom, přesně tohle chci', r: 2.1 }), kase(2, { take: true, why: 'první zlom po sebrání beru limitem', r: -1 }), kase(3, { take: true, why: 'sebrání a zlom, jdu do toho', r: 1.4 })]);
+const rise = `Long po odrazu. Zlom struktury nahoru (CHoCH 09:38) po sebrání Asie low a čerstvá 1m FVG. Limit na hraně ${price - 6}, cíl +1. deviace.`;
+type Learn = (typeof ahead)[number] | [...Required<(typeof ahead)[number]>, Partial<ChatInput>];
+const learn: Learn[] = [
+  ['open', '', [], null, { preps: [{ jak: 'Long od VWAP, trend z Asie drží.', filip: 'čekám napřed sebrání Asie low, bez toho long neberu', pouceni: 'long až po sebrání likvidity pod Asií.' }, { jak: 'Short od Asie high po zlomu.', filip: 'viděl to stejně' }] }],
+  ['lesson', 'Před session jsi řekl: Short od +1. deviace. Filip na to: short dneska ne, napřed vybere high, pak se teprv dívám dolů', []],
+  ['lesson', 'Short, ty bys ho vzal, Filip ne. Jeho důvod: nelíbí se mi to', []],
+  ['market', event, []],
+  ['market', event, [], null, { cases: refusals }],
+  ['market', event, [], null, { cases: habit }],
+  ['entry', 'Short do FVG.', limit('short', 6, 'čeká limit'), shorts, { cases: habit }],
+];
+const apart: Learn[] = [undefined, no, yes, undefined, no, yes].map(cases => ['market', rise, [], null, { cases }]);
+/**
+ * TRIAL=rychlost: stejné situace postaru (obrázek u každého dotazu, kresby a plán zvlášť) a nově. Bloky jdou stará, nová, nová, stará,
+ * aby výsledek nezkreslila chvilková zátěž. Každý blok i rozbor má vlastní rozhovor. CHART = cesta k vymyšlenému grafu (chart.jpg).
+ */
+const fast: Learn[] = [
+  ['warm', '', []],
+  ['message', 'šel bych long, ale už jsme hodně vysoko', []],
+  ['message', 'struktura je zatím bearish, čekal bych reakci u VWAP, je tam víc levelů', []],
+  ['draft', 'Sedí na tvůj model. Pro: cíl je 2,7 R daleko. Proti: nic.', limit('short', 6, 'návrh limit'), shorts],
+  ['market', event, [], shorts],
+  ['message', 'kam by sis dal stop a proč?', limit('short', 6, 'čeká limit'), shorts],
+];
+const morning: Learn = ['open', '', [], null, { preps: [{ jak: 'Long od VWAP, trend z Asie drží.', filip: 'čekám napřed sebrání Asie low, bez toho long neberu', pouceni: 'long až po sebrání likvidity pod Asií.' }] }];
+const speed = process.env.TRIAL === 'rychlost', BLOCKS = ['stará', 'nová', 'nová', 'stará'], SIZE = fast.length + 2;
+const chart = speed ? `data:image/jpeg;base64,${readFileSync(process.env.CHART ?? 'chart.jpg').toString('base64')}` : undefined;
+const turns: Learn[] = speed ? BLOCKS.flatMap(() => [...fast, fast[0], morning]) : process.env.TRIAL === 'pripady' ? apart : process.env.TRIAL === 'uceni' ? learn : process.env.TRIAL === 'style' ? style : process.env.TRIAL === 'ahead' ? ahead : process.env.TRIAL === 'plan' ? [ahead[0], ahead[1], ahead[4]] : [
   ['warm', '', []],
   ['message', `mám limit short ${price + 6}, SL ${price + 14}, co na to říkáš?`, order],
   ['message', 'no jde o to abych pak nemissnul obchod', order],
@@ -48,14 +113,17 @@ const turns: [AgentTrigger, string, ChatInput['orders']][] = [
 ];
 const dir = mkdtempSync(join(tmpdir(), 'mentor-trial-'));
 const agent = createMentorAgent({ dir, claude: process.env.MENTOR_CLAUDE ?? 'claude', tools: { command: process.execPath, args: [self, '--mentor-tools'] } });
-let known: string | null = null;
+let known: string | null = null, latest = '';
 try {
   console.log('stav', JSON.stringify(await agent.status()));
   agent.keep('trial', { ...agentData('MNQ', zone, cut, bars, entries) });
   agent.remember('trial', { fresh: true, put: memories, gone: [] });
-  for (const [trigger, message, orders] of turns) {
-    const input = { ...base, orders }, next = agentMessage(input, trigger, message, known), start = Date.now();
-    const response = agent.ask({ session: 'trial', system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: next.text, model: process.argv[2] }, new AbortController().signal);
+  for (const [turn, [trigger, message, orders, prep, more]] of turns.entries()) {
+    const session = process.env.TRIAL === 'pripady' ? `trial${turn}` : speed ? `trial${Math.floor(turn / SIZE)}-${turn % SIZE < fast.length ? 0 : 1}` : 'trial', old = speed && BLOCKS[Math.floor(turn / SIZE)] === 'stará';
+    const begins = session !== 'trial' && session !== latest; latest = session;
+    if (begins) { known = null; agent.keep(session, { ...agentData('MNQ', zone, cut, bars, entries) }); agent.remember(session, { fresh: true, put: memories, gone: [] }); }
+    const input = { ...base, orders, prep, ...more, ...(process.env.TRIAL === 'style' ? { steps: [1, 2].map(i => ({ id: `astra:${i}`, kind: 'astra' as const, time: cut - 900 * i, at: i, text: LONG })) } : {}) }, next = agentMessage(input, trigger, message, known), start = Date.now();
+    const response = agent.ask({ session, system: AGENT_SYSTEM, intro: agentIntro(input, pickMemories(memories, { text: message }, cut, localStamp(zone))), message: old && trigger === 'open' ? next.text.replace(/ Napřed napiš věty.*$/s, ' Plán pošli přes navrhni_plan a kresby přes nakresli. ') : next.text, image: old && trigger !== 'open' ? chart : trigger === 'warm' ? chart : undefined, model: process.argv[2] }, new AbortController().signal);
     const reply: AgentEvent = { text: '', tools: [] }, used: string[] = [];
     let first: number | null = null, error = '', buffer = '';
     for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
@@ -70,10 +138,11 @@ try {
       }
     }
     known = next.known;
-    console.log(`\n== ${trigger}: ${message || '(podklady dopředu)'}\nprvní slovo ${first === null ? '-' : (first / 1000).toFixed(1)} s, celé ${((Date.now() - start) / 1000).toFixed(1)} s, nástroje: ${used.join(', ') || '-'}${error ? `, CHYBA ${error}` : ''}`);
+    console.log(`\n== ${speed ? `${old ? 'STARÁ' : 'NOVÁ'} ` : ''}${trigger}: ${message || '(podklady dopředu)'}\nprvní slovo ${first === null ? '-' : (first / 1000).toFixed(1)} s, celé ${((Date.now() - start) / 1000).toFixed(1)} s, nástroje: ${used.join(', ') || '-'}${error ? `, CHYBA ${error}` : ''}`);
     const read = readAgentReply(reply, input);
-    console.log(reply.text.trim());
-    console.log('appka přečte:', JSON.stringify({ rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));
+    console.log(reply.text.trim()); console.log('znaků', agentSay(reply.text).length);
+    console.log('appka přečte:', JSON.stringify({ verdikt: read.verdict, tip: read.guess, pouceni: read.lesson, kresby: read.story?.marks.map(m => `${m.kind} ${m.label ?? ''}`), plan: read.plan?.bias, rule: read.rule, marks: read.story?.marks.length ?? 0, sim: !!reply.tools.some(tool => tool.input.sim), held: read.held }));
+    if (!read.plan && reply.tools.some(tool => tool.name === 'navrhni_plan')) console.log('PLÁN NEPROŠEL:', JSON.stringify(reply.tools.filter(tool => tool.name === 'navrhni_plan')).slice(0, 1_500));
     if (!read.story && reply.tools.some(tool => tool.name === 'nakresli')) console.log('NEPROŠLO:', JSON.stringify(reply.tools).slice(0, 1_500));
     if (error) break;
   }

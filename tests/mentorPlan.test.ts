@@ -58,6 +58,11 @@ describe('příprava z rozhovoru', () => {
     expect(offer([])).toBeNull();
     expect(readPlanOffer({ watch: [{ level: 'VWAP', side: 'long' }] }, facts.session ? { ...facts, session: null } : facts, room)).toBeNull();
   });
+  it('změna směru platí i bez levelu, neutrální plán bez levelu nic neříká', () => {
+    expect(readPlanOffer({ bias: 'long', watch: [] }, now, room)).toEqual({ bias: 'long', watch: [] });
+    expect(readPlanOffer({ bias: 'long', watch: [{ level: 'zlom nahoru', side: 'long' }] }, now, room)).toEqual({ bias: 'long', watch: [] });
+    expect(readPlanOffer({ bias: 'neutral', watch: [] }, now, room)).toBeNull();
+  });
   it('odpověď modelu nese plán jen u okna', () => {
     const reply = readChatReply('{"say":"Rozumím","plan":{"bias":"neutral","watch":[{"level":"VWAP","side":"long","why":"CHoCH"}]}}', { bars, facts: now, clock, rules: [] });
     expect(reply.plan).toMatchObject({ bias: 'neutral', watch: [{ name: 'VWAP', band: true, why: 'CHoCH' }] });

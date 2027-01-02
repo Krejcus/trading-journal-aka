@@ -60,6 +60,12 @@ const listText = (list: readonly Condition[]) => list.map(conditionText).join(',
 export const checkText = ({ when, must, quiet }: RuleCheck): string =>
   `${when.length ? `Když ${listText(when)}: ` : 'U každého vstupu: '}${[listText(must), quiet && `neřeším, že ${QUIET[quiet]}`].filter(Boolean).join(', ')}`;
 
+/** Celý tvar vstupu slovy, pro model a pro paměť. */
+export const measureText = (m: EntryMeasure): string => [
+  m.side, m.window ? WORDS.window![m.window] : 'mimo okno', m.minute !== null && NUMBERS.minute!(number(m.minute)), NUMBERS.breaks!(number(m.breaks)), WORDS.bounce![m.bounce], WORDS.fvg![m.fvg], WORDS.target![m.target],
+  m.rr !== null && NUMBERS.rr!(number(m.rr)), m.loss !== null && m.loss <= 60 && NUMBERS.loss!(number(m.loss)),
+].filter(Boolean).join(', ');
+
 const holds = (measure: EntryMeasure, { f, op, v }: Condition): boolean | null => {
   const value = measure[f];
   if (value === null || value === undefined) return null;
@@ -133,6 +139,6 @@ export const CHECK_TASK = [
   `quiet vypne námitku hlídače, kterou u mých vstupů dává zbytečně: ${Object.keys(QUIET).join(', ')}. Kód check spočítá na všech mých vstupech, takže si nevymýšlej, na kolika sedí. Co těmito poli změřit nejde, nech bez check.`,
 ].join(' ');
 export const REVIEW_TASK = [
-  `Skončilo moje okno. Projdi v review moje vstupy a řekni nejvýš 6 větami: co jsem udělal dobře, kde bys jednal jinak a proč, a jestli jsem nevynechal situaci ze signals, která na moje rules sedí. Porovnávej s rules a s tím, jak běžně vstupuju (all), ne s učebnicí. Ztráta sama není chyba.`,
-  `Potom zkus najít jedno pravidlo: zvyk, který se u mých vstupů opakuje a v rules ještě není, nebo opravu pravidla, které podle fit často porušuju, i když mi to vychází. K opravě dej replaces. Pravidlu bez check můžeš navrhnout stejné znění s check, aby ho uměl hlídat i kód. Navrhni ho, jen když sedí aspoň na ${MIN_ENTRIES} vstupech v all a má check. Jinak dej rule null a řekni, že na nové pravidlo je zatím málo obchodů. Nenavrhuj nic, co je v refused.`,
+  `Skončilo moje okno. Projdi v review moje vstupy a vyber jednu jedinou věc, která by příště nejvíc změnila výsledek: chyba, vynechaná situace ze signals, která na moje rules sedí, nebo rozhodnutí, které stálo za zopakování. Řekni ji nejvýš dvěma větami do 240 znaků s jedním konkrétním časem. Ostatní vstupy nevypočítávej, vidím je v přehledu. Když nic nestojí za řeč, řekni to. Porovnávej s rules a s tím, jak běžně vstupuju (all), ne s učebnicí. Ztráta sama není chyba.`,
+  `Potom zkus najít jedno pravidlo: zvyk, který se u mých vstupů opakuje a v rules ještě není, nebo opravu pravidla, které podle fit často porušuju, i když mi to vychází. K opravě dej replaces. Pravidlu bez check můžeš navrhnout stejné znění s check, aby ho uměl hlídat i kód. Navrhni ho, jen když sedí aspoň na ${MIN_ENTRIES} vstupech v all a má check. Jinak dej rule null a nic o tom nepiš. Nenavrhuj nic, co je v refused.`,
 ].join(' ');

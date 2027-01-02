@@ -83,7 +83,7 @@ export function archiveSources(rows: readonly ArchivedRow[]): (MemorySource & { 
     return { id, name, mentor: [...records.values(), ...(lines.length ? [{ id: 'chat', kind: 'chat' as const, time: lines[0].time, at: lines[0].at, talk: lines }] : [])], closedTrades: [...results.values()] };
   });
 }
-const LASTING = new Set<MentorRecord['kind']>(['rule', 'refuse', 'forget', 'answer', 'strategy', 'hindsight']);
+const LASTING = new Set<MentorRecord['kind']>(['rule', 'refuse', 'forget', 'answer', 'strategy', 'hindsight', 'case', 'myprep', 'again']);
 /** Co Filip vysvětlil, platí i po smazání backtestu. Jeho obchody se do statistik nevracejí, smazal je. */
 export const lessonsOfDeleted = (sources: ReturnType<typeof archiveSources>, existing: ReadonlySet<string>): MentorSource[] =>
   sources.filter(source => !existing.has(source.id)).flatMap(source => {

@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, BookOpen, ChevronDown, EyeOff, Laptop, Settings2, Trash2, X } from 'lucide-react';
+import { AskCase, Lesson, MinePrep, Recap } from './MentorLearn';
+import { knowText } from '../services/mentorCases';
 import type { MentorApi } from '../hooks/useMentor';
 import { TREND_BREAKS, mentorSteps, trendReady } from '../services/mentorFacts';
 import { MENTOR_TOPICS, answerResults, mentorPrice, mentorR, nextBand } from '../services/mentorTalk';
@@ -121,6 +123,7 @@ export function MentorPanel({ mentor, dark, open, check = false }: { mentor: Men
               ? `Mám ${history.preps.length} z ${GUESS_AFTER} příprav. Potom začnu tipovat, na co bys koukal.`
               : agreement.n ? `Tipoval jsem ${agreement.n}×, shodli jsme se ${agreement.same}×.` : 'Od příští přípravy začnu tipovat, na co bys koukal.'} Když ti level po {OPPOSE_AFTER} obchodech nevychází, řeknu ti to u vstupu.</p>
           </div>
+          <div><h4>Jak tě znám</h4><p className="mentor-dim">{knowText(mentor.score)} Čím líp tě znám, tím míň kvůli svým nápadům zastavuju graf.</p></div>
           {history.verdicts.take.n + history.verdicts.skip.n > 0 && <div className="mentor-results"><b>Jak často mám pravdu</b><CallRow name="Beru" row={history.verdicts.take} /><CallRow name="Neberu" row={history.verdicts.skip} /></div>}
           <Results title="Levely" rows={history.levels} />
           <Results title="Důvody" rows={history.tags} />
@@ -147,7 +150,7 @@ export function MentorPanel({ mentor, dark, open, check = false }: { mentor: Men
           {!count && !talking && <p className="mentor-dim">Pusť replay. Ozvu se, až se cena přiblíží k levelu, sebere ho, nebo když zadáš vstup.</p>}
           {steps.slice(-120).map(step => <React.Fragment key={step.id}><Step step={step} mentor={mentor} time={clock(step.time)} typing={step.id === typing ? { shown, onGrow: follow, onDone: () => setFinished(step.id) } : undefined} />
             {step.id === planned?.id && step.id !== typing && <PlanCard prep={prep!} onEdit={() => setEditing(session!.start)} />}</React.Fragment>)}
-          {talking && !spoken && !mentor.partial && !steps.some(step => step.kind === 'said' && step.time >= session!.start) && <div className="mentor-step plan-start">
+          {talking && !spoken && !mentor.opening && !mentor.partial && !steps.some(step => step.kind === 'said' && step.time >= session!.start) && <div className="mentor-step plan-start">
             <b>Začíná {session!.window === 'london' ? 'Londýn' : 'New York'}. Co čekáš?</b><p>Nakresli mi to šipkami do grafu, nebo mi to napiš. Přečtu si to, řeknu ti, jak tomu rozumím, a zeptám se.</p>
             <div className="note-quick">{!mentor.thinking && <button type="button" onClick={mentor.readPlan}>Přečti moje kresby</button>}<button type="button" onClick={() => mentor.prepare('neutral', [], true)}>Dnes přeskočit</button></div>
           </div>}
@@ -204,6 +207,7 @@ function PlanCard({ prep, onEdit }: { prep: MentorPrepRecord; onEdit: () => void
   return (
     <div className="mentor-review">
       <div className="mentor-row"><b>Zapsal jsem si plán</b><button type="button" className="ink-link" onClick={onEdit}>Upravit</button></div>
+      {!prep.watch.length && <p>Čekáš <b className={prep.bias === 'long' ? 'good' : 'bad'}>{prep.bias}</b>, zatím bez levelu.</p>}
       {prep.watch.map(watch => <p key={watch.id}><b className={watch.side === 'long' ? 'good' : 'bad'}>{watch.side === 'long' ? 'Long' : 'Short'}</b> {watch.name} {mentorPrice(watch.price)}{watch.why && <span className="mentor-dim"> {watch.why}</span>}</p>)}
     </div>
   );
@@ -245,6 +249,12 @@ function Results({ title, rows }: { title: string; rows: Map<string, MentorResul
   ))}</div>;
 }
 
+/** Co se nevejde na jeden pohled, čeká za „Víc“. Hlavní věc má mentor říct první větou. */
+function Said({ text }: { text: string }) {
+  const [open, setOpen] = useState(false), { lead, more } = glance(toEmoji(text));
+  return <><p className="mentor-say">{open && more ? `${lead}\n${more}` : lead}</p>{more && !open && <button type="button" className="ink-link" onClick={() => setOpen(true)}>Víc</button>}</>;
+}
+
 /** Verdikt ke vstupu nebo signálu na první pohled. */
 const CallMark = ({ verdict }: { verdict: Call }) => <b className="mentor-call" data-call={verdict}>{VERDICT_WORD[verdict]}</b>;
 function Called({ text, verdict }: { text: string; verdict: Call }) {
@@ -272,13 +282,15 @@ function Step({ step, mentor, time, typing }: { step: MentorStep; mentor: Mentor
     case 'tour': return row('Procházím graf', <TourList mentor={mentor} id={step.id} tour={step.tour} />);
     case 'hunt': return row('', <HuntCard mentor={mentor} hunt={step.hunt} />);
     case 'note': return row(step.note.orderId ? 'Tvůj vstup' : 'Blízko levelu', <NoteMessage mentor={mentor} note={step.note} />);
-    case 'astra': if (typing) return row(step.review ? 'Rozbor session' : '', <>{step.verdict && <CallMark verdict={step.verdict} />}<TypedText className="mentor-say" text={toEmoji(step.verdict ? readVerdict(step.text).rest : step.text)} {...typing} /></>);
-      return row(step.review ? 'Rozbor session' : '', <>{step.verdict ? <Called text={step.text} verdict={step.verdict} /> : <p className="mentor-say">{toEmoji(step.text)}</p>}{step.held && <p className="mentor-dim">{step.held}</p>}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
+    case 'astra': if (step.lesson && !typing) return row('Beru si z toho', <Lesson mentor={mentor} id={step.lesson} />);
+      if (typing) return row(step.review ? 'Rozbor session' : '', <>{step.verdict && <CallMark verdict={step.verdict} />}<TypedText className="mentor-say" text={toEmoji(step.verdict ? readVerdict(step.text).rest : step.text)} {...typing} /></>);
+      return row(step.review ? 'Rozbor session' : '', <>{step.verdict ? <Called text={step.text} verdict={step.verdict} /> : <Said text={step.text} />}{step.held && <p className="mentor-dim">{step.held}</p>}{step.order && <MentorOrder mentor={mentor} order={step.order} time={step.time} />}{step.story && <button type="button" className="ink-link" onClick={() => mentor.showStory(step.story!)}>Ukázat v grafu</button>}{step.view && <Verdict ok={mentor.verdict(step.id)} onPick={ok => { mentor.judge(step.id, ok); if (!ok) document.querySelector<HTMLTextAreaElement>('.mentor-panel [data-say]')?.focus(); }} />}{step.ask && <AskCase mentor={mentor} id={step.ask} />}{step.mine && <MinePrep mentor={mentor} id={step.mine} />}{step.rule && <RuleOffer step={step.id} rule={step.rule} mentor={mentor} />}</>);
     case 'reply': case 'said': { const text = toEmoji(step.text); return <p className={onlyEmoji(text) ? 'ink-me ink-big' : 'ink-me'} data-new={pop}>{text}</p>; }
     case 'review': return row('Po obchodu', <div className="mentor-review">
       <div className="mentor-row">{step.verdict ? <b>Říkal jsem {VERDICT_WORD[step.verdict].toLowerCase()}</b> : <b className={step.plan === null ? '' : step.plan ? 'good' : 'bad'}>{step.plan === null ? 'Bez karty vstupu' : step.plan ? 'Podle plánu' : 'Mimo plán'}</b>}<b className={step.r === null ? '' : step.r >= 0 ? 'good' : 'bad'}>{step.r === null ? 'bez SL' : mentorR(step.r)}</b></div>
       {(!step.verdict || scoreText(mentor.history.verdicts)) && <p>{step.verdict ? scoreText(mentor.history.verdicts) : step.next}</p>}
     </div>);
+    case 'recap': return row('Tvůj den v grafu', <Recap mentor={mentor} places={step.places} />);
     case 'jump': return <p className="mentor-dim mentor-line"><span>{step.to ? `Přeskočil jsi na ${mentor.clock(step.to)}` : 'Odtud to vidíš poprvé'}</span><time>{time}</time></p>;
     case 'rewind': return <p className="mentor-dim mentor-line"><span>Přetočil jsi zpět, do {mentor.clock(step.from)} to už znáš</span><time>{time}</time></p>;
     default: return <p className="mentor-dim mentor-line"><span>{step.text}</span><time>{time}</time></p>;

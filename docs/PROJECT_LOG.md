@@ -82,6 +82,59 @@ ne úkoly.
 
 ## Deník
 
+### 2. 1. 2027 — Rychlost mentora: co pomohlo a co ne (Claude) — NENASAZENO
+
+- Rada od Codexu (jen čtení kódu): neposílat obrázek grafu s každou zprávou,
+  ranní rozbor chystat předem a plán i kresby poslat v jednom kroku.
+- Měřeno se skutečným Claudem, stará proti nové, 12 odpovědí na verzi
+  (`TRIAL=rychlost`). Ranní rozbor medián 9,8 → 5,7 s, první slovo 3,9 → 1,5 s.
+- **Vynechání obrázku běžné zprávy nezrychlilo** (3,4 proti 4,7 s, šum je větší
+  než rozdíl), proto zůstává jako dřív. Nejdelší jsou odpovědi s kreslením.
+- Rozbor se chystá 5 minut před oknem potichu (`early`) a na začátku se ukáže,
+  jen když mezitím nevznikl zlom, nesebral se level a cena neutekla.
+
+### 2. 1. 2027 — Mentor se učí z neshod s Filipem (Claude) — NENASAZENO
+
+- Filip: diskreční styl jde natrénovat jen tak, že mentor řekne svůj názor
+  první, Filip napíše, proč to vidí jinak, a mentor si z toho vezme poučení.
+- Případ (`services/mentorCases.ts`) = situace, názor a tip mentora, rozhodnutí
+  Filipa, důvod, výsledek. Podobné případy jdou modelu před novým názorem.
+  Ceny ze dnů za hranicí replaye se skrývají.
+- Ráno dá rozbor první mentor (bez Filipových kreseb). „Beru“ zastaví graf
+  a zeptá se; počet zastavení v okně klesá ze 3 na 0 podle toho, jak často
+  mentor trefuje Filipovo rozhodnutí. Po okně projití nejvýš 5 míst v grafu.
+- Ztrátový zvyk se hlásí až od 20 obchodů a jen když průměr i s rozptylem
+  leží pod nulou. Dřívější práh 8 obchodů na skutečné historii nic
+  nepředpověděl, označené situace dopadly dál lépe než ostatní.
+- Kresby se přichytávají na skutečný swing, FVG a level (`mentorSnap.ts`).
+- Malé zkoušky se skutečným Claudem (vymyšlená data): po braných případech
+  změnil tip na „vezme“ 4 ze 4, bez nich 0 ze 4. „Beru“ řekl po úpravě zadání
+  1 ze 2, takže ozývání není stálé a trvá asi 6 s. Opačné učení z odmítnutých
+  situací zkouška neprokázala. Ztrátový zvyk po poslední úpravě zadání nezkoušen.
+
+### 1. 1. 2027 — Mentor přemýšlí o vstupu předem a hlídá, co už řekl (Claude) — NENASAZENO
+
+- Filip: nejdřív vylepšit, co máme. Změřeno z archivu: celá odpověď medián
+  9,1 s, verdikt ke vstupu 3 s. Proto se na rozkreslený vstup (Objednávka
+  nebo position tool, 1,2 s bez pohybu) ptá Clauda předem (`draft`) a názor
+  ukáže, až když Filip příkaz zadá. Logika je v `services/mentorAhead.ts`.
+- Připravený názor platí jen pro stejný vstup: limit dvě minuty trhu, tržní
+  jen na téže svíčce. Stejný nápad se znovu neposílá dřív než za pět minut
+  trhu, kvůli limitu Clauda. Do záznamů jde až se zadáním.
+- Plán už neodmítá v kódu, když Filip po jeho uložení napsal něco o opačném
+  směru (1. 1. mu mentor odmítl long čtyři minuty po tom, co ho napsal).
+  Rozhodne model a plán přepíše. Brzda a třetí pokus v kódu zůstávají.
+- Odpovědi: Filip 22:53 „generické, zbytečně dlouhé, nic mi nedávají“.
+  Průměr byl přes 400 znaků, příprava směla mít 7 vět a rozbor 6. Nově jedna
+  věta do 110 znaků, co udělat nebo co přehlédl, nejvýš jedna cena; pravidla
+  v `ANSWER_STYLE`. Přesah se schová za „Víc“. Ke vstupu se s připojeným
+  mentorem neukazuje šablona kódu, odporovala verdiktu. `TRIAL=style`.
+- Agent na Macu si před 40. dotazem potichu připraví nástupce. Tahle část
+  začne platit až po výměně Astry na Macu.
+- Měřeno jednou na Macu (`TRIAL=ahead`, vymyšlená data): verdikt předem
+  3,8 a 5,0 s. Claude posílal změnu plánu bez levelu a appka ji zahazovala,
+  teď stačí směr (`readPlanOffer`). Nově se ukládá u každé odpovědi (`took`).
+
 ### 1. 1. 2027 — Služba si výchozí účet vybere sama (Claude) — NENASAZENO
 
 - Filip účty točí: spálí a koupí nový. Když výchozí účet z přihlášení zmizí,
