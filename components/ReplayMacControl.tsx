@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, FolderInput, Laptop, Link2, Unlink, FileUp, Loader2, Check } from 'lucide-react';
-import { canLink, hasMac, disconnectMac, macEvent } from '../services/replayMac';
+import { canLink, hasMac, forgetMac, macEvent } from '../services/replayMac';
+import { useMacResume } from '../hooks/useMacResume';
 import { linkReplay, replayProfile } from '../services/replayProfile';
 import { importReplayCopy } from '../services/replayTransfer';
 import { verifyAstraDrawings } from '../services/replayDrawingCheck';
@@ -38,6 +39,7 @@ export function ReplayMacControl({ refresh }: { refresh: () => Promise<void> }) 
       window.removeEventListener('focus', check);
     };
   }, []);
+  useMacResume(owner || null);
   if (!owner) return null;
   async function action(kind: 'mentor' | 'archive' | 'file' | 'check', file?: File) {
     if (busy) return;
@@ -48,12 +50,12 @@ export function ReplayMacControl({ refresh }: { refresh: () => Promise<void> }) 
     try {
       if (kind === 'mentor') {
         if (linked) {
-          disconnectMac(owner);
-          tell('Karta odpojena. Místní ChatGPT zůstává přihlášený.');
+          forgetMac(owner);
+          tell('Astra je odpojená a sama se už nepřipojí.');
           return;
         }
         await linkReplay('mentor', c.signal, owner);
-        if (!c.signal.aborted) tell('Připojeno. Nech okno Astry na Macu otevřené.');
+        if (!c.signal.aborted) tell('Připojeno.');
       } else if (kind === 'check') {
         const { model, marks } = await verifyAstraDrawings(owner, c.signal);
         tell(
@@ -119,7 +121,7 @@ export function ReplayMacControl({ refresh }: { refresh: () => Promise<void> }) 
       <div id="replay-mac-options" hidden={!expanded}>
         <p className="my-2 max-w-[74ch] text-xs leading-relaxed text-[var(--text-secondary)]">
           {canLink()
-            ? 'Spusť Spustit-Replay-Mentora.command pro v28. Připojení povol v okně na Macu. Pro přenos uložených replayů a Playbooku použij stejný prohlížeč jako dřív.'
+            ? 'Připojení stačí povolit jednou v okně Astry na Macu, potom se obnovuje samo. Pro přenos uložených replayů a Playbooku použij stejný prohlížeč jako dřív.'
             : 'Na webu AlphaTrade můžeš připojit místní Astru. Zde můžeš načíst soukromou zálohu v28.'}{' '}
           Kopie z Macu zůstanou v tomto prohlížeči. Přenos zachová původní data i zdejší úpravy.
         </p>
@@ -127,7 +129,7 @@ export function ReplayMacControl({ refresh }: { refresh: () => Promise<void> }) 
           {canLink() && (
             <button className={button} disabled={!!busy} onClick={() => action('mentor')}>
               {linked ? <Unlink size={14} /> : <Link2 size={14} />}
-              {linked ? 'Odpojit Astru' : 'Připojit ChatGPT'}
+              {linked ? 'Odpojit Astru' : 'Připojit Astru'}
             </button>
           )}
           {linked && (

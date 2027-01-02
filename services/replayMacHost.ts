@@ -1,8 +1,15 @@
 import { acceptsMacRequest, personalOrigin } from './replayMac';
 
-// Installed on the Mac. No CORS access is granted to the loopback server.
-// Only the specific tab approved by the local user holds this MessagePort.
-export function runMacSession(port: MessagePort, onClose: () => void, onActivity: (text: string) => void) {
+// Installed on the Mac. Only the tab approved by the local user holds this MessagePort.
+// The approval also carries a key: with it the same website can call the loopback server
+// directly (server/replayMacWeb.ts), so this window is no longer needed.
+export function runMacSession(
+  port: MessagePort,
+  onClose: () => void,
+  onActivity: (text: string) => void,
+  key?: string,
+  onPermanent?: () => void,
+) {
   if (location.origin !== personalOrigin) throw Error('Spusť místní Astru na portu 4721.');
   const requests = new Map<string, AbortController>();
   const working = new Set<string>();
@@ -22,6 +29,7 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
   port.onmessage = async ({ data: msg }) => {
     if (!open || !msg) return;
     if (msg.type === 'close') return stop();
+    if (msg.type === 'permanent') return onPermanent?.();
     const id = msg.id;
     if (typeof id !== 'string' || id.length > 64) return;
     if (msg.type === 'cancel') {
@@ -117,6 +125,6 @@ export function runMacSession(port: MessagePort, onClose: () => void, onActivity
       }
     }
   };
-  port.postMessage({ type: 'mentor' });
+  port.postMessage(key ? { type: 'mentor', key } : { type: 'mentor' });
   return stop;
 }

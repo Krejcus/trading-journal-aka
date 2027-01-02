@@ -12,7 +12,7 @@ $bundle scripts/replay-mentor-local.ts --bundle --platform=node --format=esm --t
 $bundle replay28/spojka/spojka.ts --bundle --format=esm --target=es2022 --outfile="$out/dist/assets/spojka.js" --log-level=warning
 cp replay28/spojka/spojka.css "$out/dist/assets/"
 cp replay28/spojka/index.html "$out/dist/"
-cp replay28/spojka/Astra.command "$out/"
-chmod u+x "$out/Astra.command"
+cp replay28/spojka/Astra.command replay28/spojka/Spoustet-samo.command "$out/"
+chmod u+x "$out/Astra.command" "$out/Spoustet-samo.command"
 node --check "$out/server.mjs"
 echo "Hotovo: $out/Astra.command"

@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { disconnectMac, openMac, type LinkKind } from './replayMac';
+import { disconnectMac, hasMac, openMac, resumeMac, type LinkKind } from './replayMac';
 
 export async function replayProfile() {
   const {
@@ -12,6 +12,19 @@ export async function replayProfile() {
 }
 
 let release: (() => void) | undefined;
+/** Po odhlášení nebo změně účtu spojení skončí. */
+function guard(owner: string) {
+  release?.();
+  const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+    if (session?.user.id !== owner) disconnectMac(owner);
+  });
+  release = () => data.subscription.unsubscribe();
+}
+/** Obnoví trvalé spojení bez okna a bez klikání. */
+export async function resumeReplay(owner: string) {
+  if (hasMac(owner) || (await replayProfile())?.owner !== owner) return;
+  if (await resumeMac(owner)) guard(owner);
+}
 export async function linkReplay(kind: LinkKind, signal: AbortSignal, owner?: string | null, blocked?: (url: string) => void) {
   const result = await openMac(
     kind,
@@ -22,12 +35,6 @@ export async function linkReplay(kind: LinkKind, signal: AbortSignal, owner?: st
     signal,
     blocked,
   );
-  if (kind === 'mentor') {
-    release?.();
-    const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user.id !== result.owner) disconnectMac(result.owner);
-    });
-    release = () => data.subscription.unsubscribe();
-  }
+  if (kind === 'mentor') guard(result.owner);
   return result;
 }

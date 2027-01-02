@@ -82,6 +82,20 @@ ne úkoly.
 
 ## Deník
 
+### 2. 1. 2027 — Astra v backtestu připojená natrvalo (Claude) — WEB NENASAZEN
+
+- Filip: nechce mentora pokaždé připojovat a držet otevřené okno Astry.
+- Povolení v okně Astry teď vydá klíč. Web si ho uloží v prohlížeči a Astru na
+  `127.0.0.1:4721/web/replay-mentor` volá přímo, okno se zavře. Spojení se
+  obnovuje po otevření stránky i po restartu Astry (`hooks/useMacResume.ts`).
+- **Vědomá změna pravidla:** dřív místní server žádný přístup přes CORS
+  nedával. Teď ho má jen produkční web s platným klíčem a jen pro dotazy na
+  agenta s Claudem. Klíč vydá jen kliknutí v okně Astry, na Macu leží otisk
+  (`karty.json`), „Odpojit“ ho zruší. ChatGPT jede dál jen přes okno.
+- Chrome se jednou zeptá na přístup k aplikacím v zařízení. Po odmítnutí
+  funguje původní spojení přes okno.
+- `Spoustet-samo.command` zapne Astru při přihlášení do Macu (launchd).
+
 ### 2. 1. 2027 — Rychlost mentora: co pomohlo a co ne (Claude) — NENASAZENO
 
 - Rada od Codexu (jen čtení kódu): neposílat obrázek grafu s každou zprávou,

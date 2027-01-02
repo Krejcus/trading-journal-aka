@@ -30,6 +30,7 @@ import { pickMemories, readMemories, visibleMemories } from '../services/mentorM
 import { AGENT_SYSTEM, agentData, agentIntro, agentMessage, agentSay, chatTrigger, isSilent, readAgentReply, type AgentTrigger } from '../services/mentorAgentChat';
 import { hasMac, macEvent } from '../services/replayMac';
 import { linkReplay } from '../services/replayProfile';
+import { useMacResume } from './useMacResume';
 import { jpeg, paneMatchesTape, visibleDrawings, type ReadMentorChart } from '../services/replaySight';
 import { loadMentorSources } from '../services/mentorHistory';
 import { archiveKey, archiveRows, archiveSources, lessonsOfDeleted, loadArchive, loadArchivedKeys, saveArchive, sceneOf } from '../services/mentorArchive';
@@ -279,6 +280,7 @@ export function useMentor({ enabled, run, bars, owner, chart, pauseReplay, sketc
 
   // Rozhovor s modelem z předplatného přes Astru na Macu. Bez připojení mentor funguje dál jako dřív.
   const [linked, setLinked] = useState(() => hasMac(owner));
+  useMacResume(owner, enabled);
   useMentorDigest(enabled, owner, linked, useCallback(() => setArchived(value => value + 1), []));
   const [thinking, setThinking] = useState<ChatTrigger | null>(null);
   const [chatError, setChatError] = useState<string | null>(null);
